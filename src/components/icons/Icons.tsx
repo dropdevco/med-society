@@ -119,6 +119,18 @@ export function IconClose(p: IconProps) {
     );
 }
 
+/** Save heart. `filled` once saved. */
+export function IconHeart({ filled = false, ...p }: IconProps & { filled?: boolean }) {
+    return (
+        <Svg {...p}>
+            <path
+                d="M12 20s-7.8-4.6-7.8-10.4A4.4 4.4 0 0 1 12 6.8a4.4 4.4 0 0 1 7.8 2.8C19.8 15.4 12 20 12 20z"
+                fill={filled ? 'currentColor' : 'none'}
+            />
+        </Svg>
+    );
+}
+
 export function IconMenu(p: IconProps) {
     return (
         <Svg {...p}>

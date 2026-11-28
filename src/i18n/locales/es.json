@@ -293,6 +293,8 @@
     "es": "Español"
   },
   "card": {
+    "save": "Guardar a {{name}}",
+    "unsave": "Quitar a {{name}} de guardados",
     "priceFrom": "Desde {{price}}",
     "unrated": "Nuevo · sin reseñas todavía",
     "new": "Nuevo",

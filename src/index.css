@@ -1353,6 +1353,27 @@ select option {
 .ms-row { content-visibility: auto; contain-intrinsic-size: auto 400px; }
 
 .ms-tile-media { transition: box-shadow 0.24s var(--ease-out); }
+
+/* Save heart, top right of a provider card. */
+.ms-save-wrap { position: relative; min-width: 0; }
+.ms-save {
+  position: absolute;
+  top: 0.4rem;
+  right: 0.4rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: var(--navy-800);
+  border: 1px solid var(--border);
+  color: var(--gray-300);
+}
+.ms-save:hover { border-color: var(--border-strong); color: var(--white); }
+.ms-save.is-saved, .ms-save.is-saved:hover { color: #d92d4a; }
+.ms-save:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+.ms-save-wrap.is-tile .ms-save { top: 0.6rem; right: 0.6rem; }
 .ms-tile-img { transition: transform 0.4s var(--ease-out); }
 .ms-tile:hover .ms-tile-media { box-shadow: var(--shadow); }
 .ms-tile:hover .ms-tile-img { transform: scale(1.05); }
@@ -1957,7 +1978,7 @@ a.ms-hotel:focus-visible { outline: 3px solid var(--brand); outline-offset: 2px;
 }
 .ms-vertical-tabs button {
   display: inline-flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: 0.35rem;
-  min-width: 9.5rem;
+  min-width: min(9.5rem, 40vw);
   padding: 0.6rem 1rem 0.7rem; margin-bottom: -1px; background: none;
   border-bottom: 2px solid transparent; color: var(--gray-400);
   font-size: 0.92rem; font-weight: 700; white-space: nowrap;
