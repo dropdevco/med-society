@@ -1,6 +1,7 @@
 import { useTranslation } from 'react-i18next';
 import type { Specialty } from '../../types/provider';
 import { SpecialtyIcon } from '../icons/Icons';
+import { SPECIALTY_ART } from '../icons/categoryArt';
 import { ScrollRail } from './ScrollRail';
 
 interface CategoryRailProps {
@@ -8,7 +9,7 @@ interface CategoryRailProps {
     order: Specialty[];
     active: Specialty[];
     onToggle: (s: Specialty) => void;
-    /** Home page: big tinted icon tiles instead of the toolbar's slim rail. */
+    /** Home page: big icon tiles instead of the toolbar's slim rail. */
     tiles?: boolean;
 }
 
@@ -40,10 +41,13 @@ export function CategoryRail({ order, active, onToggle, tiles }: CategoryRailPro
                         // cost the contrast the label needs at 0.72rem.
                         style={{ ['--cat-c' as string]: 'var(--accent)' }}
                     >
-                        <span className="ms-cat-ico" aria-hidden="true">
-                            <SpecialtyIcon specialty={s} size={tiles ? 32 : 24} weight={1.25} />
+                        <span className="ms-cat-ico">
+                            {SPECIALTY_ART[s]
+                                ? <img src={SPECIALTY_ART[s]} alt={t(`specialties.${s}`)} width={64} height={64} decoding="async" />
+                                : <SpecialtyIcon specialty={s} size={tiles ? 40 : 28} weight={1.25} role="img" aria-hidden={false} aria-label={t(`specialties.${s}`)} />}
                         </span>
-                        <span>{t(`specialties.${s}`)}</span>
+                        {/* The icon's alt text already names the tab; hearing it twice helps no one. */}
+                        <span aria-hidden="true">{t(`specialties.${s}`)}</span>
                     </button>
                 );
             })}

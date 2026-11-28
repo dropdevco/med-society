@@ -1028,8 +1028,16 @@ select option {
 .ms-cat-ico {
   color: var(--cat-c, var(--gray-500));
   display: flex;
+  align-items: center;
+  justify-content: center;
+  /* One box for every icon, render or line fallback. */
+  width: 2.5rem;
+  height: 2.5rem;
   transition: transform 0.18s var(--ease-out);
 }
+/* The results toolbar is sticky and covers the list, so its renders stay
+   small; the homepage tiles below show them at full size. */
+.ms-cat-ico img { width: 100%; height: 100%; object-fit: contain; }
 .ms-cat:hover { color: var(--white); opacity: 1; border-bottom-color: var(--border-strong); }
 .ms-cat:hover .ms-cat-ico { transform: translateY(-1px); }
 .ms-cat.is-active {
@@ -1043,8 +1051,8 @@ select option {
   background: var(--navy);
 }
 
-/* Home page tiles: the same rail, with each specialty's hue given a round
-   backdrop so the row is recognised by colour and shape before it is read. */
+/* Home page tiles: the same rail with each icon at 72px (64px on a phone) on
+   a soft round backdrop, so the white renders hold up on a white page. */
 .ms-cats.is-tiles { gap: 0.5rem; align-items: flex-start; padding: 0.4rem 0; }
 /* Every tile gets the same slot. Sized to its label, a tile was as wide as
    its longest word ("Dentista" narrow, "Medicina General y Familiar" wide),
@@ -1052,13 +1060,13 @@ select option {
    same grid and lets long labels wrap inside their own slot. */
 .ms-cats.is-tiles .ms-cat { gap: 0.5rem; padding: 0.6rem 0.3rem 0.8rem; font-size: 0.78rem; flex: 0 0 6.9rem; width: 6.9rem; }
 .ms-cats.is-tiles .ms-cat-ico {
-  width: 3.4rem; height: 3.4rem;
-  align-items: center; justify-content: center;
+  width: 5.5rem; height: 5.5rem;
   border-radius: 50%;
   background: color-mix(in srgb, var(--cat-c, var(--gray-500)) 13%, transparent);
   transition: transform 0.18s var(--ease-out), background 0.18s var(--ease-out);
 }
 .ms-cats.is-tiles .ms-cat:hover .ms-cat-ico { transform: translateY(-2px); }
+.ms-cats.is-tiles .ms-cat-ico img { width: 4.5rem; height: 4.5rem; }
 .ms-cats.is-tiles .ms-cat.is-active .ms-cat-ico {
   background: color-mix(in srgb, var(--cat-c, var(--gray-500)) 24%, transparent);
 }
@@ -1544,7 +1552,8 @@ select option {
   .ms-cat { flex-basis: 6.4rem; width: 6.4rem; }
   .ms-cats.is-tiles { gap: 0.2rem; }
   .ms-cats.is-tiles .ms-cat { flex-basis: 5.6rem; width: 5.6rem; font-size: 0.74rem; }
-  .ms-cats.is-tiles .ms-cat-ico { width: 3rem; height: 3rem; }
+  .ms-cats.is-tiles .ms-cat-ico { width: 4.75rem; height: 4.75rem; }
+  .ms-cats.is-tiles .ms-cat-ico img { width: 4rem; height: 4rem; }
   .ms-modal-scrim { padding: 0; }
   .ms-modal { max-width: 100%; max-height: 100dvh; height: 100dvh; border-radius: 0; border: none; }
 }
@@ -1964,12 +1973,15 @@ a.ms-hotel:focus-visible { outline: 3px solid var(--brand); outline-offset: 2px;
   border-bottom: 1px solid var(--border); width: max-content; max-width: 100%;
 }
 .ms-vertical-tabs button {
-  display: inline-flex; align-items: center; gap: 0.45rem;
+  display: inline-flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: 0.35rem;
+  min-width: 9.5rem;
   padding: 0.6rem 1rem 0.7rem; margin-bottom: -1px; background: none;
   border-bottom: 2px solid transparent; color: var(--gray-400);
   font-size: 0.92rem; font-weight: 700; white-space: nowrap;
 }
 .ms-vertical-tabs button:hover { color: var(--white); }
+.ms-vertical-art { display: flex; align-items: center; justify-content: center; width: 4rem; height: 4rem; }
+.ms-vertical-art img { width: 100%; height: 100%; object-fit: contain; }
 .ms-vertical-tabs button.is-active { color: var(--white); border-bottom-color: var(--white); }
 .ms-vertical-tabs button:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; border-radius: 6px; }
 .ms-vertical-care { display: flex; flex-direction: column; }
