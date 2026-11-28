@@ -525,15 +525,6 @@ select option {
   .ms-nav { padding: 0 0.85rem !important; }
   .ms-wordmark { display: none !important; }
   .ms-nav-controls { gap: 0.4rem !important; }
-  .ms-nav-links { gap: 0.2rem !important; }
-  .ms-nav-link {
-    padding: 0.4rem 0.6rem !important;
-    font-size: 0.8rem !important;
-  }
-}
-
-@media (max-width: 400px) {
-  .ms-nav-link { padding: 0.35rem 0.45rem !important; font-size: 0.74rem !important; }
 }
 
 @media (max-width: 768px) {
@@ -1650,8 +1641,8 @@ select option {
   padding: 0.45rem 0.95rem;
   border-radius: var(--radius-pill);
   background: transparent;
-  color: var(--gray-300);
-  border: 1px solid transparent;
+  color: var(--white);
+  border: 1px solid var(--border-strong);
   font-size: 0.9rem;
   font-weight: 600;
   white-space: nowrap;
@@ -1719,38 +1710,16 @@ select option {
 
 /* Quieter than the CTA beside it: signing in is a return visit, listing a
    clinic is the thing we are asking for. */
-.ms-nav-account {
-  font-size: 0.84rem;
-  font-weight: 700;
-  color: var(--gray-400);
-  white-space: nowrap;
-  /* Same box as .ms-nav-link and .ms-nav-cta, so the gap between every label
-     in the bar is the same; it used to be 0.2rem, which left this link
-     crowding the language switch. */
-  padding: 0.45rem 0.95rem;
-  border-radius: var(--radius-pill);
-  transition: color 0.18s var(--ease-out), background 0.18s var(--ease-out);
-}
-.ms-nav-account:hover { color: var(--white); background: var(--surface); }
-/* Highlighted like the other nav links when you are on the dashboard. */
-.ms-nav-account[aria-current="page"] {
-  background: var(--brand);
-  color: var(--on-brand);
-}
-
 /* The language and theme switches are boxed controls, not text links: a
    little extra room before them makes the bar read as two groups (pages,
    then settings) instead of the boxes crowding the last link. */
 .ms-nav-lang { margin-left: 0.8rem; }
 
-/* Tablet widths: the Spanish labels ("Registra tu clínica", "Iniciar
-   sesión") ran the bar ~70px past a 720px screen. Tighten every label by
-   the same amount so the spacing stays even, and drop the decorative
-   language glyph — EN/ES already say what the switch is. */
+/* Tablet widths: tighten the bar for the long Spanish CTA, and drop the
+   decorative language glyph — EN/ES already say what the switch is. */
 @media (max-width: 1000px) {
   .ms-nav-controls { gap: 0.3rem !important; }
-  .ms-nav-links { gap: 0.3rem !important; }
-  .ms-nav-link, .ms-nav-cta, .ms-nav-account {
+  .ms-nav-cta {
     padding-left: 0.6rem !important;
     padding-right: 0.6rem !important;
   }
@@ -1761,10 +1730,9 @@ select option {
   .ms-nav-lang { margin-left: 0; }
 }
 
-/* Phone menu. Under 700px the bar keeps the logo, language and theme; the page
-   links, "Sign in" and the clinic CTA move into a menu behind this button. */
+/* The menu button, at every width. */
 .ms-nav-burger {
-  display: none;
+  display: flex;
   align-items: center;
   justify-content: center;
   width: 38px;
@@ -1776,12 +1744,13 @@ select option {
 }
 .ms-nav-burger:hover { border-color: var(--gold); }
 @media (max-width: 700px) {
-  .ms-nav-links, .ms-nav-cta, .ms-nav-account { display: none !important; }
-  .ms-nav-burger { display: flex; }
+  /* Too narrow for the CTA beside the switches: it moves into the menu. */
+  .ms-nav-cta { display: none !important; }
   .ms-nav-lang { margin-left: 0; }
 }
 
-/* The menu itself: a sheet under the bar, a scrim over the page. Both sit just
+/* The menu itself: a sheet under the bar on a phone, a dropdown under the
+   button on wider screens, with a scrim over the page. Both sit just
    under the nav (z-index 100) so the bar and its close button stay usable. */
 .ms-menu-scrim {
   position: fixed;
@@ -1827,6 +1796,20 @@ select option {
   border: 1px solid var(--brand);
 }
 .ms-menu-cta:hover { opacity: 0.86; }
+@media (min-width: 701px) {
+  .ms-menu {
+    left: auto;
+    right: 1rem;
+    top: 74px;
+    width: 18rem;
+    padding: 0.5rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+  }
+  .ms-menu-scrim { background: transparent; }
+  /* Already in the bar. */
+  .ms-menu-cta { display: none; }
+}
 @keyframes ms-menu-fade { from { opacity: 0; } to { opacity: 1; } }
 @keyframes ms-menu-drop { from { opacity: 0; transform: translateY(-8px); } to { opacity: 1; transform: none; } }
 @media (prefers-reduced-motion: reduce) {
