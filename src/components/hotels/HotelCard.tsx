@@ -1,5 +1,6 @@
 import { useState, useSyncExternalStore } from 'react';
 import { useTranslation } from 'react-i18next';
+import { Link } from 'react-router-dom';
 import type { Hotel } from '../../types/hotel';
 import { bookingHref, isAffiliateLink, type Occupancy } from '../../utils/hotelLinks';
 import { formatCrossingDistance, nearestCrossing } from '../../utils/borderCrossings';
@@ -7,6 +8,8 @@ import { isRegionId } from '../../utils/region';
 import { placePhotoProxyState, placePhotoUrl, subscribePlacePhotoProxy } from '../../utils/placePhoto';
 import { track } from '../../lib/posthog';
 import { hueOf } from '../../utils/images';
+import type { HotelRate } from '../../utils/hotelRates';
+import { BOOKING_ON, bookPath } from '../../utils/hotelBooking';
 
 export type HotelSurface = 'provider_page' | 'hotels_page' | 'home';
 
@@ -24,6 +27,9 @@ interface Props {
     guests?: Occupancy;
     checkout?: string;
     compact?: boolean;
+    /** Live price for the chosen stay (utils/hotelRates.ts), when there is one. */
+    rate?: HotelRate;
+    nights?: number;
 }
 
 /** Card photo width in CSS px; the 2x source doubles it. */
@@ -52,7 +58,7 @@ function useHotelPhoto(hotel: Hotel): { src: string; srcSet?: string } | null {
  * line, the straight-line distance to the border crossing, because that is
  * why a patient would pick them.
  */
-export function HotelCard({ hotel, surface, distanceKm, providerId, checkin, checkout, guests, compact }: Props) {
+export function HotelCard({ hotel, surface, distanceKm, providerId, checkin, checkout, guests, compact, rate, nights }: Props) {
     const { t, i18n } = useTranslation();
     const href = bookingHref(hotel, { lang: i18n.language, checkin, checkout, guests });
     const photo = useHotelPhoto(hotel);
@@ -63,6 +69,12 @@ export function HotelCard({ hotel, surface, distanceKm, providerId, checkin, che
         ? t('hotels.toCrossing', { distance: formatCrossingDistance(crossing.km, lang2), name: crossing.crossing.name[lang2] })
         : null;
     const [photoFailed, setPhotoFailed] = useState(false);
+    const money = (n: number) => new Intl.NumberFormat(lang2 === 'es' ? 'es-US' : 'en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 }).format(Math.ceil(n));
+    // The whole-stay total leads: it is what the guest would pay.
+    const price = rate && nights ? t('hotels.rateTotal', { total: money(rate.total), count: nights }) : null;
+    const extras = rate && nights
+        ? [t('hotels.ratePerNight', { price: money(rate.nightly) }), rate.refundable ? t('hotels.rateRefundable') : '', rate.breakfast ? t('hotels.rateBreakfast') : ''].filter(Boolean).join(' · ')
+        : '';
 
     const onOut = () => track('hotel_outbound_click', {
         hotel_id: hotel.id,
@@ -72,6 +84,7 @@ export function HotelCard({ hotel, surface, distanceKm, providerId, checkin, che
         side: hotel.country === 'US' ? 'us' : 'mx',
         ...(crossing ? { crossing_id: crossing.crossing.id, crossing_km: Math.round(crossing.km * 10) / 10 } : {}),
         affiliate: isAffiliateLink(href),
+        rate_shown: Boolean(price),
         dated: Boolean(checkin && checkout),
         ...(providerId ? { provider_id: providerId } : {}),
         ...(distanceKm !== undefined ? { distance_km: Math.round(distanceKm * 10) / 10 } : {}),
@@ -86,11 +99,29 @@ export function HotelCard({ hotel, surface, distanceKm, providerId, checkin, che
             <div className="ms-hotel-text">
                 <h3 className="ms-hotel-name">{hotel.name}</h3>
                 {caption && <p className="ms-hotel-cap">{caption}</p>}
+                {price && (
+                    <p className="ms-hotel-rate">
+                        <b>{price}</b>
+                        <small>{extras}</small>
+                    </p>
+                )}
             </div>
         </>
     );
     const cls = `ms-hotel${compact ? ' ms-hotel--compact' : ''}`;
     const style = { ['--mono-h' as string]: `${hueOf(hotel.id)}deg` } as React.CSSProperties;
+
+    // Test booking on: every card opens our booking page, priced or not, on every surface.
+    if (BOOKING_ON) {
+        const bookTo = bookPath(hotel, { checkin, checkout }, guests);
+        return (
+            <Link className={cls} style={style} data-hotel-id={hotel.id} to={bookTo}
+                onClick={() => track('hotel_book_open', { hotel_id: hotel.id, region: hotel.region, surface, priced: Boolean(rate), dated: Boolean(checkin && checkout) })}
+                aria-label={[hotel.name, price, extras, t('book.cardAction')].filter(Boolean).join(' – ')}>
+                {inner}
+            </Link>
+        );
+    }
 
     return href ? (
         <a
@@ -101,7 +132,7 @@ export function HotelCard({ hotel, surface, distanceKm, providerId, checkin, che
             target="_blank"
             rel={isAffiliateLink(href) ? 'sponsored noopener noreferrer' : 'noopener noreferrer'}
             onClick={onOut}
-            aria-label={`${hotel.name} – ${t('hotels.checkRates')}`}
+            aria-label={[hotel.name, price, extras, t('hotels.checkRates')].filter(Boolean).join(' – ')}
         >
             {inner}
         </a>

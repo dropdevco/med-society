@@ -32,6 +32,7 @@ MedSociety (medsociety.one): a bilingual (EN/ES) directory and lead marketplace 
 - **Every source run has a UUIDv7 run ID, and every record it writes carries that ID and a UTC timestamp** (`runId`/`observedAt` in run files, `run_id` columns in the database). See [`scripts/sources/README.md`](scripts/sources/README.md#run-ids).
 - **`doctors.id` is internal.** No form, page or message ever asks a doctor for it; doctors are found by cédula or name. Page URLs stay on `providers.id`, which must never change.
 - **Doctor data from sources never lands in git.** Run output lives in `scripts/sources/.data/` (ignored). Self-test fixtures are synthetic.
+- **LiteAPI calls follow the usage rules** in [`docs/travel-booking.md`](docs/travel-booking.md#liteapi-usage-rules): one search per city side and stay, canonical queries, edge-cached answers, no calls without dates. `npx tsx scripts/hotels-selftest.ts` checks them.
 - **Change one copy, change the other.** Search, rating and filter logic exists in both `src/utils/` and `api/agent.ts`; run `npx tsx scripts/agent-selftest.ts` after touching either.
 - **Stage named paths only** (never `git add -A`); `docs/proposals/` holds third-party logos and screenshots and must not be committed.
 - **A decision that contradicts an ADR or the delegation plan is raised, not made quietly.** Open conflict today: what "Verified" means ([ADR 0005](docs/adr/0005-meaning-of-verified.md)).

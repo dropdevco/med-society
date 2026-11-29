@@ -85,7 +85,7 @@ A hotel's own website, for hotels with no Booking.com link, is never wrapped. Ch
 
 ## Booking the whole trip from our site
 
-Researched 28 November 2026. The goal: a patient books the hotel and the flight from medsociety.one. Not decided yet, and nothing in this section is built except what "Switch on what is already built" lists.
+Researched 28 November 2026. The goal: a patient books the hotel and the flight from medsociety.one. Not decided yet. Real booking from our site is not built (a sandbox test is); what exists is listed under "Switch on what is already built" and "Live prices on the Hotels page".
 
 The affiliate link alone does not do this: it sends the patient to the partner, which takes the booking and the payment and pays us a commission.
 
@@ -109,6 +109,56 @@ The FTC requires affiliate disclosure that is clear and close to the link; "affi
 Expect modest money. Booking.com commission is reported as 25–40% of Booking.com's own commission ([Track360](https://track360.io/blog/booking-com-affiliate-partner-program-operator-teardown-2026)) or a flat 4% through Awin ([Awin](https://www.awin.com/us/advertisers/partner/booking.com)), both **(unverified)** until CJ shows the terms. Aviasales is listed at about 1.1% of the ticket ([Travelpayouts](https://travelpayouts.com/en/offers/aviasales-affiliate-program)). [Stay22](https://stay22.com/faq) is free, needs no approval and starts at a 30% commission split. Expedia's creator programme pays [4% on hotels](https://creator.expediagroup.com/commission-terms?locale=en_US).
 
 The fare feature deserves caution. Its data comes from a cache of other people's searches, not live availability ([Travelpayouts docs](https://travelpayouts-data-api.readthedocs.io/en/latest/)), and sources disagree on whether it covers 48 hours or about 7 days. A displayed airfare brings in the federal rule that a stated price must be the entire price ([91 FR 39932](https://www.govinfo.gov/content/pkg/FR-2026-07-01/pdf/2026-13294.pdf)); whether it reaches a cached "from" price on a link-out site is **(unverified)**. Before switching it on, show when the price was found, filter on `origin_airport` as well as destination, send `market` explicitly, and test the `one_way=false` behaviour with a real token. Coverage for Tijuana and Juárez routes is unknown.
+
+### Live prices on the Hotels page (built, off by default)
+
+`api/hotel-rates.ts` asks LiteAPI for the stay chosen on `/hotels` and each card shows the whole-stay total, the price a night, and whether the rate is refundable or includes meals. Nothing is booked: the card still goes to "Check rates" on Booking.com, and the page says that price may differ.
+
+| Setting | Where | Effect |
+|---|---|---|
+| `NUITEE_API_KEY` | Server only (Vercel, `.env.local`) | Without it the function returns no prices. A `sand_` key returns test prices and the page labels them |
+| `VITE_HOTEL_RATES=on` | Build | Without it the page never calls the function |
+
+- **Prices:** taxes and fees marked not included are added to the total; the total is never below LiteAPI's suggested selling price; USD, `guestNationality` US; a margin of `NUITEE_MARGIN_PERCENT`, 15 when unset (without a margin, 35 of 37 sandbox offers were priced under the public selling price; with 15, none was).
+- **Children:** the page only asks how many, so each is priced as 8 years old and the page says so.
+- **Hotels:** the map from our hotels to LiteAPI IDs is in the function. In the sandbox test of 28 November 2026, 38 of 40 matched (not Hyatt Place Tijuana or Wyndham Garden Tijuana). A new hotel shows no price until it is added to `LITE_IDS` and `HOTEL_GROUPS` in `api/hotel-rates.ts` (and `LITE_IDS` in `api/hotel-book.ts`). Check these name matches by eye: Conquistador Inn, Holiday Inn Express (Juárez), Mesaluna, Holiday Inn (Tijuana), The Gardner. Moving the IDs to a column on `hotels` is step 5 below.
+- **Before showing it to the public:** a live key, a decision on showing a supplier price beside a Booking.com button (booking through LiteAPI removes the mismatch), and a lawyer's view on the price display.
+
+### Test booking on our own site (built, sandbox only)
+
+`/hotels/book` lets someone choose a room, enter the guest's details, pay in LiteAPI's own form with the test card, get a booking number and cancel it (`api/hotel-book.ts`, `src/pages/HotelBookPage.tsx`). With `VITE_HOTEL_BOOKING=on`, every hotel card opens it, on `/hotels`, the homepage row and the doctor pages, whether or not a price has loaded. Without dates the page asks for them; a hotel with no room to sell shows a button to Booking.com.
+
+- **Switches:** `HOTEL_BOOKING_TEST=on` and a `sand_` key on the server, `VITE_HOTEL_BOOKING=on` and `VITE_HOTEL_RATES=on` in the build. With a live key the function answers 404.
+- **No duplicates:** the prebook ID is the booking's `clientReference`.
+- **Cancel** needs a token issued with the booking. Nothing is stored on our side; guest details stay in the browser tab until the booking is made.
+
+Missing before real bookings: a `bookings` table and reconciliation (steps 5 and 10 below), confirmation e-mail, terms and hotel rules at checkout, the payment form's hosts and the room photo host (`static.cupid.travel`) added to the Content-Security-Policy in `vercel.json` (today production would block them), a way to recover a booking whose answer was lost, and the team and legal decisions below.
+
+### LiteAPI usage rules
+
+Every call to LiteAPI follows these rules. `scripts/hotels-selftest.ts` checks the ones code can check; a change that breaks one fails the self-test.
+
+| Rule | How it is kept |
+|---|---|
+| Nothing is asked without dates. | The Hotels page, homepage row and doctor pages never ask for prices without a stay; the booking page asks for rooms only once dates are chosen. |
+| One search per city side and stay, never per hotel. | `/api/hotel-rates` takes `group=<region>:<side>` and prices every hotel of that group in one upstream call. Tijuana prices are never fetched for a Juárez page. Groups are `HOTEL_GROUPS`, at most 40 hotels each. |
+| One query, one form. | The page builds the query with `rateQuery` (rooms: `roomsQuery`); the server refuses any other order or extra parameter, so the edge cache holds one copy per search. |
+| Shared answers. | Rates are cached at the edge for 15 minutes (served stale for 30 more while one refresh runs), rooms for 5 minutes, hotel photos and details for a day. Each function instance also keeps them, with one upstream call per query at a time. The browser keeps rates for 10 minutes per tab. |
+| No bursts. | The page waits 400 ms before asking, so stepping through guests is one request. At most 4 upstream calls at once per instance; 30 rate requests a minute per visitor (20 for rooms) reach the function, then 429. |
+| Prebook only on "Continue to payment", book once. | The prebook ID is the booking's `clientReference`; LiteAPI refuses a second booking with it. |
+| Counted. | Each upstream call logs one line, `[hotel-rates] upstream <query> <hotels> <status> <ms>` or `[hotel-book] upstream …`, with no visitor data, so Vercel logs show real usage. |
+
+What this costs: a visitor who opens Tijuana for one set of dates and checks two hotels makes at most one rates search and two room searches, and none at all if someone asked the same in the last few minutes. LiteAPI's terms allow 5,000 searches per booking and 5 requests a second in the sandbox.
+
+Not done, and not needed yet: a database copy of prices. The edge cache already shares answers between all visitors without a migration. Add one only if the logs show the same searches reaching LiteAPI often.
+
+### Hotels we cannot price: leads
+
+A hotel with no LiteAPI price is not shown a price, and the card still opens our booking page, which offers Booking.com. These hotels are leads: worth contacting to connect them directly or through another supplier.
+
+- **Not in LiteAPI at all** (28 November 2026): Hyatt Place Tijuana, Wyndham Garden Tijuana.
+- **In LiteAPI but often without rooms**, for example Hotel Caesars on 12 to 15 December 2026.
+- **Where to see them:** PostHog `hotel_rates_result` (each search on `/hotels`: `unpriced_ids`) and `hotel_no_rooms` (each booking page with nothing to sell: `reason` is `not_in_liteapi` or `no_rates`). A hotel that keeps appearing there is the next one to contact.
 
 ### Where the booking APIs come from
 
@@ -149,7 +199,7 @@ This reverses current repository documents: `docs/travel-booking.md` says on-sit
 | Step | Build or decide | Done when |
 |---|---|---|
 | 1 | Name the legal entity. Get Nuitee's written answers on refunds, chargebacks, support, payouts, registrations and whether MedSociety acts as its agent. Take them to a travel lawyer | Answers on file |
-| 2 | Create a sandbox account and search all four cities. Match the published hotels in `public.hotels` | Match rate known; suggested bar is most Mexican-side hotels (judgement) |
+| 2 | Done 28 November 2026 in the sandbox: 38 of 40 published hotels matched, and rates came back for them | Done |
 | 3 | Launch the [whitelabel](https://docs.nuitee.com/docs/whitelabel-booking-site) at `book.medsociety.one`. Reserve that name against the doctor-site wildcard. Link to it from hotel cards for matched hotels | A real refundable booking is made, cancelled and refunded |
 | 4 | Compare bookings and support load with the CJ links over a few months | Evidence justifies custom work |
 | 5 | Add a migration (check production's `schema_migrations` first): provider hotel ID on `hotels`, and a `bookings` table with RLS and no anonymous access | Throwaway-Postgres test passes |

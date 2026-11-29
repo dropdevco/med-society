@@ -5,6 +5,10 @@
  */
 import { addDays, buildBookingHref, earnsCommission, validOccupancy, validStay } from '../src/utils/hotelLinks';
 import { bookingSearchUrl, clusterCentres, describe, describeCrossing, isUnsuitableName, pick, priceBand, rejectReason, scoreNearCrossing, type Candidate } from './hotels/pick';
+import * as rates from '../api/hotel-rates';
+import * as book from '../api/hotel-book';
+import { rateQuery as pageRateQuery } from '../src/utils/hotelRates';
+import { bookPath, roomsQuery as pageRoomsQuery } from '../src/utils/hotelBooking';
 import { BORDER_CROSSINGS, crossingsOf, formatCrossingDistance, fromCrossing, nearestCrossing } from '../src/utils/borderCrossings';
 
 let failed = 0;
@@ -130,6 +134,112 @@ console.log('US side');
     check('fromCrossing reads in both languages', fromCrossing(sd[1], 'en') === 'from the Otay Mesa crossing' && fromCrossing(sd[1], 'es') === 'de la garita de Otay Mesa');
     check('caption distance: miles in English, km in Spanish', formatCrossingDistance(2.1, 'en') === '1.3 mi' && formatCrossingDistance(2.1, 'es') === '2.1 km');
     check('the city Google reports reaches the Booking.com search', bookingSearchUrl('Hotel Prueba', 'Chula Vista') === 'https://www.booking.com/searchresults.html?ss=Hotel%20Prueba%2C%20Chula%20Vista');
+}
+
+console.log('live rates (api/hotel-rates, made-up answers)');
+const { LITE_IDS, HOTEL_GROUPS, margin, occupancies, pickRates, readQuery, rateQuery, upstreamBody } = rates;
+{
+    const group = 'sandiego-tijuana:mx';
+    const ask = (over: Record<string, string | number> = {}) => rateQuery({ group, checkin: '2026-12-01', checkout: '2026-12-04', adults: 2, children: 0, rooms: 1, ...over } as Parameters<typeof rateQuery>[0]);
+    const q = readQuery(ask(), TODAY)!;
+    check('one query asks for every hotel on one side of one city, and only those', q.ids.length === HOTEL_GROUPS[group].length && q.nights === 3, q);
+    check('bad queries are refused', [{ group: 'tijuana' }, { checkin: '2026-11-01' }, { checkout: '2026-12-01' }, { checkout: '2027-02-01' },
+        { adults: 0 }, { rooms: 3 }, { checkin: '2026-02-30' }].every((o) => readQuery(ask(o), TODAY) === null));
+    const rooms = occupancies(3, 1, 2);
+    check('guests are dealt into rooms, children with an age', rooms.length === 2 && rooms[0].adults === 2 && rooms[1].adults === 1 && rooms[0].children?.[0] === 8 && !rooms[1].children, rooms);
+    check('the request sends supplier ids in USD with our margin', upstreamBody(q).hotelIds.every((id) => id.startsWith('lp')) && upstreamBody(q).currency === 'USD' && upstreamBody(q).margin === 15);
+
+    const [a, b] = q.ids;
+    const money = (amount: number, currency = 'USD') => ({ amount, currency });
+    const offer = (retail: number, ssp: number, rate: object = {}) => ({ offerRetailRate: money(retail), suggestedSellingPrice: money(ssp), rates: [rate] });
+    const refundable = { boardType: 'RO', cancellationPolicies: { refundableTag: 'RFN' }, retailRate: { taxesAndFees: [{ ...money(5), included: true }, { ...money(12), included: false }] } };
+    const got = pickRates({ data: [
+        { hotelId: LITE_IDS[a], roomTypes: [offer(400, 300), offer(200, 240, refundable)] },
+        { hotelId: LITE_IDS[b], roomTypes: [offer(100, 100, { retailRate: { taxesAndFees: [{ ...money(90, 'MXN'), included: false }] } })] },
+        { hotelId: 'lp-someone-else', roomTypes: [offer(1, 1)] },
+    ] }, q);
+    check('cheapest offer, never below the selling price, plus fees not included', got[a]?.total === 252 && got[a]?.nightly === 84 && got[a]?.refundable === true && got[a]?.breakfast === false, got[a]);
+    check('a fee in another currency, or a hotel we did not ask about, shows nothing', Object.keys(got).length === 1, got);
+    check('a broken answer shows nothing', Object.keys(pickRates({ error: { code: 1 } }, q)).length === 0 && Object.keys(pickRates(null, q)).length === 0);
+}
+
+console.log('LiteAPI usage rules (docs/travel-booking.md)');
+{
+    const all = Object.values(HOTEL_GROUPS).flat();
+    check('every priced hotel is in exactly one city group, and groups stay small', all.length === Object.keys(LITE_IDS).length && new Set(all).size === all.length
+        && Object.values(HOTEL_GROUPS).every((ids) => ids.length <= 40) && Object.keys(HOTEL_GROUPS).every((g) => /^(sandiego-tijuana|elpaso-juarez):(mx|us)$/.test(g)));
+    const stay = { group: 'elpaso-juarez:mx', checkin: '2026-12-01', checkout: '2026-12-03', adults: 2, children: 1, rooms: 1 };
+    check('the page builds exactly the query the server accepts (one cache copy per search)', pageRateQuery(stay) === rateQuery(stay) && readQuery(pageRateQuery(stay), TODAY) !== null);
+    const shuffled = 'checkin=2026-12-01&group=elpaso-juarez%3Amx&checkout=2026-12-03&adults=2&children=1&rooms=1';
+    check('any other form of the same query is refused, so it cannot bypass the edge cache', readQuery(shuffled, TODAY) === null && readQuery(`${rateQuery(stay)}&x=1`, TODAY) === null);
+    const roomsStay = { hotel: Object.keys(LITE_IDS)[0], checkin: '2026-12-01', checkout: '2026-12-03', adults: 2, children: 0, rooms: 1 };
+    check('rooms queries too: one form, built the same on both sides', pageRoomsQuery(roomsStay) === book.roomsQuery(roomsStay) && book.readStay(book.roomsQuery(roomsStay), TODAY)?.nights === 2
+        && book.readStay('checkin=2026-12-01&hotel=' + roomsStay.hotel + '&checkout=2026-12-03&adults=2&children=0&rooms=1', TODAY) === null);
+    const edge = (h: string) => Number(/s-maxage=(\d+)/.exec(h)?.[1] ?? 0);
+    check('answers are shared at the edge: rates 15 min, rooms 5 min, hotel photos a day', edge(rates.RATES_CACHE) >= 900 && edge(book.ROOMS_CACHE) >= 300 && edge(book.PHOTOS_CACHE) >= 86400
+        && [rates.RATES_CACHE, book.ROOMS_CACHE, book.PHOTOS_CACHE].every((h) => h.startsWith('public') && h.includes('stale-while-revalidate')));
+    check('limits stay at or under LiteAPI sandbox pace', rates.UPSTREAM_AT_ONCE <= 4 && rates.PER_VISITOR_PER_MINUTE <= 30 && rates.MEMO_MS >= 10 * 60_000);
+
+    for (const [name, lib] of [['hotel-rates', rates], ['hotel-book', book]] as const) {
+        let clock = 0;
+        let calls = 0;
+        const remember = lib.memo<number>(1000, 2, () => clock);
+        const load = () => { calls++; return Promise.resolve(calls); };
+        void remember('a', load); void remember('a', load);
+        clock = 500; void remember('a', load);
+        const shared = calls === 1;
+        clock = 1500; void remember('a', load);
+        const expired = calls === 2;
+        void remember('b', load); void remember('c', load); void remember('a', load);
+        // b and c fill the two places, so a was pushed out and is asked again.
+        const capped = calls === 5;
+        check(`${name}: the same query is asked upstream once while fresh, again once stale, and the store is capped`, shared && expired && capped, { calls });
+        const allow = lib.limiter(2, () => clock);
+        check(`${name}: one visitor is slowed after the per-minute limit`, allow('v') && allow('v') && !allow('v') && allow('w'));
+    }
+    {
+        const run = rates.gate(2);
+        let active = 0;
+        let peak = 0;
+        const job = () => run(async () => { active++; peak = Math.max(peak, active); await new Promise((r) => setTimeout(r, 5)); active--; });
+        await Promise.all([job(), job(), job(), job(), job()]);
+        check('no more upstream calls at once than the gate allows', peak === 2, { peak });
+    }
+    check('a card link carries the hotel and, only when there are dates, the stay', bookPath({ id: 'h', region: 'elpaso-juarez', country: 'MX' }) === '/hotels/book?hotel=h&region=elpaso-juarez&side=mx'
+        && bookPath({ id: 'h', region: 'r', country: 'US' }, { checkin: '2026-12-01', checkout: '2026-12-03' }).includes('side=us&checkin=2026-12-01&checkout=2026-12-03'));
+}
+
+console.log('test booking (api/hotel-book, made-up answers)');
+{
+    const { cancelToken, groupRooms, hotelPhotos, pickRooms, readHolder, readStay, sandboxKey } = book;
+    check('the hotel map and margin are the same in both functions', JSON.stringify(book.LITE_IDS) === JSON.stringify(LITE_IDS)
+        && [undefined, '', '0', '12', '90', 'x'].every((v) => book.margin(v) === margin(v)) && margin('12') === 12 && margin(undefined) === 15 && margin('90') === 15);
+    const on = { HOTEL_BOOKING_TEST: 'on', NUITEE_API_KEY: 'sand_made-up' };
+    check('works only with the switch on AND a sandbox key', sandboxKey(on) === 'sand_made-up' && sandboxKey({ ...on, HOTEL_BOOKING_TEST: '' }) === null
+        && sandboxKey({ ...on, NUITEE_API_KEY: 'prod_made-up' }) === null && sandboxKey({ HOTEL_BOOKING_TEST: 'on' }) === null);
+    const stay = (hotel: string) => book.roomsQuery({ hotel, checkin: '2026-12-01', checkout: '2026-12-03', adults: 2, children: 0, rooms: 1 });
+    check('real stays only; a hotel id that is not one is refused', readStay(stay('00000000-0000-4000-8000-000000000000'), TODAY)?.nights === 2 && readStay(stay('x'), TODAY) === null);
+    check('guest details are checked and the phone tidied', readHolder({ firstName: ' Ana ', lastName: 'Prueba', email: 'ana@example.com', phone: '+1 (619) 555-0100' })?.phone === '+16195550100'
+        && readHolder({ firstName: 'Ana', lastName: 'Prueba', email: 'no', phone: '+16195550100' }) === null && readHolder({}) === null);
+    const money = (amount: number) => ({ amount, currency: 'USD' });
+    const offer = (offerId: string, retail: number, floor: number, tag = 'RFN') => ({
+        offerId, offerRetailRate: money(retail), suggestedSellingPrice: money(floor),
+        rates: [{ name: 'Room', boardName: 'Room Only', retailRate: { taxesAndFees: [{ ...money(10), included: false }] },
+            cancellationPolicies: { refundableTag: tag, cancelPolicyInfos: [{ cancelTime: '2026-11-30 17:59:00' }] } }],
+    });
+    const rooms = pickRooms({ data: [{ roomTypes: [offer('b', 200, 200.5, 'NRFN'), offer('a', 150, 150), offer('under', 100, 130)] }] });
+    check('rooms under the public price are left out; cheapest first', rooms.map((r) => r.offerId).join() === 'a,b', rooms);
+    check('fees paid at the hotel are shown in the total, not in what is charged', rooms[0]?.payNow === 150 && rooms[0]?.atHotel === 10 && rooms[0]?.total === 160);
+    const repeated = pickRooms({ data: [{ roomTypes: [offer('dear', 180, 180), offer('cheap', 170, 170), offer('strict', 150, 150, 'NRFN')] }] });
+    check('the same room, meals and refund rule is listed once, at its lowest', repeated.map((r) => r.offerId).join() === 'strict,cheap', repeated.map((r) => r.offerId));
+    const grouped = groupRooms(repeated, { data: { rooms: [{ id: 'Room', maxOccupancy: 3, bedTypes: [{ quantity: 2, bedType: 'Double bed' }], photos: [{ url: 'https://elsewhere.example/x.jpg' }] }] } });
+    check('options sit under one room; only the supplier’s image host is used', grouped.length === 1 && grouped[0].options.length === 2 && grouped[0].beds === '2 × Double bed' && grouped[0].sleeps === 3 && grouped[0].photos.length === 0, grouped);
+    const img = (n: string, defaultImage = false) => ({ url: `https://static.cupid.travel/hotels/${n}.jpg`, defaultImage });
+    const shots = hotelPhotos({ data: { hotelImages: [img('a'), img('b', true), img('a'), { url: 'http://static.cupid.travel/x.jpg' }] } });
+    check('hotel photos: main first, no repeats, https from the supplier only', shots.length === 2 && shots[0].endsWith('/b.jpg') && hotelPhotos(null).length === 0, shots);
+    check('rooms list without the hotel record', groupRooms(repeated, null)[0]?.options.length === 2);
+    check('free cancellation only on refundable rates', rooms[0]?.freeCancelUntil === '2026-11-30T17:59:00.000Z' && rooms[1]?.refundable === false);
+    check('a cancel token fits one booking and one key', cancelToken('abc', 'k') === cancelToken('abc', 'k') && cancelToken('abc', 'k') !== cancelToken('abd', 'k') && cancelToken('abc', 'k') !== cancelToken('abc', 'j'));
 }
 
 console.log(failed ? `\n${failed} check(s) failed` : '\nall checks passed');

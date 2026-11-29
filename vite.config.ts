@@ -44,7 +44,7 @@ function placePhotoDevMiddleware(mode: string): Plugin {
             // .env* files itself; process.env already holds shell-exported
             // vars, so we only fill in what isn't already set.
             const env = loadEnv(mode, process.cwd(), '')
-            for (const key of ['GOOGLE_PLACES_SERVER_KEY', 'VITE_SUPABASE_URL', 'VITE_SUPABASE_ANON_KEY', 'SUPABASE_SERVICE_ROLE_KEY', 'RESEND_API_KEY', 'LEAD_NOTIFY_TO', 'LEAD_NOTIFY_FROM', 'OPENROUTER_API_KEY', 'FORUM_NOTIFY_FROM', 'CRON_SECRET', 'PUBLIC_SITE_URL', 'FORM_EVENT_SALT', 'FEEDBACK_NOTIFY_TO', 'GHL_PIT_MEDSOCIETY', 'GHL_LOCATION_MEDSOCIETY', 'CLAIM_NOTIFY_TO', 'CLAIM_EMAIL_FROM', 'TEAM_EMAIL_FROM']) {
+            for (const key of ['GOOGLE_PLACES_SERVER_KEY', 'VITE_SUPABASE_URL', 'VITE_SUPABASE_ANON_KEY', 'SUPABASE_SERVICE_ROLE_KEY', 'RESEND_API_KEY', 'LEAD_NOTIFY_TO', 'LEAD_NOTIFY_FROM', 'OPENROUTER_API_KEY', 'FORUM_NOTIFY_FROM', 'CRON_SECRET', 'PUBLIC_SITE_URL', 'FORM_EVENT_SALT', 'FEEDBACK_NOTIFY_TO', 'GHL_PIT_MEDSOCIETY', 'GHL_LOCATION_MEDSOCIETY', 'CLAIM_NOTIFY_TO', 'CLAIM_EMAIL_FROM', 'TEAM_EMAIL_FROM', 'NUITEE_API_KEY', 'HOTEL_BOOKING_TEST', 'NUITEE_MARGIN_PERCENT']) {
                 if (!process.env[key] && env[key]) process.env[key] = env[key]
             }
 
@@ -78,9 +78,22 @@ function placePhotoDevMiddleware(mode: string): Plugin {
                 }
                 next()
             })
+            // Without a Google key of your own, DEV_PHOTOS_FROM=<a deployed site> borrows
+            // its photo proxy, so cards look as they do live. Development only.
+            const photosFrom = !(process.env.GOOGLE_PLACES_SERVER_KEY || env.GOOGLE_PLACES_SERVER_KEY) && env.DEV_PHOTOS_FROM?.replace(/\/+$/, '')
+            if (photosFrom) {
+                server.middlewares.use((req, res, next) => {
+                    const url = req.url ?? ''
+                    if (!/^\/api\/place-photo(?:\?|$)/.test(url)) return next()
+                    if (/[?&]health=1(?:&|$)/.test(url)) { res.statusCode = 204; return res.end() }
+                    res.statusCode = 302
+                    res.setHeader('Location', `${photosFrom}${url}`)
+                    res.end()
+                })
+            }
             server.middlewares.use((req, res, next) => {
                 // Same shim serves every dev-mapped function (api/<name>.ts).
-                const match = /^\/api\/(place-photo|inquiry|ai-search|forum-notify|agent|feedback|borderhealth-lead|form-event|claim-notify|team-invite)(?:[/?]|$)/.exec(req.url ?? '')
+                const match = /^\/api\/(place-photo|inquiry|ai-search|forum-notify|agent|feedback|borderhealth-lead|form-event|claim-notify|team-invite|hotel-rates|hotel-book)(?:[/?]|$)/.exec(req.url ?? '')
                 if (!match) return next()
 
                 server

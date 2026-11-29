@@ -111,6 +111,10 @@ export type AppEvent =
     | 'home_tab_selected'
     | 'hotel_impression'
     | 'hotel_outbound_click'
+    // Test booking and LiteAPI rates (docs/travel-booking.md). hotel_no_rooms and hotel_rates_result are the hotel leads.
+    | 'hotel_book_open'
+    | 'hotel_no_rooms'
+    | 'hotel_rates_result'
     | 'flight_search'
     | `bh_${string}`;
 
