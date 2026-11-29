@@ -27,7 +27,7 @@ export function NotFoundPage() {
                     style={{
                         fontFamily: 'var(--font-display)',
                         fontSize: 'clamp(1.75rem, 4vw, 2.25rem)',
-                        fontWeight: 400,
+                        fontWeight: 800,
                         margin: '0 0 1rem',
                         letterSpacing: '-0.02em',
                     }}

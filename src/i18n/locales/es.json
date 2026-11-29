@@ -5,7 +5,6 @@
     "findProviders": "Buscar médicos y clínicas",
     "hotels": "Hoteles",
     "forProviders": "Para Clínicas",
-    "toggleTheme": "Cambiar tema",
     "switchToSpanish": "Cambiar a Español",
     "switchToEnglish": "Switch to English",
     "languageGroup": "Idioma",
@@ -13,6 +12,8 @@
     "signIn": "Iniciar sesión",
     "myClinic": "Mi clínica",
     "primaryNav": "Principal",
+    "darkMode": "Modo oscuro",
+    "lightMode": "Modo claro",
     "openMenu": "Abrir menú",
     "closeMenu": "Cerrar menú",
     "menu": "Menú",
@@ -293,6 +294,8 @@
     "es": "Español"
   },
   "card": {
+    "save": "Guardar a {{name}}",
+    "unsave": "Quitar a {{name}} de guardados",
     "priceFrom": "Desde {{price}}",
     "unrated": "Nuevo · sin reseñas todavía",
     "new": "Nuevo",
@@ -304,8 +307,8 @@
     }
   },
   "discover": {
-    "heroTitle": "Atiéndete en México. Haz de ello un viaje.",
-    "heroSubtitle": "Médicos y dentistas de calidad en Tijuana y Ciudad Juárez, por mucho menos de lo que pagarías en EE. UU. Encuentra al indicado, escríbele antes de ir y disfruta unos días en México mientras estás allá.",
+    "heroTitle": "Atención al otro lado de la",
+    "heroTitleHighlight": "frontera",
     "scrollBack": "Ver anteriores",
     "scrollOn": "Ver más",
     "dentistsJuarez": "Dentistas mejor calificados en Ciudad Juárez",

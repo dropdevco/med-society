@@ -73,7 +73,8 @@ export function Logo({ size = 34, markOnly = false, idle = false }: LogoProps) {
                     className="ms-wordmark"
                     style={{
                         fontFamily: 'var(--font-display)',
-                        fontSize: `${size * 0.68}px`,
+                        fontWeight: 800,
+                        fontSize: `${size * 0.6}px`,
                         lineHeight: 1,
                         letterSpacing: '-0.01em',
                         color: 'var(--white)',

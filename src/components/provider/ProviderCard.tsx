@@ -1,4 +1,5 @@
 import { CardBadges } from './OrgBadges';
+import { SaveButton } from './SaveButton';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { Provider } from '../../types/provider';
@@ -84,233 +85,238 @@ export function ProviderCard({
     const providerViews = profileViews(provider);
 
     return (
-        <a
-            href={`/providers/${provider.id}`}
-            onClick={(e) => {
-                // Plain click opens the in-page modal; modified / middle
-                // clicks fall through to the href (new tab, etc.).
-                if (!isPlainClick(e)) return;
-                e.preventDefault();
-                onClick(provider);
-            }}
-            aria-current={selected ? 'true' : undefined}
-            style={{
-                width: '100%',
-                textAlign: 'left',
-                // This used to be a <button>, whose UA defaults an <a> lacks.
-                // Pinned so the card renders exactly as before.
-                boxSizing: 'border-box',
-                fontWeight: 400,
-                lineHeight: 'normal',
-                letterSpacing: 'normal',
-                textDecoration: 'none',
-                textRendering: 'auto',
-                padding: '0.9rem 1rem',
-                borderRadius: 'var(--radius)',
-                background: selected ? 'var(--accent-dim)' : 'var(--navy-800)',
-                // Focus is the lighter of the two states: a pin hover is a
-                // glance, a selection is a decision, so it borrows the accent
-                // edge without the fill.
-                border: `1px solid ${selected || focused ? 'var(--accent)' : 'var(--border)'}`,
-                color: 'var(--white)',
-                transition: 'background var(--transition), border-color var(--transition), box-shadow var(--transition)',
-                cursor: 'pointer',
-                display: 'flex',
-                gap: '0.85rem',
-                animation: 'fadeIn 0.25s var(--ease-out) both',
-            }}
-            onMouseEnter={(e) => {
-                onHover?.(provider.id);
-                if (selected) return;
-                e.currentTarget.style.borderColor = 'var(--border-strong)';
-                e.currentTarget.style.boxShadow = 'var(--shadow-sm)';
-            }}
-            onMouseLeave={(e) => {
-                onHover?.(null);
-                if (selected) return;
-                e.currentTarget.style.borderColor = 'var(--border)';
-                e.currentTarget.style.boxShadow = 'none';
-            }}
-            // Tabbing through results lights the map too — the sync is not a
-            // mouse feature, it is how the two panels stay one view.
-            onFocus={() => onHover?.(provider.id)}
-            onBlur={() => onHover?.(null)}
-        >
-            {/*
-              Portrait when there is a real one. Two thirds of the directory
-              carries the source site's generic Open Graph banner instead, which
-              portraitUrl() strips — a tinted specialty panel says "no photo"
-              far more honestly than the same logo repeated down the page.
-            */}
-            <div
-                className={photo ? undefined : 'ms-mono'}
+        <div className="ms-save-wrap">
+            <a
+                href={`/providers/${provider.id}`}
+                onClick={(e) => {
+                    // Plain click opens the in-page modal; modified / middle
+                    // clicks fall through to the href (new tab, etc.).
+                    if (!isPlainClick(e)) return;
+                    e.preventDefault();
+                    onClick(provider);
+                }}
+                aria-current={selected ? 'true' : undefined}
                 style={{
-                    ['--mono-h' as string]: `${hueOf(provider.id)}deg`,
-                    width: 74, height: 74, borderRadius: 15, flexShrink: 0, overflow: 'hidden',
-                    position: 'relative',
-                    background: photo ? 'var(--surface)' : undefined,
-                    color: photo ? accent : undefined,
-                    border: `1px solid ${provider.promoted ? 'var(--gold)' : 'var(--border)'}`,
-                    display: 'flex', alignItems: 'center', justifyContent: 'center',
-                } as React.CSSProperties}
+                    width: '100%',
+                    textAlign: 'left',
+                    // This used to be a <button>, whose UA defaults an <a> lacks.
+                    // Pinned so the card renders exactly as before.
+                    boxSizing: 'border-box',
+                    fontWeight: 400,
+                    lineHeight: 'normal',
+                    letterSpacing: 'normal',
+                    textDecoration: 'none',
+                    textRendering: 'auto',
+                    padding: '0.9rem 1rem',
+                    borderRadius: 'var(--radius)',
+                    background: selected ? 'var(--accent-dim)' : 'var(--navy-800)',
+                    // Focus is the lighter of the two states: a pin hover is a
+                    // glance, a selection is a decision, so it borrows the accent
+                    // edge without the fill.
+                    border: `1px solid ${selected || focused ? 'var(--accent)' : 'var(--border)'}`,
+                    color: 'var(--white)',
+                    transition: 'background var(--transition), border-color var(--transition), box-shadow var(--transition)',
+                    cursor: 'pointer',
+                    display: 'flex',
+                    gap: '0.85rem',
+                    animation: 'fadeIn 0.25s var(--ease-out) both',
+                }}
+                onMouseEnter={(e) => {
+                    onHover?.(provider.id);
+                    if (selected) return;
+                    e.currentTarget.style.borderColor = 'var(--border-strong)';
+                    e.currentTarget.style.boxShadow = 'var(--shadow-sm)';
+                }}
+                onMouseLeave={(e) => {
+                    onHover?.(null);
+                    if (selected) return;
+                    e.currentTarget.style.borderColor = 'var(--border)';
+                    e.currentTarget.style.boxShadow = 'none';
+                }}
+                // Tabbing through results lights the map too — the sync is not a
+                // mouse feature, it is how the two panels stay one view.
+                onFocus={() => onHover?.(provider.id)}
+                onBlur={() => onHover?.(null)}
             >
-                {photo ? (
-                    <img
-                        src={photo}
-                        srcSet={srcSet}
-                        alt=""
-                        loading={priority ? 'eager' : 'lazy'}
-                        fetchPriority={priority ? 'high' : 'auto'}
-                        decoding="async"
-                        width={74}
-                        height={74}
-                        className="ms-img-fade"
-                        style={{ width: '100%', height: '100%', objectFit: 'cover' }}
-                        ref={(img) => {
-                            // A cached image is already `complete` and never
-                            // fires a fresh `onLoad` — without this it would
-                            // sit at opacity 0 forever.
-                            if (img && img.complete && img.naturalWidth > 0) {
-                                img.classList.add('is-loaded');
-                            }
-                        }}
-                        onLoad={(e) => e.currentTarget.classList.add('is-loaded')}
-                        onError={() => setBroken(true)}
-                    />
-                ) : (
-                    <SpecialtyIcon specialty={provider.specialty[0]} size={30} weight={1.6} />
-                )}
-            </div>
-
-            <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: '0.3rem' }}>
-                {/* nowrap: in Spanish this row used to wrap onto a second line
-                    and push the card past its row height. */}
-                <div style={{
-                    display: 'flex', alignItems: 'center', gap: '0.3rem',
-                    flexWrap: 'nowrap', overflow: 'hidden',
-                }}>
-                    {provider.promoted && (
-                        <Badge bg="var(--brand)" fg="var(--on-brand)">
-                            <IconPromoted size={10} weight={2} /> {t('drawer.promoted')}
-                        </Badge>
-                    )}
-                    {/*
-                      Two different claims, and they used to be one badge.
-                      "Verified" is what a paid listing buys; `licensed` is a
-                      professional licence number we scraped off the source
-                      profile. The second was driving the gold badge for 1,720
-                      of 4,067 providers, which made the badge the directory's
-                      default state and gave away the only visible thing a plan
-                      was selling. Same fact, honest label, quieter styling.
-                    */}
-                    {provider.verified ? (
-                        <Badge bg="var(--gold-dim)" fg="var(--gold)">
-                            <IconVerified size={11} weight={2} /> {t('drawer.verified')}
-                        </Badge>
-                    ) : provider.licensed ? (
-                        <Badge bg="var(--surface)" fg="var(--gray-400)">
-                            <IconVerified size={11} weight={2} /> {t('drawer.licensed')}
-                        </Badge>
-                    ) : null}
-                    <Badge bg={accentSoft} fg={accent}>
-                        <CountryIcon country={provider.country} size={11} weight={2} /> {sideLabel}
-                    </Badge>
-                </div>
-
-                <p style={{
-                    fontWeight: 700, fontSize: '1.05rem', lineHeight: 1.25,
-                    overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
-                }}>
-                    {provider.name}
-                </p>
-
-                <p style={{
-                    fontSize: '0.85rem', color: 'var(--gray-400)',
-                    overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
-                }}>
-                    {provider.kind === 'clinic' && <span style={{ fontWeight: 700, color: 'var(--gray-300)' }}>{t('clinicPage.badge')} · </span>}
-                    {provider.specialty.map((s) => t(`specialties.${s}`, { defaultValue: s })).join(' · ')}
-                </p>
-
-                <div style={{
-                    display: 'flex', alignItems: 'center', gap: '0.85rem',
-                    flexWrap: 'nowrap', overflow: 'hidden',
-                }}>
-                    <RatingBadge provider={provider} />
-
-                    {/*
-                      Placeholder until real view tracking exists — see
-                      profileViews.ts. Sits next to the rating rather than as
-                      its own row so a card that's already this dense doesn't
-                      grow taller just to fit it.
-                    */}
-                    <span style={{
-                        display: 'flex', alignItems: 'center', gap: '0.24rem', flexShrink: 0,
-                        fontSize: '0.78rem', color: 'var(--gray-500)',
-                    }}>
-                        <IconViews size={13} />
-                        {t('card.profileViews', {
-                            count: providerViews,
-                            formatted: providerViews.toLocaleString(i18n.language),
-                            defaultValue: `${providerViews} profile views`,
-                        })}
-                    </span>
-
-                    <span style={{
-                        display: 'flex', alignItems: 'center', gap: '0.3rem', minWidth: 0,
-                        fontSize: '0.82rem', color: 'var(--gray-400)',
-                    }}>
-                        <IconMapPin size={14} />
-                        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                            {provider.address || provider.city}
-                        </span>
-                    </span>
-
-                    {distance != null && Number.isFinite(distance) && (
-                        <span style={{
-                            fontSize: '0.8rem', fontWeight: 700, color: 'var(--gray-300)',
-                            whiteSpace: 'nowrap', flexShrink: 0,
-                        }}>
-                            {t('filters.radiusKm', { km: distance < 10 ? distance.toFixed(1) : Math.round(distance) })}
-                        </span>
+                {/*
+                  Portrait when there is a real one. Two thirds of the directory
+                  carries the source site's generic Open Graph banner instead, which
+                  portraitUrl() strips — a tinted specialty panel says "no photo"
+                  far more honestly than the same logo repeated down the page.
+                */}
+                <div
+                    className={photo ? undefined : 'ms-mono'}
+                    style={{
+                        ['--mono-h' as string]: `${hueOf(provider.id)}deg`,
+                        width: 74, height: 74, borderRadius: 15, flexShrink: 0, overflow: 'hidden',
+                        position: 'relative',
+                        background: photo ? 'var(--surface)' : undefined,
+                        color: photo ? accent : undefined,
+                        border: `1px solid ${provider.promoted ? 'var(--gold)' : 'var(--border)'}`,
+                        display: 'flex', alignItems: 'center', justifyContent: 'center',
+                    } as React.CSSProperties}
+                >
+                    {photo ? (
+                        <img
+                            src={photo}
+                            srcSet={srcSet}
+                            alt=""
+                            loading={priority ? 'eager' : 'lazy'}
+                            fetchPriority={priority ? 'high' : 'auto'}
+                            decoding="async"
+                            width={74}
+                            height={74}
+                            className="ms-img-fade"
+                            style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                            ref={(img) => {
+                                // A cached image is already `complete` and never
+                                // fires a fresh `onLoad` — without this it would
+                                // sit at opacity 0 forever.
+                                if (img && img.complete && img.naturalWidth > 0) {
+                                    img.classList.add('is-loaded');
+                                }
+                            }}
+                            onLoad={(e) => e.currentTarget.classList.add('is-loaded')}
+                            onError={() => setBroken(true)}
+                        />
+                    ) : (
+                        <SpecialtyIcon specialty={provider.specialty[0]} size={30} weight={1.6} />
                     )}
                 </div>
 
-                <CardBadges badges={provider.badges} />
-
-                {(provider.priceFromMxn != null || insurances.length > 0) && (
+                <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: '0.3rem' }}>
+                    {/* nowrap: in Spanish this row used to wrap onto a second line
+                        and push the card past its row height. */}
                     <div style={{
-                        display: 'flex', alignItems: 'center', gap: '0.35rem',
+                        display: 'flex', alignItems: 'center', gap: '0.3rem',
+                        flexWrap: 'nowrap', overflow: 'hidden',
+                        // Room for the heart in the corner.
+                        paddingRight: '1.75rem',
+                    }}>
+                        {provider.promoted && (
+                            <Badge bg="var(--brand)" fg="var(--on-brand)">
+                                <IconPromoted size={10} weight={2} /> {t('drawer.promoted')}
+                            </Badge>
+                        )}
+                        {/*
+                          Two different claims, and they used to be one badge.
+                          "Verified" is what a paid listing buys; `licensed` is a
+                          professional licence number we scraped off the source
+                          profile. The second was driving the gold badge for 1,720
+                          of 4,067 providers, which made the badge the directory's
+                          default state and gave away the only visible thing a plan
+                          was selling. Same fact, honest label, quieter styling.
+                        */}
+                        {provider.verified ? (
+                            <Badge bg="var(--gold-dim)" fg="var(--gold)">
+                                <IconVerified size={11} weight={2} /> {t('drawer.verified')}
+                            </Badge>
+                        ) : provider.licensed ? (
+                            <Badge bg="var(--surface)" fg="var(--gray-400)">
+                                <IconVerified size={11} weight={2} /> {t('drawer.licensed')}
+                            </Badge>
+                        ) : null}
+                        <Badge bg={accentSoft} fg={accent}>
+                            <CountryIcon country={provider.country} size={11} weight={2} /> {sideLabel}
+                        </Badge>
+                    </div>
+
+                    <p style={{
+                        fontWeight: 700, fontSize: '1.05rem', lineHeight: 1.25,
+                        overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+                    }}>
+                        {provider.name}
+                    </p>
+
+                    <p style={{
+                        fontSize: '0.85rem', color: 'var(--gray-400)',
+                        overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+                    }}>
+                        {provider.kind === 'clinic' && <span style={{ fontWeight: 700, color: 'var(--gray-300)' }}>{t('clinicPage.badge')} · </span>}
+                        {provider.specialty.map((s) => t(`specialties.${s}`, { defaultValue: s })).join(' · ')}
+                    </p>
+
+                    <div style={{
+                        display: 'flex', alignItems: 'center', gap: '0.85rem',
                         flexWrap: 'nowrap', overflow: 'hidden',
                     }}>
-                        {provider.priceFromMxn != null && (
-                            <Badge bg="var(--gold-dim)" fg="var(--gold)">
-                                <data value={provider.priceFromMxn} data-currency="MXN" data-price-from="true">
-                                    {t('card.priceFrom', {
-                                        price: formatPrice(provider.priceFromMxn, i18n.language),
-                                        defaultValue: `From ${formatPrice(provider.priceFromMxn, i18n.language)}`,
-                                    })}
-                                </data>
-                            </Badge>
-                        )}
-                        {insurances.slice(0, INSURANCE_CHIPS).map((name) => (
-                            <Badge key={name} bg="transparent" fg="var(--gray-500)" outlined>
-                                {name}
-                            </Badge>
-                        ))}
-                        {extraInsurers > 0 && (
-                            <Badge bg="transparent" fg="var(--gray-500)" outlined>
-                                +{extraInsurers}
-                            </Badge>
+                        <RatingBadge provider={provider} />
+
+                        {/*
+                          Placeholder until real view tracking exists — see
+                          profileViews.ts. Sits next to the rating rather than as
+                          its own row so a card that's already this dense doesn't
+                          grow taller just to fit it.
+                        */}
+                        <span style={{
+                            display: 'flex', alignItems: 'center', gap: '0.24rem', flexShrink: 0,
+                            fontSize: '0.78rem', color: 'var(--gray-500)',
+                        }}>
+                            <IconViews size={13} />
+                            {t('card.profileViews', {
+                                count: providerViews,
+                                formatted: providerViews.toLocaleString(i18n.language),
+                                defaultValue: `${providerViews} profile views`,
+                            })}
+                        </span>
+
+                        <span style={{
+                            display: 'flex', alignItems: 'center', gap: '0.3rem', minWidth: 0,
+                            fontSize: '0.82rem', color: 'var(--gray-400)',
+                        }}>
+                            <IconMapPin size={14} />
+                            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                {provider.address || provider.city}
+                            </span>
+                        </span>
+
+                        {distance != null && Number.isFinite(distance) && (
+                            <span style={{
+                                fontSize: '0.8rem', fontWeight: 700, color: 'var(--gray-300)',
+                                whiteSpace: 'nowrap', flexShrink: 0,
+                            }}>
+                                {t('filters.radiusKm', { km: distance < 10 ? distance.toFixed(1) : Math.round(distance) })}
+                            </span>
                         )}
                     </div>
-                )}
-            </div>
 
-            <span style={{ color: 'var(--gray-500)', flexShrink: 0, alignSelf: 'center', display: 'flex' }}>
-                <IconChevronRight size={18} />
-            </span>
-        </a>
+                    <CardBadges badges={provider.badges} />
+
+                    {(provider.priceFromMxn != null || insurances.length > 0) && (
+                        <div style={{
+                            display: 'flex', alignItems: 'center', gap: '0.35rem',
+                            flexWrap: 'nowrap', overflow: 'hidden',
+                        }}>
+                            {provider.priceFromMxn != null && (
+                                <Badge bg="var(--gold-dim)" fg="var(--gold)">
+                                    <data value={provider.priceFromMxn} data-currency="MXN" data-price-from="true">
+                                        {t('card.priceFrom', {
+                                            price: formatPrice(provider.priceFromMxn, i18n.language),
+                                            defaultValue: `From ${formatPrice(provider.priceFromMxn, i18n.language)}`,
+                                        })}
+                                    </data>
+                                </Badge>
+                            )}
+                            {insurances.slice(0, INSURANCE_CHIPS).map((name) => (
+                                <Badge key={name} bg="transparent" fg="var(--gray-500)" outlined>
+                                    {name}
+                                </Badge>
+                            ))}
+                            {extraInsurers > 0 && (
+                                <Badge bg="transparent" fg="var(--gray-500)" outlined>
+                                    +{extraInsurers}
+                                </Badge>
+                            )}
+                        </div>
+                    )}
+                </div>
+
+                <span style={{ color: 'var(--gray-500)', flexShrink: 0, alignSelf: 'center', display: 'flex' }}>
+                    <IconChevronRight size={18} />
+                </span>
+            </a>
+            <SaveButton id={provider.id} name={provider.name} />
+        </div>
     );
 }
 

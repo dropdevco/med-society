@@ -47,8 +47,8 @@
 .bh-screen { animation: bh-in 0.32s var(--ease-out) both; }
 @keyframes bh-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
 
-.bh-h1 { font-size: clamp(2.1rem, 8.5vw, 2.9rem); line-height: 1.05; margin-bottom: 0.9rem; }
-.bh-h2 { font-size: clamp(1.75rem, 7vw, 2.2rem); line-height: 1.1; margin-bottom: 1.4rem; }
+.bh-h1 { font-size: clamp(1.75rem, 7vw, 2.4rem); line-height: 1.12; margin-bottom: 0.9rem; }
+.bh-h2 { font-size: clamp(1.45rem, 6vw, 1.85rem); line-height: 1.18; margin-bottom: 1.4rem; }
 .bh-lede { font-size: 1.05rem; color: var(--gray-300); max-width: 46ch; margin-bottom: 1.1rem; line-height: 1.55; }
 .bh-about {
   font-size: 0.92rem; color: var(--gray-400); max-width: 52ch; line-height: 1.6;

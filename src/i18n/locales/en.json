@@ -5,7 +5,6 @@
     "findProviders": "Find doctors & clinics",
     "hotels": "Hotels",
     "forProviders": "For Providers",
-    "toggleTheme": "Toggle theme",
     "switchToSpanish": "Cambiar a Español",
     "switchToEnglish": "Switch to English",
     "languageGroup": "Language",
@@ -13,6 +12,8 @@
     "signIn": "Sign in",
     "myClinic": "My clinic",
     "primaryNav": "Main",
+    "darkMode": "Dark mode",
+    "lightMode": "Light mode",
     "openMenu": "Open menu",
     "closeMenu": "Close menu",
     "menu": "Menu",
@@ -293,6 +294,8 @@
     "es": "Spanish"
   },
   "card": {
+    "save": "Save {{name}}",
+    "unsave": "Remove {{name}} from saved",
     "priceFrom": "From {{price}}",
     "unrated": "New · no reviews yet",
     "new": "New",
@@ -304,8 +307,8 @@
     }
   },
   "discover": {
-    "heroTitle": "Get treated in Mexico. Make a trip of it.",
-    "heroSubtitle": "Quality doctors and dentists in Tijuana and Ciudad Juárez, for much less than you'd pay at home. Find the right one in English, message them before you go, and enjoy a few days in Mexico while you're there.",
+    "heroTitle": "Care across the",
+    "heroTitleHighlight": "border",
     "scrollBack": "Show previous",
     "scrollOn": "Show more",
     "dentistsJuarez": "Top-rated dentists in Ciudad Juárez",

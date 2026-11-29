@@ -31,8 +31,8 @@ export function Navbar() {
 
     const isSpanish = i18n.language.startsWith('es');
 
-    // Phone menu. Under 700px the bar keeps only the logo, language and theme
-    // (see .ms-nav-burger in index.css); every page link lives in this menu.
+    // The menu, at every width: the bar keeps the logo, language and (from
+    // 700px up) "List your clinic"; everything else lives here, theme included.
     const [menuOpen, setMenuOpen] = useState(false);
     // Following a link, or going back, lands on a new page: close the menu.
     // Adjusted during render (React's pattern for state that follows a prop),
@@ -51,22 +51,20 @@ export function Navbar() {
             setMenuOpen(false);
             burgerRef.current?.focus();
         };
-        // Rotating a tablet or widening the window past the breakpoint hides
-        // the button, so a menu left open would have no way to close.
-        const wide = window.matchMedia('(min-width: 701px)');
-        const onWide = (e: MediaQueryListEvent) => { if (e.matches) setMenuOpen(false); };
-        const scrollY = document.documentElement.style.overflow;
-        document.documentElement.style.overflow = 'hidden';
+        // Only the full-width phone sheet locks the page: on desktop, hiding
+        // the scrollbar would shift the whole layout sideways.
+        const overflow = document.documentElement.style.overflow;
+        if (window.matchMedia('(max-width: 700px)').matches) {
+            document.documentElement.style.overflow = 'hidden';
+        }
         document.addEventListener('keydown', onKey);
-        wide.addEventListener('change', onWide);
         return () => {
-            document.documentElement.style.overflow = scrollY;
+            document.documentElement.style.overflow = overflow;
             document.removeEventListener('keydown', onKey);
-            wide.removeEventListener('change', onWide);
         };
     }, [menuOpen]);
 
-    /** Every destination the bar shows on a wide screen, in the same order. */
+    /** Every browsing destination. */
     const menuLinks: { to: string; label: string; active: boolean }[] = [
         { to: '/', label: t('nav.findProviders'), active: pathname === '/' },
         { to: '/hotels', label: t('nav.hotels'), active: pathname === '/hotels' },
@@ -125,47 +123,6 @@ export function Navbar() {
             </Link>
 
             <div className="ms-nav-controls" style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
-                <div className="ms-nav-links" style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
-                    <NavLink to="/" label={t('nav.findProviders')} active={pathname === '/'} />
-                    <NavLink to="/hotels" label={t('nav.hotels')} active={pathname === '/hotels'} className="ms-nav-link-hotels" />
-                    {/* Unlisted until the forums launch (lib/forumRoutes.ts). */}
-                    {FORUMS_LISTED && (
-                        <NavLink to={FORUM_PATH.patients} label={t('nav.askDoctor')} active={pathname.startsWith(FORUM_PATH.patients)} />
-                    )}
-                    {FORUMS_LISTED && isClinician && (
-                        <NavLink to={FORUM_PATH.society} label={t('nav.medSociety')} active={pathname.startsWith(FORUM_PATH.society)} />
-                    )}
-                </div>
-
-                {/*
-                  The clinic-facing page used to be a peer nav link, which made
-                  the one thing we want a clinic owner to do look like a second
-                  tab of the directory they were already reading. It is a call
-                  to action now, and it goes straight to what a listing costs
-                  rather than to a page about the idea of listing.
-                */}
-                <Link
-                    to="/pricing"
-                    className="ms-nav-cta press"
-                    aria-current={pathname === '/pricing' ? 'page' : undefined}
-                >
-                    {t('nav.listYourClinic')}
-                </Link>
-
-                {/*
-                  One link either way. Signed out it says "sign in"; signed in
-                  it goes to the dashboard — the destination is the same route
-                  and the guard there decides, so the nav never has to know
-                  whether a session is still loading.
-                */}
-                <Link
-                    to={session ? '/dashboard' : '/login'}
-                    className="ms-nav-account"
-                    aria-current={pathname === '/dashboard' ? 'page' : undefined}
-                >
-                    {session ? t('nav.myClinic') : t('nav.signIn')}
-                </Link>
-
                 {/*
                   Both languages stay on screen rather than showing only the
                   active one — a single "ES" pill makes you guess whether
@@ -202,24 +159,20 @@ export function Navbar() {
                     />
                 </div>
 
-                <button
-                    className="press"
-                    onClick={() => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))}
-                    title={t('nav.toggleTheme')}
-                    aria-label={t('nav.toggleTheme')}
-                    style={{
-                        background: 'var(--surface)',
-                        border: '1px solid var(--border)',
-                        color: 'var(--white)',
-                        width: 38, height: 38,
-                        borderRadius: '50%',
-                        display: 'flex', alignItems: 'center', justifyContent: 'center',
-                    }}
-                    onMouseEnter={(e) => { e.currentTarget.style.borderColor = 'var(--gold)'; }}
-                    onMouseLeave={(e) => { e.currentTarget.style.borderColor = 'var(--border)'; }}
+                {/*
+                  The clinic-facing page used to be a peer nav link, which made
+                  the one thing we want a clinic owner to do look like a second
+                  tab of the directory they were already reading. It is a call
+                  to action now, and it goes straight to what a listing costs
+                  rather than to a page about the idea of listing.
+                */}
+                <Link
+                    to="/pricing"
+                    className="ms-nav-cta press"
+                    aria-current={pathname === '/pricing' ? 'page' : undefined}
                 >
-                    {theme === 'dark' ? <IconSun size={18} /> : <IconMoon size={18} />}
-                </button>
+                    {t('nav.listYourClinic')}
+                </Link>
 
                 <button
                     ref={burgerRef}
@@ -227,7 +180,7 @@ export function Navbar() {
                     className="ms-nav-burger press"
                     onClick={() => setMenuOpen((o) => !o)}
                     aria-expanded={menuOpen}
-                    aria-controls="ms-mobile-menu"
+                    aria-controls="ms-site-menu"
                     aria-label={menuOpen ? t('nav.closeMenu') : t('nav.openMenu')}
                     title={menuOpen ? t('nav.closeMenu') : t('nav.openMenu')}
                 >
@@ -240,7 +193,7 @@ export function Navbar() {
             {menuOpen && createPortal(
                 <>
                     <div className="ms-menu-scrim" onClick={() => setMenuOpen(false)} aria-hidden="true" />
-                    <nav id="ms-mobile-menu" className="ms-menu" aria-label={t('nav.menu')}>
+                    <nav id="ms-site-menu" className="ms-menu" aria-label={t('nav.menu')}>
                         {menuLinks.map((l) => (
                             <Link
                                 key={l.to}
@@ -258,6 +211,15 @@ export function Navbar() {
                         >
                             {session ? t('nav.myClinic') : t('nav.signIn')}
                         </Link>
+                        {/* A setting, not a destination: the menu stays open so the change is seen. */}
+                        <button
+                            type="button"
+                            className="ms-menu-link ms-menu-theme press"
+                            onClick={() => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))}
+                        >
+                            {theme === 'dark' ? <IconSun size={18} /> : <IconMoon size={18} />}
+                            {theme === 'dark' ? t('nav.lightMode') : t('nav.darkMode')}
+                        </button>
                         {/* The one thing we ask a clinic to do, set apart from the browsing links. */}
                         <Link
                             to="/pricing"
@@ -299,40 +261,5 @@ function LangOption({ label, active, title, onClick }: {
         >
             {label}
         </button>
-    );
-}
-
-function NavLink({ to, label, active, className }: { to: string; label: string; active: boolean; className?: string }) {
-    return (
-        <Link
-            to={to}
-            className={`press ms-nav-link${className ? ` ${className}` : ''}`}
-            style={{
-                padding: '0.45rem 0.95rem',
-                borderRadius: 'var(--radius-pill)',
-                fontSize: '0.9rem',
-                fontWeight: 600,
-                whiteSpace: 'nowrap',
-                color: active ? 'var(--on-brand)' : 'var(--gray-300)',
-                background: active ? 'var(--brand)' : 'transparent',
-                border: `1px solid ${active ? 'var(--brand)' : 'transparent'}`,
-            }}
-            onMouseEnter={(e) => {
-                if (!active) {
-                    const el = e.currentTarget as HTMLElement;
-                    el.style.color = 'var(--white)';
-                    el.style.background = 'var(--surface)';
-                }
-            }}
-            onMouseLeave={(e) => {
-                if (!active) {
-                    const el = e.currentTarget as HTMLElement;
-                    el.style.color = 'var(--gray-300)';
-                    el.style.background = 'transparent';
-                }
-            }}
-        >
-            {label}
-        </Link>
     );
 }

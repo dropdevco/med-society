@@ -1,13 +1,15 @@
 import { useRef } from 'react';
 import { useTranslation } from 'react-i18next';
-import { IconBed, IconClinic, IconPlane } from '../icons/Icons';
+import { IconPlane } from '../icons/Icons';
+import { TAB_ART } from '../icons/categoryArt';
 
 export type Vertical = 'care' | 'hotels' | 'flights';
 
-const TABS: { id: Vertical; icon: typeof IconClinic; labelKey: string }[] = [
-    { id: 'care', icon: IconClinic, labelKey: 'hotels.tabCare' },
-    { id: 'hotels', icon: IconBed, labelKey: 'hotels.tabHotels' },
-    { id: 'flights', icon: IconPlane, labelKey: 'hotels.tabFlights' },
+/** Flights has no 3D render yet, so it keeps its line icon in the same box. */
+const TABS: { id: Vertical; art?: string; labelKey: string }[] = [
+    { id: 'care', art: TAB_ART.care, labelKey: 'hotels.tabCare' },
+    { id: 'hotels', art: TAB_ART.hotels, labelKey: 'hotels.tabHotels' },
+    { id: 'flights', labelKey: 'hotels.tabFlights' },
 ];
 
 /**
@@ -29,7 +31,7 @@ export function VerticalTabs({ value, onChange, panelId, showFlights = true }: {
     };
     return (
         <div className="ms-vertical-tabs" role="tablist" aria-label={t('hotels.tabsLabel')}>
-            {tabs.map(({ id, icon: Icon, labelKey }, i) => (
+            {tabs.map(({ id, art, labelKey }, i) => (
                 <button
                     key={id}
                     ref={(el) => { refs.current[i] = el; }}
@@ -43,8 +45,12 @@ export function VerticalTabs({ value, onChange, panelId, showFlights = true }: {
                     onClick={() => onChange(id)}
                     onKeyDown={(e) => onKey(e, i)}
                 >
-                    <Icon size={18} />
-                    {t(labelKey)}
+                    <span className="ms-vertical-art">
+                        {art
+                            ? <img src={art} alt={t(labelKey)} width={64} height={64} decoding="async" />
+                            : <IconPlane size={28} role="img" aria-hidden={false} aria-label={t(labelKey)} />}
+                    </span>
+                    <span aria-hidden="true">{t(labelKey)}</span>
                 </button>
             ))}
         </div>
