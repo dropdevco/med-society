@@ -89,3 +89,8 @@ select 'hotels_near without a country returns both sides' as check,
 select 'only one hotels_near exists' as check,
   (select count(*) = 1 from pg_proc where proname = 'hotels_near') as ok;
 reset role;
+
+-- 0060: the supplier list is closed too, and anon can read it.
+do $$ begin insert into public.hotels (name, city, lat, lng, facilities) values ('Mal2', 'Tijuana', 32.5, -117, '{casino_vip}');
+  raise exception 'unknown facility accepted'; exception when check_violation then raise notice 'ok: unknown facility refused'; end $$;
+select 'anon reads facilities' as check, has_column_privilege('anon', 'public.hotels', 'facilities', 'select') as ok;

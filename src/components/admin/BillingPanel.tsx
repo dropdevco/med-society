@@ -6,6 +6,8 @@ import {
 import { Card, Kpi } from './charts';
 import { fmt } from './format';
 import { pretty } from './labels';
+import { Select } from '../form/Select';
+import { confirmDialog } from '../form/confirm';
 
 const day = (iso: string | null) => (iso ? iso.slice(0, 10) : '–');
 
@@ -106,8 +108,8 @@ function EndPlan({ sub, onDone }: { sub: BillingSub; onDone: () => void }) {
     const [busy, setBusy] = useState(false);
     const [msg, setMsg] = useState<string | null>(null);
 
-    const end = () => {
-        if (!window.confirm(`End ${pretty(sub.plan)} for ${sub.provider_name} now? The listing drops today. This does not refund or cancel anything in GHL.`)) return;
+    const end = async () => {
+        if (!await confirmDialog(`End ${pretty(sub.plan)} for ${sub.provider_name} now? The listing drops today. This does not refund or cancel anything in GHL.`, { confirm: 'End plan', cancel: 'Keep it', danger: true })) return;
         setBusy(true);
         setMsg(null);
         endPlan(sub.id)
@@ -162,10 +164,10 @@ function Unplaced({ ev, onDone }: { ev: BillingEvent; onDone: () => void }) {
             <div className="adm-filters">
                 {!ev.plan && (
                     <label className="adm-sel"><span>Plan</span>
-                        <select value={plan} onChange={(e) => setPlan(e.target.value)}>
+                        <Select value={plan} onChange={(v) => setPlan(v)}>
                             <option value="promoted">Promoted</option>
                             <option value="featured">Featured</option>
-                        </select>
+                        </Select>
                     </label>
                 )}
                 <label className="adm-sel"><span>Find the clinic</span>

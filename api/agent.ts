@@ -1869,6 +1869,21 @@ function openApiSpec(): Record<string, unknown> {
             '/api/v1/insurances': {
                 get: { operationId: 'listInsurances', tags: ['Reference'], summary: 'Insurers clinics list, with counts', parameters: [regionParam], responses: { '200': { description: 'Insurers.', content: json({ type: 'object' }) } } },
             },
+            '/api/v1/hotels': {
+                get: {
+                    operationId: 'searchHotels', tags: ['Directory'],
+                    summary: 'Hotels for a medical trip, filtered by amenity',
+                    description: HOTEL_AMENITY_NOTE,
+                    parameters: [
+                        { ...regionParam, required: true, description: 'Border region.' },
+                        { name: 'side', in: 'query', required: false, description: 'mx: near the clinics. us: near the border crossings.', schema: { type: 'string', enum: ['mx', 'us'], default: 'mx' } },
+                        { name: 'amenity', in: 'query', required: false, description: 'Repeat or comma-separate. Only hotels listing every one.', schema: { type: 'array', items: { type: 'string', enum: Object.keys(HOTEL_AMENITY_NAMES) } } },
+                        { name: 'max_price_band', in: 'query', required: false, schema: { type: 'integer', minimum: 1, maximum: 4 } },
+                        langParam,
+                    ],
+                    responses: { '200': { description: 'Matching hotels.', content: json({ type: 'object' }) }, ...errors },
+                },
+            },
         },
         components: {
             securitySchemes: {
@@ -2368,12 +2383,88 @@ function pricingPage(): PageDoc {
  * outbound links stay the hotel's own pages here: the affiliate id is added in
  * the browser (src/utils/hotelLinks.ts), not for crawlers.
  */
+// Copy of src/utils/hotelAmenities.ts (keys, merge rules), checked by scripts/hotels-selftest.ts.
 const HOTEL_AMENITY_NAMES: Record<string, string> = {
-    clinic_shuttle: 'clinic shuttle', airport_shuttle: 'airport shuttle', border_shuttle: 'border shuttle',
-    accessible: 'accessible', kitchenette: 'kitchenette', quiet_recovery: 'quiet for recovery',
-    nurse_on_call: 'nurse on call', bilingual_staff: 'English-speaking staff', parking: 'parking',
+    clinic_shuttle: 'clinic shuttle', border_shuttle: 'border shuttle', nurse_on_call: 'nurse on call',
+    quiet_recovery: 'quiet for recovery', bilingual_staff: 'English-speaking staff',
+    free_wifi: 'free Wi-Fi', wifi: 'Wi-Fi', free_parking: 'free parking', parking: 'parking',
+    free_breakfast: 'free breakfast', breakfast: 'breakfast', pool: 'pool', gym: 'gym',
+    airport_shuttle: 'airport shuttle', shuttle: 'shuttle', wheelchair: 'wheelchair accessible',
+    accessible_features: 'facilities for disabled guests', grab_rails: 'grab rails in bathroom', elevator: 'elevator',
+    kitchen: 'kitchen in some rooms', fridge: 'fridge in room', microwave: 'microwave', restaurant: 'restaurant',
+    room_service: 'room service', bar: 'bar', spa: 'spa', front_desk_24h: '24-hour front desk',
+    air_conditioning: 'air conditioning', laundry: 'laundry', pets: 'pets allowed', family_rooms: 'family rooms',
 };
+const HOTEL_ADMIN_AMENITY: Record<string, string> = { accessible: 'wheelchair', kitchenette: 'kitchen' };
+const HOTEL_AMENITY_REPLACES: [string, string][] = [
+    ['free_wifi', 'wifi'], ['free_parking', 'parking'], ['free_breakfast', 'breakfast'],
+    ['wheelchair', 'accessible_features'], ['airport_shuttle', 'shuttle'],
+];
+const HOTEL_AMENITY_NOTE = 'Amenities are as reported by the hotel or the booking partner. One that is not listed is unknown, not absent: never say a hotel lacks it. Confirm anything that matters for health or mobility (wheelchair access, for example) with the hotel.';
+
+function hotelAmenities(h: { amenities?: string[] | null; facilities?: string[] | null }): string[] {
+    const have = new Set<string>([...(h.facilities ?? []), ...(h.amenities ?? []).map((k) => HOTEL_ADMIN_AMENITY[k] ?? k)]);
+    for (const [strong, weak] of HOTEL_AMENITY_REPLACES) if (have.has(strong)) have.delete(weak);
+    return Object.keys(HOTEL_AMENITY_NAMES).filter((k) => have.has(k));
+}
+/** Asking for the weaker thing (parking) is satisfied by the stronger one (free parking). */
+function hotelHas(have: string[], wanted: string): boolean {
+    return have.includes(wanted) || HOTEL_AMENITY_REPLACES.some(([strong, weak]) => weak === wanted && have.includes(strong));
+}
 const PRICE_BANDS = ['', 'budget', 'moderate', 'upscale', 'luxury'];
+
+interface HotelRow {
+    id: string; name: string; description: { en?: string; es?: string } | null; address: string | null; city: string;
+    lat: number; lng: number; website: string | null; booking_url: string | null;
+    price_band: number | null; rating: number | null; review_count: number | null;
+    amenities: string[] | null; facilities?: string[] | null;
+}
+
+/** The published hotels on one side of one city, best rated first. */
+async function liveHotels(region: RegionId, side: 'mx' | 'us'): Promise<HotelRow[]> {
+    const { data } = await sb(`hotels?select=id,name,description,address,city,lat,lng,website,booking_url,price_band,rating,review_count,amenities,facilities`
+        + `&status=eq.live&region=eq.${region}&country=eq.${side === 'us' ? 'US' : 'MX'}&order=rating.desc.nullslast,review_count.desc.nullslast,name&limit=200`);
+    return (Array.isArray(data) ? data : []) as HotelRow[];
+}
+
+const hotelLink = (h: HotelRow) => {
+    const href = h.booking_url ?? h.website;
+    return href && /^https?:\/\//i.test(href) ? href : null;
+};
+
+/** The search_hotels tool and GET /api/v1/hotels. */
+async function hotelsEnvelope(args: Input) {
+    const region = regionArg(args);
+    if (!region) throw new ApiError(400, 'invalid_parameter', 'region is required.', { param: 'region', allowed: REGION_IDS });
+    if (args.side !== undefined && args.side !== 'mx' && args.side !== 'us') throw new ApiError(400, 'invalid_parameter', 'side: mx or us.', { param: 'side', allowed: ['mx', 'us'] });
+    const side: 'mx' | 'us' = args.side === 'us' ? 'us' : 'mx';
+    const wanted = [...new Set(toList(args.amenity).map((k) => HOTEL_ADMIN_AMENITY[k] ?? k))];
+    const unknown = wanted.find((k) => !Object.keys(HOTEL_AMENITY_NAMES).includes(k));
+    if (unknown) throw new ApiError(400, 'invalid_parameter', `amenity: not one we track: ${clean(unknown, 40)}.`, { param: 'amenity', allowed: Object.keys(HOTEL_AMENITY_NAMES) });
+    const maxBand = args.max_price_band === undefined || args.max_price_band === '' ? null : Number(args.max_price_band);
+    if (maxBand !== null && ![1, 2, 3, 4].includes(maxBand)) throw new ApiError(400, 'invalid_parameter', 'max_price_band: 1 (budget) to 4 (luxury).', { param: 'max_price_band' });
+    const lang = langArg(args);
+    const matches = (await liveHotels(region, side))
+        .map((h) => ({ h, have: hotelAmenities(h) }))
+        .filter(({ h, have }) => wanted.every((k) => hotelHas(have, k)) && (maxBand === null || (h.price_band !== null && h.price_band <= maxBand)));
+    return {
+        ok: true as const,
+        data: matches.map(({ h, have }) => {
+            const cross = side === 'us' ? nearestCrossingOf(h, region) : null;
+            return {
+                id: h.id, name: h.name, city: h.city, address: h.address, lat: h.lat, lng: h.lng,
+                description: (lang === 'es' ? h.description?.es : h.description?.en) ?? h.description?.en ?? h.description?.es ?? null,
+                price_band: h.price_band, google_rating: h.rating, google_review_count: h.review_count,
+                amenities: have.map((id) => ({ id, name: HOTEL_AMENITY_NAMES[id] })),
+                ...(cross ? { crossing: { name: cross.label, straight_line_km: Math.round(cross.km * 10) / 10 } } : {}),
+                url: hotelLink(h),
+            };
+        }),
+        region, side, total: matches.length,
+        page_url: `${SITE}/hotels?region=${region}${side === 'us' ? '&side=us' : ''}`,
+        notes: [HOTEL_AMENITY_NOTE, 'Curated by MedSociety. Rates and availability are on the linked page; MedSociety may earn a commission when someone books.', UNTRUSTED_NOTICE],
+    };
+}
 
 async function hotelsPage(regionRaw: string | null, sideRaw: string | null, lang: Lang): Promise<PageDoc> {
     const region: RegionId = isRegionId(regionRaw) ? regionRaw : 'sandiego-tijuana';
@@ -2381,17 +2472,8 @@ async function hotelsPage(regionRaw: string | null, sideRaw: string | null, lang
     const city = REGIONS[region][side].city;
     const heading = side === 'us' ? `Hotels in ${city}, near the border crossings` : `Hotels near the clinics in ${city}`;
     const canonical = `${SITE}/hotels?region=${region}${side === 'us' ? '&side=us' : ''}`;
-    const { data } = await sb(`hotels?select=id,name,description,address,city,lat,lng,website,booking_url,price_band,rating,review_count,amenities`
-        + `&status=eq.live&region=eq.${region}&country=eq.${side === 'us' ? 'US' : 'MX'}&order=rating.desc.nullslast,review_count.desc.nullslast,name&limit=200`);
-    const rows = (Array.isArray(data) ? data : []) as {
-        id: string; name: string; description: { en?: string; es?: string } | null; address: string | null; city: string;
-        lat: number; lng: number; website: string | null; booking_url: string | null;
-        price_band: number | null; rating: number | null; review_count: number | null; amenities: string[] | null;
-    }[];
-    const link = (h: (typeof rows)[number]) => {
-        const href = h.booking_url ?? h.website;
-        return href && /^https?:\/\//i.test(href) ? href : null;
-    };
+    const rows = await liveHotels(region, side);
+    const link = hotelLink;
     const blocks: Block[] = [
         { k: 'h', level: 1, text: heading },
         { k: 'p', parts: [side === 'us'
@@ -2405,6 +2487,7 @@ async function hotelsPage(regionRaw: string | null, sideRaw: string | null, lang
     if (rows.length === 0) {
         blocks.push({ k: 'p', parts: [`We are still picking hotels in ${city}.`] });
     } else {
+        blocks.push({ k: 'p', parts: [`${HOTEL_AMENITY_NOTE} Search by amenity: `, { text: '/api/v1/hotels', href: `/api/v1/hotels?region=${region}${side === 'us' ? '&side=us' : ''}` }, '.'] });
         blocks.push({
             k: 'ul', items: rows.map((h) => {
                 const href = link(h);
@@ -2415,7 +2498,7 @@ async function hotelsPage(regionRaw: string | null, sideRaw: string | null, lang
                     // Google's rating, said as such. Not in the JSON-LD: ratings from another site are not ours to mark up.
                     h.rating != null ? `rated ${Number(h.rating).toFixed(1)}${h.review_count ? ` from ${h.review_count.toLocaleString('en-US')} Google reviews` : ' on Google'}` : '',
                     h.price_band ? PRICE_BANDS[h.price_band] ?? '' : '',
-                    (h.amenities ?? []).map((a) => HOTEL_AMENITY_NAMES[a]).filter(Boolean).join(', '),
+                    hotelAmenities(h).map((k) => HOTEL_AMENITY_NAMES[k]).join(', '),
                     h.address ?? '',
                 ].filter(Boolean).join(' · ');
                 return [href ? { text: h.name, href } : h.name, facts ? ` (${facts})` : '', desc ? `. ${desc}` : ''];
@@ -2440,10 +2523,11 @@ async function hotelsPage(regionRaw: string | null, sideRaw: string | null, lang
                     ...(h.address ? { address: h.address } : {}),
                     geo: { '@type': 'GeoCoordinates', latitude: h.lat, longitude: h.lng },
                     ...(h.price_band ? { priceRange: '$'.repeat(h.price_band) } : {}),
+                    ...(hotelAmenities(h).length ? { amenityFeature: hotelAmenities(h).map((k) => ({ '@type': 'LocationFeatureSpecification', name: HOTEL_AMENITY_NAMES[k], value: true })) } : {}),
                 },
             })),
         }] : [],
-        json: { ok: true, data: { region, side, city, hotels: rows.map((h) => ({ ...h, url: link(h) })) }, notes: ['Curated by MedSociety; rates and availability are on the linked page.'] },
+        json: { ok: true, data: { region, side, city, hotels: rows.map((h) => ({ ...h, facilities: undefined, amenities: hotelAmenities(h), url: link(h) })) }, notes: ['Curated by MedSociety; rates and availability are on the linked page.', HOTEL_AMENITY_NOTE] },
     };
 }
 
@@ -2770,6 +2854,7 @@ async function llmsText(full: boolean): Promise<string> {
         '- `GET /api/v1/providers/{id}/reviews`: newest patient reviews (Doctoralia-sourced providers only), with translations. `?limit=` up to 20.',
         '- `POST /api/v1/symptoms` (API key required) `{"query": "me duele el oído", "region": "sandiego-tijuana", "lang": "es"}`: which kind of doctor and which doctors, from patient reviews. If `data.emergency` is true, tell the person to call 911. Without a key, `q` in the provider search understands common symptom words in both languages.',
         '- `GET /api/v1/meta`, `/regions`, `/specialties`, `/insurances`: reference data and live counts.',
+        `- \`GET /api/v1/hotels?region=sandiego-tijuana&amenity=pool,free_wifi\` (MCP tool \`search_hotels\`): places to stay, near the clinics (\`side=mx\`) or the border crossings (\`side=us\`). Amenity ids: ${Object.keys(HOTEL_AMENITY_NAMES).join(', ')}. ${HOTEL_AMENITY_NOTE}`,
         '',
         '## Specialty ids',
         '',
@@ -2916,11 +3001,27 @@ const MCP_TOOLS = [
         inputSchema: { type: 'object', additionalProperties: false, properties: { region: { type: 'string', enum: [...REGION_IDS] } } },
         annotations: READ_ONLY,
     },
+    {
+        name: 'search_hotels',
+        title: 'Search hotels for a medical trip',
+        description: 'Curated hotels near the clinics (side "mx") or on the US side near the border crossings (side "us"), with what each has: pool, gym, free Wi-Fi, parking, breakfast, shuttles, wheelchair access and more. Filter by amenity (all must match). An amenity not listed for a hotel is unknown, not absent. No live prices.',
+        inputSchema: {
+            type: 'object', required: ['region'], additionalProperties: false,
+            properties: {
+                region: { type: 'string', enum: [...REGION_IDS] },
+                side: { type: 'string', enum: ['mx', 'us'], default: 'mx' },
+                amenity: { type: 'array', items: { type: 'string', enum: Object.keys(HOTEL_AMENITY_NAMES) }, description: 'Only hotels listing every one of these.' },
+                max_price_band: { type: 'integer', minimum: 1, maximum: 4, description: '1 budget, 2 moderate, 3 upscale, 4 luxury.' },
+                lang: { type: 'string', enum: ['en', 'es'], default: 'en' },
+            },
+        },
+        annotations: READ_ONLY,
+    },
 ] as const;
 
 const MCP_INSTRUCTIONS =
     'MedSociety is a directory of health providers across the US–Mexico border (El Paso – Ciudad Juárez, San Diego – Tijuana). '
-    + 'Use search_providers to find providers and get_provider for services and prices. '
+    + 'Use search_providers to find providers and get_provider for services and prices, and search_hotels for places to stay. '
     + `${PAID_PLACEMENT_NOTE} ${RATING_NOTE} Prices are in MXN. ${UNTRUSTED_NOTICE} `
     + `This is a directory, not medical advice; for emergencies tell the person to call 911. ${USE_POLICY} ${ACCESS_SUMMARY}`;
 
@@ -2958,6 +3059,7 @@ async function operation(req: Req, name: string, args: Input): Promise<unknown> 
         case 'get_directory_info': return metaEnvelope();
         case 'list_specialties': return specialtiesEnvelope(regionArg(args), langArg(args));
         case 'list_insurances': return insurancesEnvelope(regionArg(args));
+        case 'search_hotels': return hotelsEnvelope(args);
         default: throw new ApiError(404, 'not_found', `Unknown operation ${name}.`);
     }
 }
@@ -3042,6 +3144,7 @@ function apiIndex() {
                 regions: 'GET /api/v1/regions',
                 specialties: 'GET /api/v1/specialties',
                 insurances: 'GET /api/v1/insurances',
+                search_hotels: 'GET /api/v1/hotels?region={id}',
             },
             ...interfaceLinks(),
         },
@@ -3074,6 +3177,10 @@ async function restRoute(req: Req, res: Res, params: URLSearchParams) {
         }
         case 'specialties': return sendJson(res, 200, await specialtiesEnvelope(regionArg(input), langArg(input)));
         case 'insurances': return sendJson(res, 200, await insurancesEnvelope(regionArg(input)));
+        case 'hotels': {
+            if (b) break;
+            return sendJson(res, 200, await operation(req, 'search_hotels', input));
+        }
         case 'providers': {
             if (!b) return sendJson(res, 200, await operation(req, 'search_providers', input));
             if (c === 'reviews') return sendJson(res, 200, await operation(req, 'get_provider_reviews', { ...input, id: b }));

@@ -1967,6 +1967,28 @@ a.ms-hotel:focus-visible { outline: 3px solid var(--brand); outline-offset: 2px;
 .ms-hotels-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 1rem; }
 .ms-hotels-list .ms-hotel-disclosure, .ms-hotels-empty { grid-column: 1 / -1; }
 .ms-hotels-empty { color: var(--gray-400); margin: 1rem 0; }
+/* Rows of hotels one under another, spaced like the doctor rows. */
+.ms-discover-stack { display: flex; flex-direction: column; gap: 2.75rem; }
+.ms-discover-stack > * { min-width: 0; }
+/* Round arrows over the sides of a row that has more to scroll to. */
+.ms-rail { position: relative; }
+.ms-rail-arrow {
+  position: absolute; z-index: 5; top: 42%; translate: 0 -50%; width: 3rem; height: 3rem; border-radius: 50%;
+  display: grid; place-items: center; background: #fff; color: #14161a; border: 1px solid rgba(0, 0, 0, 0.08);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45), 0 2px 6px rgba(0, 0, 0, 0.25); cursor: pointer;
+  transition: scale 0.15s var(--ease-out);
+}
+.ms-rail-arrow:hover { scale: 1.08; }
+.ms-rail-arrow:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+/* Inside the row: the row clips what sticks out of it. */
+.ms-rail-arrow.is-back { left: 0.5rem; }
+.ms-rail-arrow.is-on { right: 0.5rem; }
+@media (max-width: 720px) {
+  .ms-rail-arrow { width: 2.5rem; height: 2.5rem; }
+  .ms-rail-arrow.is-back { left: 0.35rem; }
+  .ms-rail-arrow.is-on { right: 0.35rem; }
+}
+
 .ms-hotels-map { position: sticky; top: calc(68px + 1rem); height: min(70vh, 620px); border-radius: var(--radius); overflow: hidden; border: 1px solid var(--border); }
 /* Homepage tabs: what the search is for (Doctors & clinics | Hotels). */
 .ms-vertical-tabs {
@@ -1993,6 +2015,10 @@ a.ms-hotel:focus-visible { outline: 3px solid var(--brand); outline-offset: 2px;
   .ms-vertical-tabs { gap: 0; }
   .ms-vertical-tabs button { padding-left: 0.2rem; padding-right: 0.2rem; font-size: 0.72rem; }
   .ms-vertical-art { width: 1.6rem; height: 1.6rem; }
+}
+/* Three tabs do not fit side by side on a phone in Spanish, so the picture goes above its label. */
+@media (max-width: 430px) {
+  .ms-vertical-tabs:has(button:nth-child(3)) button { flex-direction: column; gap: 0.2rem; }
 }
 .ms-vertical-tabs button.is-active { color: var(--white); border-bottom-color: var(--white); }
 .ms-vertical-tabs button:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; border-radius: 6px; }
@@ -2744,6 +2770,7 @@ a.ms-hotel:focus-visible { outline: 3px solid var(--brand); outline-offset: 2px;
 .ms-stay-btn.is-on { color: var(--brand); }
 .ms-cal {
   position: absolute; z-index: 30; top: calc(100% + 0.7rem); left: 50%; transform: translateX(-50%);
+  scroll-margin: calc(68px + 0.5rem) 0 0.75rem;
   width: max-content; max-width: 94vw; background: var(--surface); border: 1px solid var(--border);
   border-radius: 24px; padding: 1.3rem 1.4rem 1rem; color: var(--white);
   box-shadow: 0 30px 70px rgba(10, 14, 20, 0.28), 0 2px 6px rgba(10, 14, 20, 0.08);
@@ -2882,6 +2909,15 @@ a.ms-hotel:focus-visible { outline: 3px solid var(--brand); outline-offset: 2px;
   .ms-hotels-controls .ms-guests.is-compact .ms-guests-btn { width: 100%; }
 }
 
+/* The same controls on an even grid: two columns of equal width, each control filling its cell. */
+.ms-hotels-controls { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); max-width: 56rem; gap: 1rem; }
+.ms-hotels-controls .ms-hotels-ctl { width: auto; }
+.ms-hotels-controls .ms-hotels-regions, .ms-hotels-controls .ms-hotels-seg { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); width: 100%; }
+.ms-hotels-controls .ms-hotels-regions button, .ms-hotels-controls .ms-hotels-seg button { justify-content: center; text-align: center; white-space: normal; line-height: 1.2; }
+.ms-hotels-controls .ms-hotels-datebar .ms-stay-dates { display: grid; grid-template-columns: 1fr 1fr; width: 100%; }
+.ms-hotels-controls .ms-guests.is-compact, .ms-hotels-controls .ms-guests.is-compact .ms-guests-btn { width: 100%; }
+@media (max-width: 720px) { .ms-hotels-controls { grid-template-columns: minmax(0, 1fr); } }
+
 /* Flights tab: two rows on a grid (From, To / dates, travellers, button), so a
    filled-in date or a long travellers label can never push anything out. */
 .ms-flight-search {
@@ -2940,10 +2976,12 @@ a.ms-hotel:focus-visible { outline: 3px solid var(--brand); outline-offset: 2px;
 }
 
 /* Test booking (pages/HotelBookPage.tsx). Theme tokens only, so it reads in light and dark. */
-.ms-book { max-width: 44rem; margin: 0 auto; padding: 1.5rem 1rem 5rem; }
+/* The header is fixed (68px): these pages start below it. */
+.ms-book { max-width: 44rem; margin: 0 auto; padding: calc(68px + 1.25rem) 1rem 5rem; }
 .ms-book h1 { margin: 0.4rem 0 0.2rem; font-size: 1.7rem; }
 .ms-book h2 { margin: 1.6rem 0 0.7rem; font-size: 1.1rem; }
-.ms-book-test { margin: 0 0 1rem; padding: 0.55rem 0.8rem; border-radius: var(--radius-sm); border: 1px solid var(--star); color: var(--white); font-weight: 600; font-size: 0.82rem; }
+.ms-book-test { display: flex; align-items: center; gap: 0.55rem; margin: 0 0 1rem; padding: 0.55rem 0.8rem; border-radius: var(--radius-sm); background: var(--surface); color: var(--gray-400); font-weight: 600; font-size: 0.82rem; }
+.ms-book-test::before { content: ''; flex: none; width: 0.55rem; height: 0.55rem; border-radius: 50%; background: var(--star); }
 .ms-book-sub { color: var(--gray-400); }
 .ms-book-steps { list-style: none; display: flex; flex-wrap: wrap; gap: 0.5rem 1.4rem; margin-top: 1.1rem; padding-bottom: 0.9rem; border-bottom: 1px solid var(--border); font-size: 0.82rem; color: var(--gray-500); }
 .ms-book-steps li { display: flex; align-items: center; gap: 0.45rem; }
@@ -3006,7 +3044,20 @@ a.ms-hotel:focus-visible { outline: 3px solid var(--brand); outline-offset: 2px;
 .ms-book-facts ~ p { margin-top: 1rem; }
 .ms-book-when { margin-top: 1.1rem; }
 .ms-book-when > p { margin-bottom: 0.5rem; }
-.ms-book-whenrow { display: flex; flex-wrap: wrap; gap: 0.7rem; align-items: stretch; }
+/* Dates and guests: two boxes of one height on one grid, each with its caption. */
+.ms-book-whenrow { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); gap: 0.7rem; align-items: stretch; }
+.ms-book-whenrow .ms-hotels-datebar { display: block; margin: 0; }
+.ms-book-whenrow .ms-stay-dates { display: grid; grid-template-columns: 1fr 1fr; height: 100%; min-height: 4.1rem; }
+.ms-book-whenrow .ms-stay-field { justify-content: center; padding: 0.5rem 1rem; }
+.ms-book-whenrow .ms-stay-btn, .ms-book-whenrow .ms-where-label, .ms-book-whenrow .ms-stay-field > span { white-space: nowrap; }
+.ms-book-whenrow .ms-guests { justify-content: center; min-height: 4.1rem; padding: 0.5rem 1rem; border: 1px solid var(--border); border-radius: 14px; background: var(--surface); }
+.ms-book-whenrow .ms-guests-btn { width: 100%; }
+@media (max-width: 600px) { .ms-book-whenrow { grid-template-columns: minmax(0, 1fr); } }
+.ms-book-also { display: flex; align-items: center; justify-content: center; gap: 0.45rem; margin-top: 0.7rem; padding: 0.8rem 1.25rem; border: 1px solid var(--border-strong); border-radius: var(--radius-pill); font-weight: 700; font-size: 0.9rem; text-align: center; }
+.ms-book-also:hover { background: var(--surface); }
+.ms-book-cover { margin: 1.1rem 0 0; }
+.ms-book-cover img { display: block; width: 100%; height: clamp(10rem, 26vw, 14rem); object-fit: cover; border-radius: var(--radius); }
+.ms-book-cover figcaption { margin-top: 0.35rem; font-size: 0.75rem; color: var(--gray-400); text-align: right; }
 .ms-book-none { padding: 1rem; border: 1px solid var(--border-strong); border-radius: var(--radius); background: var(--surface); }
 .ms-book-none p { margin-bottom: 0.8rem; }
 .ms-book-none .ms-book-go { display: block; margin-top: 0; text-align: center; text-decoration: none; }
@@ -3025,4 +3076,214 @@ a.ms-hotel:focus-visible { outline: 3px solid var(--brand); outline-offset: 2px;
   .ms-viewer-stage button:last-child { right: 0.5rem; }
   .ms-book-room ul li { grid-template-columns: 1fr auto; }
   .ms-book-room ul li button { grid-column: 1 / -1; }
+}
+
+/* Live flight fares (FlightsPage). Booking steps and fields reuse .ms-book. */
+.ms-fl { max-width: 52rem; }
+.ms-fl .ms-flight-search-wrap { margin-top: 1.1rem; }
+.ms-fl-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 0.7rem 1.2rem; margin: 1.4rem 0 0.9rem; font-size: 0.85rem; }
+.ms-fl-controls [role="group"] { display: flex; border: 1px solid var(--border-strong); border-radius: var(--radius-pill); overflow: hidden; }
+.ms-fl-controls button { padding: 0.5rem 1rem; background: transparent; color: var(--white); font-weight: 700; }
+.ms-fl-controls button[aria-pressed="true"] { background: var(--brand); color: var(--on-brand); }
+.ms-fl-controls label { display: flex; align-items: center; gap: 0.45rem; font-weight: 600; }
+.ms-fl-controls p { flex: 1 0 100%; color: var(--gray-400); }
+.ms-fl-list, .ms-fl-fares, .ms-fl-terms { list-style: none; }
+.ms-fl-list { display: grid; gap: 0.8rem; }
+.ms-fl-card { border: 1px solid var(--border-strong); border-radius: var(--radius); background: var(--surface); overflow: hidden; }
+.ms-fl-main { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
+.ms-fl-legs { display: grid; align-content: center; gap: 0.9rem; padding: 0.95rem; min-width: 0; }
+.ms-fl-leg { display: grid; grid-template-columns: 2.2rem minmax(0, 1fr) auto; align-items: center; gap: 0.8rem; }
+.ms-fl-logo { display: grid; place-items: center; width: 2.2rem; height: 2.2rem; border-radius: var(--radius-sm); background: #fff; color: #111; font-size: 0.72rem; font-weight: 800; overflow: hidden; }
+.ms-fl-logo img { width: 100%; height: 100%; object-fit: contain; }
+.ms-fl-times, .ms-fl-len { display: flex; flex-direction: column; min-width: 0; font-size: 0.78rem; color: var(--gray-400); }
+.ms-fl-times b { font-size: 1rem; color: var(--white); }
+.ms-fl-times sup { margin-left: 0.15rem; font-size: 0.65rem; }
+.ms-fl-len { text-align: right; }
+.ms-fl-len b { color: var(--white); font-size: 0.85rem; }
+.ms-fl-price { display: flex; flex-direction: column; justify-content: center; align-items: flex-end; gap: 0.25rem; padding: 0.95rem; border-left: 1px solid var(--border); min-width: 9.5rem; font-size: 0.76rem; color: var(--gray-400); }
+.ms-fl-price b { font-size: 1.3rem; color: var(--white); }
+.ms-fl-price button, .ms-fl-fares button, .ms-fl-fares a, .ms-fl-more { padding: 0.55rem 1.1rem; border: 1px solid var(--brand); border-radius: var(--radius-pill); background: var(--brand); color: var(--on-brand); font-weight: 700; font-size: 0.84rem; text-align: center; text-decoration: none; }
+.ms-fl-price button[aria-expanded="true"], .ms-fl-chosen .ms-fl-price button, .ms-fl-more { background: transparent; color: var(--white); border-color: var(--border-strong); }
+.ms-fl-fares li { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 1rem; padding: 0.8rem 0.95rem; border-top: 1px solid var(--border); }
+.ms-fl-fares > li > b { font-size: 1.05rem; }
+.ms-fl-terms { display: flex; flex-wrap: wrap; gap: 0.15rem 0.9rem; margin-top: 0.3rem; font-size: 0.78rem; color: var(--gray-400); }
+.ms-fl-fares .ms-fl-terms li { display: list-item; padding: 0; border: 0; }
+.ms-fl-terms li.yes { color: var(--accent); }
+.ms-fl-more { display: block; margin: 0.9rem auto 0; }
+.ms-fl section > [role="status"] { margin-top: 1.4rem; }
+.ms-fl .ms-book-facts ~ .ms-book-cancel { margin-top: 1.1rem; }
+.ms-fl-chosen { margin-top: 1.2rem; }
+.ms-fl-chosenfare { padding: 0.8rem 0.95rem; border-top: 1px solid var(--border); font-size: 0.9rem; }
+.ms-fl-person { margin: 0 0 1rem; padding: 0.9rem; border: 1px solid var(--border-strong); border-radius: var(--radius); }
+.ms-fl-person legend { padding: 0 0.4rem; font-size: 0.85rem; font-weight: 700; }
+.ms-book-fields select { min-width: 0; padding: 0.75rem 0.85rem; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--surface); color: var(--white); font: inherit; font-weight: 400; }
+@media (max-width: 640px) {
+  .ms-fl-main { grid-template-columns: minmax(0, 1fr); }
+  .ms-fl-price { flex-direction: row; flex-wrap: wrap; justify-content: space-between; align-items: center; border-left: 0; border-top: 1px solid var(--border); }
+  .ms-fl-leg { grid-template-columns: 2.2rem minmax(0, 1fr); }
+  .ms-fl-len { grid-column: 2; flex-direction: row; gap: 0.5rem; text-align: left; }
+  .ms-fl-fares > li { grid-template-columns: minmax(0, 1fr) auto; }
+  .ms-fl-fares > li > div { grid-column: 1 / -1; }
+}
+
+/* Hotel amenities: a line under the photo, filter chips, and the full list on the booking page. */
+.ms-hotel-item { display: flex; flex-direction: column; gap: 0.45rem; min-width: 0; }
+.ms-hotel-has { margin: 0 0.15rem; font-size: 0.78rem; line-height: 1.4; color: var(--gray-400); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.ms-hotels-filters button small { margin-left: 0.15rem; opacity: 0.7; font-size: 0.72rem; }
+.ms-hotels-filters button:disabled { opacity: 0.4; cursor: default; }
+.ms-hotels-filters .ms-hotels-clear { border-color: transparent; text-decoration: underline; }
+.ms-hotels-amnote { margin-top: 0.6rem; }
+@media (max-width: 640px) {
+  .ms-hotels-filters { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; padding-bottom: 0.2rem; }
+  .ms-hotels-filters button { flex: none; white-space: nowrap; }
+}
+.ms-book-has { margin-top: 1rem; border: 1px solid var(--border-strong); border-radius: var(--radius); background: var(--surface); }
+.ms-book-has summary { cursor: pointer; padding: 0.8rem 0.9rem; font-size: 0.85rem; }
+.ms-book-has summary span { display: block; margin-top: 0.2rem; color: var(--gray-400); }
+.ms-book-has > div { display: grid; grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr)); gap: 0 1.2rem; padding: 0 0.9rem; }
+.ms-book-has h2 { margin: 0.6rem 0 0.3rem; font-size: 0.82rem; }
+.ms-book-has ul { list-style: none; font-size: 0.84rem; color: var(--gray-400); line-height: 1.7; }
+.ms-book-has > p { padding: 0.7rem 0.9rem 0.9rem; font-size: 0.74rem; color: var(--gray-500); }
+
+/* ─── Our own controls (src/components/form) ─────────── */
+.ms-select { display: inline-flex; position: relative; min-width: 0; max-width: 100%; }
+label > .ms-select, .ms-book-fields .ms-select, .inq-doctor .ms-select, .bh-select-wrap .ms-select, .acct-field .ms-select { display: flex; width: 100%; }
+.ms-select-btn {
+  display: flex; flex: 1; align-items: center; justify-content: space-between; gap: 0.6rem; min-width: 0; min-height: 44px;
+  padding: 0.65rem 0.85rem; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--surface);
+  color: var(--white); font: inherit; font-weight: 400; text-align: left; cursor: pointer;
+}
+.ms-select-btn:hover:not(:disabled) { background: var(--surface-hover); }
+.ms-select-btn[aria-expanded='true'] { border-color: var(--accent); }
+.ms-select-btn[aria-expanded='true'] svg { transform: rotate(180deg); }
+.ms-select-btn svg { flex: none; transition: transform 0.15s var(--ease-out); }
+.ms-select-btn:disabled { opacity: 0.6; cursor: default; }
+.ms-select-value { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ms-select-proxy { position: absolute; left: 0; bottom: 0; width: 100%; height: 1px; margin: 0; padding: 0; border: 0; opacity: 0; pointer-events: none; }
+.ms-select-list {
+  position: fixed; z-index: 400; list-style: none; margin: 0; padding: 0.35rem; overflow-y: auto; overscroll-behavior: contain; max-width: calc(100vw - 16px);
+  background: var(--navy-800); border: 1px solid var(--border-strong); border-radius: var(--radius); box-shadow: var(--shadow); animation: fadeIn 0.14s var(--ease-out) both;
+}
+.ms-select-group { display: block; padding: 0.55rem 0.7rem 0.2rem; font-size: 0.7rem; font-weight: 800; text-transform: uppercase; letter-spacing: 0.06em; color: var(--gray-500); }
+.ms-select-opt { display: flex; align-items: center; justify-content: space-between; gap: 0.8rem; min-height: 38px; padding: 0.45rem 0.7rem; border-radius: var(--radius-sm); font-size: 0.9rem; color: var(--white); cursor: pointer; }
+.ms-select-opt.is-active { background: var(--surface-hover); }
+.ms-select-opt.is-selected { background: var(--gold-dim); font-weight: 700; }
+.ms-select-opt[aria-disabled='true'] { opacity: 0.45; cursor: default; }
+.ms-sort-wrap .ms-select-btn, .ms-select-btn.ms-sort-select { min-height: 32px; }
+.ms-sort-wrap > svg { display: none; }
+.adm .ms-select-btn { min-height: 40px; background: var(--navy); font-size: 14px; }
+.bh-select.ms-select-btn { padding-right: 0.85rem; background-image: none; }
+.forum-toolbar .ms-select-btn, .forum-composer .ms-select-btn { height: auto; }
+
+.ms-birth { display: flex; flex-direction: column; gap: 0.3rem; min-width: 0; }
+.ms-birth-label { font-size: 0.82rem; font-weight: 700; }
+.ms-birth-parts { display: flex; gap: 0.4rem; }
+.ms-birth-parts > input { width: 3.6rem; flex: none; min-width: 0; text-align: center; }
+.ms-birth-parts > input:placeholder-shown { text-align: center; }
+.ms-birth-parts > input[autocomplete='bday-year'] { width: 4.6rem; }
+.ms-birth-parts .ms-select { flex: 1; min-width: 5rem; }
+.ms-birth-parts .ms-select-btn { padding-inline: 0.65rem; gap: 0.3rem; }
+.ms-birth-error { font-size: 0.78rem; font-weight: 600; color: var(--red); }
+.ms-book-fields .ms-birth-parts input { padding-left: 0.4rem; padding-right: 0.4rem; }
+
+.ms-notice {
+  position: absolute; z-index: 410; display: flex; align-items: center; gap: 0.6rem; max-width: 270px; margin: 0; padding: 0.6rem 0.8rem;
+  background: var(--navy-800); color: var(--white); border: 1px solid var(--red); border-radius: var(--radius-sm); box-shadow: var(--shadow);
+  font-size: 0.84rem; font-weight: 600; line-height: 1.35; animation: fadeIn 0.14s var(--ease-out) both;
+}
+.ms-notice::before { content: ''; position: absolute; top: -6px; left: 18px; width: 10px; height: 10px; background: inherit; border-top: 1px solid var(--red); border-left: 1px solid var(--red); transform: rotate(45deg); }
+.ms-notice span { display: grid; place-items: center; flex: none; width: 1.2rem; height: 1.2rem; border-radius: 50%; background: var(--red); color: var(--navy); font-weight: 900; }
+input[aria-invalid='true'], textarea[aria-invalid='true'], .ms-select-btn[aria-invalid='true'] { border-color: var(--red) !important; }
+
+.ms-confirm { margin: auto; width: min(26rem, calc(100vw - 2rem)); padding: 1.4rem; background: var(--navy-800); color: var(--white); border: 1px solid var(--border-strong); border-radius: calc(var(--radius) + 6px); box-shadow: var(--shadow); animation: fadeIn 0.18s var(--ease-out) both; }
+.ms-confirm::backdrop { background: rgba(0, 0, 0, 0.55); backdrop-filter: blur(3px); }
+.ms-confirm p { margin: 0 0 1.2rem; font-size: 1rem; font-weight: 600; line-height: 1.5; }
+.ms-confirm div { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 0.6rem; }
+.ms-confirm button { min-height: 44px; padding: 0 1.2rem; border-radius: var(--radius-pill); font: inherit; font-size: 0.9rem; font-weight: 800; cursor: pointer; }
+.ms-confirm-no { background: transparent; color: var(--white); border: 1px solid var(--border-strong); }
+.ms-confirm-yes { background: var(--brand); color: var(--on-brand); border: 1px solid transparent; }
+.ms-confirm-yes.is-danger { background: var(--red); color: var(--navy); }
+
+/* Boxes, radios and file buttons in our colors, wherever a page has not styled its own. */
+:where(input[type='checkbox']:not([role='switch']), input[type='radio']) {
+  appearance: none; flex: none; display: inline-grid; place-content: center; width: 1.15rem; height: 1.15rem; margin: 0; padding: 0;
+  border: 1.5px solid var(--border-strong); border-radius: 5px; background: var(--surface); cursor: pointer; vertical-align: -0.2rem;
+}
+:where(input[type='radio']) { border-radius: 50%; }
+input[type='checkbox']:not([role='switch']):checked, input[type='radio']:checked { background-color: var(--accent); border-color: var(--accent); }
+input[type='checkbox']:not([role='switch']):checked::after { content: ''; width: 0.3rem; height: 0.6rem; margin-top: -0.12rem; border: solid var(--navy); border-width: 0 2px 2px 0; transform: rotate(45deg); }
+input[type='radio']:checked::after { content: ''; width: 0.45rem; height: 0.45rem; border-radius: 50%; background: var(--navy); }
+:where(input[type='checkbox'], input[type='radio']):disabled { opacity: 0.5; cursor: default; }
+input[type='file']::file-selector-button { margin-right: 0.7rem; padding: 0.5rem 0.9rem; border: 1px solid var(--border-strong); border-radius: var(--radius-pill); background: var(--surface); color: var(--white); font: inherit; font-weight: 700; cursor: pointer; }
+
+/* ─── Reservation ticket and My reservations ─────────── */
+.ms-ticket-title, .ms-ticket-saved { max-width: 34rem; margin-inline: auto; text-align: center; }
+.ms-ticket-title { margin-bottom: 0.4rem; }
+.ms-book.ms-trips { max-width: 36rem; }
+.ms-ticket-saved { margin-block: 0 1rem; color: var(--gray-400); font-size: 0.92rem; }
+.ms-ticket-saved a { margin-left: 0.4rem; text-decoration: underline; font-weight: 700; color: var(--white); }
+.ms-ticket { --notch: 14px; max-width: 34rem; margin: 0 auto 1.2rem; animation: fadeIn 0.35s var(--ease-out) both; }
+.ms-ticket-head, .ms-ticket-body, .ms-ticket-stub { background: var(--navy-800); border: 1px solid var(--border-strong); }
+.ms-ticket-head { position: relative; overflow: hidden; isolation: isolate; padding: 1.1rem 1.3rem 1.2rem; border-radius: 22px 22px 0 0; border-bottom: 0; background: linear-gradient(135deg, #0f6b52, #093f31); color: #fff; }
+.ms-ticket-head img { position: absolute; inset: 0; z-index: -1; width: 100%; height: 100%; object-fit: cover; filter: brightness(0.42); }
+.ms-ticket-head h2 { margin: 1.4rem 0 0; font-size: 1.55rem; line-height: 1.2; color: #fff; }
+.ms-ticket-head p { margin: 0.25rem 0 0; font-size: 0.84rem; opacity: 0.85; }
+.ms-ticket-brand { display: flex; align-items: center; justify-content: space-between; gap: 0.8rem; font-size: 0.7rem; font-weight: 800; letter-spacing: 0.05em; text-transform: uppercase; }
+.ms-ticket-brand > span { white-space: nowrap; }
+.ms-ticket-brand > span:first-child { display: flex; align-items: center; gap: 0.45rem; }
+.ms-ticket-state { padding: 0.25rem 0.65rem; border-radius: var(--radius-pill); background: #fff; color: #093f31; }
+.ms-ticket-state.is-received { background: #ffe7ad; color: #4a3500; }
+.ms-ticket-state.is-cancelled { background: #ffd2ce; color: #6d1511; }
+.ms-ticket.is-cancelled .ms-ticket-head { background: #3c4046; }
+.ms-ticket.is-cancelled .ms-ticket-stub > b { text-decoration: line-through; opacity: 0.6; }
+.ms-ticket-body { padding: 1.1rem 1.3rem 0.9rem; border-top: 0; border-bottom: 0; }
+.ms-ticket-leg { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 0.9rem; padding: 0.6rem 0; }
+.ms-ticket-leg p { display: flex; flex-direction: column; margin: 0; }
+.ms-ticket-leg p:last-child { align-items: flex-end; }
+.ms-ticket-leg p b { font-size: 1.9rem; line-height: 1.1; letter-spacing: 0.02em; }
+.ms-ticket-leg p span { font-size: 0.88rem; font-weight: 700; }
+.ms-ticket-leg > div { display: flex; flex-direction: column; align-items: center; min-width: 0; text-align: center; font-size: 0.74rem; color: var(--gray-500); }
+.ms-ticket-leg i { position: relative; width: 100%; font-style: normal; font-size: 1rem; color: var(--accent); }
+.ms-ticket-leg i::before, .ms-ticket-leg i::after { content: ''; position: absolute; top: 50%; width: calc(50% - 0.9rem); border-top: 1.5px dashed var(--border-strong); }
+.ms-ticket-leg i::before { left: 0; }
+.ms-ticket-leg i::after { right: 0; }
+.ms-ticket-stay { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 0.8rem; padding: 0.4rem 0 0.6rem; }
+.ms-ticket-stay p { display: flex; flex-direction: column; margin: 0; }
+.ms-ticket-stay p:last-child { align-items: flex-end; text-align: right; }
+.ms-ticket-stay span { font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--gray-500); }
+.ms-ticket-stay b { font-size: 1.05rem; }
+.ms-ticket-stay .ms-ticket-nights { padding: 0.25rem 0.7rem; border: 1px solid var(--border-strong); border-radius: var(--radius-pill); font-size: 0.76rem; font-weight: 700; }
+.ms-ticket-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(7rem, 1fr)); gap: 0.8rem 1rem; margin: 0.5rem 0 0; padding-top: 0.8rem; border-top: 1px solid var(--border); }
+.ms-ticket-facts dt { font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--gray-500); }
+.ms-ticket-facts dd { margin: 0.1rem 0 0; font-weight: 800; overflow-wrap: anywhere; }
+.ms-ticket-code, .ms-ticket-stub > b { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; letter-spacing: 0.08em; }
+/* The tear line: a notch cut from each side, cut with a mask so any page color shows through. */
+.ms-ticket-tear { position: relative; height: calc(var(--notch) * 2); background: var(--navy-800);
+  -webkit-mask: radial-gradient(circle at 0 50%, transparent var(--notch), #000 calc(var(--notch) + 0.5px)) left / 51% 100% no-repeat, radial-gradient(circle at 100% 50%, transparent var(--notch), #000 calc(var(--notch) + 0.5px)) right / 51% 100% no-repeat;
+  mask: radial-gradient(circle at 0 50%, transparent var(--notch), #000 calc(var(--notch) + 0.5px)) left / 51% 100% no-repeat, radial-gradient(circle at 100% 50%, transparent var(--notch), #000 calc(var(--notch) + 0.5px)) right / 51% 100% no-repeat; }
+.ms-ticket-tear::after { content: ''; position: absolute; top: 50%; left: calc(var(--notch) + 8px); right: calc(var(--notch) + 8px); border-top: 2px dashed var(--border-strong); }
+.ms-ticket-stub { display: flex; flex-direction: column; align-items: center; gap: 0.35rem; padding: 0.6rem 1.3rem 1.2rem; border-top: 0; border-radius: 0 0 22px 22px; text-align: center; }
+.ms-ticket-stub > span { font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.08em; color: var(--gray-500); }
+.ms-ticket-stub > b { font-size: 1.5rem; overflow-wrap: anywhere; }
+.ms-ticket-stub button { background: none; border: 0; font: inherit; font-size: 0.8rem; font-weight: 700; text-decoration: underline; color: var(--accent); cursor: pointer; }
+.ms-ticket-stub p { margin: 0.3rem 0 0; font-size: 0.74rem; color: var(--gray-500); }
+.ms-ticket-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 0.5rem; margin-top: 0.9rem; }
+.ms-ticket-actions button { min-height: 42px; padding: 0 1.05rem; border: 1px solid var(--border-strong); border-radius: var(--radius-pill); background: transparent; color: var(--white); font: inherit; font-size: 0.84rem; font-weight: 800; cursor: pointer; }
+.ms-ticket-actions button:hover:not(:disabled) { background: var(--surface-hover); }
+.ms-ticket-actions button.is-danger { color: var(--red); }
+.ms-trips > section > h2 { margin: 1.6rem 0 0.6rem; font-size: 1rem; }
+.ms-trips ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.7rem; }
+.ms-trips-row { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 0.9rem; width: 100%; max-width: 34rem; margin-bottom: 0.6rem; padding: 0.9rem 1rem; border: 1px solid var(--border-strong); border-radius: var(--radius); background: var(--surface); color: var(--white); font: inherit; text-align: left; cursor: pointer; }
+.ms-trips-row:hover { background: var(--surface-hover); }
+.ms-trips-row[aria-expanded='true'] { border-color: var(--accent); }
+.ms-trips-row i { display: grid; place-items: center; width: 2.4rem; height: 2.4rem; border-radius: 50%; background: var(--gold-dim); color: var(--accent); font-style: normal; font-size: 1.15rem; }
+.ms-trips-row > span { display: flex; flex-direction: column; min-width: 0; }
+.ms-trips-row > span:last-child { align-items: flex-end; }
+.ms-trips-row small { font-size: 0.78rem; color: var(--gray-500); }
+@media print {
+  body * { visibility: hidden; }
+  .ms-ticket, .ms-ticket * { visibility: visible; }
+  .ms-ticket { position: absolute; top: 0; left: 0; right: 0; margin: auto; }
+  .ms-ticket-actions, .ms-ticket-stub button { display: none; }
+  .ms-ticket * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 }

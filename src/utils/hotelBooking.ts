@@ -42,6 +42,12 @@ export interface Pending {
     atHotel: number;
     freeCancelUntil: string | null;
     back: string;
+    /** For the ticket and the confirmation e-mail. */
+    email?: string;
+    address?: string;
+    board?: string;
+    photo?: string;
+    guests?: number;
     done?: unknown;
     cancelled?: unknown;
 }

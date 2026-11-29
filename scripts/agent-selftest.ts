@@ -120,7 +120,7 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
             ] : []);
         }
         return json(region === 'sandiego-tijuana' ? [
-            { id: U(201), name: 'Hotel Prueba <b>x</b>', description: { en: 'Quiet rooms near Zona Río.', es: 'Cuartos tranquilos cerca de Zona Río.' }, address: 'Paseo de Prueba 1', city: 'Tijuana', lat: 32.527, lng: -117.022, website: null, booking_url: 'https://www.booking.com/hotel/mx/prueba.html', price_band: 2, rating: 4.5, review_count: 6373, amenities: ['clinic_shuttle', 'bilingual_staff'] },
+            { id: U(201), name: 'Hotel Prueba <b>x</b>', description: { en: 'Quiet rooms near Zona Río.', es: 'Cuartos tranquilos cerca de Zona Río.' }, address: 'Paseo de Prueba 1', city: 'Tijuana', lat: 32.527, lng: -117.022, website: null, booking_url: 'https://www.booking.com/hotel/mx/prueba.html', price_band: 2, rating: 4.5, review_count: 6373, amenities: ['clinic_shuttle', 'bilingual_staff'], facilities: ['free_wifi', 'free_parking', 'pool'] },
             { id: U(202), name: 'Hostal Sin Liga', description: {}, address: null, city: 'Tijuana', lat: 32.52, lng: -117.01, website: 'javascript:alert(1)', booking_url: null, price_band: null, rating: null, amenities: [] },
         ] : []);
     }
@@ -414,6 +414,15 @@ r = await get('route=page&kind=hotels&region=elpaso-juarez', { accept: 'applicat
 check('hotels: an empty region says so and returns no hotels', r.status === 200 && r.json().data.hotels.length === 0 && r.json().data.city === 'Ciudad Juárez');
 r = await get('route=page&kind=hotels&region=bogus', { accept: 'application/json' });
 check('hotels: an unknown region falls back to Tijuana, never a 4xx', r.status === 200 && r.json().data.region === 'sandiego-tijuana');
+r = await get('route=v1&path=hotels&region=sandiego-tijuana&amenity=pool,parking');
+check('hotel search: amenities named, and "parking" is met by free parking', r.status === 200 && r.json().total === 1
+    && r.json().data[0].amenities.some((a: { id: string }) => a.id === 'free_parking') && r.json().notes.some((n: string) => n.includes('unknown, not absent')), r.body.slice(0, 300));
+r = await get('route=v1&path=hotels&region=sandiego-tijuana&amenity=gym');
+check('hotel search: a hotel that does not list an amenity is left out', r.status === 200 && r.json().total === 0);
+r = await get('route=v1&path=hotels&region=sandiego-tijuana&amenity=helipad');
+check('hotel search: an unknown amenity is refused with the allowed list', r.status === 400 && r.json().error.allowed.includes('pool'));
+r = await get('route=v1&path=hotels');
+check('hotel search: needs a region', r.status === 400 && r.json().error.param === 'region');
 check('pages sitemap lists the hotels pages', (await get('route=sitemap&name=pages')).body.includes('/hotels?region=elpaso-juarez'));
 check('hotels: the Mexican page asks for country MX only', calls.some((c) => c.includes('/rest/v1/hotels?') && c.includes('country=eq.MX')) && !calls.some((c) => c.includes('/rest/v1/hotels?') && !c.includes('country=eq.')));
 r = await get('route=page&kind=hotels&region=sandiego-tijuana&side=us', { accept: 'text/html' });
@@ -446,7 +455,7 @@ check('initialize negotiates the version and describes the server', r.json().res
 r = await rpc({ jsonrpc: '2.0', method: 'notifications/initialized' });
 check('notifications get 202 and no body', r.status === 202 && r.body === '');
 r = await rpc({ jsonrpc: '2.0', id: 2, method: 'tools/list' });
-check('tools/list exposes the read-only tools, each annotated readOnly', r.json().result.tools.length === 7 && r.json().result.tools.every((t: { annotations: { readOnlyHint: boolean } }) => t.annotations.readOnlyHint));
+check('tools/list exposes the read-only tools, each annotated readOnly', r.json().result.tools.length === 8 && r.json().result.tools.every((t: { annotations: { readOnlyHint: boolean } }) => t.annotations.readOnlyHint));
 r = await rpc({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'search_providers', arguments: { region: 'sandiego-tijuana', specialty: ['dentist'], limit: 2 } } });
 check('tools/call returns text and structuredContent', r.json().result.isError === false && r.json().result.structuredContent.data.length === 2 && JSON.parse(r.json().result.content[0].text).ok === true);
 r = await rpc({ jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'search_providers', arguments: { specialty: 'zzz' } } });

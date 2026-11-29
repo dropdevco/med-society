@@ -9,6 +9,7 @@ import { track } from '../../lib/posthog';
 import { providerProps } from '../../utils/analytics';
 import { hueOf, portraitUrlSized } from '../../utils/images';
 import { IconCheck, IconPhone } from '../icons/Icons';
+import { Select } from '../form/Select';
 
 const MAX_MESSAGE = 1000;
 /** The character count only appears when the limit is in sight; until then it is noise. */
@@ -343,10 +344,10 @@ export function InquiryForm({ provider, onSent, doctors = [] }: {
             {doctors.length > 0 && (
                 <div className="inq-doctor">
                     <label htmlFor={`${uid}-doctor`}>{t('inquiry.doctorLabel')}</label>
-                    <select id={`${uid}-doctor`} value={chosenPractitioner} disabled={sending} onChange={(e) => setChosenPractitioner(e.target.value)}>
+                    <Select id={`${uid}-doctor`} value={chosenPractitioner} disabled={sending} onChange={(v) => setChosenPractitioner(v)}>
                         <option value="">{t('inquiry.doctorAny')}</option>
                         {doctors.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
-                    </select>
+                    </Select>
                 </div>
             )}
 

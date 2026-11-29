@@ -13,7 +13,8 @@ import { validOccupancy, validStay, type Occupancy } from '../utils/hotelLinks';
 import { GuestsPicker } from '../components/hotels/GuestsPicker';
 import { useHotelRates } from '../utils/hotelRates';
 import { BOOKING_ON } from '../utils/hotelBooking';
-import { HOTEL_AMENITIES, type Hotel, type HotelAmenity } from '../types/hotel';
+import type { Hotel } from '../types/hotel';
+import { AMENITY_FILTERS, matchesFilters, type AmenityFilter } from '../utils/hotelAmenities';
 import { distanceKm } from '../utils/geo';
 import { isRegionId, readLastRegion, regionOf, REGIONS, writeLastRegion, type RegionId } from '../utils/region';
 
@@ -57,7 +58,8 @@ export function HotelsPage() {
     const hotels = loaded?.key === listKey ? loaded.hotels : null;
     const failed = loaded?.key === listKey && loaded.failed;
     const [price, setPrice] = useState<number | null>(null);
-    const [amenity, setAmenity] = useState<HotelAmenity | null>(null);
+    // Several can be chosen: a hotel must have all of them.
+    const [chosen, setChosen] = useState<AmenityFilter[]>([]);
 
     useEffect(() => { writeLastRegion(region); }, [region]);
 
@@ -81,7 +83,7 @@ export function HotelsPage() {
     const rows = useMemo(() => {
         const list = (hotels ?? [])
             .filter((h) => price === null || h.price_band === price)
-            .filter((h) => amenity === null || h.amenities.includes(amenity))
+            .filter((h) => matchesFilters(h, chosen))
             .map((h) => ({ hotel: h, km: origin ? distanceKm(origin.lat, origin.lng, h.lat, h.lng) : undefined }));
         // US side: closest to the crossing this provider is nearest to, since that is where the patient crosses.
         if (origin && side === 'us') {
@@ -89,7 +91,7 @@ export function HotelsPage() {
             list.sort((a, b) => distanceKm(c.lat, c.lng, a.hotel.lat, a.hotel.lng) - distanceKm(c.lat, c.lng, b.hotel.lat, b.hotel.lng));
         } else if (origin) list.sort((a, b) => (a.km ?? 0) - (b.km ?? 0));
         return list;
-    }, [hotels, price, amenity, origin, side, region]);
+    }, [hotels, price, chosen, origin, side, region]);
 
     // Stable inputs for the map, so it only redraws when what it shows changes.
     const mapHotels = useMemo(() => rows.map((r) => r.hotel), [rows]);
@@ -115,8 +117,14 @@ export function HotelsPage() {
         });
     }, [hotels, region, side, listKey, origin]);
 
-    // Only amenities some hotel here has are worth a filter chip.
-    const amenitiesHere = HOTEL_AMENITIES.filter((a) => (hotels ?? []).some((h) => h.amenities.includes(a)));
+    // Only things some hotel here has are worth a chip. Its number is how many would show with it chosen.
+    const amenitiesHere = (Object.keys(AMENITY_FILTERS) as AmenityFilter[]).filter((a) => (hotels ?? []).some((h) => matchesFilters(h, [a])));
+    const countWith = (a: AmenityFilter) => (hotels ?? []).filter((h) => (price === null || h.price_band === price) && matchesFilters(h, [...chosen, a])).length;
+    const toggle = (a: AmenityFilter) => {
+        const next = chosen.includes(a) ? chosen.filter((c) => c !== a) : [...chosen, a];
+        setChosen(next);
+        track('hotel_filter', { region, side, filters: next });
+    };
     const pricesHere = [1, 2, 3, 4].filter((p) => (hotels ?? []).some((h) => h.price_band === p));
 
     const switchRegion = (r: RegionId) => {
@@ -124,7 +132,7 @@ export function HotelsPage() {
         next.set('region', r);
         next.delete('near');
         setPrice(null);
-        setAmenity(null);
+        setChosen([]);
         setParams(next, { replace: true });
     };
 
@@ -132,7 +140,7 @@ export function HotelsPage() {
         const next = new URLSearchParams(params);
         if (s === 'us') next.set('side', 'us'); else next.delete('side');
         setPrice(null);
-        setAmenity(null);
+        setChosen([]);
         setParams(next, { replace: true });
     };
     const crossingFromOrigin = origin && side === 'us' ? nearestCrossing(origin, region) : null;
@@ -230,14 +238,19 @@ export function HotelsPage() {
                             {'$'.repeat(p)}
                         </button>
                     ))}
-                    {amenitiesHere.map((a) => (
-                        <button key={a} type="button" className={amenity === a ? 'on' : ''} aria-pressed={amenity === a}
-                            onClick={() => setAmenity(amenity === a ? null : a)}>
-                            {t(`hotels.amenity.${a}`)}
-                        </button>
-                    ))}
+                    {amenitiesHere.map((a) => {
+                        const on = chosen.includes(a);
+                        const n = on ? null : countWith(a);
+                        return (
+                            <button key={a} type="button" className={on ? 'on' : ''} aria-pressed={on} disabled={n === 0} onClick={() => toggle(a)}>
+                                {t(`hotels.amenity.${a}`)}{n !== null && <small> {n}</small>}
+                            </button>
+                        );
+                    })}
+                    {chosen.length > 0 && <button type="button" className="ms-hotels-clear" onClick={() => setChosen([])}>{t('hotels.clearFilters')}</button>}
                 </div>
             )}
+            {chosen.length > 0 && <p className="ms-hotel-disclosure ms-hotels-amnote">{t('hotels.amenityNote')}</p>}
 
             <div className="ms-hotels-body">
                 <div className="ms-hotels-list" aria-live="polite" aria-busy={hotels === null}>

@@ -22,6 +22,8 @@ MedSociety (medsociety.one): a bilingual (EN/ES) directory and lead marketplace 
 | `docs/groupings.md` | Listings, doctors, clinics, organizations, clusters, sources and badges: what each is and how they connect |
 | `docs/clinics.md` | Clinics: teams, adding doctors, invites, the clinic page |
 | `docs/hotels.md` | Hotels near the clinics: the Google Places finder, curation, where they show |
+| `docs/open-questions.md` | Decisions and checks waiting on someone. Add to it whenever work raises a question that is not answered right away |
+| `docs/wallet-passes.md` | What it takes to add a reservation to Apple, Google or Samsung Wallet (researched, not built) |
 | `docs/travel-booking.md` | Hotels and flights: affiliate sign-ups, what we can do now, and what it takes to let people book from our site |
 
 ## Hard rules
@@ -32,8 +34,9 @@ MedSociety (medsociety.one): a bilingual (EN/ES) directory and lead marketplace 
 - **Every source run has a UUIDv7 run ID, and every record it writes carries that ID and a UTC timestamp** (`runId`/`observedAt` in run files, `run_id` columns in the database). See [`scripts/sources/README.md`](scripts/sources/README.md#run-ids).
 - **`doctors.id` is internal.** No form, page or message ever asks a doctor for it; doctors are found by cédula or name. Page URLs stay on `providers.id`, which must never change.
 - **Doctor data from sources never lands in git.** Run output lives in `scripts/sources/.data/` (ignored). Self-test fixtures are synthetic.
-- **LiteAPI calls follow the usage rules** in [`docs/travel-booking.md`](docs/travel-booking.md#liteapi-usage-rules): one search per city side and stay, canonical queries, edge-cached answers, no calls without dates. `npx tsx scripts/hotels-selftest.ts` checks them.
+- **LiteAPI calls follow the usage rules** in [`docs/travel-booking.md`](docs/travel-booking.md#liteapi-usage-rules): one search per city side and stay, canonical queries, edge-cached answers, no calls without dates. Flights follow the same rules. `npx tsx scripts/hotels-selftest.ts` and `npx tsx scripts/flights-selftest.ts` check them.
 - **Change one copy, change the other.** Search, rating and filter logic exists in both `src/utils/` and `api/agent.ts`; run `npx tsx scripts/agent-selftest.ts` after touching either.
+- **Use our own controls, not the browser's:** `Select`, `BirthDateField` and `confirmDialog` in `src/components/form/` instead of `<select>`, date-of-birth pickers and `window.confirm`; `FormNotices` replaces the browser's validation bubbles. Show US-dollar prices with `usd()` from `src/utils/money.ts`, so the currency is named.
 - **Stage named paths only** (never `git add -A`); `docs/proposals/` holds third-party logos and screenshots and must not be committed.
 - **A decision that contradicts an ADR or the delegation plan is raised, not made quietly.** Open conflict today: what "Verified" means ([ADR 0005](docs/adr/0005-meaning-of-verified.md)).
 
@@ -45,6 +48,7 @@ npm run build                # tsc -b && vite build
 npm run lint                 # has known errors, see HANDOFF.md section 10
 npm run sources:selftest     # source pipeline checks, no network
 npm run badges:selftest      # organization badges: links, card layout, API, both languages
+npx tsx scripts/bookings-selftest.ts   # reservations: record rules, e-mail, calendar file, no network
 npx tsx scripts/search-parity.ts --selftest   # search parity harness (docs/server-search-plan.md), no network
 bash supabase/tests/doctors-and-badges/run.sh  # doctor and badge migrations in a throwaway Postgres
 npm run sources -- --source=hospital-angeles   # one source, dry run

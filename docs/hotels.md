@@ -75,6 +75,24 @@ The database enforces this. Visitors and non-admins only ever read `status = 'li
 
 ### Amenities
 
+A hotel's amenities come from two places, merged by `amenitiesOf` (`src/utils/hotelAmenities.ts`):
+
+- **`facilities`** (migration [0060](../supabase/migrations/0060_hotel_facilities.sql)): what LiteAPI's hotel record lists, such as pool, gym, free Wi-Fi, parking, breakfast, restaurant, airport shuttle, wheelchair access, kitchen and pets. Never edited by hand. Fill or refresh it with:
+
+  ```bash
+  npx tsx scripts/hotels/amenities.ts            # dry run
+  npx tsx scripts/hotels/amenities.ts --commit   # writes, with a run ID and time on each row
+  ```
+
+  Only hotels with a LiteAPI match (`LITE_IDS`) get any: 38 of 40 on 29 November 2026.
+- **`amenities`** (0054): what an admin ticks from the hotel's own statements, listed below.
+
+**Present means yes. Absent means unknown, never "no".** Nothing on the site or in the agent says a hotel lacks something.
+
+Where they show: up to four under each hotel's photo; filter chips on `/hotels` (several narrow the list, with a count on each, and a chip that would show nothing is disabled); the grouped full list on the booking page; and for agents, `GET /api/v1/hotels` and the `search_hotels` MCP tool.
+
+What an admin can tick:
+
 | Key | Means |
 |---|---|
 | `clinic_shuttle` | The hotel drives guests to clinics or hospitals |
@@ -87,7 +105,7 @@ The database enforces this. Visitors and non-admins only ever read `status = 'li
 | `bilingual_staff` | The front desk speaks English |
 | `parking` | On-site parking |
 
-The list is closed: it is checked in the migration and listed in `HOTEL_AMENITIES` (`src/types/hotel.ts`), `AMENITY_LABEL` in the admin panel, the `hotels.amenity.*` i18n keys and `HOTEL_AMENITY_NAMES` in `api/agent.ts`. To add a value, change all five.
+Both lists are closed. To add an admin value, change: the migration check, `HOTEL_AMENITIES` (`src/types/hotel.ts`), `AMENITY_LABEL` in the admin panel, `AMENITY_KEYS` (`src/utils/hotelAmenities.ts`), the `hotels.amenity.*` i18n keys and `HOTEL_AMENITY_NAMES` in `api/agent.ts`. To add a supplier value: a migration like 0060, `AMENITY_KEYS` and its LiteAPI IDs, the i18n keys and the agent's names. `npm run hotels:selftest` checks they agree.
 
 ## Analytics
 
@@ -104,7 +122,7 @@ Together these show which doctors send patients to hotels, which is the number t
 
 ```bash
 npm run hotels:selftest                 # links, affiliate template, dates, the finder's rules
-bash supabase/tests/hotels/run.sh       # 0054 + 0056 in a throwaway Postgres (Docker)
+bash supabase/tests/hotels/run.sh       # hotel migrations in a throwaway Postgres (Docker)
 npx tsx scripts/agent-selftest.ts       # the server-rendered /hotels page
 ```
 

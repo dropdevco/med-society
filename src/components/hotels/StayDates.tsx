@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { useKeepOnScreen } from '../../hooks/useKeepOnScreen';
 import { todayIso } from '../../utils/hotelLinks';
 import { IconChevronLeft, IconChevronRight } from '../icons/Icons';
 
@@ -50,6 +51,8 @@ export function StayDates({ checkin, checkout, onChange, idPrefix, kind = 'stay'
     const [picking, setPicking] = useState<'in' | 'out'>('in');
     const [view, setView] = useState(monthStart(checkin || today));
     const [hover, setHover] = useState('');
+    const pop = useRef<HTMLDivElement>(null);
+    useKeepOnScreen(pop, open);
 
     useEffect(() => {
         if (!open) return;
@@ -111,7 +114,7 @@ export function StayDates({ checkin, checkout, onChange, idPrefix, kind = 'stay'
             {field('in', checkin, t('hotels.checkin'))}
             {field('out', checkout, t('hotels.checkout'))}
             {open && (
-                <div className="ms-cal" role="dialog" aria-label={t('hotels.chooseDates')} onMouseLeave={() => setHover('')}>
+                <div ref={pop} className="ms-cal" role="dialog" aria-label={t('hotels.chooseDates')} onMouseLeave={() => setHover('')}>
                     <div className="ms-cal-top">
                         <h3>{t('hotels.calTitle')}</h3>
                         <p>{t(picking === 'out' && checkin ? 'hotels.pickCheckout' : 'hotels.pickCheckin')}</p>

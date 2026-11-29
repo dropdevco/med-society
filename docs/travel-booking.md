@@ -1,6 +1,6 @@
 # Travel bookings: hotels and flights
 
-How MedSociety gets paid when a patient books part of their trip through a partner, and the plan for each part. **Hotels** (Booking.com through CJ) are built and waiting for an affiliate link; **flights** have a first version built (a search tab, hidden for now, and the "Getting here" guide), with the plan below. In both we only send the visitor out to the partner: no booking, no payment, no prices of our own on our pages.
+How MedSociety gets paid when a patient books part of their trip through a partner, and the plan for each part. **Hotels** (Booking.com through CJ) are built and waiting for an affiliate link; **flights** have a first version built (a search tab, hidden for now, and the "Getting here" guide), with the plan below. What the public sees only sends the visitor out to the partner. Live prices and test booking exist for both, switched off (see below).
 
 The rest of this page is the Booking.com (hotels) sign-up, step by step. Until it is done, "Check rates" works but earns nothing. The code is ready: when the steps are done, turning commission on is one environment variable and a redeploy. The flights plan is at the end, under [Flights](#flights-plan).
 
@@ -121,7 +121,7 @@ The fare feature deserves caution. Its data comes from a cache of other people's
 
 - **Prices:** taxes and fees marked not included are added to the total; the total is never below LiteAPI's suggested selling price; USD, `guestNationality` US; a margin of `NUITEE_MARGIN_PERCENT`, 15 when unset (without a margin, 35 of 37 sandbox offers were priced under the public selling price; with 15, none was).
 - **Children:** the page only asks how many, so each is priced as 8 years old and the page says so.
-- **Hotels:** the map from our hotels to LiteAPI IDs is in the function. In the sandbox test of 28 November 2026, 38 of 40 matched (not Hyatt Place Tijuana or Wyndham Garden Tijuana). A new hotel shows no price until it is added to `LITE_IDS` and `HOTEL_GROUPS` in `api/hotel-rates.ts` (and `LITE_IDS` in `api/hotel-book.ts`). Check these name matches by eye: Conquistador Inn, Holiday Inn Express (Juárez), Mesaluna, Holiday Inn (Tijuana), The Gardner. Moving the IDs to a column on `hotels` is step 5 below.
+- **Hotels:** the map from our hotels to LiteAPI IDs is in the function. In the sandbox test of 28 November 2026, 38 of 40 matched. The other two were matched by hand on 29 November 2026, by identical phone number and street address: Hyatt Place Tijuana (LiteAPI's map position is 740 m off) and Wyndham Garden Tijuana (LiteAPI calls it Hotel Palacio Azteca Tijuana, Trademark by Wyndham). A new hotel shows no price until it is added to `LITE_IDS` and `HOTEL_GROUPS` in `api/hotel-rates.ts` (and `LITE_IDS` in `api/hotel-book.ts`). Check these name matches by eye: Conquistador Inn, Holiday Inn Express (Juárez), Mesaluna, Holiday Inn (Tijuana), The Gardner. Moving the IDs to a column on `hotels` is step 5 below.
 - **Before showing it to the public:** a live key, a decision on showing a supplier price beside a Booking.com button (booking through LiteAPI removes the mismatch), and a lawyer's view on the price display.
 
 ### Test booking on our own site (built, sandbox only)
@@ -150,15 +150,56 @@ Every call to LiteAPI follows these rules. `scripts/hotels-selftest.ts` checks t
 
 What this costs: a visitor who opens Tijuana for one set of dates and checks two hotels makes at most one rates search and two room searches, and none at all if someone asked the same in the last few minutes. LiteAPI's terms allow 5,000 searches per booking and 5 requests a second in the sandbox.
 
+Flights follow the same idea (`scripts/flights-selftest.ts` checks them):
+
+| Rule | How it is kept |
+|---|---|
+| Nothing is searched without dates or before "Search flights" | The homepage form and `/flights` ask only for a complete trip; nothing is fetched while typing |
+| One search per trip and travellers | One call prices both directions and everyone; one canonical query |
+| Shared answers | Edge cache and each instance for 4 minutes, one upstream call per query at a time, 4 minutes per tab. Never served stale: an offer lives 10 minutes |
+| No bursts | 300 ms wait; at most 3 upstream calls at once per instance; 12 searches and 20 booking actions a minute per visitor |
+| Prebook only on "Continue to payment", book once | LiteAPI answers a repeated `prebookId` with the first booking |
+| Counted | `[flight-search] upstream <query> <journeys> <status> <ms>` and `[flight-book] upstream …`, with no visitor or passenger data |
+
+Flight leads: PostHog `flight_search_result` records the route, how many journeys came back and which airlines. A route with none, or an airline patients use that never appears (Southwest, VivaAerobus so far), is the one to source another way.
+
 Not done, and not needed yet: a database copy of prices. The edge cache already shares answers between all visitors without a migration. Add one only if the logs show the same searches reaching LiteAPI often.
 
 ### Hotels we cannot price: leads
 
 A hotel with no LiteAPI price is not shown a price, and the card still opens our booking page, which offers Booking.com. These hotels are leads: worth contacting to connect them directly or through another supplier.
 
-- **Not in LiteAPI at all** (28 November 2026): Hyatt Place Tijuana, Wyndham Garden Tijuana.
+- **Not matched in LiteAPI:** none as of 29 November 2026. Before calling a hotel missing, search LiteAPI by street address and phone, not only by name and position.
 - **In LiteAPI but often without rooms**, for example Hotel Caesars on 12 to 15 December 2026.
 - **Where to see them:** PostHog `hotel_rates_result` (each search on `/hotels`: `unpriced_ids`) and `hotel_no_rooms` (each booking page with nothing to sell: `reason` is `not_in_liteapi` or `no_rates`). A hotel that keeps appearing there is the next one to contact.
+
+### Live flight fares and test booking (built, off by default)
+
+Built 29 November 2026 on LiteAPI's flights API, with the same key as hotels. With the switches off, "Search flights" opens Aviasales as before.
+
+- **Results:** `/flights` shows the fares for the trip: the cheapest 30 journeys plus the cheapest nonstops, each with up to four fares (bags, refunds, changes). Prices are for everyone travelling, taxes included. A link to compare on Aviasales stays under the results.
+- **Test booking:** choose a fare, enter the passengers, pay in LiteAPI's form with the test card, get a booking number and airline code, see what cancelling would refund, and cancel (`api/flight-book.ts`, `src/pages/FlightsPage.tsx`). Nothing is stored on our side.
+
+| Setting | Where | Effect |
+|---|---|---|
+| `FLIGHT_SEARCH=on` and `NUITEE_API_KEY` | Server | `/api/flight-search` answers. The key alone does not turn flights on |
+| `VITE_FLIGHT_LIVE=on` | Build | "Search flights" opens `/flights` |
+| `FLIGHT_BOOKING_TEST=on` and a `sand_` key | Server | `/api/flight-book` answers. With a live key it is 404 |
+| `VITE_FLIGHT_BOOKING=on` | Build | Fares get a "Select" button; without it they link to Aviasales |
+| `NUITEE_FLIGHT_MARGIN_PERCENT` | Server | Added to each fare. Unset = 0 |
+
+What the sandbox showed (29 November 2026):
+
+- Search, fare check, prebook, payment, booking, refund quote and cancellation all work for a family and on an international route.
+- Fares came back for all four airports, with real airline names (American, United, Delta, Frontier, Alaska, Aeromexico, Volaris) and the sandbox's own "Nuitée Air". Sandbox prices and availability are not real.
+- Southwest and VivaAerobus never appeared. Check them with a live key.
+- A search took 1 to 11 seconds (longest for round trips and busy routes).
+- A search for SAN also returns neighbouring airports; only journeys landing where asked are shown.
+- The airline refuses placeholder names such as "Test".
+
+**Do not switch this on for the public yet.** Showing fares and selling air travel is exactly what the sections above say needs a lawyer and, likely, California seller-of-travel registration; the recommendation there (keep flights as outbound links) has not changed. A displayed airfare also has to be the entire price.
+
+Missing before real tickets: that legal decision; a live key with flights enabled in the LiteAPI dashboard (production flights are a separate activation); passport details for international trips (not asked today); fare rules, baggage rules and conditions of carriage at checkout; seats and bags (the API sells them, the page does not); confirmation e-mail; a bookings table and a way to handle airline schedule changes and later cancellations; someone to answer travellers (LiteAPI charges 25 EUR per voluntary change or cancellation it services); and the Content-Security-Policy hosts (the payment form and `assets.nuitee.flights` logos).
 
 ### Where the booking APIs come from
 
@@ -235,6 +276,25 @@ Privacy law for combined health and travel data (HIPAA, California privacy statu
 The useful line is not "affiliate versus API" but who carries the obligation when a patient's procedure moves. A hosted hotel checkout lets MedSociety learn that at low cost and can be switched off; air ticketing adds registration, schedule changes and refunds for little margin over Duffel's fees. "Book the whole trip here" is therefore best treated as one trip page that mixes an in-site hotel purchase with an outbound flight link, which delivers most of the convenience without waiting on flights.
 
 The next actions are small: get the two affiliate approvals, run the LiteAPI coverage test, and send Nuitee and a travel lawyer the same questions. Those three results should decide whether any booking code gets written. Pages marked as search summaries, secondary sources, and the Travelpayouts help centre (which refuses automated reading) should be opened by a person before anyone relies on their wording.
+
+## My reservations, the ticket and the confirmation e-mail (built, off by default)
+
+After a booking the traveller sees a ticket: what and when, the booking number on a stub, the amount in USD, a calendar file and print or save as PDF. It says it is not a boarding pass. Wallet passes are not built: see [wallet-passes.md](wallet-passes.md).
+
+| Piece | Where |
+|---|---|
+| Ticket | `src/components/travel/TripTicket.tsx` |
+| My reservations (`/reservations`, signed in) | `src/pages/ReservationsPage.tsx` |
+| Recording and e-mail | `api/booking-record.ts` |
+| Table and the one way to read it | `supabase/migrations/0061_travel_bookings.sql` (`my_travel_bookings()`) |
+| Checks | `npx tsx scripts/bookings-selftest.ts`, `bash supabase/tests/travel-bookings/run.sh` |
+
+To switch on: apply migration 0061, then set `BOOKING_RECORDS=on` and `VITE_BOOKING_RECORDS=on`. For the e-mail also set `BOOKING_EMAIL=on`; it goes through GoHighLevel, and the token (`GHL_PIT_MEDSOCIETY`) needs permission to add contacts and send conversation messages (not yet confirmed). The traveller's e-mail address is added to GoHighLevel as a contact.
+
+- A signed-in person sees bookings made while signed in, and bookings made with their **confirmed** e-mail address. A guest can create an account with the booking e-mail later and find them.
+- We keep only what the ticket shows and the booking e-mail. No birthdays, passports, phone numbers or card details.
+- The page records a booking after it is made, so a traveller who closes the tab at that moment gets no record and no e-mail. **Before real bookings,** record it inside the booking call on the server and reconcile against the supplier's list.
+- `api/booking-record.ts` answers only with a sandbox key, and every row is marked as a test.
 
 ## Flights: plan
 

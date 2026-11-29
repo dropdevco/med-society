@@ -10,6 +10,7 @@ import { track } from '../../lib/posthog';
 import { hueOf } from '../../utils/images';
 import type { HotelRate } from '../../utils/hotelRates';
 import { BOOKING_ON, bookPath } from '../../utils/hotelBooking';
+import { cardAmenities } from '../../utils/hotelAmenities';
 
 export type HotelSurface = 'provider_page' | 'hotels_page' | 'home';
 
@@ -54,9 +55,9 @@ function useHotelPhoto(hotel: Hotel): { src: string; srcSet?: string } | null {
 
 /**
  * One hotel as a photo tile: the picture and the name over it. The whole tile
- * is the link out ("Check rates" on Booking.com). Only US-side hotels add one
- * line, the straight-line distance to the border crossing, because that is
- * why a patient would pick them.
+ * is the link. Only US-side hotels add one line on the photo, the straight-line
+ * distance to the border crossing, because that is why a patient would pick
+ * them. Under the photo, up to four things the hotel has.
  */
 export function HotelCard({ hotel, surface, distanceKm, providerId, checkin, checkout, guests, compact, rate, nights }: Props) {
     const { t, i18n } = useTranslation();
@@ -69,7 +70,7 @@ export function HotelCard({ hotel, surface, distanceKm, providerId, checkin, che
         ? t('hotels.toCrossing', { distance: formatCrossingDistance(crossing.km, lang2), name: crossing.crossing.name[lang2] })
         : null;
     const [photoFailed, setPhotoFailed] = useState(false);
-    const money = (n: number) => new Intl.NumberFormat(lang2 === 'es' ? 'es-US' : 'en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 }).format(Math.ceil(n));
+    const money = (n: number) => new Intl.NumberFormat(lang2 === 'es' ? 'es-US' : 'en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 }).format(Math.ceil(n)) + '\u00A0USD';
     // The whole-stay total leads: it is what the guest would pay.
     const price = rate && nights ? t('hotels.rateTotal', { total: money(rate.total), count: nights }) : null;
     const extras = rate && nights
@@ -109,21 +110,28 @@ export function HotelCard({ hotel, surface, distanceKm, providerId, checkin, che
         </>
     );
     const cls = `ms-hotel${compact ? ' ms-hotel--compact' : ''}`;
+    const has = cardAmenities(hotel);
+    const under = (tile: React.ReactNode) => (
+        <div className="ms-hotel-item">
+            {tile}
+            {has.length > 0 && <p className="ms-hotel-has">{has.map((a) => t(`hotels.amenity.${a}`)).join(' · ')}</p>}
+        </div>
+    );
     const style = { ['--mono-h' as string]: `${hueOf(hotel.id)}deg` } as React.CSSProperties;
 
     // Test booking on: every card opens our booking page, priced or not, on every surface.
     if (BOOKING_ON) {
         const bookTo = bookPath(hotel, { checkin, checkout }, guests);
-        return (
+        return under(
             <Link className={cls} style={style} data-hotel-id={hotel.id} to={bookTo}
                 onClick={() => track('hotel_book_open', { hotel_id: hotel.id, region: hotel.region, surface, priced: Boolean(rate), dated: Boolean(checkin && checkout) })}
                 aria-label={[hotel.name, price, extras, t('book.cardAction')].filter(Boolean).join(' – ')}>
                 {inner}
-            </Link>
+            </Link>,
         );
     }
 
-    return href ? (
+    return under(href ? (
         <a
             className={cls}
             style={style}
@@ -138,5 +146,5 @@ export function HotelCard({ hotel, surface, distanceKm, providerId, checkin, che
         </a>
     ) : (
         <div className={cls} style={style} data-hotel-id={hotel.id}>{inner}</div>
-    );
+    ));
 }

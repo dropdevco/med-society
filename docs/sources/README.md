@@ -1,6 +1,6 @@
 # Data sources and permissions register
 
-Status: living document · Owner: Emilio · Last updated 21 Nov 2026
+Status: living document · Owner: Emilio · Last updated 29 Nov 2026
 
 Every outside source the pipeline in `scripts/sources/` reads, or plans to read, is listed here. A source is built only when its access is **open** or **permission** is recorded below ([ADR 0002](../adr/0002-source-access-policy.md)). Signed letters are kept in the team vault, never in this repository; this table records only what they allow.
 
@@ -28,6 +28,7 @@ Every outside source the pipeline in `scripts/sources/` reads, or plans to read,
 | GHA (Global Healthcare Accreditation), worldwide | `gha` | accreditor | permission | Letter of 21 Nov 2026 in the team vault: scrape, store and display the accredited and certified organizations until GHA's API exists. Waives nothing. No logo permission. See [gha.md](gha.md) | A, static HTML | No | Weekly | **Built** (21 Nov) |
 | bajahealthtourism.com.mx catalogue, **watch only** | `bajahealthtourism-watch` | regulator | open | The site's public JSON API; robots.txt allows all. Flags new doctors, hospitals, clinics and hotels; makes no badges. The API exposes personal data we never keep. See [bajahealthtourism-watch.md](bajahealthtourism-watch.md) | B, JSON | No | Daily | **Built** (21 Nov) |
 | Google Places, hotels near the clinics | `google-places-hotels` | licensed API (lodging, not doctors) | licensed | Google Maps Platform terms, the same key and basis as the provider sweeps in `scripts/doctoralia/`. Only the place ID may be kept indefinitely; like providers, we also keep name, address, coordinates and rating. Photos are never stored (served through `/api/place-photo`). Not run by `scripts/sources/`: `scripts/hotels/find.ts`, see [docs/hotels.md](../hotels.md) | B, JSON | No | By hand | **Built** (19 Nov 2026) |
+| LiteAPI hotel records (facilities) | `liteapi-hotels` | licensed API (lodging, not doctors) | licensed | LiteAPI (Nuitee) API key and its terms; whether storing facilities is covered is [open question B5](../open-questions.md). Not run by `scripts/sources/`: `scripts/hotels/amenities.ts`, see [docs/hotels.md](../hotels.md#amenities) | B, JSON | No | By hand | **Built** (29 Nov 2026) |
 | CMMI | — | consejo | export | Statute clause 18.4 promises the directory on request. Its certifications are also in CONACEM | — | — | — | **Dropped** 21 Nov 2026: covered by CONACEM ([ADR 0015](../adr/0015-certifications-from-conacem-only.md)) |
 
 Records outside our two regions are stored too (with no region, never matched to a listing): GHA and JCI are read worldwide. Consejos and colegios other than CONACEM were dropped on 21 Nov 2026 ([ADR 0015](../adr/0015-certifications-from-conacem-only.md)).

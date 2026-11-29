@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { FLIGHT_DESTINATIONS } from '../../utils/flightLinks';
+import { useKeepOnScreen } from '../../hooks/useKeepOnScreen';
 import { IconCheck, IconChevronDown } from '../icons/Icons';
 
 /**
@@ -16,6 +17,8 @@ export function AirportPicker({ value, onChange }: { value: string; onChange: (c
     const [active, setActive] = useState(0);
     const root = useRef<HTMLDivElement>(null);
     const button = useRef<HTMLButtonElement>(null);
+    const pop = useRef<HTMLDivElement>(null);
+    useKeepOnScreen(pop, open);
     const options = FLIGHT_DESTINATIONS;
     const selected = Math.max(0, options.findIndex((o) => o.code === value));
     const current = options[selected];
@@ -70,7 +73,7 @@ export function AirportPicker({ value, onChange }: { value: string; onChange: (c
                 <IconChevronDown size={16} />
             </button>
             {open && (
-                <div className="ms-where-pop">
+                <div ref={pop} className="ms-where-pop">
                     <ul id={listId} role="listbox" aria-labelledby={`${id}-label`} className="ms-where-list">
                         {groups.map((g) => (
                             <li key={g.key} role="presentation" className="ms-where-group">

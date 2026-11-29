@@ -15,6 +15,7 @@ import type { ErrKind, Errors } from './logic';
 import { getRef, getSession, insertResponse, newSubmissionKey, pushLead } from './submit';
 import { track } from './track';
 import type { BhLang, BhSegment, BhSubmission } from './types';
+import { Select } from '../form/Select';
 
 const SEGS: BhSegment[] = ['employer', 'employee', 'provider'];
 
@@ -535,11 +536,11 @@ function QuestionView({ qd, seg, a, lang, tt, err, onSingle, onMulti, onOther, o
         return (
             <div className={cls} data-q={qd.id}>
                 <label className="bh-lab" htmlFor={'f_' + qd.id}>{label}</label>
-                <select
+                <Select
                     id={'f_' + qd.id}
                     className="bh-input bh-select"
                     value={str(a, qd.id)}
-                    onChange={(e) => onText(e.target.value)}
+                    onChange={(v) => onText(v)}
                 >
                     <option value="">{tt.choose}</option>
                     {groups.map((g) => (
@@ -549,7 +550,7 @@ function QuestionView({ qd, seg, a, lang, tt, err, onSingle, onMulti, onOther, o
                             ))}
                         </optgroup>
                     ))}
-                </select>
+                </Select>
                 <ErrLine tt={tt} err={err} />
             </div>
         );

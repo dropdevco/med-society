@@ -4,6 +4,7 @@ import { submitInquiry, type InquiryResult } from '../../lib/leads';
 import { SpecialtyLabels } from '../../types/provider';
 import type { Specialty } from '../../types/provider';
 import { IconClose, IconCheck, IconArrowRight } from '../icons/Icons';
+import { Select } from '../form/Select';
 
 const SPECIALTY_KEYS = Object.keys(SpecialtyLabels) as Specialty[];
 
@@ -148,27 +149,27 @@ export function InquiryModal({ onClose, plan }: InquiryModalProps) {
 
                             <label style={labelStyle}>
                                 {t('sales.formSpecialty')}
-                                <select name="specialty" style={inputStyle} defaultValue="">
+                                <Select name="specialty" style={inputStyle} defaultValue="">
                                     <option value="">{t('sales.formSelect')}</option>
                                     {SPECIALTY_KEYS.map((k) => (
                                         <option key={k} value={k}>{t(`specialties.${k}`)}</option>
                                     ))}
-                                </select>
+                                </Select>
                             </label>
 
                             <label style={labelStyle}>
                                 {t('sales.formCity')}
-                                <select
+                                <Select
                                     name="city"
                                     style={inputStyle}
                                     value={citySelect}
-                                    onChange={(e) => setCitySelect(e.target.value)}
+                                    onChange={(v) => setCitySelect(v)}
                                 >
                                     <option value="">{t('sales.formSelect')}</option>
                                     <option value="Tijuana">Tijuana, BC</option>
                                     <option value="Ciudad Juarez">Ciudad Juárez, CHIH</option>
                                     <option value="Other">{t('sales.formOther')}</option>
-                                </select>
+                                </Select>
                             </label>
 
                             {citySelect === 'Other' && (

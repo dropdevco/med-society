@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useMemo, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { track } from '../lib/posthog';
 import { StayDates } from '../components/hotels/StayDates';
@@ -11,6 +11,12 @@ import { loadPaymentForm, PENDING_KEY, readPending, roomsQuery, savePending, typ
 import type { Occupancy } from '../utils/hotelLinks';
 import type { Hotel } from '../types/hotel';
 import { PhotoViewer } from '../components/hotels/PhotoViewer';
+import { TripSaved } from '../components/travel/TripSaved';
+import { TripTicket } from '../components/travel/TripTicket';
+import { recordBooking, type Recorded } from '../utils/trips';
+import { AMENITY_GROUPS, amenitiesOf } from '../utils/hotelAmenities';
+import { usd } from '../utils/money';
+import { placePhotoProxyState, placePhotoUrl, subscribePlacePhotoProxy } from '../utils/placePhoto';
 
 interface Room { offerId: string; name: string; board: string; payNow: number; atHotel: number; total: number; refundable: boolean; freeCancelUntil: string | null }
 interface RoomType { key: string; name: string; photos: string[]; beds: string; sleeps: number | null; options: Room[] }
@@ -20,7 +26,7 @@ function useMoney() {
     const { i18n } = useTranslation();
     const lang = i18n.language.startsWith('es') ? 'es-US' : 'en-US';
     return {
-        money: (n: number) => new Intl.NumberFormat(lang, { style: 'currency', currency: 'USD' }).format(n),
+        money: (n: number) => usd(n, lang),
         when: (iso: string) => new Intl.DateTimeFormat(lang, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(iso)),
         day: (d: string) => new Intl.DateTimeFormat(lang, { dateStyle: 'medium', timeZone: 'UTC' }).format(new Date(`${d}T00:00:00Z`)),
     };
@@ -62,6 +68,7 @@ export function HotelBookPage() {
     const [hotel, setHotel] = useState<Hotel | null>(null);
     const [found, setFound] = useState<{ query: string; rooms: RoomType[]; unmatched: boolean } | null>(null);
     const [photos, setPhotos] = useState<string[]>([]);
+    const [noPhotos, setNoPhotos] = useState('');
     const [viewing, setViewing] = useState<{ title: string; photos: string[] } | null>(null);
     const [room, setRoom] = useState<Room | null>(null);
     const [holder, setHolder] = useState({ firstName: '', lastName: '', email: '', phone: '' });
@@ -102,7 +109,7 @@ export function HotelBookPage() {
         const abort = new AbortController();
         fetch(`/api/hotel-book?${new URLSearchParams({ photos: id })}`, { signal: abort.signal })
             .then((r) => r.json())
-            .then((b: { photos?: string[] }) => setPhotos(b.photos ?? []))
+            .then((b: { photos?: string[] }) => { setPhotos(b.photos ?? []); if (!b.photos?.length) setNoPhotos(id); })
             .catch(() => { /* the page works without photos */ });
         return () => abort.abort();
     }, [id]);
@@ -154,6 +161,11 @@ export function HotelBookPage() {
                 hotelName: hotel?.name ?? '', roomName: room.name, checkin: stay.checkin, checkout: stay.checkout,
                 payNow: p.payNow, atHotel: p.atHotel, freeCancelUntil: p.freeCancelUntil,
                 back: `/hotels?region=${region}${side === 'us' ? '&side=us' : ''}`,
+                email: holder.email,
+                address: hotel?.address ?? undefined,
+                board: room ? board(room.board) : undefined,
+                photo: photos[0],
+                guests: guests.adults + guests.children,
             };
             // Kept in this tab only: the payment step leaves the page and comes back.
             if (!savePending(pending)) { setError(t('book.errStorage')); return; }
@@ -173,7 +185,13 @@ export function HotelBookPage() {
         </label>
     );
 
+    const has = new Set(hotel ? amenitiesOf(hotel) : []);
     const external = hotel ? bookingHref(hotel, { lang: i18n.language, checkin: stay?.checkin, checkout: stay?.checkout, guests }) : null;
+    // A hotel the supplier does not have still gets its Google cover photo (licensed, through our proxy, nothing stored).
+    const proxyReady = useSyncExternalStore(subscribePlacePhotoProxy, placePhotoProxyState, placePhotoProxyState);
+    const [coverFailed, setCoverFailed] = useState(false);
+    const cover = noPhotos === id && proxyReady && hotel?.google_place_id && !coverFailed ? placePhotoUrl(hotel.google_place_id, 800) : null;
+    const onBooking = () => track('hotel_outbound_click', { hotel_id: id, hotel_name: hotel?.name, region, surface: 'book_page', side, affiliate: isAffiliateLink(external), dated: Boolean(stay) });
     const back = `/hotels?region=${region}${side === 'us' ? '&side=us' : ''}${query ? `&${new URLSearchParams([...new URLSearchParams(query)].filter(([k]) => k !== 'hotel'))}` : ''}`;
     const shown = prebook ?? room;
     const nights = stay ? Math.round((Date.parse(stay.checkout) - Date.parse(stay.checkin)) / 864e5) : 0;
@@ -205,15 +223,46 @@ export function HotelBookPage() {
                     </button>
                 </div>
             )}
+            {step === 1 && cover && (
+                <figure className="ms-book-cover">
+                    <img src={cover} alt={t('book.photoOf', { n: 1, name: hotel?.name ?? '' })} decoding="async" onError={() => setCoverFailed(true)} />
+                    <figcaption>{t('book.googlePhoto')}</figcaption>
+                </figure>
+            )}
             {viewing && <PhotoViewer title={viewing.title} photos={viewing.photos} onClose={() => setViewing(null)} />}
+
+            {step === 1 && has.size > 0 && (
+                <details className="ms-book-has">
+                    <summary>
+                        <b>{t('book.hotelHas')}</b>
+                        <span>{[...has].slice(0, 5).map((a) => t(`hotels.amenity.${a}`)).join(' · ')}</span>
+                    </summary>
+                    <div>
+                        {AMENITY_GROUPS.map((g) => ({ id: g.id, keys: g.keys.filter((k) => has.has(k)) })).filter((g) => g.keys.length > 0).map((g) => (
+                            <section key={g.id}>
+                                <h2>{t(`book.group_${g.id}`)}</h2>
+                                <ul>{g.keys.map((k) => <li key={k}>{t(`hotels.amenity.${k}`)}</li>)}</ul>
+                            </section>
+                        ))}
+                    </div>
+                    <p>{t('hotels.amenityNote')}</p>
+                </details>
+            )}
 
             {step === 1 && (
                 <div className="ms-book-when">
                     {!stay && <p><b>{t('book.pickDates')}</b></p>}
                     <div className="ms-book-whenrow">
                         <div className="ms-hotels-datebar"><StayDates idPrefix="book" checkin={draft.checkin} checkout={draft.checkout} onChange={setStay} /></div>
-                        <GuestsPicker value={guests} onChange={setGuests} compact />
+                        <GuestsPicker value={guests} onChange={setGuests} />
                     </div>
+                    {/* The empty-rooms notice below has its own button, so this one steps aside. */}
+                    {external && hotel?.booking_url && rooms?.length !== 0 && (
+                        <a className="ms-book-also" href={external} onClick={onBooking} target="_blank" rel={isAffiliateLink(external) ? 'sponsored noopener noreferrer' : 'noopener noreferrer'}>
+                            <span>{t('book.alsoOnBooking')}</span>
+                            <span aria-hidden="true">↗</span>
+                        </a>
+                    )}
                 </div>
             )}
 
@@ -240,7 +289,7 @@ export function HotelBookPage() {
                         <div className="ms-book-none" role="status">
                             <p>{t(unmatched ? 'book.notHere' : 'book.noRooms')}</p>
                             {external && (
-                                <a className="ms-book-go" href={external} target="_blank" rel={isAffiliateLink(external) ? 'sponsored noopener noreferrer' : 'noopener noreferrer'}>
+                                <a className="ms-book-go" href={external} onClick={onBooking} target="_blank" rel={isAffiliateLink(external) ? 'sponsored noopener noreferrer' : 'noopener noreferrer'}>
                                     {t('book.onBookingButton')}
                                 </a>
                             )}
@@ -329,7 +378,7 @@ export function HotelBookPage() {
     );
 }
 
-interface Done { bookingId: string; status: string; paid: number; cancelToken: string }
+interface Done { bookingId: string; status: string; confirmation?: string | null; paid: number; cancelToken: string }
 interface Cancelled { status: string; refund: number; fee: number }
 
 /**
@@ -337,10 +386,12 @@ interface Cancelled { status: string; refund: number; fee: number }
  * the pending prebook, shows the confirmation, and lets it be cancelled.
  */
 export function HotelBookDonePage() {
-    const { t } = useTranslation();
-    const { money, when, day } = useMoney();
+    const { t, i18n } = useTranslation();
+    const { money, when } = useMoney();
     const [params] = useSearchParams();
     useBookingHead(t('book.doneTitle'));
+    // The payment step comes back to wherever the page was scrolled: start at the top.
+    useEffect(() => { window.scrollTo(0, 0); }, []);
 
     const [pending, setPending] = useState<Pending | null>(() => {
         const p = readPending();
@@ -378,6 +429,23 @@ export function HotelBookDonePage() {
             .catch(() => setError(t('book.errNotBooked')));
     }, [pending, done, t]);
 
+    const details = useMemo(() => (pending ? {
+        title: pending.hotelName, room: pending.roomName, board: pending.board, address: pending.address, photo: pending.photo,
+        checkin: pending.checkin, checkout: pending.checkout, travellers: pending.guests,
+        atHotel: pending.atHotel || undefined, freeCancelUntil: pending.freeCancelUntil ?? undefined,
+    } : null), [pending]);
+
+    // Keeps it under "My reservations" and sends the e-mail; again after a cancellation to refresh the status.
+    const [record, setRecord] = useState<Recorded | null>(null);
+    const noted = useRef('');
+    useEffect(() => {
+        if (!done || !pending || !details) return;
+        const state = `${done.bookingId}:${cancelled ? 'cancelled' : ''}`;
+        if (noted.current === state) return;
+        noted.current = state;
+        void recordBooking({ kind: 'hotel', bookingId: done.bookingId, token: done.cancelToken, email: pending.email, lang: i18n.language, details }).then(setRecord);
+    }, [done, pending, cancelled, details, i18n.language]);
+
     const cancel = async () => {
         if (!done || !pending || busy) return;
         setBusy(true);
@@ -401,24 +469,18 @@ export function HotelBookDonePage() {
             <p className="ms-book-test">{t('book.testBanner')}</p>
             {!pending && <p>{t('book.nothingPending')} <Link to="/hotels">{t('book.back')}</Link></p>}
             {pending && !done && !error && <p role="status">{t('book.working')}</p>}
-            {pending && done && (
+            {pending && done && details && (
                 <>
-                    <h1>{cancelled ? t('book.cancelledTitle') : t('book.confirmedTitle')}</h1>
-                    <dl className="ms-book-facts">
-                        <dt>{t('book.bookingId')}</dt><dd>{done.bookingId}</dd>
-                        <dt>{t('book.hotel')}</dt><dd>{pending.hotelName}</dd>
-                        <dt>{t('book.room')}</dt><dd>{pending.roomName}</dd>
-                        <dt>{t('hotels.checkin')}</dt><dd>{day(pending.checkin)}</dd>
-                        <dt>{t('hotels.checkout')}</dt><dd>{day(pending.checkout)}</dd>
-                        <dt>{t('book.paid')}</dt><dd>{money(done.paid)}</dd>
-                        {pending.atHotel > 0 && <><dt>{t('book.dueAtHotel')}</dt><dd>{money(pending.atHotel)}</dd></>}
-                    </dl>
+                    <h1 className="ms-ticket-title">{cancelled ? t('book.cancelledTitle') : t('book.confirmedTitle')}</h1>
+                    <TripSaved record={record} email={pending.email} />
+                    <TripTicket kind="hotel" test reference={done.confirmation || done.bookingId} status={cancelled ? 'CANCELLED' : done.status} details={details} paid={done.paid}>
+                        {!cancelled && !asking && <button type="button" className="is-danger" onClick={() => setAsking(true)}>{t('book.cancel')}</button>}
+                    </TripTicket>
                     {cancelled ? (
                         <p role="status">{t('book.refund', { refund: money(cancelled.refund), fee: money(cancelled.fee) })}</p>
                     ) : (
                         <>
                             <p>{pending.freeCancelUntil ? t('book.freeUntil', { when: when(pending.freeCancelUntil) }) : t('book.nonRefundable')}</p>
-                            {!asking && <button type="button" className="ms-book-cancel" onClick={() => setAsking(true)}>{t('book.cancel')}</button>}
                             {asking && (
                                 <p className="ms-book-confirm">
                                     <span>{t('book.cancelAsk')}</span>

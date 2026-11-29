@@ -10,6 +10,7 @@ import {
 } from '../../lib/team';
 import { ClinicAvatar } from './ClinicAvatar';
 import { useToast } from './toastContext';
+import { Select } from '../form/Select';
 
 /**
  * The Team tab: who runs this listing, the specialists who practise here, and
@@ -97,18 +98,18 @@ function MembersCard({ clinic, data, onChanged }: {
                             {m.is_me && <span className="acct-hint"> {t('team.you')}</span>}
                         </div>
                         {isOwner ? (
-                            <select
+                            <Select
                                 value={m.role}
                                 disabled={busy !== null}
                                 aria-label={t('team.roleLabel')}
-                                onChange={(e) => void run(m.user_id,
-                                    () => setMemberRole(clinic.id, m.user_id, e.target.value as TeamRole),
+                                onChange={(v) => void run(m.user_id,
+                                    () => setMemberRole(clinic.id, m.user_id, v as TeamRole),
                                     t('team.roleChanged'))}
                                 style={{ width: 'auto' }}
                             >
                                 <option value="owner">{t('team.role.owner')}</option>
                                 <option value="staff">{t('team.role.staff')}</option>
-                            </select>
+                            </Select>
                         ) : (
                             <span className="acct-hint">{t(`team.role.${m.role}`)}</span>
                         )}
@@ -200,11 +201,11 @@ function InviteForm({ clinicId, providerId, onSent, compact = false, canInviteOw
                     style={{ flex: '1 1 220px', width: 'auto' }}
                 />
                 {!providerId && canInviteOwner && (
-                    <select value={role} onChange={(e) => setRole(e.target.value as TeamRole)}
+                    <Select value={role} onChange={(v) => setRole(v as TeamRole)}
                         aria-label={t('team.roleLabel')} style={{ width: 'auto' }}>
                         <option value="staff">{t('team.role.staff')}</option>
                         <option value="owner">{t('team.role.owner')}</option>
-                    </select>
+                    </Select>
                 )}
                 <button type="submit" className="acct-btn acct-btn--sm" disabled={busy || !email.trim()}>
                     {busy ? t('account.working') : t('team.sendInvite')}
@@ -475,12 +476,12 @@ function AddSpecialist({ clinic, linkedIds, onDone, onCancel }: {
                         {matches.length > 0 ? t('team.notListedHere') : t('team.noMatches')}
                     </p>
                     <div className="acct-row">
-                        <select value={specialty} onChange={(e) => setSpecialty(e.target.value)}
+                        <Select value={specialty} onChange={(v) => setSpecialty(v)}
                             aria-label={t('team.specialtyLabel')} style={{ width: 'auto', flex: '1 1 200px' }}>
                             {Object.keys(SpecialtyLabels).map((k) => (
                                 <option key={k} value={k}>{t(`specialties.${k}`, { defaultValue: k })}</option>
                             ))}
-                        </select>
+                        </Select>
                         <button type="button" className="acct-btn acct-btn--sm" disabled={busy} onClick={() => void create()}>
                             {t('team.createProfile', { name: q })}
                         </button>
