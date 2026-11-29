@@ -107,12 +107,12 @@ export function PricingPage() {
                         <h1
                             className="display"
                             style={{
-                                fontSize: 'clamp(2.6rem, 5.4vw, 4.4rem)', margin: '0 0 1.35rem', lineHeight: 1.04,
+                                fontSize: 'clamp(2.1rem, 4.4vw, 3.4rem)', margin: '0 0 1.35rem', lineHeight: 1.1,
                                 color: '#fff', textShadow: '0 2px 24px rgba(0,0,0,0.35)',
                             }}
                         >
                             {t('sales.heroTitle')}{' '}
-                            <em style={{ color: HERO_ACCENT, fontStyle: 'italic', display: 'block' }}>
+                            <em style={{ color: HERO_ACCENT, fontStyle: 'normal', display: 'block' }}>
                                 {t('sales.heroTitleHighlight')}
                             </em>
                         </h1>

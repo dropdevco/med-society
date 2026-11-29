@@ -42,7 +42,7 @@ export function ContactPage() {
                     style={{
                         fontFamily: 'var(--font-display)',
                         fontSize: 'clamp(1.75rem, 4vw, 2.25rem)',
-                        fontWeight: 400,
+                        fontWeight: 800,
                         color: 'var(--ink)',
                         margin: '0 0 1.5rem',
                         textAlign: 'center',
