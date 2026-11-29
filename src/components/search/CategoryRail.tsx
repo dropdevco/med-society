@@ -44,7 +44,7 @@ export function CategoryRail({ order, active, onToggle, tiles }: CategoryRailPro
                         <span className="ms-cat-ico">
                             {SPECIALTY_ART[s]
                                 ? <img src={SPECIALTY_ART[s]} alt={t(`specialties.${s}`)} width={64} height={64} decoding="async" />
-                                : <SpecialtyIcon specialty={s} size={tiles ? 40 : 28} weight={1.25} role="img" aria-hidden={false} aria-label={t(`specialties.${s}`)} />}
+                                : <SpecialtyIcon specialty={s} size={tiles ? 30 : 28} weight={1.25} role="img" aria-hidden={false} aria-label={t(`specialties.${s}`)} />}
                         </span>
                         {/* The icon's alt text already names the tab; hearing it twice helps no one. */}
                         <span aria-hidden="true">{t(`specialties.${s}`)}</span>

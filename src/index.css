@@ -1042,7 +1042,7 @@ select option {
   background: var(--navy);
 }
 
-/* Home page tiles: the same rail with each icon at 72px (64px on a phone),
+/* Home page tiles: the same rail with each icon at 3.375rem (3rem on a phone),
    no backdrop. The active one is marked by the underline. */
 .ms-cats.is-tiles { gap: 0.5rem; align-items: flex-start; padding: 0.4rem 0; }
 /* Every tile gets the same slot. Sized to its label, a tile was as wide as
@@ -1051,10 +1051,10 @@ select option {
    same grid and lets long labels wrap inside their own slot. */
 .ms-cats.is-tiles .ms-cat { gap: 0.5rem; padding: 0.6rem 0.3rem 0.8rem; font-size: 0.78rem; flex: 0 0 6.9rem; width: 6.9rem; }
 .ms-cats.is-tiles .ms-cat-ico {
-  width: 4.5rem; height: 4.5rem;
+  width: 3.375rem; height: 3.375rem;
 }
 .ms-cats.is-tiles .ms-cat:hover .ms-cat-ico { transform: translateY(-2px); }
-.ms-cats.is-tiles .ms-cat-ico img { width: 4.5rem; height: 4.5rem; }
+.ms-cats.is-tiles .ms-cat-ico img { width: 3.375rem; height: 3.375rem; }
 .ms-cats.is-tiles .ms-cat > span:last-child { white-space: normal; text-align: center; max-width: 100%; line-height: 1.2; text-wrap: balance; overflow-wrap: anywhere; }
 .ms-cats-band .ms-band-inner { padding-top: 0; padding-bottom: 0; }
 
@@ -1558,8 +1558,8 @@ select option {
   .ms-cat { flex-basis: 6.4rem; width: 6.4rem; }
   .ms-cats.is-tiles { gap: 0.2rem; }
   .ms-cats.is-tiles .ms-cat { flex-basis: 5.6rem; width: 5.6rem; font-size: 0.74rem; }
-  .ms-cats.is-tiles .ms-cat-ico { width: 4rem; height: 4rem; }
-  .ms-cats.is-tiles .ms-cat-ico img { width: 4rem; height: 4rem; }
+  .ms-cats.is-tiles .ms-cat-ico { width: 3rem; height: 3rem; }
+  .ms-cats.is-tiles .ms-cat-ico img { width: 3rem; height: 3rem; }
   .ms-modal-scrim { padding: 0; }
   .ms-modal { max-width: 100%; max-height: 100dvh; height: 100dvh; border-radius: 0; border: none; }
 }
@@ -1978,7 +1978,7 @@ a.ms-hotel:focus-visible { outline: 3px solid var(--brand); outline-offset: 2px;
   font-size: 0.92rem; font-weight: 700; white-space: nowrap;
 }
 .ms-vertical-tabs button:hover { color: var(--white); }
-.ms-vertical-art { display: flex; align-items: center; justify-content: center; width: 4rem; height: 4rem; }
+.ms-vertical-art { display: flex; align-items: center; justify-content: center; width: 3rem; height: 3rem; }
 .ms-vertical-art img { width: 100%; height: 100%; object-fit: contain; }
 .ms-vertical-tabs button.is-active { color: var(--white); border-bottom-color: var(--white); }
 .ms-vertical-tabs button:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; border-radius: 6px; }

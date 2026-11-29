@@ -48,7 +48,7 @@ export function VerticalTabs({ value, onChange, panelId, showFlights = true }: {
                     <span className="ms-vertical-art">
                         {art
                             ? <img src={art} alt={t(labelKey)} width={64} height={64} decoding="async" />
-                            : <IconPlane size={36} role="img" aria-hidden={false} aria-label={t(labelKey)} />}
+                            : <IconPlane size={28} role="img" aria-hidden={false} aria-label={t(labelKey)} />}
                     </span>
                     <span aria-hidden="true">{t(labelKey)}</span>
                 </button>
