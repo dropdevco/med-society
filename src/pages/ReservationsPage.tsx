@@ -16,8 +16,8 @@ function isPast(r: Reservation, today: string) {
     return Boolean(last && last < today);
 }
 
-/** /reservations: every hotel and flight booked by this account, as tickets. */
-export function ReservationsPage() {
+/** /reservations: every hotel and flight booked by this account, as tickets. `embedded`: the All bookings tab of My trips. */
+export function ReservationsPage({ embedded = false }: { embedded?: boolean }) {
     const { t, i18n } = useTranslation();
     const { user, loading } = useSession();
     const [list, setList] = useState<Reservation[] | null>(null);
@@ -31,12 +31,13 @@ export function ReservationsPage() {
     }, []);
     useEffect(() => { if (user) load(); }, [user, load]);
     useEffect(() => {
+        if (embedded) return undefined;
         const prev = document.title;
         document.title = `${t('ticket.mine')} | MedSociety`;
         return () => { document.title = prev; };
-    }, [t]);
+    }, [t, embedded]);
 
-    if (!loading && !user) return <Navigate to="/login?next=%2Freservations" replace />;
+    if (!loading && !user) return <Navigate to={embedded ? '/login?next=%2Ftrips' : '/login?next=%2Freservations'} replace />;
 
     const cancel = async (r: Reservation) => {
         setError('');
@@ -70,10 +71,11 @@ export function ReservationsPage() {
     ].filter((g) => g.items.length > 0);
     const when = (d: string) => new Intl.DateTimeFormat(i18n.language.startsWith('es') ? 'es-US' : 'en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' }).format(new Date(`${d.slice(0, 10)}T00:00:00Z`));
 
+    const Wrap = embedded ? 'div' : 'main';
     return (
-        <main id="main-content" className="ms-book ms-trips">
-            <h1>{t('ticket.mine')}</h1>
-            <p className="ms-book-sub">{user?.email}</p>
+        <Wrap {...(embedded ? {} : { id: 'main-content' })} className={embedded ? 'ms-trips' : 'ms-book ms-trips'}>
+            {!embedded && <h1>{t('ticket.mine')}</h1>}
+            {!embedded && <p className="ms-book-sub">{user?.email}</p>}
             {failed && <p className="ms-book-error" role="alert">{t('ticket.loadFailed')}</p>}
             {!failed && list === null && <div role="status"><span className="sr-only">{t('book.working')}</span>{[0, 1].map((i) => <div key={i} className="skeleton ms-book-skel" />)}</div>}
             {list?.length === 0 && (
@@ -108,6 +110,6 @@ export function ReservationsPage() {
                     </ul>
                 </section>
             ))}
-        </main>
+        </Wrap>
     );
 }

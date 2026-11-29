@@ -49,6 +49,8 @@ npm run lint                 # has known errors, see HANDOFF.md section 10
 npm run sources:selftest     # source pipeline checks, no network
 npm run badges:selftest      # organization badges: links, card layout, API, both languages
 npx tsx scripts/bookings-selftest.ts   # reservations: record rules, e-mail, calendar file, no network
+npx tsx scripts/trips-selftest.ts      # My trips: placing bookings in trips, the timeline, no network
+bash supabase/tests/trips/run.sh       # trips migration (0062) in a throwaway Postgres
 npx tsx scripts/search-parity.ts --selftest   # search parity harness (docs/server-search-plan.md), no network
 bash supabase/tests/doctors-and-badges/run.sh  # doctor and badge migrations in a throwaway Postgres
 npm run sources -- --source=hospital-angeles   # one source, dry run

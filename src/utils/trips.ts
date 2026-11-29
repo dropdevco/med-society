@@ -7,6 +7,8 @@ import type { TripDetails, TripLeg } from './calendarFile';
 
 /** Reservations are kept and listed only in builds with VITE_BOOKING_RECORDS=on (needs migration 0061). */
 export const RECORDS_ON = import.meta.env?.VITE_BOOKING_RECORDS === 'on';
+/** My trips (/trips) is on in builds with VITE_TRIPS=on (needs migrations 0061 and 0062). It takes over the menu entry. */
+export const TRIPS_ON = import.meta.env?.VITE_TRIPS === 'on';
 
 export type { TripDetails, TripLeg };
 export { downloadCalendar } from './calendarFile';

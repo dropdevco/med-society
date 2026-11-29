@@ -5,7 +5,7 @@ import { useTranslation } from 'react-i18next';
 import { Logo } from '../brand/Logo';
 import { IconSun, IconMoon, IconLanguage, IconMenu, IconClose } from '../icons/Icons';
 import { useSession } from '../../hooks/useSession';
-import { RECORDS_ON } from '../../utils/trips';
+import { RECORDS_ON, TRIPS_ON } from '../../utils/trips';
 import { useIsClinician } from '../../hooks/useIsClinician';
 import { FORUMS_LISTED, FORUM_PATH } from '../../lib/forumRoutes';
 
@@ -205,7 +205,11 @@ export function Navbar() {
                                 {l.label}
                             </Link>
                         ))}
-                        {RECORDS_ON && session && (
+                        {TRIPS_ON && session ? (
+                            <Link to="/trips" className="ms-menu-link press" aria-current={pathname.startsWith('/trips') ? 'page' : undefined}>
+                                {t('mytrips.title')}
+                            </Link>
+                        ) : RECORDS_ON && session && (
                             <Link to="/reservations" className="ms-menu-link press" aria-current={pathname === '/reservations' ? 'page' : undefined}>
                                 {t('ticket.mine')}
                             </Link>

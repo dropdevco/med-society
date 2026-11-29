@@ -3280,6 +3280,131 @@ input[type='file']::file-selector-button { margin-right: 0.7rem; padding: 0.5rem
 .ms-trips-row > span { display: flex; flex-direction: column; min-width: 0; }
 .ms-trips-row > span:last-child { align-items: flex-end; }
 .ms-trips-row small { font-size: 0.78rem; color: var(--gray-500); }
+
+/* ─── My trips (/trips, /trips/:id) ──────────────────── */
+.ms-book.ms-mytrips { max-width: 46rem; }
+.ms-mytrips-head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 0.8rem 1.2rem; }
+.ms-mytrips-head h1 { margin-bottom: 0.2rem; font-size: clamp(1.7rem, 4vw, 2.2rem); }
+.ms-mytrips-head p { margin: 0; }
+.ms-mytrips-new, .ms-mytrips-primary { min-height: 44px; padding: 0 1.25rem; border: 1px solid transparent; border-radius: var(--radius-pill); background: var(--brand); color: var(--on-brand); font: inherit; font-size: 0.9rem; font-weight: 800; cursor: pointer; }
+.ms-mytrips-new:hover, .ms-mytrips-primary:hover:not(:disabled) { filter: brightness(1.08); }
+.ms-mytrips-ghost { display: inline-flex; align-items: center; min-height: 42px; padding: 0 1.05rem; border: 1px solid var(--border-strong); border-radius: var(--radius-pill); background: transparent; color: var(--white); font: inherit; font-size: 0.86rem; font-weight: 750; text-decoration: none; cursor: pointer; }
+.ms-mytrips-ghost:hover:not(:disabled) { background: var(--surface-hover); }
+.ms-mytrips-ghost.is-danger { color: var(--red); }
+.ms-mytrips-primary:disabled, .ms-mytrips-ghost:disabled { opacity: 0.55; cursor: default; }
+.ms-mytrips-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 0.55rem; margin-top: 1rem; }
+.ms-mytrips-actions.is-left { justify-content: flex-start; }
+.ms-mytrips-actions .is-start { margin-right: auto; }
+.ms-mytrips-tabs { display: flex; gap: 0.3rem; margin: 1.3rem 0 0.4rem; padding: 0.25rem; width: max-content; max-width: 100%; border: 1px solid var(--border); border-radius: var(--radius-pill); background: var(--surface); }
+.ms-mytrips-tabs button { min-height: 38px; padding: 0 1rem; border: 0; border-radius: var(--radius-pill); background: none; color: var(--gray-400); font: inherit; font-size: 0.86rem; font-weight: 800; cursor: pointer; }
+.ms-mytrips-tabs button.is-on { background: var(--white); color: var(--navy); }
+.ms-mytrips > section > h2 { margin: 1.8rem 0 0.7rem; font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.08em; color: var(--gray-500); }
+.ms-mytrips-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.8rem; }
+.ms-mytrips-card { position: relative; display: flex; flex-direction: column; gap: 0.35rem; padding: 1.15rem 1.25rem; overflow: hidden; border: 1px solid var(--border-strong); border-radius: calc(var(--radius) + 4px); background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 10%, var(--navy-800)), var(--navy-800) 60%); color: var(--white); text-decoration: none; transition: border-color 0.15s, transform 0.15s; }
+.ms-mytrips-card:hover { border-color: var(--accent); transform: translateY(-1px); }
+.ms-mytrips-card-top { display: flex; align-items: baseline; justify-content: space-between; gap: 0.8rem; }
+.ms-mytrips-card-top b { font-size: 1.2rem; line-height: 1.25; overflow-wrap: anywhere; }
+.ms-mytrips-card-top em { flex: none; padding: 0.2rem 0.6rem; border-radius: var(--radius-pill); background: var(--gold-dim); color: var(--accent); font-style: normal; font-size: 0.74rem; font-weight: 800; }
+.ms-mytrips-card-when { font-size: 0.86rem; color: var(--gray-400); }
+.ms-mytrips-card-kinds { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; margin-top: 0.35rem; }
+.ms-mytrips-card-kinds i { display: grid; place-items: center; width: 2rem; height: 2rem; border-radius: 50%; background: var(--surface); border: 1px solid var(--border); color: var(--accent); }
+.ms-mytrips-card-kinds small { font-size: 0.8rem; color: var(--gray-500); }
+.ms-mytrips-card-kinds .ms-mytrips-hint { margin-left: auto; color: var(--gray-400); }
+.ms-mytrips-empty { margin-top: 1.4rem; padding: 2rem 1.4rem 1.6rem; border: 1px dashed var(--border-strong); border-radius: calc(var(--radius) + 6px); text-align: center; }
+.ms-mytrips-empty img { display: block; margin: 0 auto; width: 6rem; height: 6rem; object-fit: contain; }
+.ms-mytrips-empty h2 { margin: 0.6rem 0 0.4rem; font-size: 1.35rem; }
+.ms-mytrips-empty > p { max-width: 30rem; margin: 0 auto; color: var(--gray-400); }
+.ms-mytrips-empty .ms-book-go { max-width: 20rem; }
+.ms-mytrips-empty-links { display: flex; justify-content: center; gap: 1.2rem; margin-top: 0.9rem !important; font-weight: 700; }
+.ms-mytrips-empty-links a { color: var(--white); text-decoration: underline; text-underline-offset: 3px; }
+.ms-mytrips-panel { margin-top: 1.1rem; padding: 1.2rem; border: 1px solid var(--border-strong); border-radius: calc(var(--radius) + 4px); background: var(--navy-800); animation: fadeIn 0.2s var(--ease-out) both; }
+.ms-mytrips-panel h2 { margin: 0 0 0.9rem; font-size: 1.1rem; }
+.ms-mytrips-dates { margin-top: 0.8rem; }
+.ms-mytrips-dates .ms-stay-dates { flex: 1 1 100%; }
+.ms-mytrips-dates .ms-stay-field { flex: 1 1 0; min-width: 0; }
+.ms-mytrips-note { margin: 0.8rem 0 0; font-size: 0.84rem; color: var(--gray-400); }
+.ms-mytrips-check { margin-top: 1rem; padding: 0.95rem 1.1rem; border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--border-strong)); border-left-width: 4px; border-radius: var(--radius); background: var(--surface); }
+.ms-mytrips-check p { margin: 0; font-size: 0.92rem; line-height: 1.5; }
+.ms-mytrips-check .ms-mytrips-actions { margin-top: 0.7rem; }
+.ms-mytrips-back { display: inline-flex; align-items: center; gap: 0.3rem; color: var(--gray-400); font-size: 0.86rem; font-weight: 700; text-decoration: none; }
+.ms-mytrips-back:hover { color: var(--white); }
+.ms-mytrip-hero { margin-top: 0.7rem; padding-bottom: 1.1rem; border-bottom: 1px solid var(--border); }
+.ms-mytrip-hero h1 { margin: 0.2rem 0 0.25rem; font-size: clamp(1.8rem, 5vw, 2.5rem); line-height: 1.12; }
+.ms-mytrip-hero h1 button { padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: text; border-bottom: 2px dashed transparent; }
+.ms-mytrip-hero h1 button:hover { border-bottom-color: var(--border-strong); }
+.ms-mytrip-hero > p { margin: 0; color: var(--gray-400); }
+.ms-mytrip-rename { display: flex; gap: 0.5rem; margin: 0.4rem 0 0.5rem; }
+.ms-mytrip-rename input { flex: 1; min-width: 0; padding: 0.55rem 0.8rem; border: 1px solid var(--accent); border-radius: var(--radius-sm); background: var(--surface); color: var(--white); font: inherit; font-size: 1.3rem; font-weight: 800; }
+.ms-mytrip-next { margin-top: 1.2rem; padding: 1rem 1.1rem 0.6rem; border-radius: calc(var(--radius) + 4px); background: linear-gradient(135deg, #0f6b52, #093f31); color: #fff; box-shadow: var(--shadow); }
+.ms-mytrip-next > span { font-size: 0.72rem; font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; opacity: 0.85; }
+.ms-mytrip-next .ms-mytrip-entry { --line: transparent; grid-template-columns: 9.6rem 2.5rem 1fr; padding-bottom: 0.5rem; color: #fff; }
+.ms-mytrip-next .ms-mytrip-entry[class] i { background: rgba(255, 255, 255, 0.16); color: #fff; border-color: transparent; }
+.ms-mytrip-next .ms-mytrip-time, .ms-mytrip-next small, .ms-mytrip-next .ms-mytrip-what b span { color: rgba(255, 255, 255, 0.82) !important; }
+.ms-mytrip-next .ms-mytrip-tags em[class] { background: rgba(255, 255, 255, 0.16); border-color: transparent; color: #fff; }
+.ms-mytrip-days { list-style: none; margin: 1.4rem 0 0; padding: 0; }
+.ms-mytrip-days > li { padding-bottom: 0.4rem; }
+.ms-mytrip-days > li.is-past { opacity: 0.6; }
+.ms-mytrip-days > li > h2 { position: sticky; top: 68px; z-index: 1; display: flex; align-items: baseline; gap: 0.6rem; margin: 0; padding: 0.75rem 0 0.5rem; background: var(--navy); font-size: 1rem; }
+.ms-mytrip-days > li > h2 span { padding: 0.15rem 0.55rem; border-radius: var(--radius-pill); background: var(--surface); border: 1px solid var(--border); font-size: 0.7rem; letter-spacing: 0.04em; color: var(--gray-400); text-transform: uppercase; }
+.ms-mytrip-days > li.is-today > h2 span { background: var(--accent); border-color: var(--accent); color: var(--navy); }
+.ms-mytrip-days > li > ul { list-style: none; margin: 0; padding: 0; }
+.ms-mytrip-free { width: 100%; margin: 0.15rem 0 0.4rem; padding: 0.7rem 0.9rem; border: 1px dashed var(--border-strong); border-radius: var(--radius); background: none; color: var(--gray-500); font: inherit; font-size: 0.86rem; text-align: left; cursor: pointer; }
+.ms-mytrip-free:hover { color: var(--white); border-color: var(--accent); }
+/* One row: time, a round icon on the day's line, then what and where. */
+.ms-mytrip-entry { --line: var(--border); position: relative; display: grid; grid-template-columns: 4.6rem 2.5rem 1fr auto; align-items: start; gap: 0 0.75rem; padding: 0.45rem 0 0.75rem; }
+.ms-mytrip-entry::before { content: ''; position: absolute; top: 2.9rem; bottom: -0.45rem; left: calc(4.6rem + 0.75rem + 1.25rem - 1px); border-left: 2px solid var(--line); }
+.ms-mytrip-days ul > li:last-child .ms-mytrip-entry::before { display: none; }
+.ms-mytrip-time { padding-top: 0.6rem; font-size: 0.8rem; font-weight: 800; color: var(--gray-400); font-variant-numeric: tabular-nums; }
+.ms-mytrip-entry i { display: grid; place-items: center; width: 2.5rem; height: 2.5rem; border-radius: 50%; border: 1px solid var(--border-strong); background: var(--navy-800); color: var(--accent); font-style: normal; }
+.ms-mytrip-entry.is-hotel i { color: #f2862c; }
+.ms-mytrip-entry.is-flight i { color: #6fb3ea; }
+.ms-mytrip-entry.is-crossing i, .ms-mytrip-entry.is-ride i { color: #c9a24a; }
+.ms-mytrip-entry.is-visit i { background: var(--accent); border-color: var(--accent); color: var(--navy); }
+.ms-mytrip-what { display: flex; flex-direction: column; gap: 0.2rem; min-width: 0; padding-top: 0.35rem; }
+.ms-mytrip-what b { font-size: 0.98rem; line-height: 1.3; overflow-wrap: anywhere; }
+.ms-mytrip-what b span { color: var(--gray-400); font-weight: 700; }
+.ms-mytrip-what small { font-size: 0.82rem; color: var(--gray-400); overflow-wrap: anywhere; }
+.ms-mytrip-notes { white-space: pre-line; }
+.ms-mytrip-tags { display: flex; flex-wrap: wrap; gap: 0.3rem; margin-top: 0.15rem; }
+.ms-mytrip-tags em { padding: 0.12rem 0.5rem; border-radius: var(--radius-pill); background: var(--surface); border: 1px solid var(--border); font-style: normal; font-size: 0.7rem; font-weight: 800; color: var(--gray-400); }
+.ms-mytrip-tags em.is-booked { background: var(--gold-dim); border-color: transparent; color: var(--accent); }
+.ms-mytrip-tags em.is-requested { background: #ffe7ad; border-color: transparent; color: #4a3500; }
+.ms-mytrip-tags em.is-cancelled { background: #ffd2ce; border-color: transparent; color: #6d1511; }
+.ms-mytrip-entry.is-cancelled b { text-decoration: line-through; opacity: 0.6; }
+.ms-mytrip-entry.is-stay { padding-block: 0.1rem 0.5rem; }
+.ms-mytrip-entry.is-stay i { width: 2.5rem; height: 1.6rem; border: 0; background: none; opacity: 0.6; }
+.ms-mytrip-entry.is-stay .ms-mytrip-what { padding-top: 0.15rem; }
+.ms-mytrip-entry.is-stay b { font-size: 0.86rem; font-weight: 600; color: var(--gray-400); }
+.ms-mytrip-entry.is-stay .ms-mytrip-time { padding-top: 0.15rem; visibility: hidden; }
+.ms-mytrip-do { display: flex; flex-direction: column; align-items: flex-end; gap: 0.15rem; padding-top: 0.3rem; }
+.ms-mytrip-do button { padding: 0.3rem 0.2rem; border: 0; background: none; color: var(--accent); font: inherit; font-size: 0.8rem; font-weight: 800; white-space: nowrap; cursor: pointer; }
+.ms-mytrip-do button:hover { text-decoration: underline; }
+.ms-mytrip-ticket { margin: 0.2rem 0 1rem; }
+.ms-mytrip-ticket .ms-ticket-actions a { display: inline-flex; align-items: center; min-height: 42px; padding: 0 1.05rem; border: 1px solid var(--border-strong); border-radius: var(--radius-pill); color: var(--white); font-size: 0.84rem; font-weight: 800; text-decoration: none; }
+.ms-mytrip-dialog { margin: auto; width: min(36rem, calc(100vw - 1.5rem)); max-height: calc(100dvh - 2rem); padding: 1.4rem; overflow: auto; background: var(--navy-800); color: var(--white); border: 1px solid var(--border-strong); border-radius: calc(var(--radius) + 8px); box-shadow: var(--shadow); animation: fadeIn 0.18s var(--ease-out) both; }
+.ms-mytrip-dialog::backdrop { background: rgba(0, 0, 0, 0.55); backdrop-filter: blur(3px); }
+.ms-mytrip-dialog h2 { margin: 0 0 1rem; font-size: 1.25rem; }
+.ms-mytrip-kinds { display: grid; grid-template-columns: repeat(4, 1fr); gap: 0.45rem; margin: 0 0 1.1rem; padding: 0; border: 0; }
+.ms-mytrip-kinds label { display: flex; flex-direction: column; align-items: center; gap: 0.3rem; padding: 0.65rem 0.3rem; border: 1px solid var(--border-strong); border-radius: var(--radius); font-size: 0.74rem; font-weight: 750; text-align: center; color: var(--gray-400); cursor: pointer; }
+.ms-mytrip-kinds label:hover { color: var(--white); }
+.ms-mytrip-kinds label.is-on { border-color: var(--accent); background: var(--gold-dim); color: var(--white); }
+.ms-mytrip-kinds label:has(input:focus-visible) { outline: 2px solid var(--gold); outline-offset: 2px; }
+.ms-mytrip-dialog .ms-book-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.ms-mytrip-dialog .ms-book-fields .is-wide { grid-column: 1 / -1; }
+.ms-book-fields textarea { min-width: 0; padding: 0.75rem 0.85rem; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--surface); color: var(--white); font: inherit; font-weight: 400; resize: vertical; }
+@media (max-width: 560px) {
+  .ms-mytrip-entry { grid-template-columns: 3.4rem 2.2rem 1fr; }
+  .ms-mytrip-entry::before { left: calc(3.4rem + 0.75rem + 1.1rem - 1px); top: 2.6rem; }
+  .ms-mytrip-entry i { width: 2.2rem; height: 2.2rem; }
+  .ms-mytrip-do { grid-column: 3; flex-direction: row; flex-wrap: wrap; align-items: center; justify-content: flex-start; gap: 0.2rem 0.9rem; padding-top: 0.2rem; }
+  .ms-mytrip-time { font-size: 0.74rem; }
+  .ms-mytrip-next .ms-mytrip-entry { grid-template-columns: 2.2rem 1fr; }
+  .ms-mytrip-next .ms-mytrip-time { grid-column: 1 / -1; padding: 0.3rem 0 0.5rem; }
+  .ms-mytrip-kinds { grid-template-columns: repeat(4, 1fr); }
+  .ms-mytrip-kinds label { font-size: 0.68rem; padding-inline: 0.15rem; }
+  .ms-mytrip-dialog { padding: 1.1rem; }
+  .ms-mytrip-dialog .ms-book-fields { grid-template-columns: 1fr; }
+}
 @media print {
   body * { visibility: hidden; }
   .ms-ticket, .ms-ticket * { visibility: visible; }

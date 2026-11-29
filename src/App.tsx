@@ -1,6 +1,6 @@
 import { lazy, Suspense } from 'react';
 import { BOOKING_ON } from './utils/hotelBooking';
-import { RECORDS_ON } from './utils/trips';
+import { RECORDS_ON, TRIPS_ON } from './utils/trips';
 import { FLIGHT_BOOKING_ON, FLIGHT_LIVE } from './utils/flightSearch';
 import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { Navbar } from './components/layout/Navbar';
@@ -21,6 +21,8 @@ const HotelsPage = lazy(() => import('./pages/HotelsPage').then((m) => ({ defaul
 const HotelBookPage = lazy(() => import('./pages/HotelBookPage').then((m) => ({ default: m.HotelBookPage })));
 const HotelBookDonePage = lazy(() => import('./pages/HotelBookPage').then((m) => ({ default: m.HotelBookDonePage })));
 const ReservationsPage = lazy(() => import('./pages/ReservationsPage').then((m) => ({ default: m.ReservationsPage })));
+const TripsPage = lazy(() => import('./pages/MyTripsPage').then((m) => ({ default: m.TripsPage })));
+const TripPage = lazy(() => import('./pages/MyTripsPage').then((m) => ({ default: m.TripPage })));
 const FlightsPage = lazy(() => import('./pages/FlightsPage').then((m) => ({ default: m.FlightsPage })));
 const FlightBookDonePage = lazy(() => import('./pages/FlightsPage').then((m) => ({ default: m.FlightBookDonePage })));
 import { ForumPage } from './pages/ForumPage';
@@ -81,6 +83,8 @@ function AppRoutes() {
         {FLIGHT_LIVE && <Route path="/flights" element={<Suspense fallback={null}><FlightsPage /></Suspense>} />}
         {FLIGHT_BOOKING_ON && <Route path="/flights/done" element={<Suspense fallback={null}><FlightBookDonePage /></Suspense>} />}
         {RECORDS_ON && <Route path="/reservations" element={<Suspense fallback={null}><ReservationsPage /></Suspense>} />}
+        {TRIPS_ON && <Route path="/trips" element={<Suspense fallback={null}><TripsPage /></Suspense>} />}
+        {TRIPS_ON && <Route path="/trips/:id" element={<Suspense fallback={null}><TripPage /></Suspense>} />}
         {/* How to get to the clinics: airports, crossing, what to bring (docs/travel-booking.md, F2). */}
         <Route path="/getting-here" element={<Suspense fallback={null}><GettingHerePage /></Suspense>} />
         {/* The two forums, deployed but unlisted: random paths, no links

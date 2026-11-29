@@ -28,6 +28,9 @@ Last updated 29 November 2026.
 | B16 | Who signs up for the Apple Developer Program (US$99 a year) and a Google Wallet issuer account, and under which legal entity? | Wallet passes cannot be built without them. See [wallet-passes.md](wallet-passes.md) | 29 Nov |
 | B17 | Does Google allow a traveller's name and booking number on a wallet pass, and do the LiteAPI terms allow airline and hotel names and logos on one? | Decides what the pass can show | 29 Nov |
 | B18 | Should the listing "Wyndham Garden Tijuana" be renamed? The booking supplier calls the same property (same phone and street number) "Hotel Palacio Azteca Tijuana, Trademark by Wyndham" | Guests would see one name on our page and may see the other on a voucher | 29 Nov |
+| B19 | Is the team reopening D9 (trip layer in V3) to build My trips now? | Decides whether the itinerary (see [roadmap/trip-itinerary.md](roadmap/trip-itinerary.md)) is built before V3 | 29 Nov |
+| B20 | May a shared trip link ever show the doctor and specialty, or only "Appointment" and the time? | Health details shared with family; part of the D7 HIPAA review | 29 Nov |
+| B21 | Activities on a trip: our own curated list, or a supplier such as Viator or GetYourGuide (affiliate)? | Until decided, activities are typed in by the patient | 29 Nov |
 
 ## Hotel amenities
 

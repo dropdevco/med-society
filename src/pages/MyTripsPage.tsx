@@ -1,0 +1,516 @@
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
+import { confirmDialog } from '../components/form/confirm';
+import { Select } from '../components/form/Select';
+import { StayDates } from '../components/hotels/StayDates';
+import { IconBed, IconBorder, IconCar, IconChevronLeft, IconClinic, IconClipboard, IconMeal, IconPlane, IconSparkle } from '../components/icons/Icons';
+import { TAB_ART } from '../components/icons/categoryArt';
+import { TripTicket } from '../components/travel/TripTicket';
+import { useSession } from '../hooks/useSession';
+import { addItem, createTrip, deleteItem, deleteTrip, linkBooking, loadTrips, placeNewBookings, updateItem, updateTrip, type ItemInput, type TripsData } from '../lib/myTrips';
+import { CITY, MANUAL_KINDS, addDays, bookingSpan, daysBetween, nextUp, sortTrips, timeline, tripDays, tripName, type Entry, type ItemKind, type RegionId, type Trip, type TripItem } from '../utils/itinerary';
+import type { Reservation } from '../utils/trips';
+import { ReservationsPage } from './ReservationsPage';
+
+const ICON: Record<ItemKind, (p: { size?: number }) => ReactNode> = {
+    visit: IconClinic, hotel: IconBed, flight: IconPlane, crossing: IconBorder, ride: IconCar, activity: IconSparkle, meal: IconMeal, note: IconClipboard,
+};
+const today = () => new Date().toISOString().slice(0, 10);
+
+function useDates() {
+    const { i18n } = useTranslation();
+    const locale = i18n.language.startsWith('es') ? 'es-MX' : 'en-US';
+    return useMemo(() => {
+        const f = (iso: string, o: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat(locale, { ...o, timeZone: 'UTC' }).format(new Date(`${iso.slice(0, 10)}T00:00:00Z`));
+        return {
+            day: (iso: string) => f(iso, { weekday: 'short', month: 'short', day: 'numeric' }),
+            long: (iso: string) => { const s = f(iso, { weekday: 'long', month: 'long', day: 'numeric' }); return s.charAt(0).toUpperCase() + s.slice(1); },
+            range: (a: string, b: string) => (a === b ? f(a, { month: 'short', day: 'numeric', year: 'numeric' }) : `${f(a, { month: 'short', day: 'numeric' })} – ${f(b, { month: 'short', day: 'numeric', year: 'numeric' })}`),
+            time: (hhmm: string) => new Intl.DateTimeFormat(locale, { hour: 'numeric', minute: '2-digit', timeZone: 'UTC' }).format(new Date(`2000-01-01T${hhmm}:00Z`)),
+        };
+    }, [locale]);
+}
+
+/** Loads the trips, after putting any new reservation in its trip. */
+async function fetchTrips(lang: string, fallback: string) {
+    let data = await loadTrips();
+    const placed = await placeNewBookings(data, lang, fallback);
+    if (placed.changed) data = await loadTrips();
+    return { data, ask: placed.ask };
+}
+
+function useTripsData(enabled: boolean) {
+    const { t, i18n } = useTranslation();
+    const [data, setData] = useState<TripsData | null>(null);
+    const [asks, setAsks] = useState<{ booking: Reservation; tripIds: string[] }[]>([]);
+    const [failed, setFailed] = useState(false);
+    const fallback = t('mytrips.trip');
+    const reload = useCallback(() => fetchTrips(i18n.language, fallback).then(
+        (r) => { setData(r.data); setAsks(r.ask); setFailed(false); },
+        () => setFailed(true),
+    ), [i18n.language, fallback]);
+    useEffect(() => { if (enabled) void reload(); }, [enabled, reload]);
+    return { data, asks, failed, reload };
+}
+
+function useTitle(title: string) {
+    useEffect(() => {
+        const prev = document.title;
+        document.title = `${title} | MedSociety`;
+        return () => { document.title = prev; };
+    }, [title]);
+}
+
+/* ─── /trips ────────────────────────────────────────────────────────── */
+
+export function TripsPage() {
+    const { t } = useTranslation();
+    const { user, loading } = useSession();
+    const [params, setParams] = useSearchParams();
+    const view = params.get('view') === 'bookings' ? 'bookings' : 'trips';
+    const { data, asks, failed, reload } = useTripsData(Boolean(user) && view === 'trips');
+    const [creating, setCreating] = useState(false);
+    const dates = useDates();
+    useTitle(t('mytrips.title'));
+
+    if (!loading && !user) return <Navigate to="/login?next=%2Ftrips" replace />;
+
+    const lists = data ? sortTrips(data.trips, today()) : null;
+    const tab = (id: 'trips' | 'bookings', label: string) => (
+        <button type="button" role="tab" aria-selected={view === id} className={view === id ? 'is-on' : ''}
+            onClick={() => setParams(id === 'trips' ? {} : { view: id }, { replace: true })}>{label}</button>
+    );
+
+    return (
+        <main id="main-content" className="ms-book ms-mytrips">
+            <header className="ms-mytrips-head">
+                <div>
+                    <h1>{t('mytrips.title')}</h1>
+                    <p className="ms-book-sub">{t('mytrips.sub')}</p>
+                </div>
+                {view === 'trips' && data && <button type="button" className="ms-mytrips-new" onClick={() => setCreating(true)}>{t('mytrips.new')}</button>}
+            </header>
+            <div className="ms-mytrips-tabs" role="tablist" aria-label={t('mytrips.title')}>
+                {tab('trips', t('mytrips.tabTrips'))}
+                {tab('bookings', t('mytrips.tabBookings'))}
+            </div>
+
+            {view === 'bookings' ? <ReservationsPage embedded /> : (
+                <>
+                    {failed && <p className="ms-book-error" role="alert">{t('mytrips.loadFailed')}</p>}
+                    {!failed && !data && <div role="status"><span className="sr-only">{t('book.working')}</span>{[0, 1].map((i) => <div key={i} className="skeleton ms-book-skel" />)}</div>}
+                    {creating && <NewTrip onDone={(id) => { setCreating(false); if (id) void reload(); }} />}
+                    {data && asks.map((a) => <AskTrip key={a.booking.id} ask={a} trips={data.trips} onDone={() => void reload()} />)}
+                    {lists && !lists.upcoming.length && !lists.past.length && !creating && (
+                        <div className="ms-mytrips-empty">
+                            <img src={TAB_ART.flights} alt="" width={96} height={96} />
+                            <h2>{t('mytrips.emptyTitle')}</h2>
+                            <p>{t('mytrips.emptyText')}</p>
+                            <button type="button" className="ms-book-go" onClick={() => setCreating(true)}>{t('mytrips.new')}</button>
+                            <p className="ms-mytrips-empty-links"><Link to="/">{t('mytrips.findDoctor')}</Link><Link to="/hotels">{t('ticket.findHotel')}</Link></p>
+                        </div>
+                    )}
+                    {lists && (['upcoming', 'past'] as const).map((k) => lists[k].length > 0 && (
+                        <section key={k} aria-label={t(`mytrips.${k}`)}>
+                            <h2>{t(`mytrips.${k}`)}</h2>
+                            <ul className="ms-mytrips-list">
+                                {lists[k].map((trip) => <li key={trip.id}><TripCard trip={trip} items={data!.items.filter((i) => i.trip_id === trip.id)} range={dates.range(trip.starts_on, trip.ends_on)} /></li>)}
+                            </ul>
+                        </section>
+                    ))}
+                </>
+            )}
+        </main>
+    );
+}
+
+function TripCard({ trip, items, range }: { trip: Trip; items: TripItem[]; range: string }) {
+    const { t } = useTranslation();
+    const now = today();
+    const away = daysBetween(now, trip.starts_on);
+    const when = trip.ends_on < now ? '' : away <= 0 ? t('mytrips.now') : t('mytrips.inDays', { count: away });
+    const kinds = [...new Set(items.map((i) => i.kind))].sort((a, b) => MANUAL_KINDS.indexOf(a) - MANUAL_KINDS.indexOf(b));
+    return (
+        <Link to={`/trips/${trip.id}`} className="ms-mytrips-card press">
+            <span className="ms-mytrips-card-top">
+                <b>{trip.name}</b>
+                {when && <em>{when}</em>}
+            </span>
+            <span className="ms-mytrips-card-when">{range} · {t('mytrips.days', { count: daysBetween(trip.starts_on, trip.ends_on) + 1 })}</span>
+            <span className="ms-mytrips-card-kinds">
+                {kinds.length
+                    ? kinds.map((k) => { const I = ICON[k]; return <i key={k} title={t(`mytrips.kind.${k}`)}><I size={16} /><span className="sr-only">{t(`mytrips.kind.${k}`)}</span></i>; })
+                    : <small>{t('mytrips.nothingYet')}</small>}
+                {!items.some((i) => i.kind === 'visit') && <small className="ms-mytrips-hint">{t('mytrips.noVisit')}</small>}
+            </span>
+        </Link>
+    );
+}
+
+function NewTrip({ onDone }: { onDone: (id: string | null) => void }) {
+    const { t, i18n } = useTranslation();
+    const navigate = useNavigate();
+    const [region, setRegion] = useState<RegionId>('sandiego-tijuana');
+    const [dates, setDates] = useState({ checkin: '', checkout: '' });
+    const [busy, setBusy] = useState(false);
+    const [error, setError] = useState('');
+    const save = async () => {
+        if (!dates.checkin) { setError(t('mytrips.errDates')); return; }
+        const ends = dates.checkout || dates.checkin;
+        if (daysBetween(dates.checkin, ends) > 60) { setError(t('mytrips.errLong')); return; }
+        setBusy(true);
+        try {
+            const trip = await createTrip({ region, starts_on: dates.checkin, ends_on: ends, name: tripName(region, dates.checkin, ends, i18n.language, t('mytrips.trip')) });
+            onDone(trip.id);
+            navigate(`/trips/${trip.id}`);
+        } catch {
+            setError(t('mytrips.errSave'));
+            setBusy(false);
+        }
+    };
+    return (
+        <div className="ms-mytrips-panel" role="group" aria-label={t('mytrips.new')}>
+            <h2>{t('mytrips.new')}</h2>
+            <div className="ms-book-fields">
+                <label>{t('mytrips.city')}
+                    <Select value={region} onChange={(v) => setRegion(v as RegionId)} aria-label={t('mytrips.city')}>
+                        {(Object.keys(CITY) as RegionId[]).map((r) => <option key={r} value={r}>{CITY[r]}</option>)}
+                    </Select>
+                </label>
+            </div>
+            <div className="ms-mytrips-dates ms-hotels-datebar"><StayDates kind="plan" idPrefix="newtrip" checkin={dates.checkin} checkout={dates.checkout} onChange={setDates} /></div>
+            <p className="ms-mytrips-note">{t('mytrips.newNote')}</p>
+            {error && <p className="ms-book-error" role="alert">{error}</p>}
+            <div className="ms-mytrips-actions">
+                <button type="button" className="ms-mytrips-ghost" onClick={() => onDone(null)}>{t('mytrips.cancel')}</button>
+                <button type="button" className="ms-mytrips-primary" disabled={busy} onClick={() => void save()}>{busy ? t('book.working') : t('mytrips.create')}</button>
+            </div>
+        </div>
+    );
+}
+
+/** A reservation that fits more than one trip: the traveller chooses. */
+function AskTrip({ ask, trips, onDone }: { ask: { booking: Reservation; tripIds: string[] }; trips: Trip[]; onDone: () => void }) {
+    const { t, i18n } = useTranslation();
+    const [busy, setBusy] = useState(false);
+    const b = ask.booking;
+    const span = bookingSpan(b);
+    const put = async (tripId: string | null) => {
+        if (!span) return;
+        setBusy(true);
+        try {
+            const id = tripId ?? (await createTrip({ region: null, starts_on: span.from, ends_on: span.to, name: tripName(null, span.from, span.to, i18n.language, b.details.title || t('mytrips.trip')) })).id;
+            if (tripId) {
+                const tr = trips.find((x) => x.id === tripId)!;
+                const starts_on = span.from < tr.starts_on ? span.from : tr.starts_on;
+                const ends_on = span.to > tr.ends_on ? span.to : tr.ends_on;
+                if (daysBetween(starts_on, ends_on) <= 60 && (starts_on !== tr.starts_on || ends_on !== tr.ends_on)) await updateTrip(tripId, { starts_on, ends_on });
+            }
+            await linkBooking(id, b, span.from);
+        } finally {
+            setBusy(false);
+            onDone();
+        }
+    };
+    return (
+        <div className="ms-mytrips-check" role="group" aria-label={t('mytrips.askTitle')}>
+            <p><b>{t('mytrips.askTitle')}</b> {t('mytrips.askText', { title: b.details.title })}</p>
+            <div className="ms-mytrips-actions">
+                {ask.tripIds.map((id) => <button key={id} type="button" className="ms-mytrips-ghost" disabled={busy} onClick={() => void put(id)}>{trips.find((x) => x.id === id)?.name}</button>)}
+                <button type="button" className="ms-mytrips-ghost" disabled={busy} onClick={() => void put(null)}>{t('mytrips.askNew')}</button>
+            </div>
+        </div>
+    );
+}
+
+/* ─── /trips/:id ────────────────────────────────────────────────────── */
+
+export function TripPage() {
+    const { t, i18n } = useTranslation();
+    const { id = '' } = useParams();
+    const { user, loading } = useSession();
+    const navigate = useNavigate();
+    const { data, failed, reload } = useTripsData(Boolean(user));
+    const dates = useDates();
+    const trip = data?.trips.find((x) => x.id === id) ?? null;
+    useTitle(trip?.name ?? t('mytrips.title'));
+    const [editing, setEditing] = useState<{ item: TripItem | null; day: string } | null>(null);
+    const [open, setOpen] = useState('');
+    const [renaming, setRenaming] = useState(false);
+    const [redating, setRedating] = useState(false);
+    const [error, setError] = useState('');
+
+    const items = useMemo(() => data?.items.filter((i) => i.trip_id === id) ?? [], [data, id]);
+    const bookings = useMemo(() => new Map((data?.bookings ?? []).map((b) => [b.id, b])), [data]);
+    const tl = useMemo(() => (trip ? timeline(trip, items, bookings) : null), [trip, items, bookings]);
+
+    if (!loading && !user) return <Navigate to={`/login?next=${encodeURIComponent(`/trips/${id}`)}`} replace />;
+    if (data && !trip) return <Navigate to="/trips" replace />;
+
+    const act = async (fn: () => Promise<unknown>) => {
+        setError('');
+        try { await fn(); await reload(); } catch { setError(t('mytrips.errSave')); }
+    };
+    const remove = async () => {
+        if (!trip || !await confirmDialog(t('mytrips.deleteAsk'), { confirm: t('mytrips.deleteYes'), cancel: t('book.cancelNo'), danger: true })) return;
+        try { await deleteTrip(trip.id); navigate('/trips'); } catch { setError(t('mytrips.errSave')); }
+    };
+    const next = tl ? nextUp(tl, new Date()) : null;
+    const outsideSpan = tl?.outside.length ? {
+        starts_on: [trip!.starts_on, ...tl.outside.map((e) => e.day)].sort()[0],
+        ends_on: [trip!.ends_on, ...tl.outside.map((e) => e.day)].sort().at(-1)!,
+    } : null;
+
+    return (
+        <main id="main-content" className="ms-book ms-mytrips">
+            <Link to="/trips" className="ms-mytrips-back"><IconChevronLeft size={16} /> {t('mytrips.title')}</Link>
+            {failed && <p className="ms-book-error" role="alert">{t('mytrips.loadFailed')}</p>}
+            {!trip && !failed && <div role="status"><span className="sr-only">{t('book.working')}</span>{[0, 1, 2].map((i) => <div key={i} className="skeleton ms-book-skel" />)}</div>}
+            {trip && tl && (
+                <>
+                    <header className="ms-mytrip-hero">
+                        {renaming ? (
+                            <RenameTrip trip={trip} onDone={(name) => { setRenaming(false); if (name) void act(() => updateTrip(trip.id, { name })); }} />
+                        ) : (
+                            <h1><button type="button" onClick={() => setRenaming(true)} aria-label={t('mytrips.rename')}>{trip.name}</button></h1>
+                        )}
+                        <p>{dates.range(trip.starts_on, trip.ends_on)} · {t('mytrips.days', { count: tripDays(trip).length })}{trip.region ? ` · ${CITY[trip.region]}` : ''}</p>
+                        <div className="ms-mytrips-actions is-left">
+                            <button type="button" className="ms-mytrips-primary" onClick={() => setEditing({ item: null, day: tl.days.find((d) => d.day >= today())?.day ?? trip.starts_on })}>{t('mytrips.add')}</button>
+                            <button type="button" className="ms-mytrips-ghost" onClick={() => setRedating((v) => !v)} aria-expanded={redating}>{t('mytrips.changeDates')}</button>
+                            <button type="button" className="ms-mytrips-ghost is-danger" onClick={() => void remove()}>{t('mytrips.delete')}</button>
+                        </div>
+                        {redating && <Redate trip={trip} onDone={(v) => { setRedating(false); if (v) void act(() => updateTrip(trip.id, v)); }} />}
+                    </header>
+                    {error && <p className="ms-book-error" role="alert">{error}</p>}
+
+                    {next && (
+                        <section className="ms-mytrip-next" aria-label={t('mytrips.nextUp')}>
+                            <span>{t('mytrips.nextUp')}</span>
+                            <EntryLine entry={next} dates={dates} showDay />
+                        </section>
+                    )}
+                    {!items.some((i) => i.kind === 'visit') && (
+                        <div className="ms-mytrips-check">
+                            <p><b>{t('mytrips.noVisitTitle')}</b> {t('mytrips.noVisitText')}</p>
+                            <div className="ms-mytrips-actions is-left">
+                                <button type="button" className="ms-mytrips-ghost" onClick={() => setEditing({ item: null, day: trip.starts_on })}>{t('mytrips.addVisit')}</button>
+                                <Link className="ms-mytrips-ghost" to={trip.region ? `/?region=${trip.region}` : '/'}>{t('mytrips.findDoctor')}</Link>
+                            </div>
+                        </div>
+                    )}
+                    {outsideSpan && (
+                        <div className="ms-mytrips-check">
+                            <p><b>{t('mytrips.outsideTitle', { count: tl.outside.length })}</b> {tl.outside.map((e) => `${e.title || t(`mytrips.kind.${e.kind}`)} (${dates.day(e.day)})`).join(', ')}</p>
+                            {daysBetween(outsideSpan.starts_on, outsideSpan.ends_on) <= 60 && (
+                                <div className="ms-mytrips-actions is-left">
+                                    <button type="button" className="ms-mytrips-ghost" onClick={() => void act(() => updateTrip(trip.id, outsideSpan))}>
+                                        {t('mytrips.stretch', { range: dates.range(outsideSpan.starts_on, outsideSpan.ends_on) })}
+                                    </button>
+                                </div>
+                            )}
+                        </div>
+                    )}
+
+                    <ol className="ms-mytrip-days">
+                        {tl.days.map(({ day, entries }, n) => (
+                            <li key={day} className={day === today() ? 'is-today' : day < today() ? 'is-past' : ''}>
+                                <h2><span>{t('mytrips.dayN', { n: n + 1 })}</span> {dates.long(day)}</h2>
+                                {entries.length === 0 && (
+                                    <button type="button" className="ms-mytrip-free" onClick={() => setEditing({ item: null, day })}>{t('mytrips.free')}</button>
+                                )}
+                                <ul>
+                                    {entries.map((e) => (
+                                        <li key={e.key}>
+                                            <EntryLine entry={e} dates={dates}>
+                                                {e.source === 'booked' && e.booking && e.phase !== 'stay' && (
+                                                    <button type="button" onClick={() => setOpen(open === e.key ? '' : e.key)} aria-expanded={open === e.key}>{open === e.key ? t('mytrips.hideTicket') : t('mytrips.ticket')}</button>
+                                                )}
+                                                {e.source !== 'booked' && e.phase !== 'stay' && (
+                                                    <button type="button" onClick={() => setEditing({ item: e.item, day: e.item.on_day })}>{t('mytrips.edit')}</button>
+                                                )}
+                                                {e.source === 'booked' && e.phase !== 'stay' && (
+                                                    <button type="button" onClick={() => void (async () => {
+                                                        if (await confirmDialog(t('mytrips.unlinkAsk'), { confirm: t('mytrips.unlinkYes'), cancel: t('book.cancelNo') })) await act(() => deleteItem(e.item.id));
+                                                    })()}>{t('mytrips.unlink')}</button>
+                                                )}
+                                            </EntryLine>
+                                            {open === e.key && e.booking && (
+                                                <div className="ms-mytrip-ticket">
+                                                    <TripTicket kind={e.booking.kind} reference={e.booking.reference} status={e.booking.status} test={e.booking.is_test} details={e.booking.details}
+                                                        paid={(e.booking as Reservation).total === null ? null : Number((e.booking as Reservation).total)}>
+                                                        <Link to="/trips?view=bookings">{t('mytrips.manageBooking')}</Link>
+                                                    </TripTicket>
+                                                </div>
+                                            )}
+                                        </li>
+                                    ))}
+                                </ul>
+                            </li>
+                        ))}
+                    </ol>
+                    {editing && (
+                        <ItemDialog trip={trip} item={editing.item} day={editing.day} lang={i18n.language}
+                            onClose={() => setEditing(null)}
+                            onSave={(v) => act(() => (editing.item ? updateItem(editing.item.id, v) : addItem(trip.id, v))).then(() => setEditing(null))}
+                            onDelete={editing.item ? () => act(() => deleteItem(editing.item!.id)).then(() => setEditing(null)) : undefined} />
+                    )}
+                </>
+            )}
+        </main>
+    );
+}
+
+function EntryLine({ entry: e, dates, showDay, children }: { entry: Entry; dates: ReturnType<typeof useDates>; showDay?: boolean; children?: ReactNode }) {
+    const { t } = useTranslation();
+    const I = ICON[e.kind];
+    const label = e.phase === 'in' ? t('mytrips.checkIn') : e.phase === 'out' ? t('mytrips.checkOut') : e.phase === 'stay' ? t('mytrips.staying') : '';
+    const source = e.source === 'booked' ? t('mytrips.srcBooked') : e.source === 'requested' ? t('mytrips.srcRequested') : t('mytrips.srcManual');
+    return (
+        <div className={`ms-mytrip-entry is-${e.kind}${e.phase === 'stay' ? ' is-stay' : ''}${e.cancelled ? ' is-cancelled' : ''}`}>
+            <span className="ms-mytrip-time">{showDay ? dates.day(e.day) : ''}{showDay && e.time ? ' · ' : ''}{e.time ? dates.time(e.time) : ''}</span>
+            <i aria-hidden="true"><I size={18} /></i>
+            <span className="ms-mytrip-what">
+                <b>{label && <span>{label} · </span>}{e.title || t(`mytrips.kind.${e.kind}`)}</b>
+                {(e.place || e.confirmation) && e.phase !== 'stay' && <small>{[e.place, e.confirmation && `#${e.confirmation}`].filter(Boolean).join(' · ')}</small>}
+                {e.notes && e.phase !== 'stay' && <small className="ms-mytrip-notes">{e.notes}</small>}
+                {e.phase !== 'stay' && (
+                    <span className="ms-mytrip-tags">
+                        <em className={`is-${e.source}`}>{source}</em>
+                        {e.cancelled && <em className="is-cancelled">{t('ticket.cancelled')}</em>}
+                        {e.test && <em>{t('ticket.test')}</em>}
+                    </span>
+                )}
+            </span>
+            {children && <span className="ms-mytrip-do">{children}</span>}
+        </div>
+    );
+}
+
+function RenameTrip({ trip, onDone }: { trip: Trip; onDone: (name: string | null) => void }) {
+    const { t } = useTranslation();
+    const [name, setName] = useState(trip.name);
+    const ref = useRef<HTMLInputElement>(null);
+    useEffect(() => { ref.current?.select(); }, []);
+    const done = () => onDone(name.trim() && name.trim() !== trip.name ? name.trim().slice(0, 80) : null);
+    return (
+        <form className="ms-mytrip-rename" onSubmit={(e) => { e.preventDefault(); done(); }}>
+            <input ref={ref} value={name} maxLength={80} aria-label={t('mytrips.rename')} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => { if (e.key === 'Escape') onDone(null); }} />
+            <button type="submit" className="ms-mytrips-primary">{t('mytrips.save')}</button>
+        </form>
+    );
+}
+
+function Redate({ trip, onDone }: { trip: Trip; onDone: (v: { starts_on: string; ends_on: string } | null) => void }) {
+    const { t } = useTranslation();
+    const [d, setD] = useState({ checkin: trip.starts_on, checkout: trip.ends_on });
+    const [error, setError] = useState('');
+    const save = () => {
+        const ends = d.checkout || d.checkin;
+        if (!d.checkin) { setError(t('mytrips.errDates')); return; }
+        if (daysBetween(d.checkin, ends) > 60) { setError(t('mytrips.errLong')); return; }
+        onDone({ starts_on: d.checkin, ends_on: ends });
+    };
+    return (
+        <div className="ms-mytrips-panel">
+            <div className="ms-mytrips-dates ms-hotels-datebar"><StayDates kind="plan" idPrefix="redate" checkin={d.checkin} checkout={d.checkout} onChange={setD} /></div>
+            <p className="ms-mytrips-note">{t('mytrips.redateNote')}</p>
+            {error && <p className="ms-book-error" role="alert">{error}</p>}
+            <div className="ms-mytrips-actions">
+                <button type="button" className="ms-mytrips-ghost" onClick={() => onDone(null)}>{t('mytrips.cancel')}</button>
+                <button type="button" className="ms-mytrips-primary" onClick={save}>{t('mytrips.save')}</button>
+            </div>
+        </div>
+    );
+}
+
+const TIMES = Array.from({ length: 96 }, (_, i) => `${String(Math.floor(i / 4)).padStart(2, '0')}:${String((i % 4) * 15).padStart(2, '0')}`);
+
+/** Adding or changing a typed-in item, in a dialog. */
+function ItemDialog({ trip, item, day, lang, onClose, onSave, onDelete }: {
+    trip: Trip; item: TripItem | null; day: string; lang: string;
+    onClose: () => void; onSave: (v: ItemInput) => Promise<void>; onDelete?: () => Promise<void>;
+}) {
+    const { t } = useTranslation();
+    const ref = useRef<HTMLDialogElement>(null);
+    const dates = useDates();
+    const [v, setV] = useState<ItemInput>(() => ({
+        kind: item?.kind ?? 'visit', on_day: item?.on_day ?? day, at_time: item?.at_time?.slice(0, 5) ?? null,
+        until_day: item?.until_day ?? null, until_time: item?.until_time?.slice(0, 5) ?? null,
+        title: item?.title ?? '', place: item?.place ?? '', confirmation: item?.confirmation ?? '', notes: item?.notes ?? '',
+    }));
+    const [busy, setBusy] = useState(false);
+    const [error, setError] = useState('');
+    useEffect(() => { ref.current?.showModal(); }, []);
+    // A day either side of the trip, so the night before or the way home fits.
+    const days = tripDays({ starts_on: addDays(trip.starts_on, -1), ends_on: addDays(trip.ends_on, 1) });
+    const set = (patch: Partial<ItemInput>) => setV((x) => ({ ...x, ...patch }));
+    const submit = async (e: React.FormEvent) => {
+        e.preventDefault();
+        if (!v.title.trim()) { setError(t('mytrips.errTitle')); return; }
+        if (v.until_day && v.until_day < v.on_day) { setError(t('mytrips.errUntil')); return; }
+        setBusy(true);
+        await onSave({ ...v, title: v.title.trim(), place: v.place.trim(), confirmation: v.confirmation.trim(), notes: v.notes.trim(), until_day: v.kind === 'hotel' ? v.until_day : null, until_time: v.kind === 'hotel' ? v.until_time : null });
+        setBusy(false);
+    };
+    const daySelect = (value: string, onChange: (d: string) => void, label: string, empty?: string) => (
+        <label>{label}
+            <Select value={value} onChange={onChange} aria-label={label}>
+                {empty !== undefined && <option value="">{empty}</option>}
+                {days.map((d) => <option key={d} value={d}>{dates.day(d)}</option>)}
+            </Select>
+        </label>
+    );
+    const timeSelect = (value: string | null, onChange: (x: string | null) => void, label: string) => (
+        <label>{label}
+            <Select value={value ?? ''} onChange={(x) => onChange(x || null)} aria-label={label}>
+                <option value="">{t('mytrips.noTime')}</option>
+                {TIMES.map((x) => <option key={x} value={x}>{dates.time(x)}</option>)}
+            </Select>
+        </label>
+    );
+    return (
+        <dialog ref={ref} className="ms-mytrip-dialog" onClose={onClose} lang={lang}>
+            <form onSubmit={(e) => void submit(e)}>
+                <h2>{item ? t('mytrips.editTitle') : t('mytrips.addTitle')}</h2>
+                <fieldset className="ms-mytrip-kinds">
+                    <legend className="sr-only">{t('mytrips.whatKind')}</legend>
+                    {MANUAL_KINDS.map((k) => {
+                        const I = ICON[k];
+                        return (
+                            <label key={k} className={v.kind === k ? 'is-on' : ''}>
+                                <input type="radio" name="kind" value={k} checked={v.kind === k} onChange={() => set({ kind: k })} className="sr-only" />
+                                <I size={18} /><span>{t(`mytrips.kind.${k}`)}</span>
+                            </label>
+                        );
+                    })}
+                </fieldset>
+                <div className="ms-book-fields">
+                    <label className="is-wide">{t(`mytrips.titleFor.${v.kind}`)}
+                        <input value={v.title} maxLength={120} onChange={(e) => set({ title: e.target.value })} placeholder={t(`mytrips.titleHint.${v.kind}`)} aria-invalid={Boolean(error && !v.title.trim())} />
+                    </label>
+                    {daySelect(v.on_day, (d) => set({ on_day: d }), v.kind === 'hotel' ? t('mytrips.checkIn') : t('mytrips.day'))}
+                    {timeSelect(v.at_time, (x) => set({ at_time: x }), t('mytrips.time'))}
+                    {v.kind === 'hotel' && daySelect(v.until_day ?? '', (d) => set({ until_day: d || null }), t('mytrips.checkOut'), t('mytrips.noDay'))}
+                    <label className="is-wide">{t('mytrips.place')}
+                        <input value={v.place} maxLength={200} onChange={(e) => set({ place: e.target.value })} placeholder={t('mytrips.placeHint')} />
+                    </label>
+                    <label>{t('mytrips.confirmation')}
+                        <input value={v.confirmation} maxLength={60} onChange={(e) => set({ confirmation: e.target.value })} />
+                    </label>
+                    <label className="is-wide">{t('mytrips.notes')}
+                        <textarea value={v.notes} maxLength={1000} rows={3} onChange={(e) => set({ notes: e.target.value })} />
+                    </label>
+                </div>
+                {v.kind === 'visit' && <p className="ms-mytrips-note">{t('mytrips.visitNote')}</p>}
+                {error && <p className="ms-book-error" role="alert">{error}</p>}
+                <div className="ms-mytrips-actions">
+                    {onDelete && <button type="button" className="ms-mytrips-ghost is-danger is-start" disabled={busy} onClick={() => void onDelete()}>{t('mytrips.remove')}</button>}
+                    <button type="button" className="ms-mytrips-ghost" onClick={() => ref.current?.close()}>{t('mytrips.cancel')}</button>
+                    <button type="submit" className="ms-mytrips-primary" disabled={busy}>{busy ? t('book.working') : t('mytrips.save')}</button>
+                </div>
+            </form>
+        </dialog>
+    );
+}
