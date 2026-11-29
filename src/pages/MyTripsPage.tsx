@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { confirmDialog } from '../components/form/confirm';
 import { Select } from '../components/form/Select';
 import { StayDates } from '../components/hotels/StayDates';
-import { IconBed, IconBorder, IconCar, IconChevronLeft, IconClinic, IconClipboard, IconMeal, IconPlane, IconSparkle } from '../components/icons/Icons';
+import { IconBed, IconBorder, IconCar, IconChevronLeft, IconClinic, IconClipboard, IconMapPin, IconMeal, IconPlane, IconSparkle } from '../components/icons/Icons';
 import { TAB_ART } from '../components/icons/categoryArt';
 import { TripTicket } from '../components/travel/TripTicket';
 import { useSession } from '../hooks/useSession';
@@ -25,6 +25,7 @@ function useDates() {
         const f = (iso: string, o: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat(locale, { ...o, timeZone: 'UTC' }).format(new Date(`${iso.slice(0, 10)}T00:00:00Z`));
         return {
             day: (iso: string) => f(iso, { weekday: 'short', month: 'short', day: 'numeric' }),
+            parts: (iso: string) => ({ wd: f(iso, { weekday: 'short' }).replace('.', ''), d: f(iso, { day: 'numeric' }), m: f(iso, { month: 'short' }).replace('.', '') }),
             long: (iso: string) => { const s = f(iso, { weekday: 'long', month: 'long', day: 'numeric' }); return s.charAt(0).toUpperCase() + s.slice(1); },
             range: (a: string, b: string) => (a === b ? f(a, { month: 'short', day: 'numeric', year: 'numeric' }) : `${f(a, { month: 'short', day: 'numeric' })} – ${f(b, { month: 'short', day: 'numeric', year: 'numeric' })}`),
             time: (hhmm: string) => new Intl.DateTimeFormat(locale, { hour: 'numeric', minute: '2-digit', timeZone: 'UTC' }).format(new Date(`2000-01-01T${hhmm}:00Z`)),
@@ -262,6 +263,24 @@ export function TripPage() {
         ends_on: [trip!.ends_on, ...tl.outside.map((e) => e.day)].sort().at(-1)!,
     } : null;
 
+    const rel = (day: string) => {
+        const n = daysBetween(today(), day);
+        return n === 0 ? t('mytrips.today') : n === 1 ? t('mytrips.tomorrow') : n > 1 ? t('mytrips.inDays', { count: n }) : '';
+    };
+    const status = trip ? (trip.ends_on < today() ? t('mytrips.ended') : trip.starts_on <= today() ? t('mytrips.now') : rel(trip.starts_on)) : '';
+    const unlink = (e: Entry) => void (async () => {
+        if (await confirmDialog(t('mytrips.unlinkAsk'), { confirm: t('mytrips.unlinkYes'), cancel: t('book.cancelNo') })) await act(() => deleteItem(e.item.id));
+    })();
+    const actionsFor = (e: Entry) => (
+        <>
+            {e.source === 'booked' && e.booking && (
+                <button type="button" onClick={() => setOpen(open === e.key ? '' : e.key)} aria-expanded={open === e.key}>{open === e.key ? t('mytrips.hideTicket') : t('mytrips.ticket')}</button>
+            )}
+            {e.source !== 'booked' && <button type="button" onClick={() => setEditing({ item: e.item, day: e.item.on_day })}>{t('mytrips.edit')}</button>}
+            {e.source === 'booked' && <button type="button" className="is-quiet" onClick={() => unlink(e)}>{t('mytrips.unlink')}</button>}
+        </>
+    );
+
     return (
         <main id="main-content" className="ms-book ms-mytrips">
             <Link to="/trips" className="ms-mytrips-back"><IconChevronLeft size={16} /> {t('mytrips.title')}</Link>
@@ -270,27 +289,26 @@ export function TripPage() {
             {trip && tl && (
                 <>
                     <header className="ms-mytrip-hero">
+                        {status && <span className="ms-mytrip-status">{status}</span>}
                         {renaming ? (
                             <RenameTrip trip={trip} onDone={(name) => { setRenaming(false); if (name) void act(() => updateTrip(trip.id, { name })); }} />
                         ) : (
-                            <h1><button type="button" onClick={() => setRenaming(true)} aria-label={t('mytrips.rename')}>{trip.name}</button></h1>
+                            <h1><button type="button" onClick={() => setRenaming(true)} title={t('mytrips.rename')}>{trip.name}</button></h1>
                         )}
-                        <p>{dates.range(trip.starts_on, trip.ends_on)} · {t('mytrips.days', { count: tripDays(trip).length })}{trip.region ? ` · ${CITY[trip.region]}` : ''}</p>
+                        <ul className="ms-mytrip-facts">
+                            <li>{dates.range(trip.starts_on, trip.ends_on)}</li>
+                            <li>{t('mytrips.days', { count: tripDays(trip).length })}</li>
+                            {trip.region && <li><IconMapPin size={15} /> {CITY[trip.region]}</li>}
+                        </ul>
                         <div className="ms-mytrips-actions is-left">
-                            <button type="button" className="ms-mytrips-primary" onClick={() => setEditing({ item: null, day: tl.days.find((d) => d.day >= today())?.day ?? trip.starts_on })}>{t('mytrips.add')}</button>
+                            <button type="button" className="ms-mytrips-primary" onClick={() => setEditing({ item: null, day: tl.days.find((d) => d.day >= today())?.day ?? trip.starts_on })}>+ {t('mytrips.add')}</button>
                             <button type="button" className="ms-mytrips-ghost" onClick={() => setRedating((v) => !v)} aria-expanded={redating}>{t('mytrips.changeDates')}</button>
-                            <button type="button" className="ms-mytrips-ghost is-danger" onClick={() => void remove()}>{t('mytrips.delete')}</button>
                         </div>
                         {redating && <Redate trip={trip} onDone={(v) => { setRedating(false); if (v) void act(() => updateTrip(trip.id, v)); }} />}
                     </header>
                     {error && <p className="ms-book-error" role="alert">{error}</p>}
 
-                    {next && (
-                        <section className="ms-mytrip-next" aria-label={t('mytrips.nextUp')}>
-                            <span>{t('mytrips.nextUp')}</span>
-                            <EntryLine entry={next} dates={dates} showDay />
-                        </section>
-                    )}
+                    {next && <NextUp entry={next} dates={dates} when={rel(next.day)} />}
                     {!items.some((i) => i.kind === 'visit') && (
                         <div className="ms-mytrips-check">
                             <p><b>{t('mytrips.noVisitTitle')}</b> {t('mytrips.noVisitText')}</p>
@@ -314,42 +332,43 @@ export function TripPage() {
                     )}
 
                     <ol className="ms-mytrip-days">
-                        {tl.days.map(({ day, entries }, n) => (
-                            <li key={day} className={day === today() ? 'is-today' : day < today() ? 'is-past' : ''}>
-                                <h2><span>{t('mytrips.dayN', { n: n + 1 })}</span> {dates.long(day)}</h2>
-                                {entries.length === 0 && (
-                                    <button type="button" className="ms-mytrip-free" onClick={() => setEditing({ item: null, day })}>{t('mytrips.free')}</button>
-                                )}
-                                <ul>
-                                    {entries.map((e) => (
-                                        <li key={e.key}>
-                                            <EntryLine entry={e} dates={dates}>
-                                                {e.source === 'booked' && e.booking && e.phase !== 'stay' && (
-                                                    <button type="button" onClick={() => setOpen(open === e.key ? '' : e.key)} aria-expanded={open === e.key}>{open === e.key ? t('mytrips.hideTicket') : t('mytrips.ticket')}</button>
+                        {tl.days.map(({ day, entries }, n) => {
+                            const stays = entries.filter((e) => e.phase === 'stay');
+                            const rows = entries.filter((e) => e.phase !== 'stay');
+                            return (
+                                <li key={day} className={day === today() ? 'is-today' : day < today() ? 'is-past' : ''}>
+                                    <h2>
+                                        <span className="ms-mytrip-daytile" aria-hidden="true"><b>{dates.parts(day).d}</b><small>{dates.parts(day).m}</small></span>
+                                        <span><small>{t('mytrips.dayN', { n: n + 1 })}{day === today() ? ` · ${t('mytrips.today')}` : ''}</small>{dates.long(day)}</span>
+                                    </h2>
+                                    <ul>
+                                        {rows.map((e) => (
+                                            <li key={e.key}>
+                                                <EntryCard entry={e} dates={dates}>{actionsFor(e)}</EntryCard>
+                                                {open === e.key && e.booking && (
+                                                    <div className="ms-mytrip-ticket">
+                                                        <TripTicket kind={e.booking.kind} reference={e.booking.reference} status={e.booking.status} test={e.booking.is_test} details={e.booking.details}
+                                                            paid={(e.booking as Reservation).total === null ? null : Number((e.booking as Reservation).total)}>
+                                                            <Link to="/trips?view=bookings">{t('mytrips.manageBooking')}</Link>
+                                                        </TripTicket>
+                                                    </div>
                                                 )}
-                                                {e.source !== 'booked' && e.phase !== 'stay' && (
-                                                    <button type="button" onClick={() => setEditing({ item: e.item, day: e.item.on_day })}>{t('mytrips.edit')}</button>
-                                                )}
-                                                {e.source === 'booked' && e.phase !== 'stay' && (
-                                                    <button type="button" onClick={() => void (async () => {
-                                                        if (await confirmDialog(t('mytrips.unlinkAsk'), { confirm: t('mytrips.unlinkYes'), cancel: t('book.cancelNo') })) await act(() => deleteItem(e.item.id));
-                                                    })()}>{t('mytrips.unlink')}</button>
-                                                )}
-                                            </EntryLine>
-                                            {open === e.key && e.booking && (
-                                                <div className="ms-mytrip-ticket">
-                                                    <TripTicket kind={e.booking.kind} reference={e.booking.reference} status={e.booking.status} test={e.booking.is_test} details={e.booking.details}
-                                                        paid={(e.booking as Reservation).total === null ? null : Number((e.booking as Reservation).total)}>
-                                                        <Link to="/trips?view=bookings">{t('mytrips.manageBooking')}</Link>
-                                                    </TripTicket>
-                                                </div>
-                                            )}
-                                        </li>
-                                    ))}
-                                </ul>
-                            </li>
-                        ))}
+                                            </li>
+                                        ))}
+                                        {stays.map((e) => (
+                                            <li key={e.key} className="ms-mytrip-staynote"><IconBed size={16} /> {t('mytrips.staying')} <b>{e.title}</b></li>
+                                        ))}
+                                        {rows.length === 0 && (
+                                            <li><button type="button" className="ms-mytrip-free" onClick={() => setEditing({ item: null, day })}>+ {t('mytrips.free')}</button></li>
+                                        )}
+                                    </ul>
+                                </li>
+                            );
+                        })}
                     </ol>
+                    <div className="ms-mytrip-foot">
+                        <button type="button" className="ms-mytrip-delete" onClick={() => void remove()}>{t('mytrips.delete')}</button>
+                    </div>
                     {editing && (
                         <ItemDialog trip={trip} item={editing.item} day={editing.day} lang={i18n.language}
                             onClose={() => setEditing(null)}
@@ -362,28 +381,58 @@ export function TripPage() {
     );
 }
 
-function EntryLine({ entry: e, dates, showDay, children }: { entry: Entry; dates: ReturnType<typeof useDates>; showDay?: boolean; children?: ReactNode }) {
+function useEntryText(e: Entry) {
     const { t } = useTranslation();
-    const I = ICON[e.kind];
-    const label = e.phase === 'in' ? t('mytrips.checkIn') : e.phase === 'out' ? t('mytrips.checkOut') : e.phase === 'stay' ? t('mytrips.staying') : '';
+    const label = e.phase === 'in' ? t('mytrips.checkIn') : e.phase === 'out' ? t('mytrips.checkOut') : t(`mytrips.kind.${e.kind}`);
     const source = e.source === 'booked' ? t('mytrips.srcBooked') : e.source === 'requested' ? t('mytrips.srcRequested') : t('mytrips.srcManual');
+    return { label, source, title: e.title || t(`mytrips.kind.${e.kind}`), t };
+}
+
+function Tags({ entry: e, source }: { entry: Entry; source: string }) {
+    const { t } = useTranslation();
     return (
-        <div className={`ms-mytrip-entry is-${e.kind}${e.phase === 'stay' ? ' is-stay' : ''}${e.cancelled ? ' is-cancelled' : ''}`}>
-            <span className="ms-mytrip-time">{showDay ? dates.day(e.day) : ''}{showDay && e.time ? ' · ' : ''}{e.time ? dates.time(e.time) : ''}</span>
-            <i aria-hidden="true"><I size={18} /></i>
-            <span className="ms-mytrip-what">
-                <b>{label && <span>{label} · </span>}{e.title || t(`mytrips.kind.${e.kind}`)}</b>
-                {(e.place || e.confirmation) && e.phase !== 'stay' && <small>{[e.place, e.confirmation && `#${e.confirmation}`].filter(Boolean).join(' · ')}</small>}
-                {e.notes && e.phase !== 'stay' && <small className="ms-mytrip-notes">{e.notes}</small>}
-                {e.phase !== 'stay' && (
-                    <span className="ms-mytrip-tags">
-                        <em className={`is-${e.source}`}>{source}</em>
-                        {e.cancelled && <em className="is-cancelled">{t('ticket.cancelled')}</em>}
-                        {e.test && <em>{t('ticket.test')}</em>}
-                    </span>
-                )}
-            </span>
-            {children && <span className="ms-mytrip-do">{children}</span>}
+        <span className="ms-mytrip-tags">
+            <em className={`is-${e.source}`}>{source}</em>
+            {e.cancelled && <em className="is-cancelled">{t('ticket.cancelled')}</em>}
+            {e.test && <em>{t('ticket.test')}</em>}
+        </span>
+    );
+}
+
+/** The next thing to do, as the page's hero card: a date tile, what, when and where. */
+function NextUp({ entry: e, dates, when }: { entry: Entry; dates: ReturnType<typeof useDates>; when: string }) {
+    const { label, source, title, t } = useEntryText(e);
+    const I = ICON[e.kind];
+    const p = dates.parts(e.day);
+    return (
+        <section className={`ms-mytrip-next is-${e.kind}`} aria-label={t('mytrips.nextUp')}>
+            <span className="ms-mytrip-next-date" aria-hidden="true"><small>{p.wd}</small><b>{p.d}</b><small>{p.m}</small></span>
+            <div className="ms-mytrip-next-body">
+                <span className="ms-mytrip-next-eyebrow">{[t('mytrips.nextUp'), when].filter(Boolean).join(' · ')}</span>
+                <b>{title}</b>
+                <small>{[label, e.time ? dates.time(e.time) : '', e.place].filter(Boolean).join(' · ')}</small>
+                <Tags entry={e} source={source} />
+            </div>
+            <i aria-hidden="true"><I size={30} /></i>
+        </section>
+    );
+}
+
+/** One thing on a day: a card with its kind, time, title, place and what can be done. */
+function EntryCard({ entry: e, dates, children }: { entry: Entry; dates: ReturnType<typeof useDates>; children?: ReactNode }) {
+    const { label, source, title } = useEntryText(e);
+    const I = ICON[e.kind];
+    return (
+        <div className={`ms-mytrip-entry is-${e.kind}${e.cancelled ? ' is-cancelled' : ''}`}>
+            <i aria-hidden="true"><I size={20} /></i>
+            <div className="ms-mytrip-what">
+                <span className="ms-mytrip-eyebrow">{label}{e.time && <span className="ms-mytrip-time">{dates.time(e.time)}</span>}</span>
+                <b>{title}</b>
+                {(e.place || e.confirmation) && <small>{[e.place, e.confirmation && `#${e.confirmation}`].filter(Boolean).join(' · ')}</small>}
+                {e.notes && <small className="ms-mytrip-notes">{e.notes}</small>}
+                <Tags entry={e} source={source} />
+            </div>
+            {children && <div className="ms-mytrip-do">{children}</div>}
         </div>
     );
 }
