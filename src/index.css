@@ -1942,6 +1942,10 @@ select option {
 }
 a.ms-hotel:hover img, a.ms-hotel:hover .ms-hotel-mono { transform: scale(1.05); }
 a.ms-hotel:focus-visible { outline: 3px solid var(--brand); outline-offset: 2px; }
+.ms-hotel-rate { margin: 0.45rem 0 0; display: flex; flex-direction: column; line-height: 1.35; text-shadow: 0 1px 10px rgba(0, 0, 0, 0.6); }
+.ms-hotel-rate b { font-size: 0.95rem; }
+.ms-hotel-rate small { font-size: 0.74rem; font-weight: 600; opacity: 0.9; }
+.ms-hotels-ratenote { margin: 0 0 0.9rem; font-size: 0.8rem; color: var(--gray-500); }
 .ms-hotel--compact .ms-hotel-text { padding: 0.9rem 1rem 1rem; }
 .ms-hotel--compact .ms-hotel-name { font-size: 1.02rem; }
 .ms-hotels-list .ms-hotel, .ms-stay-list .ms-hotel { aspect-ratio: 4 / 3; }
@@ -2933,4 +2937,92 @@ a.ms-hotel:focus-visible { outline: 3px solid var(--brand); outline-offset: 2px;
 .ms-flight-fare small { display: block; margin-top: 0.15rem; font-size: 0.78rem; color: var(--gray-400); }
 @media (min-width: 761px) {
   .ms-hotel-search:not(.ms-flight-search) .ms-guests { flex: 1.4; min-width: 11rem; }
+}
+
+/* Test booking (pages/HotelBookPage.tsx). Theme tokens only, so it reads in light and dark. */
+.ms-book { max-width: 44rem; margin: 0 auto; padding: 1.5rem 1rem 5rem; }
+.ms-book h1 { margin: 0.4rem 0 0.2rem; font-size: 1.7rem; }
+.ms-book h2 { margin: 1.6rem 0 0.7rem; font-size: 1.1rem; }
+.ms-book-test { margin: 0 0 1rem; padding: 0.55rem 0.8rem; border-radius: var(--radius-sm); border: 1px solid var(--star); color: var(--white); font-weight: 600; font-size: 0.82rem; }
+.ms-book-sub { color: var(--gray-400); }
+.ms-book-steps { list-style: none; display: flex; flex-wrap: wrap; gap: 0.5rem 1.4rem; margin-top: 1.1rem; padding-bottom: 0.9rem; border-bottom: 1px solid var(--border); font-size: 0.82rem; color: var(--gray-500); }
+.ms-book-steps li { display: flex; align-items: center; gap: 0.45rem; }
+.ms-book-steps b { display: grid; place-items: center; width: 1.35rem; height: 1.35rem; border-radius: 50%; border: 1px solid var(--border-strong); font-size: 0.72rem; }
+.ms-book-steps li.on { color: var(--white); font-weight: 700; }
+.ms-book-steps li.on b { background: var(--brand); border-color: var(--brand); color: var(--on-brand); }
+.ms-book-steps li.done b { border-color: var(--accent); color: var(--accent); }
+.ms-book-skel { height: 9rem; border-radius: var(--radius); margin-bottom: 0.8rem; }
+.ms-book-rooms { list-style: none; display: grid; gap: 0.9rem; }
+.ms-book-room { border: 1px solid var(--border-strong); border-radius: var(--radius); overflow: hidden; background: var(--surface); }
+.ms-book-roomhead { display: flex; gap: 1rem; padding: 0.9rem; align-items: center; }
+.ms-book-room .ms-book-thumb { position: relative; width: 11rem; height: 7.5rem; padding: 0; border: 0; border-radius: var(--radius-sm); background: var(--surface-hover); overflow: hidden; flex: none; }
+.ms-book-thumb img { width: 100%; height: 100%; object-fit: cover; }
+.ms-book-thumb span { position: absolute; right: 0.4rem; bottom: 0.4rem; padding: 0.15rem 0.5rem; border-radius: var(--radius-pill); background: rgba(0, 0, 0, 0.7); color: #fff; font-size: 0.72rem; font-weight: 700; }
+.ms-book-mosaic { position: relative; display: grid; grid-template-columns: 2fr 1fr 1fr; grid-template-rows: repeat(2, 7.5rem); gap: 0.35rem; margin-top: 1rem; border-radius: var(--radius); overflow: hidden; }
+.ms-book-mosaic > button:not(.ms-book-allphotos) { padding: 0; min-width: 0; min-height: 0; background: var(--surface); }
+.ms-book-mosaic > button:first-child { grid-row: span 2; }
+.ms-book-mosaic img { width: 100%; height: 100%; object-fit: cover; }
+.ms-book-mosaic--one { grid-template-columns: 1fr; }
+.ms-book-allphotos { position: absolute; right: 0.6rem; bottom: 0.6rem; padding: 0.45rem 0.9rem; border-radius: var(--radius-pill); background: rgba(0, 0, 0, 0.75); color: #fff; font-size: 0.8rem; font-weight: 700; }
+.ms-viewer { width: 100vw; max-width: 100vw; height: 100dvh; max-height: 100dvh; border: 0; padding: 0.8rem; background: #0b0c0e; color: #fff; }
+.ms-viewer[open] { display: flex; flex-direction: column; gap: 0.6rem; }
+.ms-viewer header { display: flex; justify-content: space-between; align-items: center; gap: 1rem; font-size: 0.9rem; }
+.ms-viewer header span { margin-left: 0.6rem; opacity: 0.7; }
+.ms-viewer button { color: #fff; background: rgba(255, 255, 255, 0.14); border-radius: var(--radius-pill); font-weight: 700; }
+.ms-viewer header button { padding: 0.5rem 1rem; font-size: 0.85rem; }
+.ms-viewer-stage { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; gap: 0.6rem; }
+.ms-viewer-stage img { flex: 1; min-width: 0; height: 100%; object-fit: contain; }
+.ms-viewer-stage button { flex: none; width: 2.6rem; height: 2.6rem; font-size: 1.5rem; line-height: 1; }
+.ms-book-roomhead div { min-width: 0; }
+.ms-book-roomhead h3 { font-size: 1.02rem; line-height: 1.3; }
+.ms-book-roomhead p { margin-top: 0.25rem; font-size: 0.82rem; color: var(--gray-400); }
+.ms-book-room ul { list-style: none; }
+.ms-book-room ul li { display: grid; grid-template-columns: 1fr auto auto; align-items: center; gap: 1rem; padding: 0.8rem 0.9rem; border-top: 1px solid var(--border); }
+.ms-book-room ul li > p:first-child { display: flex; flex-direction: column; font-size: 0.82rem; color: var(--gray-400); min-width: 0; }
+.ms-book-room ul li > p:first-child b { font-size: 0.9rem; color: var(--white); }
+.ms-book-free { color: var(--accent); }
+.ms-book-amount { display: flex; flex-direction: column; align-items: flex-end; text-align: right; font-size: 0.76rem; color: var(--gray-400); }
+.ms-book-amount b { font-size: 1.15rem; color: var(--white); }
+.ms-book-room button, .ms-book-go, .ms-book-cancel, .ms-book-confirm button { padding: 0.65rem 1.25rem; border-radius: var(--radius-pill); border: 1px solid var(--brand); background: var(--brand); color: var(--on-brand); font-weight: 700; font-size: 0.88rem; }
+.ms-book-summary { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 1rem; margin-top: 1.2rem; padding: 1.1rem; border: 1px solid var(--border-strong); border-radius: var(--radius); background: var(--surface); }
+.ms-book-summary h2 { margin: 0 0 0.3rem; }
+.ms-book-summary p { font-size: 0.84rem; color: var(--gray-400); }
+.ms-book-summary .ms-book-error { flex-basis: 100%; color: var(--red); }
+.ms-book-change { margin-top: 0.6rem; padding: 0; background: none; color: var(--white); text-decoration: underline; font-size: 0.84rem; font-weight: 600; }
+.ms-book-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr)); gap: 0.8rem; }
+.ms-book-fields label { display: flex; flex-direction: column; gap: 0.3rem; font-size: 0.82rem; font-weight: 700; }
+.ms-book-fields input { min-width: 0; padding: 0.75rem 0.85rem; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--surface); color: var(--white); font-weight: 400; }
+.ms-book-fields input:disabled { opacity: 0.65; }
+.ms-book-go { margin-top: 1.1rem; width: 100%; padding: 0.85rem; }
+.ms-book-go:disabled { opacity: 0.6; cursor: default; }
+.ms-book-cancel, .ms-book-confirm button { background: transparent; color: var(--white); border-color: var(--border-strong); }
+.ms-book-confirm { display: flex; flex-wrap: wrap; gap: 0.6rem; align-items: center; }
+.ms-book-confirm span { flex: 1 0 100%; }
+.ms-book-error { margin-top: 0.8rem; color: var(--red); font-weight: 700; }
+.ms-book-alt { margin-top: 2rem; font-size: 0.85rem; text-decoration: underline; }
+.ms-book-facts { display: grid; grid-template-columns: auto 1fr; gap: 0.4rem 1rem; margin-top: 0.8rem; }
+.ms-book-facts dt { color: var(--gray-400); }
+.ms-book-facts dd { font-weight: 700; }
+.ms-book-facts ~ p { margin-top: 1rem; }
+.ms-book-when { margin-top: 1.1rem; }
+.ms-book-when > p { margin-bottom: 0.5rem; }
+.ms-book-whenrow { display: flex; flex-wrap: wrap; gap: 0.7rem; align-items: stretch; }
+.ms-book-none { padding: 1rem; border: 1px solid var(--border-strong); border-radius: var(--radius); background: var(--surface); }
+.ms-book-none p { margin-bottom: 0.8rem; }
+.ms-book-none .ms-book-go { display: block; margin-top: 0; text-align: center; text-decoration: none; }
+#ms-pay { min-height: 3rem; margin-top: 0.8rem; }
+#ms-pay button[type='submit'] { width: 100%; margin-top: 0.9rem; padding: 0.85rem 1.3rem; border-radius: var(--radius-pill); background: var(--brand); color: var(--on-brand); font-weight: 700; }
+#ms-pay button:disabled { opacity: 0.6; cursor: default; }
+@media (max-width: 520px) {
+  .ms-book-roomhead { flex-direction: column; align-items: stretch; }
+  .ms-book-room .ms-book-thumb { width: 100%; height: 11rem; }
+  .ms-book-mosaic { grid-template-columns: 1fr; grid-template-rows: 12rem; }
+  .ms-book-mosaic > button:first-child { grid-row: auto; }
+  .ms-book-mosaic > button:not(:first-child):not(.ms-book-allphotos) { display: none; }
+  .ms-viewer-stage { position: relative; }
+  .ms-viewer-stage button { position: absolute; bottom: 0.5rem; }
+  .ms-viewer-stage button:first-child { left: 0.5rem; }
+  .ms-viewer-stage button:last-child { right: 0.5rem; }
+  .ms-book-room ul li { grid-template-columns: 1fr auto; }
+  .ms-book-room ul li button { grid-column: 1 / -1; }
 }

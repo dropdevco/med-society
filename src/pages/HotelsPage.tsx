@@ -11,6 +11,8 @@ import { HotelSkeleton } from '../components/hotels/HotelSkeleton';
 import { StayDates } from '../components/hotels/StayDates';
 import { validOccupancy, validStay, type Occupancy } from '../utils/hotelLinks';
 import { GuestsPicker } from '../components/hotels/GuestsPicker';
+import { useHotelRates } from '../utils/hotelRates';
+import { BOOKING_ON } from '../utils/hotelBooking';
 import { HOTEL_AMENITIES, type Hotel, type HotelAmenity } from '../types/hotel';
 import { distanceKm } from '../utils/geo';
 import { isRegionId, readLastRegion, regionOf, REGIONS, writeLastRegion, type RegionId } from '../utils/region';
@@ -136,6 +138,22 @@ export function HotelsPage() {
     const crossingFromOrigin = origin && side === 'us' ? nearestCrossing(origin, region) : null;
     const lang = i18n.language.startsWith('es') ? 'es' : 'en';
 
+    // Live prices: one query for this city side and stay, shared with every visitor asking the same.
+    const { prices, loading: pricing } = useHotelRates(region, side, stay, guests);
+    const priced = prices !== null && Object.keys(prices.rates).length > 0;
+    const bookable = BOOKING_ON;
+
+    // Hotels with no price for this stay are leads (docs/travel-booking.md): recorded once per search.
+    const leadsFor = useRef('');
+    useEffect(() => {
+        if (!prices || !hotels?.length || !stay) return;
+        const key = `${listKey}:${stay.checkin}:${stay.checkout}`;
+        if (leadsFor.current === key) return;
+        leadsFor.current = key;
+        const unpriced = hotels.filter((h) => !prices.rates[h.id]);
+        track('hotel_rates_result', { region, side, priced: hotels.length - unpriced.length, unpriced: unpriced.length, unpriced_ids: unpriced.map((h) => h.id).join(',') });
+    }, [prices, hotels, stay, listKey, region, side]);
+
     return (
         <main id="main-content" className="ms-hotels-page">
             <header className="ms-hotels-hero">
@@ -181,7 +199,7 @@ export function HotelsPage() {
                         <GuestsPicker value={guests} onChange={setGuests} compact />
                     </div>
                 </div>
-                <p className="ms-hotels-datehint">{stay ? t('hotels.datesSet') : t('hotels.datesHint')}</p>
+                {!bookable && <p className="ms-hotels-datehint">{stay ? t('hotels.datesSet') : t('hotels.datesHint')}</p>}
                 {origin && (
                     <p className="ms-hotels-near">
                         {crossingFromOrigin
@@ -191,6 +209,18 @@ export function HotelsPage() {
                     </p>
                 )}
             </header>
+
+            {(pricing || priced) && (
+                <p className="ms-hotels-ratenote" role="status">
+                    {pricing ? t('hotels.ratesLoading') : (
+                        <>
+                            {prices?.test && <b>{t('hotels.ratesTest')} </b>}
+                            {t(bookable ? 'book.listNote' : 'hotels.ratesNote')}
+                            {guests.children > 0 && ` ${t('hotels.ratesChildAge')}`}
+                        </>
+                    )}
+                </p>
+            )}
 
             {(pricesHere.length > 1 || amenitiesHere.length > 0) && (
                 <div className="ms-hotels-filters" role="group" aria-label={t('hotels.filtersLabel')}>
@@ -224,7 +254,8 @@ export function HotelsPage() {
                     )}
                     {rows.map(({ hotel, km }) => (
                         <HotelCard key={hotel.id} hotel={hotel} surface="hotels_page" distanceKm={km}
-                            fromName={origin?.name} providerId={origin?.id} checkin={stay?.checkin} checkout={stay?.checkout} guests={guests} />
+                            fromName={origin?.name} providerId={origin?.id} checkin={stay?.checkin} checkout={stay?.checkout} guests={guests}
+                            rate={prices?.rates[hotel.id]} nights={prices?.nights} />
                     ))}
                     {rows.length > 0 && <p className="ms-hotel-disclosure">{t('hotels.disclosure')}</p>}
                 </div>

@@ -1,4 +1,5 @@
 import { lazy, Suspense } from 'react';
+import { BOOKING_ON } from './utils/hotelBooking';
 import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { Navbar } from './components/layout/Navbar';
 import { Footer } from './components/layout/Footer';
@@ -15,6 +16,8 @@ import { NotFoundPage } from './pages/NotFoundPage';
 const AdminPage = lazy(() => import('./pages/AdminPage').then((m) => ({ default: m.AdminPage })));
 const GettingHerePage = lazy(() => import('./pages/GettingHerePage').then((m) => ({ default: m.GettingHerePage })));
 const HotelsPage = lazy(() => import('./pages/HotelsPage').then((m) => ({ default: m.HotelsPage })));
+const HotelBookPage = lazy(() => import('./pages/HotelBookPage').then((m) => ({ default: m.HotelBookPage })));
+const HotelBookDonePage = lazy(() => import('./pages/HotelBookPage').then((m) => ({ default: m.HotelBookDonePage })));
 import { ForumPage } from './pages/ForumPage';
 import { ForumThreadPage } from './pages/ForumThreadPage';
 import { FORUM_PATH } from './lib/forumRoutes';
@@ -66,6 +69,9 @@ function AppRoutes() {
         <Route path="/providers/:providerId" element={<ProviderPage />} />
         {/* Curated hotels near the clinics (docs/hotels.md). */}
         <Route path="/hotels" element={<Suspense fallback={null}><HotelsPage /></Suspense>} />
+        {/* Test booking through LiteAPI's sandbox (docs/travel-booking.md). Off in builds without the flag. */}
+        {BOOKING_ON && <Route path="/hotels/book" element={<Suspense fallback={null}><HotelBookPage /></Suspense>} />}
+        {BOOKING_ON && <Route path="/hotels/book/done" element={<Suspense fallback={null}><HotelBookDonePage /></Suspense>} />}
         {/* How to get to the clinics: airports, crossing, what to bring (docs/travel-booking.md, F2). */}
         <Route path="/getting-here" element={<Suspense fallback={null}><GettingHerePage /></Suspense>} />
         {/* The two forums, deployed but unlisted: random paths, no links
