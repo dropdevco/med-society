@@ -1802,6 +1802,7 @@ select option {
   font-weight: 650;
 }
 .ms-menu-link { color: var(--gray-300); }
+.ms-menu-theme { gap: 0.6rem; width: 100%; background: none; border: 0; text-align: left; cursor: pointer; flex-shrink: 0; }
 .ms-menu-link:hover { color: var(--white); background: var(--surface); }
 .ms-menu-link[aria-current="page"] { background: var(--brand); color: var(--on-brand); }
 .ms-menu-cta {

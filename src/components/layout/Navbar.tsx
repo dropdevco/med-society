@@ -31,8 +31,8 @@ export function Navbar() {
 
     const isSpanish = i18n.language.startsWith('es');
 
-    // The menu, at every width: the bar keeps the logo, language, theme and
-    // (from 700px up) "List your clinic"; every other destination lives here.
+    // The menu, at every width: the bar keeps the logo, language and (from
+    // 700px up) "List your clinic"; everything else lives here, theme included.
     const [menuOpen, setMenuOpen] = useState(false);
     // Following a link, or going back, lands on a new page: close the menu.
     // Adjusted during render (React's pattern for state that follows a prop),
@@ -159,25 +159,6 @@ export function Navbar() {
                     />
                 </div>
 
-                <button
-                    className="press"
-                    onClick={() => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))}
-                    title={t('nav.toggleTheme')}
-                    aria-label={t('nav.toggleTheme')}
-                    style={{
-                        background: 'var(--surface)',
-                        border: '1px solid var(--border)',
-                        color: 'var(--white)',
-                        width: 38, height: 38,
-                        borderRadius: '50%',
-                        display: 'flex', alignItems: 'center', justifyContent: 'center',
-                    }}
-                    onMouseEnter={(e) => { e.currentTarget.style.borderColor = 'var(--gold)'; }}
-                    onMouseLeave={(e) => { e.currentTarget.style.borderColor = 'var(--border)'; }}
-                >
-                    {theme === 'dark' ? <IconSun size={18} /> : <IconMoon size={18} />}
-                </button>
-
                 {/*
                   The clinic-facing page used to be a peer nav link, which made
                   the one thing we want a clinic owner to do look like a second
@@ -230,6 +211,15 @@ export function Navbar() {
                         >
                             {session ? t('nav.myClinic') : t('nav.signIn')}
                         </Link>
+                        {/* A setting, not a destination: the menu stays open so the change is seen. */}
+                        <button
+                            type="button"
+                            className="ms-menu-link ms-menu-theme press"
+                            onClick={() => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))}
+                        >
+                            {theme === 'dark' ? <IconSun size={18} /> : <IconMoon size={18} />}
+                            {theme === 'dark' ? t('nav.lightMode') : t('nav.darkMode')}
+                        </button>
                         {/* The one thing we ask a clinic to do, set apart from the browsing links. */}
                         <Link
                             to="/pricing"
