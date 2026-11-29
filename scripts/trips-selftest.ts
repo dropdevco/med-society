@@ -4,7 +4,7 @@
  *   npx tsx scripts/trips-selftest.ts
  */
 import { readFileSync } from 'node:fs';
-import { bookingRegion, bookingSpan, entriesOf, nextUp, placeBookings, sortTrips, timeline, tripDays, tripName, type BookingLike, type Trip, type TripItem } from '../src/utils/itinerary';
+import { bookingRegion, bookingSpan, checkKey, entriesOf, nextUp, placeBookings, sortTrips, timeline, tripChecks, tripDays, tripName, type BookingLike, type Trip, type TripItem } from '../src/utils/itinerary';
 
 let failed = 0;
 function check(name: string, ok: boolean, detail?: unknown) {
@@ -98,6 +98,43 @@ console.log('trip lists');
     const s = sortTrips([trip('a', '2027-01-01', '2027-01-03'), trip('b', '2027-05-01', '2027-05-03'), trip('c', '2027-03-01', '2027-03-03'), trip('d', '2026-12-01', '2026-12-02')], '2027-02-01');
     check('coming up: soonest first', s.upcoming.map((t) => t.id).join() === 'c,b');
     check('past: latest first', s.past.map((t) => t.id).join() === 'a,d');
+}
+
+console.log('checks');
+{
+    const t = trip('t', '2027-03-11', '2027-03-16');
+    const ids = (items: TripItem[], books: BookingLike[]) => tripChecks(t, timeline(t, items, new Map(books.map((b) => [b.id, b])))).map((c) => c.id).join();
+    const visit = (day: string, time: string | null) => item({ id: `v${day}${time}`, kind: 'visit', on_day: day, at_time: time, title: 'Dentist' });
+    const fly = (legs: [string, string, string, string][]) => flight('f', legs);
+    const booked = (b: BookingLike) => item({ id: `i${b.id}`, kind: b.kind, source: 'booked', booking_id: b.id });
+    const h = hotel('h', '2027-03-11', '2027-03-16');
+    check('no hotel for a multi-night trip', ids([visit('2027-03-13', '10:00')], []) === 'noHotel');
+    check('a hotel for every night: nothing to say', ids([visit('2027-03-13', '10:00'), booked(h)], [h]) === '');
+    const short = hotel('h', '2027-03-11', '2027-03-13');
+    {
+        const c = tripChecks(t, timeline(t, [booked(short)], new Map([['h', short]])));
+        check('nights without a hotel: the first gap', c.length === 1 && c[0].id === 'nights' && c[0].from === '2027-03-13' && c[0].to === '2027-03-16' && c[0].count === 3, c);
+    }
+    const late = fly([['LAX', 'TIJ', '2027-03-13T08:00', '2027-03-13T09:30'], ['TIJ', 'LAX', '2027-03-16T08:00', '2027-03-16T09:00']]);
+    check('landing at TIJ 30 min before the visit is too tight', ids([visit('2027-03-13', '10:00'), booked(h), booked(late)], [h, late]) === 'lateArrival');
+    const sanLate = fly([['DEN', 'SAN', '2027-03-13T06:00', '2027-03-13T08:00'], ['SAN', 'DEN', '2027-03-16T08:00', '2027-03-16T11:00']]);
+    check('landing in San Diego leaves time for the border', ids([visit('2027-03-13', '10:00'), booked(h), booked(sanLate)], [h, sanLate]) === 'lateArrival');
+    const fine = fly([['LAX', 'TIJ', '2027-03-11T19:00', '2027-03-11T20:10'], ['TIJ', 'LAX', '2027-03-16T08:00', '2027-03-16T09:00']]);
+    check('arriving the evening before: fine', ids([visit('2027-03-13', '10:00'), booked(h), booked(fine)], [h, fine]) === '');
+    const early = fly([['LAX', 'TIJ', '2027-03-11T19:00', '2027-03-11T20:10'], ['TIJ', 'LAX', '2027-03-13T12:30', '2027-03-13T13:40']]);
+    check('flying home right after a 10:00 visit is too tight', ids([visit('2027-03-13', '10:00'), booked(h), booked(early)], [h, early]) === 'leavesEarly');
+    check('flying home the day of an untimed visit counts as too early', ids([visit('2027-03-13', null), booked(h), booked(early)], [h, early]) === 'leavesEarly');
+    const oneWay = fly([['LAX', 'TIJ', '2027-03-11T19:00', '2027-03-11T20:10']]);
+    check('no flight home', ids([booked(h), booked(oneWay)], [h, oneWay]) === 'noReturn');
+    const gone = { ...h, status: 'CANCELLED' };
+    check('a cancelled hotel: says so, and the nights are open again', ids([booked(gone)], [gone]) === 'cancelled,noHotel');
+    check('a one-day trip needs no hotel', tripChecks(trip('d', '2027-03-11', '2027-03-11'), timeline(trip('d', '2027-03-11', '2027-03-11'), [], new Map())).length === 0);
+    const waiting = item({ id: 'r', kind: 'visit', source: 'requested', on_day: null, title: 'Clinic' });
+    const tl = timeline(t, [waiting], new Map());
+    check('a requested visit without a date waits apart from the days', tl.undated.length === 1 && tl.days.every((d) => d.entries.length === 0));
+    const keyA = checkKey(tripChecks(t, timeline(t, [visit('2027-03-13', '10:00'), booked(h), booked(late)], new Map([['h', h], ['f', late]])))[0]);
+    const keyB = checkKey(tripChecks(t, timeline(t, [visit('2027-03-13', '10:15'), booked(h), booked(late)], new Map([['h', h], ['f', late]])))[0]);
+    check('moving the visit makes a dismissed warning come back', keyA !== keyB);
 }
 
 console.log('words');

@@ -50,3 +50,18 @@ delete from public.trips;
 reset role;
 select 'deleting a trip deletes its items', (select count(*) from public.trip_items) = 0;
 select 'the booking itself is kept', (select count(*) from public.travel_bookings) = 2;
+
+-- 0063: requested visits without a date, and reading one's own inquiries.
+update public.patient_inquiries set provider_name = 'Clinica Uno', message = 'private words', contact = 'ana@example.com' where id = '10000000-0000-0000-0000-00000000000a';
+set role authenticated;
+set test.uid = '00000000-0000-0000-0000-00000000000a';
+select 'one sees only their own inquiries', count(*) = 1 and min(provider_name) = 'Clinica Uno' from public.my_patient_inquiries();
+select 'the inquiry list carries no message or contact', pg_get_function_result('public.my_patient_inquiries()'::regprocedure) !~ '(message|contact)';
+insert into public.trips (id, name, starts_on, ends_on) values ('30000000-0000-0000-0000-00000000000c', 'Second', '2027-04-01', '2027-04-03');
+insert into public.trip_items (trip_id, kind, source, inquiry_id, title) values ('30000000-0000-0000-0000-00000000000c', 'visit', 'requested', '10000000-0000-0000-0000-00000000000a', 'Clinica Uno');
+select 'a requested visit can wait for its date', count(*) = 1 and bool_and(on_day is null) from public.trip_items where trip_id = '30000000-0000-0000-0000-00000000000c';
+do $$ begin insert into public.trip_items (trip_id, kind, title) values ('30000000-0000-0000-0000-00000000000c', 'note', 'no day'); raise exception 'undated note'; exception when check_violation then raise notice 'ok: only a requested visit can have no date'; end $$;
+reset role;
+set role anon;
+do $$ begin perform 1 from public.my_patient_inquiries(); raise exception 'anon listed inquiries'; exception when insufficient_privilege then raise notice 'ok: anon cannot list inquiries'; end $$;
+reset role;

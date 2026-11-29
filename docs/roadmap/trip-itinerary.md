@@ -1,6 +1,6 @@
 # My trips: one itinerary for the doctor's visit, hotel, flights and the rest
 
-Status: **T1 built, not live** (29 November 2026), behind `VITE_TRIPS=on`, at the user's request after the conflict with D9 below was raised. Migration `0062_trips.sql` is written and tested but not applied to production, and it needs 0061 first. T2–T4 are not built.
+Status: **T1 and T2 built, not live** (29 November 2026), behind `VITE_TRIPS=on`, at the user's request after the conflict with D9 below was raised. Migration `0062_trips.sql` is written and tested but not applied to production, and it needs 0061 first. T2–T4 are not built.
 
 ## The idea in one paragraph
 
@@ -91,6 +91,18 @@ trip_items   id, trip_id, kind (visit|hotel|flight|crossing|ride|activity|meal|n
 - A booked item is never copied: the ticket is read live from `my_travel_bookings()`, so a cancellation shows. "Remove from trip" leaves the booking as it is.
 - On the trip page: "Next up", a note when there is no doctor's visit, and a note listing anything outside the trip's dates with a button to stretch the trip.
 - Not in T1: inquiries becoming visits automatically, conflict checks between items, the map, sharing, reminders.
+
+### What T2 adds, as built (29 November 2026, not committed when written)
+
+- Migration `0063_trip_requests.sql`: `my_patient_inquiries()` lists the signed-in person's own questions to clinics (who, when, status; never the message or contact), and a requested visit may have no date yet.
+- After sending a question to a clinic, the patient is offered "Plan your trip to {city}" (`/trips?plan=<provider id>`). My trips lists questions from the last 120 days that aren't in a trip, each with "Add to {trip}" and "New trip for this visit". In the trip it shows under *Waiting for a date* until the patient sets one; the clinic is not told.
+- Checks (`tripChecks` in `src/utils/itinerary.ts`), each with a fix and a hide button that remembers per trip in the browser:
+  - the flight lands too close to a visit (60 minutes from TIJ or CJS, 150 from SAN or ELP for the border)
+  - the flight home leaves before a visit is likely done (about two hours for a timed visit; any time that day for an untimed one)
+  - a booking in the trip was cancelled
+  - no place to stay, or the first run of nights without one
+  - a flight in but none home
+- Still not built: the clinic confirming a date (T4), the map, sharing and reminders (T3).
 
 | Phase | What | Depends on |
 |---|---|---|

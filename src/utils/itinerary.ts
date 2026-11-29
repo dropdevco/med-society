@@ -7,7 +7,7 @@
  * live (my_travel_bookings), never copied into the item, so a cancelled hotel
  * shows as cancelled.
  */
-import type { TripDetails } from './calendarFile';
+import type { TripDetails, TripLeg } from './calendarFile';
 
 export type RegionId = 'sandiego-tijuana' | 'elpaso-juarez';
 export type ItemKind = 'visit' | 'hotel' | 'flight' | 'crossing' | 'ride' | 'activity' | 'meal' | 'note';
@@ -21,7 +21,10 @@ export interface TripItem {
     kind: ItemKind;
     source: 'manual' | 'booked' | 'requested';
     booking_id: string | null;
-    on_day: string;
+    inquiry_id?: string | null;
+    provider_id?: string | null;
+    /** Empty only for a requested visit still waiting for its date (0063). */
+    on_day: string | null;
     at_time: string | null;
     until_day: string | null;
     until_time: string | null;
@@ -153,6 +156,8 @@ export interface Entry {
     test: boolean;
     item: TripItem;
     booking?: BookingLike;
+    /** A flight leg's airports and times, for the checks. */
+    leg?: TripLeg;
 }
 
 const hhmm = (v: string | null | undefined) => (v && /\d{2}:\d{2}/.test(v) ? v.match(/\d{2}:\d{2}/)![0] : null);
@@ -166,14 +171,15 @@ export function entriesOf(item: TripItem, booking?: BookingLike): Entry[] {
     };
     if (booking?.kind === 'flight' && booking.details.legs?.length) {
         return booking.details.legs.map((l, i) => ({
-            ...base, key: `${item.id}:leg${i}`, day: l.depart.slice(0, 10), time: hhmm(l.depart.slice(11)), phase: 'leg' as const,
+            ...base, key: `${item.id}:leg${i}`, day: l.depart.slice(0, 10), time: hhmm(l.depart.slice(11)), phase: 'leg' as const, leg: l,
             title: `${l.from} → ${l.to}`, place: [l.airline, l.flight].filter(Boolean).join(' '),
         }));
     }
+    if (!item.on_day) return [];
     const stay = booking?.kind === 'hotel'
         ? { from: booking.details.checkin?.slice(0, 10), to: booking.details.checkout?.slice(0, 10), title: booking.details.title, place: booking.details.address ?? '' }
         : item.kind === 'hotel' && item.until_day
-            ? { from: item.on_day, to: item.until_day, title: item.title, place: item.place }
+            ? { from: item.on_day as string, to: item.until_day, title: item.title, place: item.place }
             : null;
     if (stay?.from && stay.to && stay.to > stay.from) {
         const nights = daysBetween(stay.from, stay.to);
@@ -185,7 +191,7 @@ export function entriesOf(item: TripItem, booking?: BookingLike): Entry[] {
         ];
     }
     return [{
-        ...base, key: item.id, day: item.on_day, time: hhmm(item.at_time), phase: null,
+        ...base, key: item.id, day: item.on_day as string, time: hhmm(item.at_time), phase: null,
         title: item.title || booking?.details.title || '', place: item.place || booking?.details.address || '',
     }];
 }
@@ -197,6 +203,8 @@ export interface Timeline {
     days: { day: string; entries: Entry[] }[];
     /** Items whose day falls outside the trip's dates. */
     outside: Entry[];
+    /** Requested visits still waiting for a date. */
+    undated: TripItem[];
 }
 
 export function timeline(trip: Trip, items: TripItem[], bookings: Map<string, BookingLike>): Timeline {
@@ -208,7 +216,7 @@ export function timeline(trip: Trip, items: TripItem[], bookings: Map<string, Bo
     }));
     // A night of a stay outside the trip is noise; its check-in or check-out is what matters.
     const outside = all.filter((e) => (e.day < trip.starts_on || e.day > trip.ends_on) && e.phase !== 'stay');
-    return { days, outside };
+    return { days, outside, undated: items.filter((i) => !i.on_day) };
 }
 
 /** The next thing to do: the first entry from now on that isn't cancelled or a night's stay. */
@@ -229,4 +237,83 @@ export function sortTrips<T extends Trip>(trips: T[], today: string): { upcoming
         upcoming: trips.filter((t) => t.ends_on >= today).sort((a, b) => a.starts_on.localeCompare(b.starts_on)),
         past: trips.filter((t) => t.ends_on < today).sort((a, b) => b.starts_on.localeCompare(a.starts_on)),
     };
+}
+
+/* ─── T2: checks ─────────────────────────────────────────────────────── */
+
+/** Our airports. A US-side one means crossing the border, which takes time. */
+const REGION_AIRPORTS = new Set(Object.keys(AIRPORTS));
+const MX_AIRPORTS = new Set(['TIJ', 'CJS']);
+
+export type Check =
+    | { id: 'lateArrival'; visit: Entry; leg: Entry }
+    | { id: 'leavesEarly'; visit: Entry; leg: Entry }
+    | { id: 'cancelled'; entry: Entry }
+    | { id: 'noHotel'; from: string; to: string }
+    | { id: 'nights'; from: string; to: string; count: number }
+    | { id: 'noReturn'; leg: Entry };
+
+const at = (day: string, time: string | null, fallback: string) => Date.parse(`${day}T${time ?? fallback}:00Z`);
+const MIN = 60000;
+
+/**
+ * Where the pieces of a trip no longer fit, most serious first. Gentle: each
+ * is a suggestion with a fix, never a block. The minutes are rough on purpose:
+ * from TIJ or CJS to a clinic is about an hour; from SAN or ELP the border adds
+ * more (docs/roadmap/trip-itinerary.md).
+ */
+export function tripChecks(trip: Trip, t: Timeline): Check[] {
+    const all = t.days.flatMap((d) => d.entries).concat(t.outside);
+    const live = all.filter((e) => !e.cancelled);
+    const out: Check[] = [];
+    const legs = live.filter((e) => e.leg).sort((a, b) => a.leg!.depart.localeCompare(b.leg!.depart));
+    const inbound = legs.find((e) => REGION_AIRPORTS.has(e.leg!.to));
+    const home = inbound ? legs.find((e) => REGION_AIRPORTS.has(e.leg!.from) && e.leg!.depart > inbound.leg!.arrive) : undefined;
+    const visits = live.filter((e) => e.kind === 'visit' && e.phase === null);
+    for (const v of visits) {
+        if (inbound) {
+            const need = (MX_AIRPORTS.has(inbound.leg!.to) ? 60 : 150) * MIN;
+            const lands = Date.parse(`${inbound.leg!.arrive.slice(0, 16)}:00Z`);
+            if (lands + need > at(v.day, v.time, '23:59')) out.push({ id: 'lateArrival', visit: v, leg: inbound });
+        }
+        if (home) {
+            const leaves = Date.parse(`${home.leg!.depart.slice(0, 16)}:00Z`);
+            const need = (MX_AIRPORTS.has(home.leg!.from) ? 60 : 150) * MIN;
+            // A timed visit takes about two hours; an untimed one could be any time that day.
+            const done = v.time ? at(v.day, v.time, '00:00') + 120 * MIN : at(v.day, null, '00:00') + 24 * 60 * MIN;
+            if (leaves - need < done) out.push({ id: 'leavesEarly', visit: v, leg: home });
+        }
+    }
+    const seen = new Set<string>();
+    for (const e of all) {
+        if (!e.cancelled || e.phase === 'stay' || seen.has(e.item.id)) continue;
+        seen.add(e.item.id);
+        out.push({ id: 'cancelled', entry: e });
+    }
+    const nights = tripDays(trip).slice(0, -1);
+    if (nights.length) {
+        const hotels = live.filter((e) => e.kind === 'hotel' && (e.phase === 'in' || e.phase === 'stay'));
+        if (!hotels.length) out.push({ id: 'noHotel', from: trip.starts_on, to: trip.ends_on });
+        else {
+            const covered = new Set(hotels.map((e) => e.day));
+            const open = nights.filter((n) => !covered.has(n));
+            if (open.length) {
+                let end = 0;
+                while (end + 1 < open.length && daysBetween(open[end], open[end + 1]) === 1) end++;
+                out.push({ id: 'nights', from: open[0], to: addDays(open[end], 1), count: open.length });
+            }
+        }
+    }
+    if (inbound && !home) out.push({ id: 'noReturn', leg: inbound });
+    return out;
+}
+
+/** A stable name for a check, so the traveller can dismiss it and it stays dismissed until it changes. */
+export function checkKey(c: Check): string {
+    switch (c.id) {
+        case 'lateArrival': case 'leavesEarly': return `${c.id}:${c.visit.key}:${c.leg.key}:${c.visit.day}${c.visit.time ?? ''}`;
+        case 'cancelled': return `cancelled:${c.entry.item.id}`;
+        case 'noHotel': case 'nights': return `${c.id}:${c.from}:${c.to}`;
+        case 'noReturn': return `noReturn:${c.leg.key}`;
+    }
 }
