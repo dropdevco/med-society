@@ -307,8 +307,8 @@
     }
   },
   "discover": {
-    "heroTitle": "Get treated in Mexico. Make a trip of it.",
-    "heroSubtitle": "Doctors and dentists in Tijuana and Ciudad Juárez, for much less than at home.",
+    "heroTitle": "Care across the",
+    "heroTitleHighlight": "border",
     "scrollBack": "Show previous",
     "scrollOn": "Show more",
     "dentistsJuarez": "Top-rated dentists in Ciudad Juárez",

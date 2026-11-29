@@ -584,24 +584,21 @@ select option {
 .ms-hero-section {
   max-width: 900px;
   margin: 0 auto;
-  padding: 3.5rem 1.25rem 2rem;
+  padding: 1.5rem 1.25rem 2rem;
   text-align: center;
 }
 
-.ms-hero-copy { margin-bottom: 1.5rem; }
+.ms-hero-copy { margin: 1.5rem 0 1.75rem; }
 .ms-hero-mode { display: flex; justify-content: center; margin-bottom: 0.9rem; }
 
 .ms-hero-title {
   font-size: clamp(1.9rem, 4.2vw, 2.6rem);
-  margin-bottom: 0.75rem;
+  margin: 0;
 }
-
-.ms-hero-sub {
-  font-size: 1.02rem;
-  color: var(--gray-400);
-  max-width: 40rem;
-  margin: 0 auto;
-  text-wrap: balance;
+/* The green marker stroke under the headline's last word. */
+.ms-hero-mark {
+  white-space: nowrap;
+  background: linear-gradient(transparent 68%, #2ee88f 68%, #2ee88f 94%, transparent 94%);
 }
 
 /* ─── Smart search ───────────────────────────────────────
@@ -1521,7 +1518,7 @@ select option {
 
 @media (max-width: 900px) {
   .ms-row-track { grid-auto-columns: calc((100% - 2 * 1.15rem) / 3); }
-  .ms-hero-section { padding-top: 2.25rem; }
+  .ms-hero-section { padding-top: 1rem; }
 }
 
 /* Below this the three segments stop being legible side by side, so
@@ -1973,15 +1970,23 @@ a.ms-hotel:focus-visible { outline: 3px solid var(--brand); outline-offset: 2px;
   border-bottom: 1px solid var(--border); width: max-content; max-width: 100%;
 }
 .ms-vertical-tabs button {
-  display: inline-flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: 0.35rem;
-  min-width: min(9.5rem, 40vw);
+  display: inline-flex; align-items: center; justify-content: center; gap: 0.5rem;
   padding: 0.6rem 1rem 0.7rem; margin-bottom: -1px; background: none;
   border-bottom: 2px solid transparent; color: var(--gray-400);
   font-size: 0.92rem; font-weight: 700; white-space: nowrap;
 }
 .ms-vertical-tabs button:hover { color: var(--white); }
-.ms-vertical-art { display: flex; align-items: center; justify-content: center; width: 3rem; height: 3rem; }
+.ms-vertical-art { display: flex; align-items: center; justify-content: center; width: 2.5rem; height: 2.5rem; }
 .ms-vertical-art img { width: 100%; height: 100%; object-fit: contain; }
+@media (max-width: 420px) {
+  .ms-vertical-tabs button { gap: 0.3rem; padding-left: 0.5rem; padding-right: 0.5rem; font-size: 0.82rem; }
+  .ms-vertical-art { width: 2rem; height: 2rem; }
+}
+@media (max-width: 350px) {
+  .ms-vertical-tabs { gap: 0; }
+  .ms-vertical-tabs button { padding-left: 0.3rem; padding-right: 0.3rem; font-size: 0.76rem; }
+  .ms-vertical-art { width: 1.6rem; height: 1.6rem; }
+}
 .ms-vertical-tabs button.is-active { color: var(--white); border-bottom-color: var(--white); }
 .ms-vertical-tabs button:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; border-radius: 6px; }
 .ms-vertical-care { display: flex; flex-direction: column; }

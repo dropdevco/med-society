@@ -307,8 +307,8 @@
     }
   },
   "discover": {
-    "heroTitle": "Atiéndete en México. Haz de ello un viaje.",
-    "heroSubtitle": "Médicos y dentistas en Tijuana y Ciudad Juárez, por mucho menos que en EE. UU.",
+    "heroTitle": "Atención al otro lado de la",
+    "heroTitleHighlight": "frontera",
     "scrollBack": "Ver anteriores",
     "scrollOn": "Ver más",
     "dentistsJuarez": "Dentistas mejor calificados en Ciudad Juárez",

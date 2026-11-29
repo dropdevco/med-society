@@ -818,11 +818,12 @@ export function SearchPage() {
                 <>
                     {/* ── Discover ── */}
                     <section className="ms-hero-section">
+                        <VerticalTabs value={vertical} onChange={switchVertical} panelId="home-search-panel" showFlights={flightsVisible} />
                         <div className="ms-hero-copy">
                             <h1 className="display ms-hero-title">
-                                {t('discover.heroTitle')}
+                                {t('discover.heroTitle')}{' '}
+                                <span className="ms-hero-mark">{t('discover.heroTitleHighlight')}</span>.
                             </h1>
-                            <p className="ms-hero-sub">{t('discover.heroSubtitle')}</p>
                         </div>
                         {/* One box at a time. Two stacked bars (and the paragraph
                             that explained the second) made the top of the page
@@ -830,7 +831,6 @@ export function SearchPage() {
                             results toolbar uses. The segmented box stays mounted
                             while hidden so a half-chosen WHERE survives a flip
                             to Smart and back. */}
-                        <VerticalTabs value={vertical} onChange={switchVertical} panelId="home-search-panel" showFlights={flightsVisible} />
                         <div id="home-search-panel" role="tabpanel" aria-labelledby={`vertical-tab-${vertical}`} className="ms-vertical-panel">
                             {/* The doctors' box stays mounted under the Hotels tab, like
                                 the regular box under Smart, so nothing typed is lost. */}
