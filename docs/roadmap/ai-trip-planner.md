@@ -1,6 +1,6 @@
 # AI trip planner
 
-Status: **built, off by default, not deployed** (29 November 2026). Branch `feat/ai-trip-planner`, nothing committed. Migration `0066_trip_proposals.sql` is written and tested in a throwaway Postgres, but **not applied to production**. The plan was approved by the user on 29 November 2026.
+Status: **built, not deployed** (30 November 2026). The code is on branch `feat/ai-trip-planner` and not merged. **Migration 0066 is applied to production** (30 November 2026). `TRIP_AI=on` and `VITE_TRIP_AI=on` are set in Vercel for production and preview, so they take effect when the branch is deployed. `TRIP_AI_ACCOUNT` is not set, because it waits for Supabase's OAuth server. The plan was approved by the user on 29 November 2026.
 
 ## The rule everything follows
 
@@ -56,7 +56,7 @@ A typed-in flight in the form `DEN → SAN` with a departure and an arrival time
 
 - It is called **server-side only**, through OpenRouter, with the existing `OPENROUTER_API_KEY`, the same way `api/ai-search.ts` does.
 - The model is set by `TRIP_PLAN_MODEL`. The default is `anthropic/claude-sonnet-5.5`, at $2 per million input tokens and $10 per million output tokens on OpenRouter as of 29 November 2026. `TRIP_PLAN_MODEL=stub` means no model call at all.
-- **Cost per proposal:** about 8–12k tokens in and 2–4k out, so **about $0.04–0.06**. `anthropic/claude-haiku-5.5` ($0.10 / $0.50) would be about $0.003, but it is weaker at laying out a multi-day timeline.
+- **Cost per proposal, measured** on 30 November 2026 with a real Tijuana-region dentist and a plan for two people over two nights: 2,745 tokens in, 1,998 out, **$0.025**, 15 seconds. All 7 suggestions passed the checks and none were dropped. Every call logs a `[trip-plan] usage` line with the tokens and the cost in dollars. `anthropic/claude-haiku-5.5` ($0.10 / $0.50) would be about $0.003, but it is weaker at laying out a multi-day timeline.
 - **Limits:**
   - a signed-in traveller only
   - 8 plans per 10 minutes per person on each server instance
@@ -108,9 +108,9 @@ apply_trip_proposal(p_id, p_ops int[])   security invoker: writes the chosen ops
 
 ## Before turning it on (each needs the user's go-ahead)
 
-1. Apply `0066_trip_proposals.sql` to production. It needs 0062–0065, which are already applied.
-2. Set `TRIP_AI=on` and `VITE_TRIP_AI=on` in Vercel, and optionally `TRIP_PLAN_MODEL`.
-3. Make one real model call, check its answer and its cost on OpenRouter, and set the cost limit there.
+1. ~~Apply 0066 to production~~: done 30 November 2026, along with revoking execute on the trigger-only `trip_proposals_guard`.
+2. ~~Set `TRIP_AI` and `VITE_TRIP_AI` in Vercel~~: done for production and preview. Previews have no `OPENROUTER_API_KEY`, so they use the rules plan.
+3. ~~One real model call~~: done, see the cost above. Still to do: set a monthly cost limit on the OpenRouter key.
 4. For other AIs with accounts:
    - Switch on Supabase Auth's OAuth 2.1 server, with dynamic client registration, which Claude and ChatGPT use.
    - Set its authorization path to `/oauth/consent`.

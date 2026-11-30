@@ -185,6 +185,8 @@ const TODAY = '2027-03-01';
     check('Spanish draft', /noches en Tijuana/.test(draftPlan({ region: 'sandiego-tijuana', nights: 2 }, FACTS, TODAY, 'es').summary));
     const us = draftPlan({ region: 'sandiego-tijuana', provider_id: U(1), visit_day: '2027-03-12', nights: 1, stay_side: 'us' }, FACTS, TODAY, 'en');
     check('staying on the US side: a US hotel and a crossing on the visit day', us.ops.some((o) => o.op === 'add' && o.item.title === 'US Hotel') && us.ops.some((o) => o.op === 'add' && o.item.kind === 'crossing' && o.item.on_day === '2027-03-12'));
+    const usClinic = draftPlan({ region: 'sandiego-tijuana', provider_id: U(1), visit_day: '2027-03-12', visit_time: '10:00', nights: 2, from: 'DEN' }, { ...FACTS, visit: { ...FACTS.visit!, country: 'US' } }, TODAY, 'en');
+    check('a clinic on the US side: a US hotel and no border crossing at all', usClinic.ops.some((o) => o.op === 'add' && o.item.title === 'US Hotel') && !usClinic.ops.some((o) => o.op === 'add' && o.item.kind === 'crossing'), usClinic.ops.map((o) => o.op === 'add' ? o.item.title : o.op));
     const round = validateProposal(toRaw(d), { facts: FACTS, trip: null, items: [], owner: true, today: TODAY, lang: 'en', ask: { region: 'sandiego-tijuana', visit_day: '2027-03-12' } });
     check('the draft survives its own checks unchanged', round.ops.length === d.ops.length && round.dropped.length === 0, round.dropped);
     const noHome = draftPlan({ region: 'sandiego-tijuana', visit_day: '2027-03-12', nights: 2 }, FACTS, TODAY, 'en');

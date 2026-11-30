@@ -22,7 +22,11 @@ export const MAX_OPS = 40;
 
 export interface PlanHotel { id: string; name: string; address: string; lat: number | null; lng: number | null; side: 'mx' | 'us'; price_band: number | null; rating: number | null }
 export interface PlanActivity { id: string; kind: 'activity' | 'meal'; name: string; place: string; family: boolean }
-export interface PlanVisit { provider_id: string; name: string; specialty: string[]; address: string; lat: number | null; lng: number | null }
+export interface PlanVisit {
+    provider_id: string; name: string; specialty: string[]; address: string; lat: number | null; lng: number | null;
+    /** Which side of the border the clinic is on (some listings are in San Diego or El Paso). Unknown counts as Mexico. */
+    country?: 'US' | 'MX';
+}
 
 /** Everything a plan may use. Built by the server from public data only. */
 export interface PlanFacts {
@@ -138,7 +142,9 @@ export function draftPlan(ask: PlanAsk, facts: PlanFacts, today: string, lang: s
     const arrive = nights > 0 ? addDays(visitDay, -1) : visitDay;
     const leave = addDays(arrive, nights);
     const time = timeOf(ask.visit_time);
-    const side = ask.stay_side === 'us' ? 'us' : 'mx';
+    // A clinic on the US side: stay on the US side too, unless asked otherwise, and no crossing for the visit.
+    const clinicUs = facts.visit?.country === 'US';
+    const side = ask.stay_side === 'us' || (clinicUs && ask.stay_side !== 'mx') ? 'us' : 'mx';
     const airport = facts.airports.find((a) => a.side === 'us') ?? facts.airports[0];
     const crossing = facts.crossings[0];
     const home = iata(ask.from);
@@ -160,7 +166,7 @@ export function draftPlan(ask: PlanAsk, facts: PlanFacts, today: string, lang: s
             hotel.km == null ? '' : hotel.km < 1 ? (lang === 'es' ? 'A menos de 1 km de la clínica.' : 'Under 1 km from the clinic.') : (lang === 'es' ? `A ${hotel.km} km de la clínica en línea recta.` : `${hotel.km} km from the clinic in a straight line.`), `hotel:${hotel.id}`);
     }
     if (facts.visit) {
-        if (side === 'us' && airport?.side === 'us' && crossing) {
+        if (side === 'us' && !clinicUs && airport?.side === 'us' && crossing) {
             add({ ...blankItem('crossing', visitDay), at_time: time ? minus(time, 120) : null, title: crossing, place: crossing },
                 lang === 'es' ? 'Cruza con tiempo: la espera cambia cada hora.' : 'Leave plenty of time: waits change by the hour.');
         }

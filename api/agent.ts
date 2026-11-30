@@ -4061,7 +4061,7 @@ async function planFacts(region: RegionId, providerId: string | null): Promise<P
     const hotel = (h: HotelRow, side: 'mx' | 'us') => ({ id: h.id, name: clean(h.name, 120), address: clean(h.address ?? h.city, 200), lat: h.lat, lng: h.lng, side, price_band: h.price_band, rating: h.rating });
     return {
         region, city: REGIONS[region].mx.city, usCity: REGIONS[region].us.city,
-        visit: row ? { provider_id: row.id, name: clean(row.name, 120), specialty: row.specialty, address: clean(row.address, 200), lat: row.lat, lng: row.lng } : null,
+        visit: row ? { provider_id: row.id, name: clean(row.name, 120), specialty: row.specialty, address: clean(row.address, 200), lat: row.lat, lng: row.lng, country: row.country } : null,
         hotels: [...mx.map((h) => hotel(h, 'mx')), ...us.map((h) => hotel(h, 'us'))],
         activities: (Array.isArray(acts) ? acts as Record<string, unknown>[] : [])
             .filter((a) => typeof a.id === 'string' && (a.kind === 'activity' || a.kind === 'meal'))
@@ -4077,7 +4077,7 @@ function factsForModel(f: PlanFacts) {
     const side = (s: 'mx' | 'us') => nearestHotels(f, s).slice(0, 8).map((h) => ({ ref: `hotel:${h.id}`, name: h.name, km_from_clinic: h.km, price_band: h.price_band, rating: h.rating }));
     return {
         city: f.city, us_city: f.usCity,
-        doctor: f.visit ? { ref: `provider:${f.visit.provider_id}`, name: f.visit.name, specialty: f.visit.specialty, area: f.visit.address } : null,
+        doctor: f.visit ? { ref: `provider:${f.visit.provider_id}`, name: f.visit.name, specialty: f.visit.specialty, area: f.visit.address, country: f.visit.country === 'US' ? 'United States' : 'Mexico' } : null,
         hotels_in_mexico: side('mx'), hotels_us_side: side('us'),
         things_to_do: f.activities.map((a) => ({ ref: `activity:${a.id}`, kind: a.kind, name: a.name, place: a.place, family: a.family })),
         airports: f.airports, border_crossings: f.crossings,
@@ -4132,12 +4132,15 @@ async function askPlanner(input: { message: string; facts: PlanFacts; current: R
             headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json', 'X-Title': 'MedSociety trip planner' },
             body: JSON.stringify({
                 model: planModel(), max_tokens: 6000,
+                // Token counts and cost come back with the answer, for the log line below.
+                usage: { include: true },
                 // Ask OpenRouter to route only to providers that don't keep or train on the request.
                 provider: { data_collection: 'deny' },
                 messages: [{ role: 'system', content: PLAN_SYSTEM }, { role: 'user', content: user }],
             }),
         });
-        const j = await r.json() as { choices?: { message?: { content?: unknown } }[]; error?: unknown };
+        const j = await r.json() as { choices?: { message?: { content?: unknown } }[]; error?: unknown; usage?: { prompt_tokens?: number; completion_tokens?: number; cost?: number } };
+        if (j.usage) console.log('[trip-plan] usage', JSON.stringify({ model: planModel(), in: j.usage.prompt_tokens, out: j.usage.completion_tokens, usd: j.usage.cost }));
         if (!r.ok || j.error) { console.error('[trip-plan] model', r.status, JSON.stringify(j.error ?? '').slice(0, 200)); return null; }
         const raw = String(j.choices?.[0]?.message?.content ?? '');
         const s = raw.indexOf('{'), e = raw.lastIndexOf('}');
@@ -4641,4 +4644,5 @@ export const __test = {
     tokenize, scoreDoc, badgeMatches, buildDoc, shrunkScore, ratingOf, parseSearch, negotiate, toRow, blocksToMarkdown, organizationsOf,
     openApiSpec, languageCodes, expandTerm, fold, SEARCH_PARAMS, MCP_TOOLS, providerJsonLd, rpcHandle,
     parseCopy, copyWarnings, parseSiteHtml, isPublicIp, fetchPublicHtml, BORDER_CROSSINGS,
+    planFacts, askPlanner, PLAN_SYSTEM,
 };

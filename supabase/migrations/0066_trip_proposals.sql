@@ -68,6 +68,9 @@ begin
 end
 $$;
 
+-- Trigger-only: nobody needs to call it (triggers fire without the EXECUTE check).
+revoke all on function public.trip_proposals_guard() from public, anon, authenticated;
+
 drop trigger if exists trip_proposals_guard on public.trip_proposals;
 create trigger trip_proposals_guard before insert or update on public.trip_proposals
     for each row execute function public.trip_proposals_guard();
