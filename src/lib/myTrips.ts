@@ -8,7 +8,9 @@ import { RECORDS_ON, myReservations, type Reservation } from '../utils/trips';
 export { TRIPS_ON } from '../utils/trips';
 import { placeBookings, tripName, type ItemKind, type Trip, type TripItem } from '../utils/itinerary';
 
-const ITEM_COLS = 'id, trip_id, kind, source, booking_id, inquiry_id, provider_id, on_day, at_time, until_day, until_time, title, place, confirmation, notes';
+const ITEM_COLS = 'id, trip_id, kind, source, booking_id, inquiry_id, provider_id, on_day, at_time, until_day, until_time, title, place, confirmation, notes'
+    // proposal_id (0066) only where the AI planner is on, so builds without it don't need the migration.
+    + (import.meta.env?.VITE_TRIP_AI === 'on' ? ', proposal_id' : '');
 const TRIP_COLS = 'id, user_id, name, region, starts_on, ends_on, share_token, share_medical';
 
 function db() {
@@ -37,7 +39,7 @@ export async function loadTrips(): Promise<TripsData> {
     const me = (await db().auth.getSession()).data.session?.user.id ?? '';
     const [trips, items, mine, inquiries] = await Promise.all([
         db().from('trips').select(TRIP_COLS).order('starts_on', { ascending: false }).limit(60).then(must<Trip[]>),
-        db().from('trip_items').select(ITEM_COLS).limit(3000).then(must<TripItem[]>),
+        db().from('trip_items').select(ITEM_COLS).limit(3000).overrideTypes<TripItem[], { merge: false }>().then(must<TripItem[]>),
         RECORDS_ON ? myReservations().catch(() => [] as Reservation[]) : Promise.resolve([] as Reservation[]),
         db().rpc('my_patient_inquiries').then((r) => (r.error ? [] : (r.data ?? []) as MyInquiry[])),
     ]);

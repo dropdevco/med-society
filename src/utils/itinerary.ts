@@ -39,6 +39,8 @@ export interface TripItem {
     place: string;
     confirmation: string;
     notes: string;
+    /** The AI proposal it came from (0066): shown as "From the AI plan". */
+    proposal_id?: string | null;
 }
 /** The part of a reservation (utils/trips.ts) the timeline needs. */
 export interface BookingLike {
@@ -183,6 +185,14 @@ export function entriesOf(item: TripItem, booking?: BookingLike): Entry[] {
         }));
     }
     if (!item.on_day) return [];
+    // A typed-in flight written as "DEN → SAN" with a departure and arrival time counts as a leg,
+    // so the checks see it too (the AI planner writes flights this way).
+    const typed = !booking && item.kind === 'flight' ? /^([A-Z]{3}) → ([A-Z]{3})$/.exec(item.title.trim()) : null;
+    const dep = hhmm(item.at_time), arr = hhmm(item.until_time);
+    if (typed && dep && arr) {
+        const leg: TripLeg = { from: typed[1], to: typed[2], depart: `${item.on_day}T${dep}`, arrive: `${item.until_day ?? item.on_day}T${arr}`, airline: '', flight: '' };
+        return [{ ...base, key: item.id, day: item.on_day, time: dep, phase: null, leg, title: item.title.trim(), place: item.place }];
+    }
     const stay = booking?.kind === 'hotel'
         ? { from: booking.details.checkin?.slice(0, 10), to: booking.details.checkout?.slice(0, 10), title: booking.details.title, place: booking.details.address ?? '' }
         : item.kind === 'hotel' && item.until_day
@@ -311,7 +321,9 @@ export function tripChecks(trip: Trip, t: Timeline): Check[] {
             }
         }
     }
-    if (inbound && !home) out.push({ id: 'noReturn', leg: inbound });
+    // A flight home typed in without times (a plan's placeholder) still counts as one.
+    const laterFlight = inbound && live.some((e) => e.kind === 'flight' && e.item.id !== inbound.item.id && e.day >= inbound.leg!.arrive.slice(0, 10));
+    if (inbound && !home && !laterFlight) out.push({ id: 'noReturn', leg: inbound });
     return out;
 }
 

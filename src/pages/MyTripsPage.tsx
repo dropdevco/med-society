@@ -14,6 +14,8 @@ import { acceptInvite, addItem, addRequest, createInvite, createTrip, deleteItem
 import { CITY, MANUAL_KINDS, addDays, bookingSpan, checkKey, daysBetween, nextUp, sortTrips, timeline, tripChecks, tripDays, tripName, type Check, type Entry, type ItemKind, type RegionId, type Trip, type TripItem } from '../utils/itinerary';
 import type { Reservation } from '../utils/trips';
 import { ReservationsPage } from './ReservationsPage';
+import { PendingProposals, TripPlanner } from '../components/travel/TripPlanner';
+import { TRIP_AI_ON, asProposal, pendingProposals, type PlanResult, type SavedProposal } from '../lib/tripPlanner';
 
 const ICON: Record<ItemKind, (p: { size?: number }) => ReactNode> = {
     visit: IconClinic, hotel: IconBed, flight: IconPlane, crossing: IconBorder, ride: IconCar, activity: IconSparkle, meal: IconMeal, note: IconClipboard,
@@ -57,6 +59,30 @@ function useTripsData(enabled: boolean) {
     return { data, asks, failed, reload };
 }
 
+/** Pending AI proposals for a trip (or for new trips, with null), and the one to open from ?proposal=. */
+function useProposals(enabled: boolean, tripId: string | null) {
+    const [params, setParams] = useSearchParams();
+    const [list, setList] = useState<SavedProposal[]>([]);
+    const [open, setOpen] = useState<PlanResult | null>(null);
+    const wanted = params.get('proposal');
+    const asResult = (s: SavedProposal): PlanResult => ({ proposal_id: s.id, source: 'ai', trip_id: s.trip_id, proposal: asProposal(s) });
+    const load = useCallback(() => pendingProposals(tripId).then((l) => {
+        setList(l);
+        // Opened from a link (?proposal=…, e.g. the review_url an AI assistant gave): show that one.
+        const w = wanted ? l.find((x) => x.id === wanted) : undefined;
+        if (w) {
+            setOpen(asResult(w));
+            const next = new URLSearchParams(window.location.search); next.delete('proposal'); setParams(next, { replace: true });
+        }
+    }, () => setList([])), [tripId, wanted, setParams]);
+    useEffect(() => { if (enabled && TRIP_AI_ON) void load(); }, [enabled, load]);
+    const review = useCallback((id: string) => {
+        const s = list.find((x) => x.id === id);
+        if (s) setOpen(asResult(s));
+    }, [list]);
+    return { list: open ? list.filter((x) => x.id !== open.proposal_id) : list, open, review, close: () => { setOpen(null); void load(); } };
+}
+
 function useTitle(title: string) {
     useEffect(() => {
         const prev = document.title;
@@ -75,6 +101,9 @@ export function TripsPage() {
     const { data, asks, failed, reload } = useTripsData(Boolean(user) && view === 'trips');
     // false, or the new-trip form, maybe for a request to a clinic.
     const [creating, setCreating] = useState<false | { request?: MyInquiry }>(false);
+    const [planning, setPlanning] = useState(false);
+    const proposals = useProposals(Boolean(user) && view === 'trips', null);
+    const navigate = useNavigate();
     const dates = useDates();
     useTitle(t('mytrips.title'));
     const plan = params.get('plan');
@@ -96,7 +125,12 @@ export function TripsPage() {
                     <h1>{t('mytrips.title')}</h1>
                     <p className="ms-book-sub">{t('mytrips.sub')}</p>
                 </div>
-                {view === 'trips' && data && <button type="button" className="ms-mytrips-new" onClick={() => setCreating({})}>{t('mytrips.new')}</button>}
+                {view === 'trips' && data && (
+                    <div className="ms-mytrips-headbtns">
+                        {TRIP_AI_ON && <button type="button" className="ms-mytrips-ghost ms-planner-open" onClick={() => { setPlanning(true); setCreating(false); }}><IconSparkle size={16} /> {t('planner.open')}</button>}
+                        <button type="button" className="ms-mytrips-new" onClick={() => { setCreating({}); setPlanning(false); }}>{t('mytrips.new')}</button>
+                    </div>
+                )}
             </header>
             <div className="ms-mytrips-tabs" role="tablist" aria-label={t('mytrips.title')}>
                 {tab('trips', t('mytrips.tabTrips'))}
@@ -108,6 +142,13 @@ export function TripsPage() {
                     {failed && <p className="ms-book-error" role="alert">{t('mytrips.loadFailed')}</p>}
                     {!failed && !data && <div role="status"><span className="sr-only">{t('book.working')}</span>{[0, 1].map((i) => <div key={i} className="skeleton ms-book-skel" />)}</div>}
                     {creating && <NewTrip request={creating.request} onDone={(id) => { setCreating(false); if (id) void reload(); }} />}
+                    {TRIP_AI_ON && data && !planning && !proposals.open && <PendingProposals list={proposals.list} onReview={proposals.review} />}
+                    {TRIP_AI_ON && (planning || proposals.open) && (
+                        <TripPlanner trip={null} initial={proposals.open ?? undefined}
+                            doctors={requests.filter((q) => q.provider_id).map((q) => ({ provider_id: q.provider_id!, name: q.provider_name ?? '' }))}
+                            onClose={() => { setPlanning(false); proposals.close(); }}
+                            onApplied={(id) => navigate(`/trips/${id}`)} />
+                    )}
                     {data && requests.length > 0 && !creating && (
                         <section className="ms-mytrips-requests" aria-label={t('mytrips.requestsTitle')}>
                             <h2>{t('mytrips.requestsTitle')}</h2>
@@ -301,6 +342,8 @@ export function TripPage() {
     const [renaming, setRenaming] = useState(false);
     const [redating, setRedating] = useState(false);
     const [sharing, setSharing] = useState(false);
+    const [planning, setPlanning] = useState(false);
+    const proposals = useProposals(Boolean(user) && Boolean(id), id);
     const [error, setError] = useState('');
 
     const items = useMemo(() => data?.items.filter((i) => i.trip_id === id) ?? [], [data, id]);
@@ -371,6 +414,7 @@ export function TripPage() {
                         </ul>
                         <div className="ms-mytrips-actions is-left">
                             <button type="button" className="ms-mytrips-primary" onClick={() => setEditing({ item: null, day: tl.days.find((d) => d.day >= today())?.day ?? trip.starts_on })}>+ {t('mytrips.add')}</button>
+                            {TRIP_AI_ON && <button type="button" className={`ms-mytrips-ghost ms-planner-open${planning ? ' is-on' : ''}`} onClick={() => setPlanning((v) => !v)} aria-expanded={planning}><IconSparkle size={16} /> {t('planner.openTrip')}</button>}
                             {mine && <button type="button" className="ms-mytrips-ghost" onClick={() => setRedating((v) => !v)} aria-expanded={redating}>{t('mytrips.changeDates')}</button>}
                             {mine && <button type="button" className="ms-mytrips-ghost" onClick={() => setPeople((v) => !v)} aria-expanded={people}>{t('mytrips.people')}</button>}
                             {mine && <button type="button" className={`ms-mytrips-ghost${trip.share_token ? ' is-on' : ''}`} onClick={() => setSharing((v) => !v)} aria-expanded={sharing}>{trip.share_token ? t('mytrips.shareOn') : t('mytrips.share')}</button>}
@@ -380,6 +424,12 @@ export function TripPage() {
                         {mine && sharing && <SharePanel trip={trip} dates={dates} onChanged={() => void reload()} />}
                     </header>
                     {error && <p className="ms-book-error" role="alert">{error}</p>}
+                    {TRIP_AI_ON && !planning && !proposals.open && <PendingProposals list={proposals.list} onReview={proposals.review} />}
+                    {TRIP_AI_ON && (planning || proposals.open) && (
+                        <TripPlanner trip={trip} items={items} bookings={bookings} initial={proposals.open ?? undefined}
+                            onClose={() => { setPlanning(false); proposals.close(); }}
+                            onApplied={() => { setPlanning(false); proposals.close(); void reload(); }} />
+                    )}
 
                     {next && <NextUp entry={next} dates={dates} when={rel(next.day)} />}
                     {tl.undated.length > 0 && (
@@ -852,6 +902,7 @@ function Tags({ entry: e, source }: { entry: Entry; source: string }) {
     return (
         <span className="ms-mytrip-tags">
             <em className={`is-${e.source}`}>{source}</em>
+            {e.item.proposal_id && <em className="is-ai">{t('planner.fromPlan')}</em>}
             {e.cancelled && <em className="is-cancelled">{t('ticket.cancelled')}</em>}
             {e.test && <em>{t('ticket.test')}</em>}
         </span>

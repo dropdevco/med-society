@@ -4,6 +4,7 @@
  *   npx tsx scripts/trips-selftest.ts
  */
 import { readFileSync } from 'node:fs';
+import { draftForTrip, draftPlan, planWindow, previewTrip, proposalChecks, toRaw, tripForModel, validateProposal, type PlanFacts } from '../src/utils/tripPlan';
 import { bookingRegion, bookingSpan, checkKey, entriesOf, nextUp, placeBookings, sortTrips, timeline, tripChecks, tripDays, tripName, type BookingLike, type Trip, type TripItem } from '../src/utils/itinerary';
 
 let failed = 0;
@@ -135,6 +136,138 @@ console.log('checks');
     const keyA = checkKey(tripChecks(t, timeline(t, [visit('2027-03-13', '10:00'), booked(h), booked(late)], new Map([['h', h], ['f', late]])))[0]);
     const keyB = checkKey(tripChecks(t, timeline(t, [visit('2027-03-13', '10:15'), booked(h), booked(late)], new Map([['h', h], ['f', late]])))[0]);
     check('moving the visit makes a dismissed warning come back', keyA !== keyB);
+}
+
+
+console.log('AI planner: typed-in flights count for the checks');
+{
+    const t = trip('t', '2027-03-11', '2027-03-13');
+    const typed = item({ id: 'f', kind: 'flight', title: 'DEN → SAN', on_day: '2027-03-12', at_time: '08:00', until_time: '09:30' });
+    const visit = item({ id: 'v', kind: 'visit', title: 'Dr', on_day: '2027-03-12', at_time: '10:00' });
+    const e = entriesOf(typed);
+    check('a typed-in "DEN → SAN" with times becomes a leg', e.length === 1 && e[0].leg?.from === 'DEN' && e[0].leg?.to === 'SAN' && e[0].leg?.arrive === '2027-03-12T09:30', e);
+    check('...and the late-arrival check sees it', tripChecks(t, timeline(t, [typed, visit], new Map())).some((c) => c.id === 'lateArrival'));
+    const back = item({ id: 'r', kind: 'flight', title: 'Flight from SAN', on_day: '2027-03-13' });
+    check('a flight home typed in without times still counts as one', !tripChecks(t, timeline(t, [typed, back], new Map())).some((c) => c.id === 'noReturn'));
+    check('...but with no flight after landing, "no flight home" shows', tripChecks(t, timeline(t, [typed], new Map())).some((c) => c.id === 'noReturn'));
+    check('a typed-in flight without times stays a plain line', !entriesOf(item({ kind: 'flight', title: 'DEN → SAN', at_time: null })).some((x) => x.leg));
+}
+
+console.log('AI planner: the rules-built draft');
+const U = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+const FACTS: PlanFacts = {
+    region: 'sandiego-tijuana', city: 'Tijuana', usCity: 'San Diego',
+    visit: { provider_id: U(1), name: 'Dr. Ana Lopez', specialty: ['dentist'], address: 'Zona Rio, Tijuana', lat: 32.53, lng: -117.03 },
+    hotels: [
+        { id: U(10), name: 'Far Hotel', address: 'Playas', lat: 32.52, lng: -117.12, side: 'mx', price_band: 2, rating: 4.8 },
+        { id: U(11), name: 'Near Hotel', address: 'Zona Rio', lat: 32.531, lng: -117.031, side: 'mx', price_band: 3, rating: 4.1 },
+        { id: U(12), name: 'US Hotel', address: 'San Ysidro', lat: 32.55, lng: -117.04, side: 'us', price_band: 2, rating: 4.5 },
+    ],
+    activities: [
+        { id: U(20), kind: 'meal', name: 'Tacos place', place: 'Centro', family: true },
+        { id: U(21), kind: 'activity', name: 'Gentle walk', place: 'Parque', family: true },
+        { id: U(22), kind: 'activity', name: 'Late club', place: 'Centro', family: false },
+    ],
+    airports: [{ code: 'SAN', name: 'San Diego (SAN)', side: 'us' }, { code: 'TIJ', name: 'Tijuana (TIJ)', side: 'mx' }],
+    crossings: ['San Ysidro', 'Otay Mesa'],
+};
+const TODAY = '2027-03-01';
+{
+    const d = draftPlan({ region: 'sandiego-tijuana', provider_id: U(1), visit_day: '2027-03-12', visit_time: '10:00', nights: 2, from: 'den', travellers: 2 }, FACTS, TODAY, 'en');
+    const adds = d.ops.flatMap((o) => (o.op === 'add' ? [o.item] : []));
+    check('arrives the day before, two nights', d.new_trip?.starts_on === '2027-03-11' && d.new_trip?.ends_on === '2027-03-13', d.new_trip);
+    check('the hotel is the one nearest the clinic', adds.find((i) => i.kind === 'hotel')?.title === 'Near Hotel' && adds.find((i) => i.kind === 'hotel')?.until_day === '2027-03-13');
+    check('the visit is with the doctor asked, at the time asked', adds.some((i) => i.kind === 'visit' && i.provider_id === U(1) && i.at_time === '10:00' && i.on_day === '2027-03-12'));
+    check('flights in and out, with the home airport, and no invented times', adds.filter((i) => i.kind === 'flight').map((i) => i.title).join() === 'DEN → SAN,SAN → DEN' && adds.filter((i) => i.kind === 'flight').every((i) => !i.at_time));
+    check('crossing there and back when landing on the US side', adds.filter((i) => i.kind === 'crossing').length === 2);
+    check('a ride 45 minutes before the visit', adds.some((i) => i.kind === 'ride' && i.at_time === '09:15'));
+    check('with family along, only family-friendly things to do', adds.some((i) => i.title === 'Gentle walk') && !adds.some((i) => i.title === 'Late club'));
+    check('Spanish draft', /noches en Tijuana/.test(draftPlan({ region: 'sandiego-tijuana', nights: 2 }, FACTS, TODAY, 'es').summary));
+    const us = draftPlan({ region: 'sandiego-tijuana', provider_id: U(1), visit_day: '2027-03-12', nights: 1, stay_side: 'us' }, FACTS, TODAY, 'en');
+    check('staying on the US side: a US hotel and a crossing on the visit day', us.ops.some((o) => o.op === 'add' && o.item.title === 'US Hotel') && us.ops.some((o) => o.op === 'add' && o.item.kind === 'crossing' && o.item.on_day === '2027-03-12'));
+    const round = validateProposal(toRaw(d), { facts: FACTS, trip: null, items: [], owner: true, today: TODAY, lang: 'en', ask: { region: 'sandiego-tijuana', visit_day: '2027-03-12' } });
+    check('the draft survives its own checks unchanged', round.ops.length === d.ops.length && round.dropped.length === 0, round.dropped);
+    const noHome = draftPlan({ region: 'sandiego-tijuana', visit_day: '2027-03-12', nights: 2 }, FACTS, TODAY, 'en');
+    const noHomeRound = validateProposal(toRaw(noHome), { facts: FACTS, trip: null, items: [], owner: true, today: TODAY, lang: 'en', ask: { region: 'sandiego-tijuana', visit_day: '2027-03-12' } });
+    check('a draft with no home airport keeps its placeholder flights', noHomeRound.ops.filter((o) => o.op === 'add' && o.item.kind === 'flight').length === 2, noHomeRound.dropped);
+    const existing = [item({ id: 'h', kind: 'hotel', title: 'Mine', on_day: '2027-03-11', until_day: '2027-03-13' })];
+    check('for a trip that has a hotel, the draft adds no second one', !draftForTrip(d, existing).ops.some((o) => o.op === 'add' && o.item.kind === 'hotel'));
+}
+
+console.log('AI planner: what a model may and may not propose');
+{
+    const t: Trip = { ...trip('t', '2027-03-11', '2027-03-13'), user_id: 'me' };
+    const items = [
+        item({ id: 'm', kind: 'meal', title: 'Dinner', on_day: '2027-03-11', at_time: '19:00' }),
+        item({ id: 'b', kind: 'hotel', source: 'booked', booking_id: 'bk', on_day: '2027-03-11' }),
+        item({ id: 'c', kind: 'visit', source: 'confirmed', title: 'Dr. Ana Lopez', provider_id: U(1), on_day: '2027-03-12', at_time: '10:00' }),
+    ];
+    const ctx = { facts: FACTS, trip: t, items, owner: true, today: TODAY, lang: 'en' };
+    const raw = { summary: 'Plan <b>here</b>', ops: [
+        { op: 'add', kind: 'hotel', day: '2027-03-11', until_day: '2027-03-13', ref: `hotel:${U(11)}`, title: 'IGNORED NAME', why: 'close' },
+        { op: 'add', kind: 'hotel', day: '2027-03-11', until_day: '2027-03-13', ref: 'hotel:made-up', title: 'Fake Inn' },
+        { op: 'add', kind: 'visit', day: '2027-03-12', ref: `provider:${U(1)}` },
+        { op: 'add', kind: 'activity', day: '2027-03-13', ref: `activity:${U(21)}` },
+        { op: 'add', kind: 'activity', day: '2027-03-13', ref: 'activity:nope' },
+        { op: 'add', kind: 'meal', day: '2027-03-12', title: 'Lunch near the clinic' },
+        { op: 'add', kind: 'flight', day: '2027-03-11', flight: { from: 'den', to: 'SAN', depart_time: '06:00', arrive_time: '07:30' } },
+        { op: 'add', kind: 'flight', day: '2027-03-11', flight: { from: 'DEN', to: 'LAX' } },
+        { op: 'add', kind: 'crossing', day: '2027-03-11', title: 'Cross at Otay Mesa on foot' },
+        { op: 'add', kind: 'crossing', day: '2027-03-11', title: 'Secret tunnel' },
+        { op: 'add', kind: 'note', day: '2027-09-01', title: 'Far away' },
+        { op: 'add', kind: 'spaceship', day: '2027-03-11', title: 'x' },
+        { op: 'update', item_id: 'm', patch: { time: '20:00' }, why: 'later' },
+        { op: 'update', item_id: 'c', patch: { day: '2027-03-13' } },
+        { op: 'remove', item_id: 'b' },
+        { op: 'dates', starts_on: '2027-03-10', ends_on: '2027-03-13' },
+    ] };
+    const p = validateProposal(raw, ctx);
+    const adds = p.ops.flatMap((o) => (o.op === 'add' ? [o.item] : []));
+    check('the hotel name and address come from our list, not the model', adds.find((i) => i.kind === 'hotel')?.title === 'Near Hotel' && adds.find((i) => i.kind === 'hotel')?.place === 'Zona Rio');
+    check('a hotel not on our list is dropped', !adds.some((i) => i.title === 'Fake Inn') && p.dropped.some((d) => d.reason === 'hotel not from our list'));
+    check('no second visit when the trip has one', !adds.some((i) => i.kind === 'visit'));
+    check('a listed activity keeps our name; an unknown ref is dropped', adds.some((i) => i.title === 'Gentle walk') && p.dropped.some((d) => d.reason === 'activity not from our list'));
+    check('a generic meal is kept without an address', adds.some((i) => i.kind === 'meal' && i.title === 'Lunch near the clinic' && i.place === ''));
+    check('a flight is written "DEN → SAN" with its times', adds.some((i) => i.kind === 'flight' && i.title === 'DEN → SAN' && i.at_time === '06:00' && i.until_time === '07:30'));
+    check('a flight that touches none of our airports is dropped', !adds.some((i) => i.title.includes('LAX')));
+    check('a crossing must be one of the region\'s', adds.filter((i) => i.kind === 'crossing').map((i) => i.title).join() === 'Otay Mesa');
+    check('days far outside the trip and unknown kinds are dropped', !adds.some((i) => i.title === 'Far away' || i.title === 'x'));
+    check('a typed-in item can change', p.ops.some((o) => o.op === 'update' && o.item_id === 'm' && o.patch.at_time === '20:00'));
+    check('a confirmed visit and a booked hotel are never changed or removed', !p.ops.some((o) => (o.op === 'update' || o.op === 'remove') && (o.item_id === 'c' || o.item_id === 'b')));
+    check('the owner may move the dates', p.ops.some((o) => o.op === 'dates'));
+    check('markup is taken out of the summary', !/[<>]/.test(p.summary), p.summary);
+    check('a companion may not move the dates', !validateProposal(raw, { ...ctx, owner: false }).ops.some((o) => o.op === 'dates'));
+    const pv = previewTrip(t, items, p, p.ops.map((_, i) => i).filter((i) => p.ops[i].op !== 'dates'));
+    check('the preview adds the chosen items and applies the change', pv !== null && pv.items.some((i) => i.title === 'Near Hotel') && pv.items.find((i) => i.id === 'm')?.at_time === '20:00' && pv.trip.starts_on === '2027-03-11');
+    check('the checks run on the preview (the 06:00 → 07:30 flight lands in time for 10:00)', !proposalChecks(t, items, p).some((c) => c.id === 'lateArrival'));
+    const late = validateProposal({ ops: [{ op: 'add', kind: 'flight', day: '2027-03-12', flight: { from: 'DEN', to: 'SAN', depart_time: '08:00', arrive_time: '09:30' } }] }, ctx);
+    check('...and warn when a proposed flight lands too close to the visit', proposalChecks(t, items, late).some((c) => c.id === 'lateArrival'));
+    check('a junk answer becomes an empty proposal, not an error', validateProposal('not json', ctx).ops.length === 0 && validateProposal(null, ctx).ops.length === 0);
+    check('at most 40 changes', validateProposal({ ops: Array.from({ length: 90 }, () => ({ op: 'add', kind: 'note', day: '2027-03-12', title: 'n' })) }, ctx).ops.length === 40);
+    const fresh = validateProposal({ trip: { starts_on: '2027-03-11', ends_on: '2027-03-12' }, ops: [{ op: 'add', kind: 'note', day: '2027-03-13', title: 'later' }] }, { ...ctx, trip: null, items: [], ask: { region: 'sandiego-tijuana', visit_day: '2027-03-12' } });
+    check('a new trip stretches to cover its items', fresh.new_trip?.starts_on === '2027-03-11' && fresh.new_trip?.ends_on === '2027-03-13', fresh.new_trip);
+    check('a new trip with no dates at all is refused', validateProposal({ ops: [] }, { ...ctx, trip: null, items: [] }).new_trip === null);
+    check('the planning window is the trip with three days either side', JSON.stringify(planWindow(t, null, TODAY)) === JSON.stringify({ from: '2027-03-08', to: '2027-03-16' }));
+}
+
+console.log('AI planner: what the model is told');
+{
+    const its = [
+        item({ id: 'b', kind: 'hotel', source: 'booked', booking_id: 'bk', title: '', confirmation: 'ABC123', notes: 'room 12, card ending 4242' }),
+        item({ id: 'n', kind: 'note', title: 'Bring X-rays', notes: 'private note', confirmation: 'Z9' }),
+    ];
+    const told = JSON.stringify(tripForModel(trip('t', '2027-03-11', '2027-03-13'), its));
+    check('no notes, confirmation numbers or booking references go to the model', !/ABC123|4242|private note|Z9|"bk"/.test(told), told);
+    check('booked items are marked as not changeable', told.includes('"can_change":false') && told.includes('(booked hotel)'));
+}
+{
+    // Every planner word exists in both languages.
+    const en = JSON.parse(readFileSync('src/i18n/locales/en.json', 'utf8')).planner as Record<string, unknown>;
+    const es = JSON.parse(readFileSync('src/i18n/locales/es.json', 'utf8')).planner as Record<string, unknown>;
+    const used = new Set([...['src/components/travel/TripPlanner.tsx', 'src/pages/OAuthConsentPage.tsx', 'src/pages/MyTripsPage.tsx']
+        .flatMap((f) => [...readFileSync(f, 'utf8').matchAll(/t\('planner\.([a-zA-Z]+)/g)].map((m) => m[1]))]);
+    const has = (d: Record<string, unknown>, k: string) => k in d || `${k}_one` in d;
+    check('every planner word is in English and Spanish', [...used].every((k) => has(en, k) && has(es, k)), [...used].filter((k) => !has(en, k) || !has(es, k)));
 }
 
 console.log('words');

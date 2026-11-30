@@ -121,12 +121,17 @@ Decided with the user the same day: the team confirms dates, activities are our 
 - **Companions.** The owner makes a one-use invite link under "Who's coming" and sends it themself; no e-mail is sent. The companion opens `/trips/join/:token`, signs in and joins. Companions can add, change and remove items and see the trip's bookings (without price or manage token, via `trip_bookings`). Only the owner can rename the trip, change its dates, share it, invite, or delete it. The owner can remove a companion, and a companion can leave.
 - Not built: activities from a supplier, and e-mailing invites (both wait on B14 or a new decision).
 
+### T5: the AI trip planner, as built (29 November 2026, not deployed)
+
+The traveller asks in their own words, the AI proposes the visit, hotel, flights, crossing, rides, meals and things to do, and the traveller ticks what goes in the trip. Nothing is booked or paid for. Other AIs can do the same through MCP: they get a draft without an account, and they change a real trip only with the traveller's own sign-in (OAuth through Supabase Auth). The trip checks now also see typed-in flights written as `DEN → SAN` with times, and a typed-in flight home with no times. Migration `0066_trip_proposals.sql` is not yet applied, and the feature is behind `VITE_TRIP_AI` / `TRIP_AI`. The full design, the model and cost, and what the model sees are in [ai-trip-planner.md](ai-trip-planner.md).
+
 | Phase | What | Depends on |
 |---|---|---|
 | **T1** | Trips, hand-added items, existing reservations pulled in, the timeline, the My trips menu entry. Hidden behind a flag, like Flights | 0061 applied; the decisions below |
 | **T2** | New bookings and inquiries join or create a trip automatically; the checks; "Plan your trip" after an inquiry | T1 |
 | **T3** | Share link with the medical part hidden, the map, day-before e-mails through GHL | T2; GHL sender (B14) |
 | **T4** | Clinic-confirmed appointment dates, changing the appointment by messaging the clinic, a curated activities list, companions who can edit | Doctor-side scheduling (D2), conversations (D7) |
+| **T5** | The AI trip planner on the site and through MCP ([ai-trip-planner.md](ai-trip-planner.md)) | T1–T4; 0066; Supabase OAuth server for other AIs with accounts |
 
 ## Decisions this needs
 

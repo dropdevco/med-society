@@ -29,6 +29,18 @@
       "destination": "/api/agent?route=mcp"
     },
     {
+      "source": "/mcp/account",
+      "destination": "/api/agent?route=mcp&account=1"
+    },
+    {
+      "source": "/.well-known/oauth-protected-resource/mcp/account",
+      "destination": "/api/agent?route=oauth-resource"
+    },
+    {
+      "source": "/.well-known/oauth-protected-resource",
+      "destination": "/api/agent?route=oauth-resource"
+    },
+    {
       "source": "/openapi.json",
       "destination": "/api/agent?route=openapi"
     },

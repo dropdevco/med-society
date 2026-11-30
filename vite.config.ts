@@ -44,7 +44,7 @@ function placePhotoDevMiddleware(mode: string): Plugin {
             // .env* files itself; process.env already holds shell-exported
             // vars, so we only fill in what isn't already set.
             const env = loadEnv(mode, process.cwd(), '')
-            for (const key of ['GOOGLE_PLACES_SERVER_KEY', 'VITE_SUPABASE_URL', 'VITE_SUPABASE_ANON_KEY', 'SUPABASE_SERVICE_ROLE_KEY', 'RESEND_API_KEY', 'LEAD_NOTIFY_TO', 'LEAD_NOTIFY_FROM', 'OPENROUTER_API_KEY', 'FORUM_NOTIFY_FROM', 'CRON_SECRET', 'PUBLIC_SITE_URL', 'FORM_EVENT_SALT', 'FEEDBACK_NOTIFY_TO', 'GHL_PIT_MEDSOCIETY', 'GHL_LOCATION_MEDSOCIETY', 'CLAIM_NOTIFY_TO', 'CLAIM_EMAIL_FROM', 'TEAM_EMAIL_FROM', 'NUITEE_API_KEY', 'HOTEL_BOOKING_TEST', 'NUITEE_MARGIN_PERCENT', 'FLIGHT_SEARCH', 'FLIGHT_BOOKING_TEST', 'NUITEE_FLIGHT_MARGIN_PERCENT', 'BOOKING_RECORDS', 'BOOKING_EMAIL']) {
+            for (const key of ['GOOGLE_PLACES_SERVER_KEY', 'VITE_SUPABASE_URL', 'VITE_SUPABASE_ANON_KEY', 'SUPABASE_SERVICE_ROLE_KEY', 'RESEND_API_KEY', 'LEAD_NOTIFY_TO', 'LEAD_NOTIFY_FROM', 'OPENROUTER_API_KEY', 'FORUM_NOTIFY_FROM', 'CRON_SECRET', 'PUBLIC_SITE_URL', 'FORM_EVENT_SALT', 'FEEDBACK_NOTIFY_TO', 'GHL_PIT_MEDSOCIETY', 'GHL_LOCATION_MEDSOCIETY', 'CLAIM_NOTIFY_TO', 'CLAIM_EMAIL_FROM', 'TEAM_EMAIL_FROM', 'NUITEE_API_KEY', 'HOTEL_BOOKING_TEST', 'NUITEE_MARGIN_PERCENT', 'FLIGHT_SEARCH', 'FLIGHT_BOOKING_TEST', 'NUITEE_FLIGHT_MARGIN_PERCENT', 'BOOKING_RECORDS', 'BOOKING_EMAIL', 'TRIP_AI', 'TRIP_AI_ACCOUNT', 'TRIP_PLAN_MODEL']) {
                 if (!process.env[key] && env[key]) process.env[key] = env[key]
             }
 
@@ -56,6 +56,8 @@ function placePhotoDevMiddleware(mode: string): Plugin {
             const agentRoutes: [RegExp, (m: RegExpExecArray) => string][] = [
                 [/^\/api\/v1(?:\/([^?]*))?(?:\?|$)/, (m) => `route=v1&path=${m[1] ?? ''}`],
                 [/^\/(?:api\/)?mcp(?:\?|$)/, () => 'route=mcp'],
+                [/^\/mcp\/account(?:\?|$)/, () => 'route=mcp&account=1'],
+                [/^\/\.well-known\/oauth-protected-resource(?:\/mcp\/account)?(?:\?|$)/, () => 'route=oauth-resource'],
                 [/^\/api\/directory\/([a-z-]+)\/(\d+)(?:\?|$)/, (m) => `route=directory&region=${m[1]}&part=${m[2]}`],
                 [/^\/openapi\.json(?:\?|$)/, () => 'route=openapi'],
                 [/^\/llms\.txt(?:\?|$)/, () => 'route=llms'],
