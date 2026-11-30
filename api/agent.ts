@@ -2218,6 +2218,8 @@ function spaParamsToInput(sp: URLSearchParams): Input {
         min_rating: sp.get('rating'),
         insurance: sp.getAll('ins'),
         language: sp.getAll('lang'),
+        // `org=` is the site's "Hospitals and organizations" filter (docs/groupings.md); same slug check as parseFilters.
+        organization: sp.getAll('org').filter((o) => /^[a-z0-9-]+$/.test(o)),
         licensed_only: sp.get('verified') === '1' ? true : undefined,
         priced_only: sp.get('priced') === '1' ? true : undefined,
         max_price_mxn: sp.get('max'),
@@ -2241,7 +2243,7 @@ const agentLinks = (): Inline[] => [
 async function homePage(sp: URLSearchParams): Promise<PageDoc> {
     const canonical = `${SITE}/`;
     const smart = sp.get('smart') === '1';
-    const searching = [...sp.keys()].some((k) => ['q', 'spec', 'country', 'rating', 'ins', 'lang', 'verified', 'priced', 'near', 'list'].includes(k));
+    const searching = [...sp.keys()].some((k) => ['q', 'spec', 'country', 'rating', 'ins', 'lang', 'org', 'verified', 'priced', 'near', 'list'].includes(k));
 
     let query: Query | null = null;
     let problem = '';
