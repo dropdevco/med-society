@@ -8,7 +8,7 @@ export { TRIPS_ON } from '../utils/trips';
 import { placeBookings, tripName, type ItemKind, type Trip, type TripItem } from '../utils/itinerary';
 
 const ITEM_COLS = 'id, trip_id, kind, source, booking_id, inquiry_id, provider_id, on_day, at_time, until_day, until_time, title, place, confirmation, notes';
-const TRIP_COLS = 'id, name, region, starts_on, ends_on';
+const TRIP_COLS = 'id, name, region, starts_on, ends_on, share_token, share_medical';
 
 function db() {
     if (!supabase) throw new Error('not configured');
@@ -68,6 +68,23 @@ export function looseRequests(data: TripsData, now = new Date()): MyInquiry[] {
     const linked = new Set(data.items.map((i) => i.inquiry_id).filter(Boolean));
     const since = new Date(now.getTime() - 120 * 86400000).toISOString();
     return data.inquiries.filter((q) => !linked.has(q.id) && q.status !== 'closed' && q.created_at >= since);
+}
+
+/** Turns the read-only link on or off (0064). Returns its token, or null when off. */
+export async function setShare(tripId: string, on: boolean, medical: boolean): Promise<string | null> {
+    const r = await db().rpc('trip_share_set', { p_trip: tripId, p_on: on, p_medical: medical });
+    if (r.error) throw r.error;
+    return (r.data as string | null) ?? null;
+}
+
+export const shareUrl = (token: string) => `${window.location.origin}/share/${token}`;
+
+/** A shared trip, read with no account. Null when the link is wrong, off or past its week. */
+export async function loadShared(token: string): Promise<{ trip: Trip; items: TripItem[]; bookings: Reservation[] } | null> {
+    if (!/^[0-9a-f]{64}$/.test(token)) return null;
+    const r = await db().rpc('shared_trip', { p_token: token });
+    if (r.error) throw r.error;
+    return (r.data as { trip: Trip; items: TripItem[]; bookings: Reservation[] } | null) ?? null;
 }
 
 export async function linkBooking(tripId: string, b: Reservation, day: string) {

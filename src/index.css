@@ -3419,6 +3419,28 @@ input[type='file']::file-selector-button { margin-right: 0.7rem; padding: 0.5rem
 .ms-mytrip-do button.is-quiet:hover { color: var(--white); }
 .ms-mytrip-ticket { margin: 0.6rem 0 0.4rem; }
 .ms-mytrip-ticket .ms-ticket-actions a { display: inline-flex; align-items: center; min-height: 42px; padding: 0 1.05rem; border: 1px solid var(--border-strong); border-radius: var(--radius-pill); color: var(--white); font-size: 0.84rem; font-weight: 800; text-decoration: none; }
+.ms-mytrips-ghost.is-on { border-color: var(--accent); color: var(--accent); }
+.ms-mytrip-share .ms-mytrip-check { display: flex; align-items: flex-start; gap: 0.7rem; margin: 0.2rem 0 1rem; cursor: pointer; }
+.ms-mytrip-share .ms-mytrip-check input { margin-top: 0.15rem; }
+.ms-mytrip-share .ms-mytrip-check span { display: flex; flex-direction: column; gap: 0.15rem; }
+.ms-mytrip-share .ms-mytrip-check small { font-size: 0.82rem; color: var(--gray-400); }
+.ms-mytrip-sharelink { display: flex; gap: 0.5rem; }
+.ms-mytrip-sharelink input { flex: 1; min-width: 0; padding: 0.7rem 0.85rem; border: 1px solid var(--border-strong); border-radius: var(--radius-pill); background: var(--surface); color: var(--white); font: inherit; font-size: 0.84rem; }
+.ms-mytrip-private { padding-right: 1.1rem; font-size: 0.9rem; }
+.ms-mytrip-mapbox { margin-top: 2rem; }
+.ms-mytrip-mapbtn { display: flex; align-items: center; justify-content: center; gap: 0.5rem; width: 100%; padding: 1.1rem; border: 1px dashed var(--border-strong); border-radius: calc(var(--radius) + 4px); background: var(--surface); color: var(--white); font: inherit; font-size: 0.92rem; font-weight: 750; cursor: pointer; }
+.ms-mytrip-mapbtn:hover:not(:disabled) { border-color: var(--accent); }
+.ms-mytrip-mapbtn svg { color: var(--accent); }
+.ms-mytrip-map { height: clamp(16rem, 45vw, 24rem); border-radius: calc(var(--radius) + 4px); overflow: hidden; border: 1px solid var(--border); }
+.ms-mytrip-legend { display: flex; flex-wrap: wrap; gap: 0.4rem 1rem; margin: 0.7rem 0 0; padding: 0; list-style: none; font-size: 0.8rem; color: var(--gray-400); }
+.ms-mytrip-legend li { display: inline-flex; align-items: center; gap: 0.35rem; }
+.ms-mytrip-legend li::before { content: ''; width: 0.7rem; height: 0.7rem; border-radius: 50%; border: 2px solid #fff; box-shadow: 0 0 0 1px var(--border-strong); background: #8a8f98; }
+.ms-mytrip-legend .is-visit::before { background: #0f6b52; }
+.ms-mytrip-legend .is-hotel::before { background: #f2862c; }
+.ms-mytrip-legend .is-airport::before { background: #4d9fe0; }
+.ms-mytrip-cta { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.8rem; }
+.ms-mytrip-cta p { margin: 0; color: var(--gray-400); }
+.ms-mytrip-cta .ms-mytrips-primary { display: inline-flex; align-items: center; text-decoration: none; }
 .ms-mytrip-foot { margin-top: 2.4rem; padding-top: 1.2rem; border-top: 1px solid var(--border); }
 .ms-mytrip-delete { padding: 0.4rem 0; border: 0; background: none; color: var(--gray-500); font: inherit; font-size: 0.86rem; font-weight: 700; cursor: pointer; }
 .ms-mytrip-delete:hover { color: var(--red); text-decoration: underline; }

@@ -14,7 +14,12 @@ export type ItemKind = 'visit' | 'hotel' | 'flight' | 'crossing' | 'ride' | 'act
 /** What a traveller can add by hand. Hotels and flights too: one booked elsewhere. */
 export const MANUAL_KINDS: ItemKind[] = ['visit', 'hotel', 'flight', 'crossing', 'ride', 'activity', 'meal', 'note'];
 
-export interface Trip { id: string; name: string; region: RegionId | null; starts_on: string; ends_on: string }
+export interface Trip {
+    id: string; name: string; region: RegionId | null; starts_on: string; ends_on: string;
+    /** The read-only link's token (0064), when the owner shares the trip. */
+    share_token?: string | null;
+    share_medical?: boolean;
+}
 export interface TripItem {
     id: string;
     trip_id: string;

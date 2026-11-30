@@ -65,3 +65,51 @@ reset role;
 set role anon;
 do $$ begin perform 1 from public.my_patient_inquiries(); raise exception 'anon listed inquiries'; exception when insufficient_privilege then raise notice 'ok: anon cannot list inquiries'; end $$;
 reset role;
+
+-- 0064: the read-only share link.
+set role service_role;
+update public.travel_bookings set details = '{"title":"Hotel Uno","address":"Calle 1","checkin":"2027-04-01","checkout":"2027-04-03","room":"King"}', reference = 'SECRET-REF', total = 300 where id = '20000000-0000-0000-0000-00000000000a';
+reset role;
+set role authenticated;
+set test.uid = '00000000-0000-0000-0000-00000000000a';
+insert into public.trip_items (trip_id, kind, on_day, at_time, title, place, notes, confirmation) values
+  ('30000000-0000-0000-0000-00000000000c', 'visit', '2027-04-02', '10:00', 'Dr. Private', 'Clinic street 9', 'bring X-rays', 'C-1'),
+  ('30000000-0000-0000-0000-00000000000c', 'meal', '2027-04-02', '14:00', 'Lunch', 'Taqueria', 'with mom', 'M-9');
+insert into public.trip_items (trip_id, kind, source, booking_id, on_day) values ('30000000-0000-0000-0000-00000000000c', 'hotel', 'booked', '20000000-0000-0000-0000-00000000000a', '2027-04-01');
+select set_config('test.tok', public.trip_share_set('30000000-0000-0000-0000-00000000000c', true, false), false) is not null as made;
+select 'the token is 64 hex characters', current_setting('test.tok') ~ '^[0-9a-f]{64}$';
+select 'turning it on again keeps the same link', public.trip_share_set('30000000-0000-0000-0000-00000000000c', true, false) = current_setting('test.tok');
+set test.uid = '00000000-0000-0000-0000-00000000000b';
+do $$ begin perform public.trip_share_set('30000000-0000-0000-0000-00000000000c', true, true); raise exception 'shared a trip of someone else'; exception when insufficient_privilege then raise notice 'ok: cannot share the trip of someone else'; end $$;
+reset role;
+
+set role anon;
+select set_config('test.json', public.shared_trip(current_setting('test.tok'))::text, false) is not null as read;
+select 'anyone with the link sees the trip', (current_setting('test.json')::jsonb)->'trip'->>'name' = 'Second';
+select 'the visit shows, but not who or where', exists (select 1 from jsonb_array_elements((current_setting('test.json')::jsonb)->'items') x where x->>'kind' = 'visit' and x->>'on_day' = '2027-04-02' and x->>'title' = '' and x->>'place' = '');
+select 'no notes, no confirmation numbers', current_setting('test.json') !~ '(bring X-rays|with mom|C-1|M-9)';
+select 'no booking number, price or room', current_setting('test.json') !~ '(SECRET-REF|King|"total"|"room"|manage)';
+select 'the hotel and the lunch still show', current_setting('test.json') ~ 'Hotel Uno' and current_setting('test.json') ~ 'Taqueria';
+select 'a wrong token finds nothing', public.shared_trip(repeat('a', 64)) is null and public.shared_trip('x') is null;
+do $$ begin perform public.trip_share_set('30000000-0000-0000-0000-00000000000c', true, true); raise exception 'anon shared'; exception when insufficient_privilege then raise notice 'ok: anon cannot share'; end $$;
+reset role;
+
+set role authenticated;
+set test.uid = '00000000-0000-0000-0000-00000000000a';
+select public.trip_share_set('30000000-0000-0000-0000-00000000000c', true, true) is not null as medical_on;
+reset role;
+set role anon;
+select 'with the owner''s choice, the visit shows in full', public.shared_trip(current_setting('test.tok'))::text ~ 'Dr. Private' and public.shared_trip(current_setting('test.tok'))::text ~ 'bring X-rays';
+select 'confirmation numbers stay hidden even then', public.shared_trip(current_setting('test.tok'))::text !~ 'C-1';
+reset role;
+set role authenticated;
+set test.uid = '00000000-0000-0000-0000-00000000000a';
+select public.trip_share_set('30000000-0000-0000-0000-00000000000c', false, false) is null as switched_off;
+reset role;
+set role anon;
+select 'switched off, the old link is dead', public.shared_trip(current_setting('test.tok')) is null;
+reset role;
+update public.trips set share_token = current_setting('test.tok'), starts_on = current_date - 20, ends_on = current_date - 8 where id = '30000000-0000-0000-0000-00000000000c';
+set role anon;
+select 'a week after the trip, the link stops working', public.shared_trip(current_setting('test.tok')) is null;
+reset role;

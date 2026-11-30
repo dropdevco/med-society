@@ -1,6 +1,6 @@
 # My trips: one itinerary for the doctor's visit, hotel, flights and the rest
 
-Status: **T1 and T2 built, not live** (29 November 2026), behind `VITE_TRIPS=on`, at the user's request after the conflict with D9 below was raised. Migration `0062_trips.sql` is written and tested but not applied to production, and it needs 0061 first. T2–T4 are not built.
+Status: **T1, T2 and T3 (without reminders) built, not live** (29 November 2026), behind `VITE_TRIPS=on`, at the user's request after the conflict with D9 below was raised. Migration `0062_trips.sql` is written and tested but not applied to production, and it needs 0061 first. T2–T4 are not built.
 
 ## The idea in one paragraph
 
@@ -103,6 +103,13 @@ trip_items   id, trip_id, kind (visit|hotel|flight|crossing|ride|activity|meal|n
   - no place to stay, or the first run of nights without one
   - a flight in but none home
 - Still not built: the clinic confirming a date (T4), the map, sharing and reminders (T3).
+
+### What T3 adds, as built (29 November 2026)
+
+- Migration `0064_trip_share.sql`. `trip_share_set()` turns a read-only link on or off. Its 64-character random token is regenerated when sharing is turned off and on again. `shared_trip(token)` is the only way in. It never returns booking numbers, prices, e-mail, room or typed-in confirmation numbers. Unless the owner ticks "Show who the appointment is with", it also leaves out the doctor's visit title, place and listing, and every item's notes. The link stops working a week after the trip ends.
+- `/share/:token` is the family's page. It is read only, needs no account, is marked `noindex`, and ends with a "Find a doctor" invitation. The owner's Share panel has Copy, Send (the phone's share sheet), See what they see, and Stop sharing.
+- A trip map, loaded only when someone presses "Show the trip on a map", because Google bills per map load. It shows hotels (matched by name to our hotels list), clinics (from the visit's listing), our airports, and the region's border crossings. It is locked to the trip's area like every map on the site, and it gives the straight-line distance from the hotel to the clinic. Places typed in by address aren't placed, since that would need a paid geocoding call.
+- **Not built: the day-before e-mails.** They wait for open question B14 (GHL sender and permission), and sending real e-mails needs the user's go-ahead.
 
 | Phase | What | Depends on |
 |---|---|---|

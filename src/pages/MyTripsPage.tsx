@@ -7,8 +7,10 @@ import { StayDates } from '../components/hotels/StayDates';
 import { IconBed, IconBorder, IconCar, IconChevronLeft, IconClinic, IconClipboard, IconMapPin, IconMeal, IconPlane, IconSparkle } from '../components/icons/Icons';
 import { TAB_ART } from '../components/icons/categoryArt';
 import { TripTicket } from '../components/travel/TripTicket';
+import { TripMap } from '../components/travel/TripMap';
+import { hotelToClinic, tripPlaces, type Place } from '../lib/tripPlaces';
 import { useSession } from '../hooks/useSession';
-import { addItem, addRequest, createTrip, deleteItem, deleteTrip, linkBooking, loadTrips, looseRequests, placeNewBookings, updateItem, updateTrip, type ItemInput, type MyInquiry, type TripsData } from '../lib/myTrips';
+import { addItem, addRequest, createTrip, deleteItem, deleteTrip, linkBooking, loadShared, loadTrips, looseRequests, placeNewBookings, setShare, shareUrl, updateItem, updateTrip, type ItemInput, type MyInquiry, type TripsData } from '../lib/myTrips';
 import { CITY, MANUAL_KINDS, addDays, bookingSpan, checkKey, daysBetween, nextUp, sortTrips, timeline, tripChecks, tripDays, tripName, type Check, type Entry, type ItemKind, type RegionId, type Trip, type TripItem } from '../utils/itinerary';
 import type { Reservation } from '../utils/trips';
 import { ReservationsPage } from './ReservationsPage';
@@ -295,6 +297,7 @@ export function TripPage() {
     const [open, setOpen] = useState('');
     const [renaming, setRenaming] = useState(false);
     const [redating, setRedating] = useState(false);
+    const [sharing, setSharing] = useState(false);
     const [error, setError] = useState('');
 
     const items = useMemo(() => data?.items.filter((i) => i.trip_id === id) ?? [], [data, id]);
@@ -360,8 +363,10 @@ export function TripPage() {
                         <div className="ms-mytrips-actions is-left">
                             <button type="button" className="ms-mytrips-primary" onClick={() => setEditing({ item: null, day: tl.days.find((d) => d.day >= today())?.day ?? trip.starts_on })}>+ {t('mytrips.add')}</button>
                             <button type="button" className="ms-mytrips-ghost" onClick={() => setRedating((v) => !v)} aria-expanded={redating}>{t('mytrips.changeDates')}</button>
+                            <button type="button" className={`ms-mytrips-ghost${trip.share_token ? ' is-on' : ''}`} onClick={() => setSharing((v) => !v)} aria-expanded={sharing}>{trip.share_token ? t('mytrips.shareOn') : t('mytrips.share')}</button>
                         </div>
                         {redating && <Redate trip={trip} onDone={(v) => { setRedating(false); if (v) void act(() => updateTrip(trip.id, v)); }} />}
+                        {sharing && <SharePanel trip={trip} dates={dates} onChanged={() => void reload()} />}
                     </header>
                     {error && <p className="ms-book-error" role="alert">{error}</p>}
 
@@ -451,6 +456,7 @@ export function TripPage() {
                             );
                         })}
                     </ol>
+                    {trip.region && <TripMapSection region={trip.region} entries={tl.days.flatMap((d) => d.entries)} />}
                     <div className="ms-mytrip-foot">
                         <button type="button" className="ms-mytrip-delete" onClick={() => void remove()}>{t('mytrips.delete')}</button>
                     </div>
@@ -460,6 +466,162 @@ export function TripPage() {
                             onSave={(v) => act(() => (editing.item ? updateItem(editing.item.id, v) : addItem(trip.id, v))).then(() => setEditing(null))}
                             onDelete={editing.item ? () => act(() => deleteItem(editing.item!.id)).then(() => setEditing(null)) : undefined} />
                     )}
+                </>
+            )}
+        </main>
+    );
+}
+
+/** The trip's places on a map, loaded only when asked for (Google bills per map load). */
+function TripMapSection({ region, entries }: { region: RegionId; entries: Entry[] }) {
+    const { t, i18n } = useTranslation();
+    const [places, setPlaces] = useState<Place[] | null>(null);
+    const [busy, setBusy] = useState(false);
+    const lang = i18n.language.startsWith('es') ? 'es' : 'en';
+    const show = async () => {
+        setBusy(true);
+        try { setPlaces(await tripPlaces(region, entries, lang)); } finally { setBusy(false); }
+    };
+    const near = places ? hotelToClinic(places)[0] : undefined;
+    const km = (n: number) => new Intl.NumberFormat(lang === 'es' ? 'es-MX' : 'en-US', { maximumFractionDigits: 1 }).format(n);
+    return (
+        <section className="ms-mytrip-mapbox" aria-label={t('mytrips.mapTitle')}>
+            {!places ? (
+                <button type="button" className="ms-mytrip-mapbtn" disabled={busy} onClick={() => void show()}>
+                    <IconMapPin size={18} /> {busy ? t('book.working') : t('mytrips.mapShow')}
+                </button>
+            ) : (
+                <>
+                    <TripMap places={places} label={t('mytrips.mapTitle')} />
+                    <ul className="ms-mytrip-legend">
+                        {(['visit', 'hotel', 'airport', 'border'] as const).filter((k) => places.some((p) => p.kind === k)).map((k) => (
+                            <li key={k} className={`is-${k}`}>{t(`mytrips.mapKind.${k}`)}</li>
+                        ))}
+                    </ul>
+                    {near && <p className="ms-mytrips-note">{t('mytrips.mapNear', { hotel: near.hotel, clinic: near.clinic, km: km(near.km) })}</p>}
+                    <p className="ms-mytrips-note">{t('mytrips.mapNote')}</p>
+                </>
+            )}
+        </section>
+    );
+}
+
+/** The read-only link for family: on or off, and whether the doctor's visit shows in full. */
+function SharePanel({ trip, dates, onChanged }: { trip: Trip; dates: ReturnType<typeof useDates>; onChanged: () => void }) {
+    const { t } = useTranslation();
+    const [busy, setBusy] = useState(false);
+    const [error, setError] = useState(false);
+    const [copied, setCopied] = useState(false);
+    const [medical, setMedical] = useState(Boolean(trip.share_medical));
+    const link = trip.share_token ? shareUrl(trip.share_token) : '';
+    const run = async (on: boolean, med: boolean) => {
+        setBusy(true);
+        setError(false);
+        try { await setShare(trip.id, on, med); onChanged(); } catch { setError(true); } finally { setBusy(false); }
+    };
+    const copy = async () => {
+        try { await navigator.clipboard.writeText(link); setCopied(true); setTimeout(() => setCopied(false), 1800); } catch { setError(true); }
+    };
+    const nativeShare = typeof navigator !== 'undefined' && 'share' in navigator;
+    return (
+        <div className="ms-mytrips-panel ms-mytrip-share" role="group" aria-label={t('mytrips.share')}>
+            <h2>{t('mytrips.shareTitle')}</h2>
+            <p className="ms-mytrips-note is-first">{t('mytrips.shareText', { until: dates.day(addDays(trip.ends_on, 7)) })}</p>
+            <label className="ms-mytrip-check">
+                <input type="checkbox" checked={medical} disabled={busy} onChange={(e) => { setMedical(e.target.checked); if (link) void run(true, e.target.checked); }} />
+                <span><b>{t('mytrips.shareMedical')}</b><small>{t('mytrips.shareMedicalHint')}</small></span>
+            </label>
+            {link ? (
+                <>
+                    <div className="ms-mytrip-sharelink">
+                        <input readOnly value={link} aria-label={t('mytrips.shareLink')} onFocus={(e) => e.target.select()} />
+                        <button type="button" className="ms-mytrips-primary" onClick={() => void copy()}>{copied ? t('ticket.copied') : t('mytrips.shareCopy')}</button>
+                    </div>
+                    <div className="ms-mytrips-actions is-left">
+                        {nativeShare && <button type="button" className="ms-mytrips-ghost" onClick={() => void navigator.share({ title: trip.name, url: link }).catch(() => undefined)}>{t('mytrips.shareSend')}</button>}
+                        <a className="ms-mytrips-ghost" href={link} target="_blank" rel="noopener noreferrer">{t('mytrips.sharePreview')}</a>
+                        <button type="button" className="ms-mytrips-ghost is-danger" disabled={busy} onClick={() => void run(false, medical)}>{t('mytrips.shareStop')}</button>
+                    </div>
+                </>
+            ) : (
+                <div className="ms-mytrips-actions is-left">
+                    <button type="button" className="ms-mytrips-primary" disabled={busy} onClick={() => void run(true, medical)}>{busy ? t('book.working') : t('mytrips.shareMake')}</button>
+                </div>
+            )}
+            {error && <p className="ms-book-error" role="alert">{t('mytrips.errSave')}</p>}
+        </div>
+    );
+}
+
+/* ─── /share/:token ─────────────────────────────────────────────────── */
+
+/** A trip someone shared: read only, no account, the medical part hidden unless they chose to show it. */
+export function SharedTripPage() {
+    const { t } = useTranslation();
+    const { token = '' } = useParams();
+    const dates = useDates();
+    const [state, setState] = useState<{ trip: Trip; items: TripItem[]; bookings: Reservation[] } | null | 'loading' | 'failed'>('loading');
+    useEffect(() => { loadShared(token).then(setState, () => setState('failed')); }, [token]);
+    useEffect(() => {
+        // A private link: keep it out of search engines.
+        const m = document.createElement('meta');
+        m.name = 'robots';
+        m.content = 'noindex, nofollow';
+        document.head.appendChild(m);
+        return () => m.remove();
+    }, []);
+    const data = typeof state === 'object' ? state : null;
+    const tl = useMemo(() => (data ? timeline(data.trip, data.items, new Map(data.bookings.map((b) => [b.id, b]))) : null), [data]);
+    useTitle(data?.trip.name ?? t('mytrips.sharedTitle'));
+    const next = tl ? nextUp(tl, new Date()) : null;
+
+    return (
+        <main id="main-content" className="ms-book ms-mytrips">
+            {state === 'loading' && <div role="status"><span className="sr-only">{t('book.working')}</span>{[0, 1, 2].map((i) => <div key={i} className="skeleton ms-book-skel" />)}</div>}
+            {(state === null || state === 'failed') && (
+                <div className="ms-mytrips-empty">
+                    <img src={TAB_ART.flights} alt="" width={96} height={96} />
+                    <h2>{state === null ? t('mytrips.sharedGone') : t('mytrips.loadFailed')}</h2>
+                    <p>{t('mytrips.sharedGoneText')}</p>
+                </div>
+            )}
+            {data && tl && (
+                <>
+                    <header className="ms-mytrip-hero">
+                        <span className="ms-mytrip-status">{t('mytrips.sharedTitle')}</span>
+                        <h1>{data.trip.name}</h1>
+                        <ul className="ms-mytrip-facts">
+                            <li>{dates.range(data.trip.starts_on, data.trip.ends_on)}</li>
+                            <li>{t('mytrips.days', { count: tripDays(data.trip).length })}</li>
+                            {data.trip.region && <li><IconMapPin size={15} /> {CITY[data.trip.region]}</li>}
+                        </ul>
+                    </header>
+                    {!data.trip.share_medical && <p className="ms-mytrips-check ms-mytrip-private">{t('mytrips.sharedPrivate')}</p>}
+                    {next && <NextUp entry={next} dates={dates} when="" tags={false} />}
+                    <ol className="ms-mytrip-days">
+                        {tl.days.map(({ day, entries }, n) => {
+                            const rows = entries.filter((e) => e.phase !== 'stay');
+                            const stays = entries.filter((e) => e.phase === 'stay');
+                            return (
+                                <li key={day} className={day === today() ? 'is-today' : day < today() ? 'is-past' : ''}>
+                                    <h2>
+                                        <span className="ms-mytrip-daytile" aria-hidden="true"><b>{dates.parts(day).d}</b><small>{dates.parts(day).m}</small></span>
+                                        <span><small>{t('mytrips.dayN', { n: n + 1 })}</small>{dates.long(day)}</span>
+                                    </h2>
+                                    <ul>
+                                        {rows.map((e) => <li key={e.key}><EntryCard entry={e} dates={dates} /></li>)}
+                                        {stays.map((e) => <li key={e.key} className="ms-mytrip-staynote"><IconBed size={16} /> {t('mytrips.staying')} <b>{e.title}</b></li>)}
+                                        {!rows.length && !stays.length && <li className="ms-mytrip-staynote">{t('mytrips.sharedFree')}</li>}
+                                    </ul>
+                                </li>
+                            );
+                        })}
+                    </ol>
+                    {data.trip.region && <TripMapSection region={data.trip.region} entries={tl.days.flatMap((d) => d.entries)} />}
+                    <div className="ms-mytrip-foot ms-mytrip-cta">
+                        <p>{t('mytrips.sharedCta')}</p>
+                        <Link className="ms-mytrips-primary" to="/">{t('mytrips.findDoctor')}</Link>
+                    </div>
                 </>
             )}
         </main>
@@ -549,7 +711,7 @@ function Tags({ entry: e, source }: { entry: Entry; source: string }) {
 }
 
 /** The next thing to do, as the page's hero card: a date tile, what, when and where. */
-function NextUp({ entry: e, dates, when }: { entry: Entry; dates: ReturnType<typeof useDates>; when: string }) {
+function NextUp({ entry: e, dates, when, tags = true }: { entry: Entry; dates: ReturnType<typeof useDates>; when: string; tags?: boolean }) {
     const { label, source, title, t } = useEntryText(e);
     const I = ICON[e.kind];
     const p = dates.parts(e.day);
@@ -560,7 +722,7 @@ function NextUp({ entry: e, dates, when }: { entry: Entry; dates: ReturnType<typ
                 <span className="ms-mytrip-next-eyebrow">{[t('mytrips.nextUp'), when].filter(Boolean).join(' · ')}</span>
                 <b>{title}</b>
                 <small>{[label, e.time ? dates.time(e.time) : '', e.place].filter(Boolean).join(' · ')}</small>
-                <Tags entry={e} source={source} />
+                {tags && <Tags entry={e} source={source} />}
             </div>
             <i aria-hidden="true"><I size={30} /></i>
         </section>
@@ -579,7 +741,7 @@ function EntryCard({ entry: e, dates, children }: { entry: Entry; dates: ReturnT
                 <b>{title}</b>
                 {(e.place || e.confirmation) && <small>{[e.place, e.confirmation && `#${e.confirmation}`].filter(Boolean).join(' · ')}</small>}
                 {e.notes && <small className="ms-mytrip-notes">{e.notes}</small>}
-                <Tags entry={e} source={source} />
+                {children !== undefined && <Tags entry={e} source={source} />}
             </div>
             {children && <div className="ms-mytrip-do">{children}</div>}
         </div>

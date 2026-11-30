@@ -23,6 +23,7 @@ const HotelBookDonePage = lazy(() => import('./pages/HotelBookPage').then((m) =>
 const ReservationsPage = lazy(() => import('./pages/ReservationsPage').then((m) => ({ default: m.ReservationsPage })));
 const TripsPage = lazy(() => import('./pages/MyTripsPage').then((m) => ({ default: m.TripsPage })));
 const TripPage = lazy(() => import('./pages/MyTripsPage').then((m) => ({ default: m.TripPage })));
+const SharedTripPage = lazy(() => import('./pages/MyTripsPage').then((m) => ({ default: m.SharedTripPage })));
 const FlightsPage = lazy(() => import('./pages/FlightsPage').then((m) => ({ default: m.FlightsPage })));
 const FlightBookDonePage = lazy(() => import('./pages/FlightsPage').then((m) => ({ default: m.FlightBookDonePage })));
 import { ForumPage } from './pages/ForumPage';
@@ -85,6 +86,7 @@ function AppRoutes() {
         {RECORDS_ON && <Route path="/reservations" element={<Suspense fallback={null}><ReservationsPage /></Suspense>} />}
         {TRIPS_ON && <Route path="/trips" element={<Suspense fallback={null}><TripsPage /></Suspense>} />}
         {TRIPS_ON && <Route path="/trips/:id" element={<Suspense fallback={null}><TripPage /></Suspense>} />}
+        {TRIPS_ON && <Route path="/share/:token" element={<Suspense fallback={null}><SharedTripPage /></Suspense>} />}
         {/* How to get to the clinics: airports, crossing, what to bring (docs/travel-booking.md, F2). */}
         <Route path="/getting-here" element={<Suspense fallback={null}><GettingHerePage /></Suspense>} />
         {/* The two forums, deployed but unlisted: random paths, no links
