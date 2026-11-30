@@ -1,5 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import type { Provider } from '../../types/provider';
 import { sendInquiry } from '../../lib/inquiries';
@@ -9,6 +9,9 @@ import { track } from '../../lib/posthog';
 import { providerProps } from '../../utils/analytics';
 import { hueOf, portraitUrlSized } from '../../utils/images';
 import { IconCheck, IconPhone } from '../icons/Icons';
+import { Select } from '../form/Select';
+import { TRIPS_ON } from '../../utils/trips';
+import { CITY } from '../../utils/itinerary';
 
 const MAX_MESSAGE = 1000;
 /** The character count only appears when the limit is in sight; until then it is noise. */
@@ -289,6 +292,12 @@ export function InquiryForm({ provider, onSent, doctors = [] }: {
                         </p>
                     </div>
                 </div>
+                {/* My trips (T2): the question can sit in a trip until the clinic gives a date. */}
+                {TRIPS_ON && (
+                    <Link className="inq-plan" to={`/trips?plan=${encodeURIComponent(provider.id)}`}>
+                        {t('mytrips.planFromInquiry', { city: provider.region ? CITY[provider.region] : t('mytrips.trip') })} →
+                    </Link>
+                )}
                 <button type="button" className="inq-link" onClick={reset}>
                     {t('inquiry.sendAnother')}
                 </button>
@@ -343,10 +352,10 @@ export function InquiryForm({ provider, onSent, doctors = [] }: {
             {doctors.length > 0 && (
                 <div className="inq-doctor">
                     <label htmlFor={`${uid}-doctor`}>{t('inquiry.doctorLabel')}</label>
-                    <select id={`${uid}-doctor`} value={chosenPractitioner} disabled={sending} onChange={(e) => setChosenPractitioner(e.target.value)}>
+                    <Select id={`${uid}-doctor`} value={chosenPractitioner} disabled={sending} onChange={(v) => setChosenPractitioner(v)}>
                         <option value="">{t('inquiry.doctorAny')}</option>
                         {doctors.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
-                    </select>
+                    </Select>
                 </div>
             )}
 

@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { useKeepOnScreen } from '../../hooks/useKeepOnScreen';
 import { todayIso } from '../../utils/hotelLinks';
 import { IconChevronLeft, IconChevronRight } from '../icons/Icons';
 
@@ -9,9 +10,11 @@ interface Props {
     onChange: (next: { checkin: string; checkout: string }) => void;
     /** For the label ids, when two date pickers share a page. */
     idPrefix: string;
-    /** 'trip' = depart/return wording for flights; the dates may be one way (no return). */
-    kind?: 'stay' | 'trip';
+    /** 'trip' = depart/return wording for flights; the dates may be one way (no return). 'plan' = arrive/leave for My trips. */
+    kind?: 'stay' | 'trip' | 'plan';
 }
+
+const SHARED = new Set(['hotels.prevMonth', 'hotels.nextMonth', 'hotels.addDate', 'hotels.clearDates']);
 
 const pad = (n: number) => String(n).padStart(2, '0');
 const monthStart = (iso: string) => `${iso.slice(0, 7)}-01`;
@@ -38,10 +41,9 @@ function monthCells(first: string): (string | null)[] {
  */
 export function StayDates({ checkin, checkout, onChange, idPrefix, kind = 'stay' }: Props) {
     const { t: tr, i18n } = useTranslation();
-    // Flights reuse this calendar with their own words (flights.*); hotels keep hotels.*.
+    // Flights (flights.*) and My trips (mytrips.*) reuse this calendar with their own words; hotels keep hotels.*.
     const t = (key: string, opts?: Record<string, unknown>) =>
-        tr(kind === 'trip' && key !== 'hotels.prevMonth' && key !== 'hotels.nextMonth' && key !== 'hotels.addDate' && key !== 'hotels.clearDates'
-            ? key.replace('hotels.', 'flights.') : key, opts);
+        tr(kind !== 'stay' && !SHARED.has(key) ? key.replace('hotels.', kind === 'trip' ? 'flights.' : 'mytrips.') : key, opts);
     const locale = i18n.language.startsWith('es') ? 'es-MX' : 'en-US';
     const id = useId();
     const today = todayIso();
@@ -50,6 +52,8 @@ export function StayDates({ checkin, checkout, onChange, idPrefix, kind = 'stay'
     const [picking, setPicking] = useState<'in' | 'out'>('in');
     const [view, setView] = useState(monthStart(checkin || today));
     const [hover, setHover] = useState('');
+    const pop = useRef<HTMLDivElement>(null);
+    useKeepOnScreen(pop, open);
 
     useEffect(() => {
         if (!open) return;
@@ -111,7 +115,7 @@ export function StayDates({ checkin, checkout, onChange, idPrefix, kind = 'stay'
             {field('in', checkin, t('hotels.checkin'))}
             {field('out', checkout, t('hotels.checkout'))}
             {open && (
-                <div className="ms-cal" role="dialog" aria-label={t('hotels.chooseDates')} onMouseLeave={() => setHover('')}>
+                <div ref={pop} className="ms-cal" role="dialog" aria-label={t('hotels.chooseDates')} onMouseLeave={() => setHover('')}>
                     <div className="ms-cal-top">
                         <h3>{t('hotels.calTitle')}</h3>
                         <p>{t(picking === 'out' && checkin ? 'hotels.pickCheckout' : 'hotels.pickCheckin')}</p>

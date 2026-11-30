@@ -11,7 +11,15 @@ interface Props {
     origin?: { lat: number; lng: number; name: string } | null;
 }
 
-/** A plain map of the hotels in the list. Renders nothing without a Maps key. */
+/** How far past the outermost hotel the map can be dragged, in degrees (about 5 km). */
+const PAN_MARGIN = 0.05;
+
+/**
+ * A map of the hotels in the list, in our own colours (mapStyles) and with our
+ * Maps key (VITE_GOOGLE_MAPS_API_KEY). It stays on the city being looked at:
+ * it cannot be dragged or zoomed out to anywhere else. Renders nothing without
+ * a key.
+ */
 export function HotelMap({ hotels, center, origin }: Props) {
     const ref = useRef<HTMLDivElement>(null);
     const mapRef = useRef<google.maps.Map | null>(null);
@@ -35,16 +43,28 @@ export function HotelMap({ hotels, center, origin }: Props) {
                 }
                 const map = mapRef.current;
                 markers.current.forEach((m) => m.setMap(null));
-                markers.current = hotels.map((h) => new google.maps.Marker({ map, position: { lat: h.lat, lng: h.lng }, title: h.name }));
+                const dot = (fillColor: string, scale: number) => ({ path: google.maps.SymbolPath.CIRCLE, scale, fillColor, fillOpacity: 1, strokeColor: '#fff', strokeWeight: 2.5 });
+                markers.current = hotels.map((h) => new google.maps.Marker({ map, position: { lat: h.lat, lng: h.lng }, title: h.name, icon: dot('#0f6b52', 9) }));
                 const bounds = new google.maps.LatLngBounds();
                 hotels.forEach((h) => bounds.extend({ lat: h.lat, lng: h.lng }));
                 if (origin) {
                     markers.current.push(new google.maps.Marker({
                         map, position: origin, title: origin.name,
-                        icon: { path: google.maps.SymbolPath.CIRCLE, scale: 8, fillColor: '#e11d48', fillOpacity: 1, strokeColor: '#fff', strokeWeight: 2 },
+                        icon: dot('#e11d48', 8),
                     }));
                     bounds.extend(origin);
                 }
+                // The city on show: the listed hotels (and the clinic) plus a margin.
+                const area = bounds.isEmpty() ? new google.maps.LatLngBounds(center, center) : bounds;
+                const ne = area.getNorthEast();
+                const sw = area.getSouthWest();
+                map.setOptions({
+                    minZoom: 11,
+                    restriction: {
+                        latLngBounds: { north: ne.lat() + PAN_MARGIN, south: sw.lat() - PAN_MARGIN, east: ne.lng() + PAN_MARGIN, west: sw.lng() - PAN_MARGIN },
+                        strictBounds: false,
+                    },
+                });
                 if (!bounds.isEmpty() && (hotels.length + (origin ? 1 : 0)) > 1) map.fitBounds(bounds, 48);
                 else map.setCenter(origin ?? (hotels[0] ? { lat: hotels[0].lat, lng: hotels[0].lng } : center));
             } catch (err) {

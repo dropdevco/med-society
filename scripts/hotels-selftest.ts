@@ -3,6 +3,8 @@
  * No network, no credentials, made-up places only.
  *   npx tsx scripts/hotels-selftest.ts
  */
+import * as fs from 'fs';
+import { AMENITY_FILTERS, AMENITY_KEYS, amenitiesOf, cardAmenities, facilitiesFrom, matchesFilters } from '../src/utils/hotelAmenities';
 import { addDays, buildBookingHref, earnsCommission, validOccupancy, validStay } from '../src/utils/hotelLinks';
 import { bookingSearchUrl, clusterCentres, describe, describeCrossing, isUnsuitableName, pick, priceBand, rejectReason, scoreNearCrossing, type Candidate } from './hotels/pick';
 import * as rates from '../api/hotel-rates';
@@ -240,6 +242,30 @@ console.log('test booking (api/hotel-book, made-up answers)');
     check('rooms list without the hotel record', groupRooms(repeated, null)[0]?.options.length === 2);
     check('free cancellation only on refundable rates', rooms[0]?.freeCancelUntil === '2026-11-30T17:59:00.000Z' && rooms[1]?.refundable === false);
     check('a cancel token fits one booking and one key', cancelToken('abc', 'k') === cancelToken('abc', 'k') && cancelToken('abc', 'k') !== cancelToken('abd', 'k') && cancelToken('abc', 'k') !== cancelToken('abc', 'j'));
+}
+
+console.log('amenities (src/utils/hotelAmenities, its copy in api/agent.ts, migration 0060)');
+{
+    const agent = fs.readFileSync(new URL('../api/agent.ts', import.meta.url), 'utf8');
+    const block = (from: string, to: string) => agent.slice(agent.indexOf(from), agent.indexOf(to, agent.indexOf(from)));
+    const agentKeys = [...block('const HOTEL_AMENITY_NAMES', '\n};').matchAll(/(\w+): '/g)].map((m) => m[1]);
+    check('the agent names exactly the same amenities, in the same order', agentKeys.join() === AMENITY_KEYS.join(), agentKeys);
+    const pairs = [...block('const HOTEL_AMENITY_REPLACES', '\n];').matchAll(/\['(\w+)', '(\w+)'\]/g)].map((m) => [m[1], m[2]]);
+    check('and hides the same weaker statements', pairs.length === 5 && pairs.every(([s, w]) => !amenitiesOf({ facilities: [s, w] }).includes(w as never)), pairs);
+    const sql = fs.readFileSync(new URL('../supabase/migrations/0060_hotel_facilities.sql', import.meta.url), 'utf8');
+    const allowed = [...sql.slice(sql.indexOf('array[')).matchAll(/'(\w+)'/g)].map((m) => m[1]);
+    const record = { facilities: Array.from({ length: 2000 }, (_, facilityId) => ({ facilityId })), rooms: [{ roomAmenities: Array.from({ length: 2000 }, (_, amenitiesId) => ({ amenitiesId })) }] };
+    const reachable = [...facilitiesFrom(record), ...facilitiesFrom({ facilities: [{ facilityId: 47 }, { facilityId: 43 }, { facilityId: 304 }, { facilityId: 25 }], parking: 'PAID' })];
+    check('everything the importer can write is allowed by the database', reachable.length > 20 && reachable.every((k) => allowed.includes(k)), reachable.filter((k) => !allowed.includes(k)));
+    check('nothing listed means nothing claimed', facilitiesFrom({}).length === 0 && amenitiesOf({}).length === 0);
+    check('the parking field wins over a listed "Parking"', facilitiesFrom({ parking: 'NOT_AVAILABLE', facilities: [{ facilityId: 2 }] }).length === 0 && facilitiesFrom({ parking: 'FREE' }).join() === 'free_parking');
+    check('admin ticks and supplier facts merge', amenitiesOf({ amenities: ['accessible', 'clinic_shuttle'], facilities: ['accessible_features', 'pool'] }).join() === 'clinic_shuttle,pool,wheelchair');
+    check('filters narrow: all chosen must match', matchesFilters({ facilities: ['free_breakfast', 'pool'] }, ['breakfast', 'pool']) && !matchesFilters({ facilities: ['pool'] }, ['pool', 'gym']));
+    check('a card shows at most four', cardAmenities({ facilities: [...AMENITY_KEYS] }).length === 4);
+    for (const lang of ['en', 'es']) {
+        const strings = JSON.parse(fs.readFileSync(new URL(`../src/i18n/locales/${lang}.json`, import.meta.url), 'utf8')).hotels.amenity;
+        check(`${lang}: every amenity and filter has a name`, [...AMENITY_KEYS, ...Object.keys(AMENITY_FILTERS)].every((k) => strings[k]), [...AMENITY_KEYS, ...Object.keys(AMENITY_FILTERS)].filter((k) => !strings[k]));
+    }
 }
 
 console.log(failed ? `\n${failed} check(s) failed` : '\nall checks passed');

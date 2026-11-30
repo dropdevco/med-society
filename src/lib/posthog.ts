@@ -111,11 +111,16 @@ export type AppEvent =
     | 'home_tab_selected'
     | 'hotel_impression'
     | 'hotel_outbound_click'
+    | 'hotel_filter'
     // Test booking and LiteAPI rates (docs/travel-booking.md). hotel_no_rooms and hotel_rates_result are the hotel leads.
     | 'hotel_book_open'
     | 'hotel_no_rooms'
     | 'hotel_rates_result'
     | 'flight_search'
+    // Live fares. flight_search_result with journeys 0, or an airline never seen, is a lead.
+    | 'flight_search_result'
+    | 'flight_fare_selected'
+    | 'flight_outbound_click'
     | `bh_${string}`;
 
 export function track(event: AppEvent, props?: Record<string, unknown>): void {

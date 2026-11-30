@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { useKeepOnScreen } from '../../hooks/useKeepOnScreen';
 import { OCCUPANCY_LIMITS, validOccupancy, type Occupancy } from '../../utils/hotelLinks';
 import { IconChevronDown } from '../icons/Icons';
 
@@ -21,6 +22,8 @@ export function GuestsPicker({ value, onChange, compact }: Props) {
     const id = useId();
     const root = useRef<HTMLDivElement>(null);
     const [open, setOpen] = useState(false);
+    const pop = useRef<HTMLDivElement>(null);
+    useKeepOnScreen(pop, open);
 
     useEffect(() => {
         if (!open) return;
@@ -65,7 +68,7 @@ export function GuestsPicker({ value, onChange, compact }: Props) {
                 <IconChevronDown size={16} />
             </button>
             {open && (
-                <div className="ms-guests-pop" role="dialog" aria-label={t('hotels.guestsLabel')}>
+                <div ref={pop} className="ms-guests-pop" role="dialog" aria-label={t('hotels.guestsLabel')}>
                     {rows.map(({ kind, hint }) => {
                         const [lo, hi] = OCCUPANCY_LIMITS[kind];
                         const maxRooms = kind === 'rooms' ? Math.min(hi, value.adults) : hi;

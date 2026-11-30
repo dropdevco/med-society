@@ -75,6 +75,8 @@ export const LITE_IDS: Record<string, string> = {
     '643a637b-f773-4be0-bdf7-cf89b7187f1e': 'lp6f6d5', // Hotel Ticuán
     '24d1397d-7b56-4bd5-9e4a-bd87dc31817a': 'lp1bef2', // Real Inn Tijuana
     'f021572b-6e29-4400-9fab-317829151c1f': 'lp1c5e2', // Tijuana Marriott Hotel
+    '8fa47a6f-0120-4652-b7c4-011b20307edf': 'lp76b30', // Hyatt Place Tijuana
+    'ddfc3870-b353-4d77-bdfa-83b22b598bd6': 'lp3bc84', // Wyndham Garden Tijuana (LiteAPI: Hotel Palacio Azteca Tijuana, Trademark by Wyndham)
     '5e5f999b-3d27-48f9-b613-98499a7f6a27': 'lp1fb5a7', // Ayres Hotel San Diego South - Chula Vista
     'a059cc8c-d717-4451-955b-d0dc17979631': 'lp307f9', // Best Western Americana Inn
     '0acb3be7-2131-481d-b524-c5a636064a22': 'lp1f2bdb', // Hampton Inn Chula Vista Eastlake

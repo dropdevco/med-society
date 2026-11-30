@@ -8,6 +8,7 @@ import { LogoMark } from '../brand/Logo';
 import { IconVerified, IconReviews } from '../icons/Icons';
 import { timeAgo } from '../../utils/timeAgo';
 import './forum.css';
+import { Select } from '../form/Select';
 
 const SPECIALTIES = Object.keys(SpecialtyLabels) as Specialty[];
 
@@ -94,10 +95,10 @@ export function SpecialtySelect({ value, onChange, allLabel, id, ariaLabel }: {
 }) {
     const { t } = useTranslation();
     return (
-        <select id={id} value={value} onChange={(e) => onChange(e.target.value)} aria-label={ariaLabel}>
+        <Select id={id} value={value} onChange={(v) => onChange(v)} aria-label={ariaLabel}>
             <option value="">{allLabel}</option>
             {SPECIALTIES.map((s) => <option key={s} value={s}>{t(`specialties.${s}`)}</option>)}
-        </select>
+        </Select>
     );
 }
 
@@ -112,9 +113,9 @@ export function PostAsSelect({ clinics, value, onChange }: {
     return (
         <label className="forum-field">
             <span>{t('forum.postAs')}</span>
-            <select value={value} onChange={(e) => onChange(e.target.value)}>
+            <Select value={value} onChange={(v) => onChange(v)}>
                 {clinics.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-            </select>
+            </Select>
         </label>
     );
 }

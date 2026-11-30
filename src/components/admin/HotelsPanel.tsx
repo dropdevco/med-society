@@ -3,6 +3,7 @@ import { listAllHotels, saveHotel, type HotelInput } from '../../lib/hotelRead';
 import { HOTEL_AMENITIES, type Hotel, type HotelAmenity, type HotelStatus } from '../../types/hotel';
 import { regionOf } from '../../utils/region';
 import { Card } from './charts';
+import { Select } from '../form/Select';
 
 /**
  * Curated hotels (migration 0054, docs/hotels.md). New hotels start as drafts;
@@ -165,9 +166,9 @@ function HotelForm({ initial, id, onCancel, onSaved }: { initial: Draft; id?: st
                 {field('Name', 'name', { required: true })}
                 {field('City', 'city', { required: true })}
                 <label className="adm-sel">Side of the border
-                    <select value={d.country} onChange={set('country')}>
+                    <Select value={d.country} onChange={(v) => setD((prev) => ({ ...prev, country: v as Draft['country'] }))}>
                         <option value="MX">Mexico (near the clinics)</option><option value="US">United States (cross for the day)</option>
-                    </select>
+                    </Select>
                 </label>
                 {field('Address', 'address')}
                 <label className="adm-sel">
@@ -180,16 +181,16 @@ function HotelForm({ initial, id, onCancel, onSaved }: { initial: Draft; id?: st
                 {field('Phone', 'phone', { type: 'tel' })}
                 {field('Photo URL (https, rights cleared)', 'photo_url', { type: 'url' })}
                 <label className="adm-sel">Price band
-                    <select value={d.price_band} onChange={set('price_band')}>
+                    <Select value={d.price_band} onChange={(v) => setD((prev) => ({ ...prev, price_band: v as Draft['price_band'] }))}>
                         <option value="">–</option><option value="1">$ budget</option><option value="2">$$ moderate</option>
                         <option value="3">$$$ upscale</option><option value="4">$$$$ luxury</option>
-                    </select>
+                    </Select>
                 </label>
                 {field('Rating, 0–5 (halve a Booking.com score out of 10)', 'rating', { inputMode: 'decimal' })}
                 <label className="adm-sel">Status
-                    <select value={d.status} onChange={set('status')}>
+                    <Select value={d.status} onChange={(v) => setD((prev) => ({ ...prev, status: v as Draft['status'] }))}>
                         <option value="pending">Draft</option><option value="live">Live</option><option value="hidden">Hidden</option>
-                    </select>
+                    </Select>
                 </label>
             </div>
             <div className="adm-qgrid" style={{ marginTop: 14 }}>

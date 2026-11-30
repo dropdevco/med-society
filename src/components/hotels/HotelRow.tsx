@@ -1,11 +1,11 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { listHotels, type HotelCountry } from '../../lib/hotelRead';
 import { track } from '../../lib/posthog';
 import type { Hotel } from '../../types/hotel';
 import { REGIONS, type RegionId } from '../../utils/region';
-import { IconArrowRight } from '../icons/Icons';
+import { IconArrowRight, IconChevronLeft, IconChevronRight } from '../icons/Icons';
 import { HotelCard } from './HotelCard';
 import { HotelSkeleton } from './HotelSkeleton';
 
@@ -39,6 +39,25 @@ export function HotelRow({ region, side = 'mx' }: { region: RegionId; side?: 'mx
         track('hotel_impression', { surface: 'home', region, side, count: hotels.length, ids: hotels.map((h) => h.id).join(',') });
     }, [hotels, region, side, key]);
 
+    // Which sides have more to show, read from the scroll position so swipes and resizes count too.
+    const rail = useRef<HTMLDivElement>(null);
+    const [more, setMore] = useState({ back: false, on: false });
+    const measure = useCallback(() => {
+        const el = rail.current;
+        if (!el) return;
+        const back = el.scrollLeft > 4;
+        const on = el.scrollLeft < el.scrollWidth - el.clientWidth - 4;
+        setMore((m) => (m.back === back && m.on === on ? m : { back, on }));
+    }, []);
+    useEffect(() => {
+        const el = rail.current;
+        if (!el || typeof ResizeObserver === 'undefined') return;
+        const observer = new ResizeObserver(measure);
+        observer.observe(el);
+        return () => observer.disconnect();
+    }, [measure, hotels]);
+    const page = (dir: 1 | -1) => rail.current?.scrollBy({ left: dir * rail.current.clientWidth * 0.85, behavior: 'smooth' });
+
     if (hotels !== null && hotels.length === 0) return null;
     const all = `/hotels?region=${region}${side === 'us' ? '&side=us' : ''}`;
 
@@ -50,7 +69,18 @@ export function HotelRow({ region, side = 'mx' }: { region: RegionId; side?: 'mx
                 </h2>
                 <p>{t(side === 'us' ? 'hotels.rowSubtitleUs' : 'hotels.rowSubtitle')}</p>
             </div>
-            <div className="ms-row-track">
+            <div className="ms-rail">
+            {more.back && (
+                <button type="button" className="ms-rail-arrow is-back" aria-label={t('discover.scrollBack')} onClick={() => page(-1)}>
+                    <IconChevronLeft size={20} weight={2.4} />
+                </button>
+            )}
+            {more.on && (
+                <button type="button" className="ms-rail-arrow is-on" aria-label={t('discover.scrollOn')} onClick={() => page(1)}>
+                    <IconChevronRight size={20} weight={2.4} />
+                </button>
+            )}
+            <div ref={rail} onScroll={measure} className="ms-row-track">
                 {hotels === null
                     ? Array.from({ length: 5 }).map((_, i) => <div key={i} className="ms-row-cell"><HotelSkeleton /></div>)
                     : hotels.map((h) => (
@@ -58,6 +88,7 @@ export function HotelRow({ region, side = 'mx' }: { region: RegionId; side?: 'mx
                             <HotelCard hotel={h} surface="home" compact />
                         </div>
                     ))}
+            </div>
             </div>
         </section>
     );

@@ -40,6 +40,9 @@ export interface Hotel {
     /** Google place ID: how /api/place-photo serves the cover photo, never stored itself. */
     google_place_id: string | null;
     amenities: HotelAmenity[];
+    /** What the booking supplier lists (migration 0060, utils/hotelAmenities.ts). Never edited by hand. */
+    facilities?: string[];
+    facilities_checked_at?: string | null;
     photo_url: string | null;
     status: HotelStatus;
     source: string;

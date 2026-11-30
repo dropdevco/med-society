@@ -3,6 +3,7 @@ import type { SiteOverview } from '../../lib/adminApi';
 import { Card, DailyChart, HBars, Kpi, SplitBar } from './charts';
 import { SERIES, fmt, pct, type Series } from './format';
 import { pretty, regionName } from './labels';
+import { Select } from '../form/Select';
 
 const FIELD_LABEL: Record<string, string> = {
     phone: 'Phone number', website: 'Website', email: 'Email', address: 'Street address', hours: 'Opening hours',
@@ -55,10 +56,10 @@ export function DirectoryPanel({ site }: { site: SiteOverview }) {
 
             <div className="adm-filters">
                 <label className="adm-sel"><span>Region</span>
-                    <select value={region} onChange={(e) => setRegion(e.target.value)}>
+                    <Select value={region} onChange={(v) => setRegion(v)}>
                         <option value="all">All regions</option>
                         {regs.map((r) => <option key={r} value={r}>{regionName(r)}</option>)}
-                    </select>
+                    </Select>
                 </label>
             </div>
 

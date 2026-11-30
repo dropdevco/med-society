@@ -21,6 +21,7 @@ import physicalTherapy from '../../assets/icons3d/physical-therapy.webp';
 import plasticSurgery from '../../assets/icons3d/plastic-surgery.webp';
 import primaryCare from '../../assets/icons3d/primary-care.webp';
 import tabClinics from '../../assets/icons3d/tab-clinics.webp';
+import tabFlights from '../../assets/icons3d/tab-flights.webp';
 import tabHotels from '../../assets/icons3d/tab-hotels.webp';
 import telehealth from '../../assets/icons3d/telehealth.webp';
 import urgentCare from '../../assets/icons3d/urgent-care.webp';
@@ -50,4 +51,4 @@ export const SPECIALTY_ART: Partial<Record<Specialty, string>> = {
     orthopedics,
 };
 
-export const TAB_ART = { care: tabClinics, hotels: tabHotels } as const;
+export const TAB_ART = { care: tabClinics, hotels: tabHotels, flights: tabFlights } as const;

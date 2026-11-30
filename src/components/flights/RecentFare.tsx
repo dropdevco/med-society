@@ -31,7 +31,7 @@ export function RecentFare({ from, to, depart, ret }: Props) {
     }, [key]);
 
     if (!FARES_ON || !found || found.key !== key) return null;
-    const price = new Intl.NumberFormat(i18n.language.startsWith('es') ? 'es-US' : 'en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 }).format(found.fare.price);
+    const price = new Intl.NumberFormat(i18n.language.startsWith('es') ? 'es-US' : 'en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 }).format(found.fare.price) + '\u00A0USD';
     return (
         <p className="ms-flight-fare" role="status">
             <b>{t('flights.fareFrom', { price })}</b>

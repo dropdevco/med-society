@@ -19,6 +19,7 @@ import {
 } from './logic';
 import type { ListingDraft, OnboardingAction, Outcome, PendingOnboarding } from './logic';
 import './onboarding.css';
+import { Select } from '../../form/Select';
 
 type S = ReturnType<typeof stringsFor>;
 
@@ -571,9 +572,9 @@ function PublishForm({ s, form, setForm, error, onBack, onSubmit, onNotNow }: {
                     <input required minLength={3} maxLength={160} value={form.name} onChange={(e) => set('name')(e.target.value)} autoComplete="organization" />
                 </Field>
                 <Field label={s.fSpecialty}>
-                    <select value={form.specialty} onChange={(e) => set('specialty')(e.target.value as Specialty)}>
+                    <Select value={form.specialty} onChange={(v) => set('specialty')(v as Specialty)}>
                         {SPECIALTY_KEYS.map((k) => <option key={k} value={k}>{s.specialties[k]}</option>)}
-                    </select>
+                    </Select>
                 </Field>
                 <Field label={s.fAddress} hint={s.fAddressHint}>
                     <input required maxLength={300} value={form.address} onChange={(e) => set('address')(e.target.value)} autoComplete="street-address" />

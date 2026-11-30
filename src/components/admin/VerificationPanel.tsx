@@ -3,6 +3,7 @@ import { confirmExactMatches, decideFacility, decideMatch, fetchFacilityQueue, f
 import { compareRows, defaultCandidate } from './compare';
 import { Card, Kpi } from './charts';
 import { fmt } from './format';
+import { confirmDialog } from '../form/confirm';
 
 const PAGE = 50;
 /** What PostgREST says when a function is not there yet (migration 0055 unapplied). */
@@ -71,7 +72,7 @@ export function VerificationPanel() {
 
     const bulk = async () => {
         if (!source || !queue) return;
-        if (!window.confirm(`Confirm all ${queue.exact} exact-name matches for ${source}? Each counts as your decision.`)) return;
+        if (!await confirmDialog(`Confirm all ${queue.exact} exact-name matches for ${source}? Each counts as your decision.`, { confirm: 'Confirm all', cancel: 'Cancel' })) return;
         setBusy('bulk');
         try {
             await confirmExactMatches(source);

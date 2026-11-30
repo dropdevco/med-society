@@ -7,6 +7,7 @@ import { formatPrice } from '../../utils/currency';
 import type { PostalHit } from '../../utils/postalGeocode';
 import { REGIONS, sideOf } from '../../utils/region';
 import { languageName } from '../../utils/languages';
+import { Select } from '../form/Select';
 
 const SORTS: SortMode[] = ['relevance', 'rating', 'reviews', 'distance', 'price'];
 
@@ -108,9 +109,9 @@ export function FilterSummary({
                             {t('filters.sortLabel', { defaultValue: 'Sort' })}
                         </span>
                         <span className="ms-sort-wrap">
-                            <select
+                            <Select
                                 value={filters.sort}
-                                onChange={(e) => updateFilter('sort', e.target.value as SortMode)}
+                                onChange={(v) => updateFilter('sort', v as SortMode)}
                                 className="ms-sort-select"
                             >
                                 {SORTS
@@ -122,7 +123,7 @@ export function FilterSummary({
                                             {t(`filters.sort.${s}`, { defaultValue: s })}
                                         </option>
                                     ))}
-                            </select>
+                            </Select>
                             <IconChevronDown size={14} weight={2.4} />
                         </span>
                     </label>
@@ -350,10 +351,10 @@ function PostalChip({ code, status, choices, onChoose, radiusKm, onRadius, onCle
             ))}
 
             {ok && (
-                <select
+                <Select
                     aria-label={t('filters.radiusLabel')}
                     value={radiusKm}
-                    onChange={(e) => onRadius(Number(e.target.value))}
+                    onChange={(v) => onRadius(Number(v))}
                     style={{
                         background: 'var(--surface)', color: 'var(--white)',
                         border: '1px solid var(--border)',
@@ -365,7 +366,7 @@ function PostalChip({ code, status, choices, onChoose, radiusKm, onRadius, onCle
                     {RADIUS_OPTIONS.map((km) => (
                         <option key={km} value={km}>{t('filters.radiusKm', { km })}</option>
                     ))}
-                </select>
+                </Select>
             )}
 
             <button

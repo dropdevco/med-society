@@ -3,6 +3,7 @@ import { Link, Navigate, useLocation, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import type { Provider } from '../types/provider';
 import { useSession } from '../hooks/useSession';
+import { RECORDS_ON } from '../utils/trips';
 import { useMyClinic } from '../hooks/useMyClinic';
 import { hasPasskey, registerPasskey, signOut, supportsPasskeys } from '../lib/auth';
 import type { PlanKey } from '../lib/billing';
@@ -24,6 +25,8 @@ import { ForumDashCard } from '../components/forum/ForumPromos';
 import { FORUMS_LISTED } from '../lib/forumRoutes';
 import type { CompletenessTarget } from '../utils/profileCompleteness';
 import { IconViews } from '../components/icons/Icons';
+import { Select } from '../components/form/Select';
+import { confirmDialog } from '../components/form/confirm';
 
 type Tab = 'overview' | 'insights' | 'profile' | 'photos' | 'website' | 'team' | 'plan';
 
@@ -106,18 +109,18 @@ export function DashboardPage() {
         return () => window.clearTimeout(id);
     }, [focusTarget, tab]);
 
-    const confirmLeave = () =>
-        !dirtyRef.current || window.confirm(t('account.unsavedConfirm'));
+    const confirmLeave = async () =>
+        !dirtyRef.current || confirmDialog(t('account.unsavedConfirm'), { confirm: t('form.leave'), cancel: t('form.stay') });
 
-    const goTab = (next: Tab) => {
+    const goTab = async (next: Tab) => {
         if (next === tab) return;
-        if (tab === 'profile' && !confirmLeave()) return;
+        if (tab === 'profile' && !await confirmLeave()) return;
         dirtyRef.current = false;
         setTab(next);
     };
 
-    const goTo = (target: CompletenessTarget) => {
-        if (target.tab !== tab && tab === 'profile' && !confirmLeave()) return;
+    const goTo = async (target: CompletenessTarget) => {
+        if (target.tab !== tab && tab === 'profile' && !await confirmLeave()) return;
         if (target.tab !== tab) dirtyRef.current = false;
         setTab(target.tab);
         if (target.field) setFocusTarget((prev) => ({ id: target.field!, n: (prev?.n ?? 0) + 1 }));
@@ -177,8 +180,8 @@ export function DashboardPage() {
     // A doctor's listing run on a clinic's behalf: the clinic edits the profile
     // and photos; insights, website, team and plan stay the doctor's.
     const managed = access[clinic.id] === 'managed';
-    const switchTo = (id: string, nextTab?: Tab) => {
-        if (tab === 'profile' && !confirmLeave()) return;
+    const switchTo = async (id: string, nextTab?: Tab) => {
+        if (tab === 'profile' && !await confirmLeave()) return;
         dirtyRef.current = false;
         setActiveId(id);
         if (nextTab) setTab(nextTab);
@@ -200,12 +203,13 @@ export function DashboardPage() {
     return (
         <ToastProvider>
         <AuthShell wide title={clinic.name} subtitle={t('account.dashboardSubtitle')}>
+            {RECORDS_ON && <p style={{ textAlign: 'center', marginBottom: '1rem' }}><Link to="/reservations" style={{ textDecoration: 'underline', fontWeight: 700 }}>{t('ticket.mine')}</Link></p>}
             {/* Most clinics own one listing; a group owns several. The picker
                 only earns its space in the second case. */}
             {owned.length > 1 && (
-                <select
+                <Select
                     value={clinic.id}
-                    onChange={(e) => switchTo(e.target.value)}
+                    onChange={(v) => switchTo(v)}
                     style={{ marginBottom: '1.25rem' }}
                     aria-label={t('account.switchClinic')}
                 >
@@ -214,7 +218,7 @@ export function DashboardPage() {
                             {access[p.id] === 'managed' ? `${p.name} · ${t('team.pickerSpecialist')}` : p.name}
                         </option>
                     ))}
-                </select>
+                </Select>
             )}
 
             <div className="acct-header">

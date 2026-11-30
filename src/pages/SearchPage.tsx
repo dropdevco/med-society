@@ -853,7 +853,7 @@ export function SearchPage() {
 
                     {vertical === 'flights' ? null : vertical === 'hotels' ? (
                         // The Hotels tab is only hotels: no specialty rail, no doctor rows.
-                        <div className="ms-discover">
+                        <div className="ms-discover ms-discover-stack">
                             <HotelRow region={filters.region} />
                             <HotelRow region={filters.region} side="us" />
                         </div>

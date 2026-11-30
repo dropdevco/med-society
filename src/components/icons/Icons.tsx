@@ -398,6 +398,26 @@ export function IconPlane(p: IconProps) {
     );
 }
 
+/** A car from the front, for rides and driving on a trip. */
+export function IconCar(p: IconProps) {
+    return (
+        <Svg {...p}>
+            <path d="M4.2 16.6v2.2M19.8 16.6v2.2M3.4 12.6l1.9-5a2 2 0 0 1 1.9-1.3h9.6a2 2 0 0 1 1.9 1.3l1.9 5M3.4 12.6h17.2v4H3.4z" />
+            <circle cx="7.2" cy="14.6" r="0.6" fill="currentColor" />
+            <circle cx="16.8" cy="14.6" r="0.6" fill="currentColor" />
+        </Svg>
+    );
+}
+
+/** A fork and knife, for meals. */
+export function IconMeal(p: IconProps) {
+    return (
+        <Svg {...p}>
+            <path d="M6.4 3.6v5.2a2.2 2.2 0 0 0 4.4 0V3.6M8.6 3.6v16.8M16.6 20.4V3.6c-2 .8-3 3-3 5.6v4h3" />
+        </Svg>
+    );
+}
+
 /* ══ Specialties ══════════════════════════════════════════════ */
 
 /** Primary & family care: a parent and child under a shared heart, the whole family in one doctor's care. */

@@ -15,6 +15,7 @@ import { ReplyComposer } from '../components/forum/Composers';
 import { ClinicianGate } from '../components/forum/ClinicianGate';
 import { IconChevronLeft, IconCheck } from '../components/icons/Icons';
 import '../components/forum/forum.css';
+import { confirmDialog } from '../components/form/confirm';
 
 /**
  * One question (or discussion) and its replies.
@@ -105,12 +106,12 @@ export function ForumThreadPage({ forum }: { forum: ForumKind }) {
     };
 
     const removeThread = async () => {
-        if (!window.confirm(t('forum.deleteConfirm'))) return;
+        if (!await confirmDialog(t('forum.deleteConfirm'), { confirm: t('form.delete'), danger: true })) return;
         const { error } = await deleteThread(thread.id);
         if (!error) navigate(base, { replace: true });
     };
     const removeReply = async (id: string) => {
-        if (!window.confirm(t('forum.deleteConfirm'))) return;
+        if (!await confirmDialog(t('forum.deleteConfirm'), { confirm: t('form.delete'), danger: true })) return;
         const { error } = await deleteReply(id);
         if (!error) void loadReplies(thread);
     };

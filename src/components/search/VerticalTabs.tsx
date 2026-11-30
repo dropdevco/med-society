@@ -1,15 +1,13 @@
 import { useRef } from 'react';
 import { useTranslation } from 'react-i18next';
-import { IconPlane } from '../icons/Icons';
 import { TAB_ART } from '../icons/categoryArt';
 
 export type Vertical = 'care' | 'hotels' | 'flights';
 
-/** Flights has no 3D render yet, so it keeps its line icon in the same box. */
-const TABS: { id: Vertical; art?: string; labelKey: string }[] = [
+const TABS: { id: Vertical; art: string; labelKey: string }[] = [
     { id: 'care', art: TAB_ART.care, labelKey: 'hotels.tabCare' },
     { id: 'hotels', art: TAB_ART.hotels, labelKey: 'hotels.tabHotels' },
-    { id: 'flights', labelKey: 'hotels.tabFlights' },
+    { id: 'flights', art: TAB_ART.flights, labelKey: 'hotels.tabFlights' },
 ];
 
 /**
@@ -46,9 +44,7 @@ export function VerticalTabs({ value, onChange, panelId, showFlights = true }: {
                     onKeyDown={(e) => onKey(e, i)}
                 >
                     <span className="ms-vertical-art">
-                        {art
-                            ? <img src={art} alt={t(labelKey)} width={64} height={64} decoding="async" />
-                            : <IconPlane size={28} role="img" aria-hidden={false} aria-label={t(labelKey)} />}
+                        <img src={art} alt={t(labelKey)} width={64} height={64} decoding="async" />
                     </span>
                     <span aria-hidden="true">{t(labelKey)}</span>
                 </button>

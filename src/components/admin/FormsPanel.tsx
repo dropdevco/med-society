@@ -3,18 +3,19 @@ import type { FormsOverview, ResponseRow } from '../../lib/adminApi';
 import { Card, DailyChart, Funnel, HBars, Kpi } from './charts';
 import { SERIES, fmt, pct, type Series } from './format';
 import { QUESTIONS, SEGMENTS, SEGMENT_LABEL, SLUG_LABEL, STATE_LABEL, answerLabel, flattenAnswer, pretty, questionLabel } from './labels';
+import { Select } from '../form/Select';
 
 function sum<T>(rows: T[], f: (r: T) => number | null | undefined): number {
     return rows.reduce((s, r) => s + (f(r) ?? 0), 0);
 }
 
-function Select({ label, value, onChange, options }: { label: string; value: string; onChange: (v: string) => void; options: [string, string][] }) {
+function Filter({ label, value, onChange, options }: { label: string; value: string; onChange: (v: string) => void; options: [string, string][] }) {
     return (
         <label className="adm-sel">
             <span>{label}</span>
-            <select value={value} onChange={(e) => onChange(e.target.value)}>
+            <Select value={value} onChange={(v) => onChange(v)}>
                 {options.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
-            </select>
+            </Select>
         </label>
     );
 }
@@ -94,9 +95,9 @@ export function TrafficPanel({ data }: { data: FormsOverview }) {
     return (
         <div className="adm-stack">
             <div className="adm-filters">
-                <Select label="Form" value={slug} onChange={setSlug} options={SLUG_OPTS} />
-                <Select label="Audience" value={seg} onChange={setSeg} options={SEG_OPTS} />
-                <Select label="Language" value={lang} onChange={setLang} options={LANG_OPTS} />
+                <Filter label="Form" value={slug} onChange={setSlug} options={SLUG_OPTS} />
+                <Filter label="Audience" value={seg} onChange={setSeg} options={SEG_OPTS} />
+                <Filter label="Language" value={lang} onChange={setLang} options={LANG_OPTS} />
             </div>
 
             <div className="adm-kpis">
@@ -196,8 +197,8 @@ export function ResponsesPanel({ data }: { data: FormsOverview }) {
     return (
         <div className="adm-stack">
             <div className="adm-filters">
-                <Select label="Form" value={slug} onChange={setSlug} options={SLUG_OPTS} />
-                <Select label="Audience (breakdowns)" value={seg} onChange={setSeg} options={SEG_OPTS.slice(1)} />
+                <Filter label="Form" value={slug} onChange={setSlug} options={SLUG_OPTS} />
+                <Filter label="Audience (breakdowns)" value={seg} onChange={setSeg} options={SEG_OPTS.slice(1)} />
             </div>
 
             <div className="adm-kpis">

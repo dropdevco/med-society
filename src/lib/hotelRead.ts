@@ -5,12 +5,12 @@ import type { RegionId } from '../utils/region';
 /**
  * Reads of public.hotels (migrations 0054 and 0056). Row-level security
  * decides what a caller sees: visitors get published hotels, admins get every
- * row. The column list needs 0056 applied (google_place_id, review_count); hotelsNear needs 0059.
+ * row. The column list needs 0056 (google_place_id, review_count) and 0060 (facilities) applied; hotelsNear needs 0059.
  */
 
 const COLUMNS =
     'id, name, description, address, city, country, lat, lng, region, phone, website, booking_url, '
-    + 'price_band, rating, review_count, google_place_id, amenities, photo_url, status, source, created_at, updated_at';
+    + 'price_band, rating, review_count, google_place_id, amenities, facilities, facilities_checked_at, photo_url, status, source, created_at, updated_at';
 
 /** Which side of the border a hotel is on: Mexico (where the clinics are) or the US (for patients who cross for the day). */
 export type HotelCountry = 'MX' | 'US';
@@ -49,7 +49,7 @@ export async function listAllHotels(): Promise<Hotel[]> {
 }
 
 /** What the admin form writes. The Google fields belong to scripts/hotels/find.ts and are never sent from here. */
-export type HotelInput = Omit<Hotel, 'id' | 'region' | 'created_at' | 'updated_at' | 'source' | 'review_count' | 'google_place_id'>;
+export type HotelInput = Omit<Hotel, 'id' | 'region' | 'created_at' | 'updated_at' | 'source' | 'review_count' | 'google_place_id' | 'facilities' | 'facilities_checked_at'>;
 
 /** Insert (no id) or update (id) a hotel. The database refuses anyone who is not an admin. */
 export async function saveHotel(input: HotelInput, id?: string): Promise<Hotel> {

@@ -1,0 +1,104 @@
+# Open questions
+
+Decisions and checks that are waiting on someone.
+
+Questions are answered on the private Open Questions page; this file mirrors it. Answered ones move to [Settled](#settled) with the date. Some follow-ups for leadership are in a separate private doc (the leadership follow-ups doc).
+
+When work raises a new question that isn't answered right away, it's added here in the same format.
+
+This repository is public: no keys, personal data or security details here.
+
+Last updated 29 November 2026.
+
+## Hotel and flight booking
+
+### B1 · Hotel margin
+What percentage do we add on top of LiteAPI's net room price? We decide it; the traveller pays that price and we keep the difference. 15% is a placeholder (`NUITEE_MARGIN_PERCENT`); many sites use 10-20%; prices never go below LiteAPI's suggested selling price, but above Booking.com's price people book there instead.
+*Why it matters:* it is our revenue per booking; with no margin most sandbox offers were under the public selling price. *Since 28 Nov.*
+
+**Answer:** 
+
+### B2 · Flight margin
+What do we add per flight, as a percentage or a flat amount? Unset means 0 (`NUITEE_FLIGHT_MARGIN_PERCENT`), so we earn nothing today. Flight margins are usually small (a few dollars or 1-5%).
+*Why it matters:* the same as B1. *Since 29 Nov.*
+
+**Answer:** 
+
+### B6 · Affiliate sign-ups
+When do we apply, and who does it? CJ (Commission Junction) is the affiliate network Booking.com uses; Travelpayouts does the same for flights. Steps are in [booking-affiliate.md](booking-affiliate.md); both need the legal entity's tax and bank details.
+*Why it matters:* both can earn without any booking code. *Since 23 Nov.*
+
+**Answer:** 
+
+### B7 · Live LiteAPI key
+Do we have LiteAPI's production key? The key in `.env.local` is the sandbox key (it starts with `sand_`); the live one is under Production in the LiteAPI dashboard. Flights may also need LiteAPI to switch them on.
+*Why it matters:* sandbox prices are not real. *Since 29 Nov.*
+
+**Answer:** 
+
+### B10 · Missing airlines
+Is a link out to southwest.com and vivaaerobus.com (or an affiliate link) OK for those two? There is no Google Flights API (shut in 2018); Southwest sells only through its site and appointed agencies, Viva through Sabre and Amadeus. LiteAPI is asked in the e-mail draft whether it has them.
+*Why it matters:* both matter for these routes. *Since 29 Nov.*
+
+**Answer:** 
+
+## My trips
+
+## Hotel amenities
+
+## Elsewhere
+
+These come from earlier notes and may be out of date: check before acting.
+
+### E3 · What "Verified" means
+See [ADR 0005](adr/0005-meaning-of-verified.md). *Open.*
+
+**Answer:** 
+
+### E4 · Meta Conversions API
+Who provides the token and test code so it can ship? *Noted Nov.*
+
+**Answer:** 
+
+### E5 · ACERBAC site
+Contact details and the pending member listings. *Noted Nov.*
+
+**Answer:** 
+
+### E6 · Directory errors
+Did the directory's occasional server errors stop after the search fix? *Noted 9 Nov.*
+
+**Answer:** 
+
+### E7 · Pull request 41
+Pull request 41 (docs) is still open: merge or close? *Noted 29 Nov.*
+
+**Answer:** 
+
+## Settled
+
+| # | Question | Answer | Date |
+|---|---|---|---|
+| B5 | May we store LiteAPI amenities and show them beside a Booking.com link? | Low risk per their public docs (terms page would not load); photos are pulled live, prices never go below the suggested selling price; written confirmation asked in the LiteAPI e-mail | 29 Nov |
+| B15 | May travellers go into GoHighLevel as contacts? | Yes: tagged transactional, marketing only with opt-in, no medical details there, privacy policy updated first; setup and lawyer list in the leadership follow-ups doc, section 7 | 29 Nov |
+| B17 | What may a wallet pass show? | A branded trip-confirmation pass (not a boarding pass): name, booking numbers, hotel, dates, flight numbers as text; no logos or medical details; ask Google about its healthcare rule before launch | 29 Nov |
+| B3 | Which legal entity sells and gets paid, and does a travel lawyer clear it? | Moved to the leadership follow-ups doc, section 1, with the list of what we need from the entity | 29 Nov |
+| B4 | Who gets LiteAPI's answers in writing? | Someone with authority e-mails LiteAPI; a draft is in the leadership follow-ups doc, section 2 | 29 Nov |
+| B8 | Which Vercel settings do we switch on, and when? | All of them, when we publish | 29 Nov |
+| B9 | When does the Flights tab become visible to everyone? | Show it; it goes live when the branch is merged and `VITE_FLIGHTS_TAB` is set in Vercel | 29 Nov |
+| B12 | Who owns the remaining work before real bookings? | Being built in a separate session: server-side recording, checkout terms, security-policy hosts, a support contact, recovering a lost booking | 29 Nov |
+| B14 | GoHighLevel permission and sender | Sender is hello@medsociety.one; the permission check is a team task in the leadership follow-ups doc, section 4 | 29 Nov |
+| B16 | Who signs up for the wallet accounts? | Moved to the leadership follow-ups doc, section 3 | 29 Nov |
+| B18 | Should "Wyndham Garden Tijuana" be renamed? | No: that is already its Google Maps name | 29 Nov |
+| B20 | May a shared trip link show the doctor and specialty? | The person sharing decides, as built (hidden by default) | 29 Nov |
+| T1 | Who checks and publishes the draft things to do? | Admins, in Admin → Things to do | 29 Nov |
+| H1 | Who confirms wheelchair access? | Google Maps only; blank where Google has no answer (code change is a follow-up) | 29 Nov |
+| H2 | Who confirms medical-trip amenities with hotels? | A per-hotel checklist is in the leadership follow-ups doc, section 6 | 29 Nov |
+| H3 | How often should amenities be refreshed? | Weekly, with GitHub Actions (needs the keys as GitHub secrets; workflow is a follow-up) | 29 Nov |
+| E1 | Which site e-mails send, and from where? | Everything from hello@medsociety.one; whether it sends is B14 | 29 Nov |
+| E2 | Is the plan-billing setup finished? | Moved to the leadership follow-ups doc, section 5, as questions for whoever owns billing | 29 Nov |
+| B11 | Contact Hyatt Place Tijuana and Wyndham Garden Tijuana directly, since neither was in LiteAPI? | Not needed: both were found in LiteAPI by street address and phone and matched by hand | 29 Nov |
+| B13 | Apply migration 0061 (bookings table) to production? | Applied, with 0062–0065 for My trips | 29 Nov |
+| B19 | Is the team reopening D9 (trip layer in V3) to build My trips now? | The user asked to build it now (T1–T4), behind `VITE_TRIPS`, off in production | 29 Nov |
+| B21 | Activities on a trip: our own curated list, or a supplier? | Our own curated list per city, written and published by the team in Admin → Things to do. No affiliate for now | 29 Nov |
+| T4 | Who confirms a patient's appointment date? Can companions edit a trip? | The MedSociety team, in Admin → Trip requests (clinics still don't see requests). Yes: invite links the owner sends themself, one use each | 29 Nov |

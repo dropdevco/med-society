@@ -1,9 +1,11 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { useNavigate } from 'react-router-dom';
 import type { RegionId } from '../../utils/region';
 import {
-    FLIGHT_DESTINATIONS, earnsFlightCommission, flightHref, parseAirport, suggestedTrip, type Travellers,
+    FLIGHT_DESTINATIONS, earnsFlightCommission, flightHref, parseAirport, suggestedTrip, validFlightQuery, type Travellers,
 } from '../../utils/flightLinks';
+import { FLIGHT_LIVE, flightsPath, type Trip } from '../../utils/flightSearch';
 import { track } from '../../lib/posthog';
 import { IconSearch } from '../icons/Icons';
 import { StayDates } from '../hotels/StayDates';
@@ -13,19 +15,20 @@ import { AirportPicker } from './AirportPicker';
 import { OriginInput } from './OriginInput';
 
 /**
- * The homepage's Flights tab. We never show fares or sell tickets: this opens
- * the partner's results (flightLinks.ts) in a new tab. Nothing typed here is
- * stored; the analytics event carries only the airports, passenger counts and
+ * The search form on the homepage's Flights tab and on /flights. With
+ * VITE_FLIGHT_LIVE=on it opens our own results (FlightsPage); otherwise the
+ * partner's (flightLinks.ts) in a new tab. Nothing typed here is stored; the analytics event carries only the airports, passenger counts and
  * whether it was a round trip. With VITE_FLIGHT_FARES=on the airports and dates
  * are also sent to /api/flight-fares to show a recently seen fare (RecentFare).
  */
-export function FlightSearchBox({ region }: { region: RegionId }) {
+export function FlightSearchBox({ region, initial }: { region: RegionId; initial?: Trip | null }) {
     const { t, i18n } = useTranslation();
     const lang = i18n.language.startsWith('es') ? 'es' : 'en';
-    const [from, setFrom] = useState('');
-    const [to, setTo] = useState(() => FLIGHT_DESTINATIONS.find((d) => d.region === region && d.side === 'us')?.code ?? 'SAN');
-    const [dates, setDates] = useState({ checkin: '', checkout: '' });
-    const [pax, setPax] = useState<Travellers>({ adults: 2, children: 0, infants: 0 });
+    const navigate = useNavigate();
+    const [from, setFrom] = useState(initial?.from ?? '');
+    const [to, setTo] = useState(() => initial?.to ?? FLIGHT_DESTINATIONS.find((d) => d.region === region && d.side === 'us')?.code ?? 'SAN');
+    const [dates, setDates] = useState({ checkin: initial?.depart ?? '', checkout: initial?.ret ?? '' });
+    const [pax, setPax] = useState<Travellers>({ adults: initial?.adults ?? 2, children: initial?.children ?? 0, infants: initial?.infants ?? 0 });
     const [error, setError] = useState('');
     const dest = FLIGHT_DESTINATIONS.find((d) => d.code === to) ?? FLIGHT_DESTINATIONS[0];
 
@@ -33,6 +36,15 @@ export function FlightSearchBox({ region }: { region: RegionId }) {
         e.preventDefault();
         const origin = parseAirport(from);
         if (!origin) { setError(t('flights.badFrom')); return; }
+        if (FLIGHT_LIVE) {
+            // Nothing is searched without dates (docs/travel-booking.md, LiteAPI usage rules).
+            const live = validFlightQuery({ from: origin, to, depart: dates.checkin, ret: dates.checkout, ...pax });
+            if (!live) { setError(t(dates.checkin ? 'flights.badDates' : 'fly.pickDates')); return; }
+            setError('');
+            track('flight_search', { from: origin, to, round_trip: Boolean(live.ret), ...pax, dated: true, live: true });
+            navigate(flightsPath(live));
+            return;
+        }
         // No date picked yet: suggest the usual two-week-out trip rather than refuse.
         const trip = dates.checkin ? { depart: dates.checkin, ret: dates.checkout } : suggestedTrip();
         const href = flightHref({ from: origin, to, depart: trip.depart, ret: trip.ret, ...pax });
@@ -57,10 +69,10 @@ export function FlightSearchBox({ region }: { region: RegionId }) {
                 </button>
             </form>
             {error && <p className="ms-flight-error" role="alert">{error}</p>}
-            <RecentFare from={parseAirport(from)} to={to} depart={dates.checkin} ret={dates.checkout} />
+            {!FLIGHT_LIVE && <RecentFare from={parseAirport(from)} to={to} depart={dates.checkin} ret={dates.checkout} />}
             <p className="ms-flight-note">
                 <span><b>{t('flights.next')}:</b> {dest.next[lang]}</span>
-                <span>{t(FARES_ON ? 'flights.disclosureFares' : 'flights.disclosure')}</span>
+                <span>{t(FLIGHT_LIVE ? 'fly.disclosure' : FARES_ON ? 'flights.disclosureFares' : 'flights.disclosure')}</span>
             </p>
         </div>
     );
