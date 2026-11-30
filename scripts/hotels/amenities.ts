@@ -14,7 +14,9 @@
  *
  * When LiteAPI cannot be read for a hotel, its other amenities stay as they were.
  * When Google cannot be read, or has no yes, accessibility is left unset (unknown),
- * so a claim from an older source never lingers. Every run
+ * so a claim from an older source never lingers. But when Google refuses the key or
+ * quota, or every call fails, the run writes nothing at all and exits with an error.
+ * Every run
  * has a UUIDv7 run ID, stored with the time on each row it writes. Runs weekly
  * from .github/workflows/hotel-amenities.yml.
  *
@@ -31,6 +33,7 @@ import {
     ACCESSIBILITY_KEYS, accessibilityFrom, amenitiesOf, facilitiesFrom,
     type AmenityKey, type GoogleAccessibility, type SupplierRecord,
 } from '../../src/utils/hotelAmenities';
+import { googleRefused } from './googleRefused';
 
 const commit = process.argv.includes('--commit');
 const only = process.argv.find((a) => a.startsWith('--only='))?.slice(7).split(',');
@@ -59,14 +62,14 @@ async function fromLiteApi(liteId: string, key: string): Promise<{ keys: Amenity
 }
 
 /** Google's accessibility for one place; null when it cannot be read. An empty list means Google has no yes. */
-async function fromGoogle(placeId: string, key: string): Promise<{ keys: AmenityKey[] | null; why: string }> {
+async function fromGoogle(placeId: string, key: string): Promise<{ keys: AmenityKey[] | null; why: string; status: number }> {
     // The key goes in a header, never the URL, so no error message can carry it.
     const r = await fetch(`https://places.googleapis.com/v1/places/${encodeURIComponent(placeId)}`, {
         headers: { 'X-Goog-Api-Key': key, 'X-Goog-FieldMask': 'accessibilityOptions' }, signal: AbortSignal.timeout(15_000),
     }).catch(() => null);
-    if (!r?.ok) return { keys: null, why: `Google ${r?.status ?? 'network'}` };
+    if (!r?.ok) return { keys: null, why: `Google ${r?.status ?? 'network'}`, status: r?.status ?? 0 };
     const place = (await r.json()) as { accessibilityOptions?: GoogleAccessibility };
-    return { keys: accessibilityFrom(place.accessibilityOptions), why: '' };
+    return { keys: accessibilityFrom(place.accessibilityOptions), why: '', status: 200 };
 }
 
 async function main() {
@@ -82,12 +85,19 @@ async function main() {
     if (error) throw error;
     const hotels = (data ?? []).filter((h) => (LITE_IDS[h.id] || h.google_place_id) && (!only || only.includes(h.id)));
 
-    let wrote = 0, unread = 0, googleCalls = 0;
+    // Everything is read before anything is written, so a refused key changes no row.
+    const updates: { id: string; name: string; facilities: AmenityKey[]; checkedAt: string }[] = [];
+    const statuses: number[] = [];
+    let unread = 0;
     for (const hotel of hotels) {
         const before: string[] = hotel.facilities ?? [];
         const lite = LITE_IDS[hotel.id] ? await fromLiteApi(LITE_IDS[hotel.id], liteKey) : { keys: null, why: 'no LiteAPI match' };
         let google: { keys: AmenityKey[] | null; why: string } = { keys: null, why: placesKey ? 'no google_place_id' : 'not checked' };
-        if (placesKey && hotel.google_place_id) { googleCalls++; google = await fromGoogle(hotel.google_place_id, placesKey); }
+        if (placesKey && hotel.google_place_id) {
+            const answer = await fromGoogle(hotel.google_place_id, placesKey);
+            statuses.push(answer.status);
+            google = answer;
+        }
 
         if (!lite.keys && !google.keys) {
             unread++;
@@ -102,16 +112,23 @@ async function main() {
         const facilities = amenitiesOf({ facilities: [...supplier, ...access] });
         const notes = [lite.keys ? '' : `LiteAPI kept as was: ${lite.why}`, google.keys ? '' : `accessibility ${placesKey ? 'unset' : 'kept as was'}: ${google.why}`].filter(Boolean);
         console.log(`  ${hotel.name}: ${facilities.join(', ') || '(nothing listed)'}${notes.length ? `  [${notes.join('; ')}]` : ''}`);
-        if (commit) {
-            const { error: failedWrite } = await supabase.from('hotels')
-                .update({ facilities, facilities_checked_at: new Date().toISOString(), facilities_run_id: runId })
-                .eq('id', hotel.id);
-            if (failedWrite) throw new Error(`${hotel.name}: ${failedWrite.message}`);
-            wrote++;
-        }
+        updates.push({ id: hotel.id, name: hotel.name, facilities, checkedAt: new Date().toISOString() });
         await pause();
     }
-    console.log(`\n${hotels.length} hotels, ${unread} unread, ${googleCalls} Google Place Details calls, ${commit ? `${wrote} written` : 'nothing written'} · run ${runId}`);
+
+    const refused = googleRefused(statuses);
+    if (refused) throw new Error(`${refused}. Nothing written; check GOOGLE_PLACES_SERVER_KEY · run ${runId}`);
+
+    let wrote = 0;
+    for (const u of commit ? updates : []) {
+        const { error: failedWrite } = await supabase.from('hotels')
+            .update({ facilities: u.facilities, facilities_checked_at: u.checkedAt, facilities_run_id: runId })
+            .eq('id', u.id);
+        if (failedWrite) throw new Error(`${u.name}: ${failedWrite.message}`);
+        wrote++;
+    }
+    console.log(`
+${hotels.length} hotels, ${unread} unread, ${statuses.length} Google Place Details calls, ${commit ? `${wrote} written` : 'nothing written'} · run ${runId}`);
 }
 
 main().catch((e) => { console.error('✖', e instanceof Error ? e.message : e); process.exit(1); });

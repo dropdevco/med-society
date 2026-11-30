@@ -5,6 +5,7 @@
  */
 import * as fs from 'fs';
 import { ACCESSIBILITY_KEYS, AMENITY_FILTERS, AMENITY_KEYS, accessibilityFrom, amenitiesOf, cardAmenities, facilitiesFrom, matchesFilters } from '../src/utils/hotelAmenities';
+import { googleRefused } from './hotels/googleRefused';
 import { addDays, buildBookingHref, earnsCommission, validOccupancy, validStay } from '../src/utils/hotelLinks';
 import { bookingSearchUrl, clusterCentres, describe, describeCrossing, isUnsuitableName, pick, priceBand, rejectReason, scoreNearCrossing, type Candidate } from './hotels/pick';
 import * as rates from '../api/hotel-rates';
@@ -267,6 +268,9 @@ console.log('amenities (src/utils/hotelAmenities, its copy in api/agent.ts, migr
     const workflow = fs.readFileSync(new URL('../.github/workflows/hotel-amenities.yml', import.meta.url), 'utf8');
     check('weekly workflow: scheduled, manual, commits, secrets from GitHub, prints none', /schedule:/.test(workflow) && /workflow_dispatch:/.test(workflow) && /amenities\.ts --commit/.test(workflow)
         && ['NUITEE_API_KEY', 'GOOGLE_PLACES_SERVER_KEY', 'VITE_SUPABASE_URL', 'SUPABASE_SERVICE_ROLE_KEY'].every((k) => workflow.includes(`\${{ secrets.${k} }}`)) && !/echo[^\n]*secrets\./.test(workflow));
+    check('a refused key or quota, or every call failing, stops the write', [[403], [200, 429, 200], [401, 401], [400, 400], [0, 0], [404, 500]].every((s) => googleRefused(s) !== null));
+    check('one hotel failing, or no calls, does not', [[], [200], [200, 404, 200], [200, 0], [500, 200]].every((s) => googleRefused(s) === null));
+    check('the script decides before its first write', script.indexOf('googleRefused(statuses)') > 0 && script.indexOf('googleRefused(statuses)') < script.indexOf('.update('));
     check('nothing listed means nothing claimed', facilitiesFrom({}).length === 0 && amenitiesOf({}).length === 0);
     check('the parking field wins over a listed "Parking"', facilitiesFrom({ parking: 'NOT_AVAILABLE', facilities: [{ facilityId: 2 }] }).length === 0 && facilitiesFrom({ parking: 'FREE' }).join() === 'free_parking');
     check('admin ticks and supplier facts merge', amenitiesOf({ amenities: ['accessible', 'clinic_shuttle'], facilities: ['accessible_features', 'pool'] }).join() === 'clinic_shuttle,pool,wheelchair');
