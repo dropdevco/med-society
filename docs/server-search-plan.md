@@ -106,7 +106,7 @@ added `/api/directory/:region/:part`. All are `GET`, so the edge cache can answe
 | `/api/find/:region/home` | the home page rows | same |
 
 The browser builds query strings in one fixed parameter order, so equal searches hit the same cache entry. The
-parameters mirror today's URL (`q`, `spec`, `country`, `rating`, `ins`, `lang`, `verified`, `priced`, `max`,
+parameters mirror today's URL (`q`, `spec`, `country`, `rating`, `ins`, `lang`, `org`, `badge` ([badge filters](badge-filters.md)), `verified`, `priced`, `max`,
 `sort`, `area`) plus what the browser resolves itself: `near_lat`, `near_lng`, `r` for a postal search, `smart_spec`
 for a smart search, `offset`, `limit` (at most 50), and `lang` for the interface language.
 
