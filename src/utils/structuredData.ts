@@ -1,4 +1,5 @@
-import type { Provider, Specialty } from '../types/provider';
+import type { Provider, ProviderBadge, Specialty } from '../types/provider';
+import { isWebLink } from './orgBadges';
 import { ratingOf } from './rating';
 import { SITE_ORIGIN } from './headTags';
 
@@ -36,6 +37,22 @@ export interface JsonLdTeam {
     clinics: { id: string; name: string }[];
 }
 
+/** Certifications and registers are credentials; hospitals, clusters and associations are memberships. */
+const CREDENTIAL_KINDS: readonly string[] = ['consejo', 'regulator', 'accreditor'];
+
+/**
+ * The organization a membership badge names. A hospital badge's label is the
+ * hospital itself ("Hospital Angeles Tijuana"), part of the group in `name`.
+ * Any other label is a role or a directory section ("Member doctor",
+ * "Recovery centers"), not an organization, so the organization's name is used.
+ * `url` is the organization's own page, never the doctor's page at the source.
+ */
+function membershipLd(b: ProviderBadge): Record<string, unknown> {
+    const group = { '@type': 'Organization', name: b.name, ...(isWebLink(b.info_url) ? { url: b.info_url } : {}) };
+    if (b.kind !== 'hospital' || !b.label || b.label === b.name) return group;
+    return { '@type': 'Organization', name: b.label, parentOrganization: group };
+}
+
 export function providerJsonLd(p: Provider, team?: JsonLdTeam): Record<string, unknown> {
     const url = `${SITE_ORIGIN}/providers/${p.id}`;
     const rating = ratingOf(p);
@@ -49,13 +66,13 @@ export function providerJsonLd(p: Provider, team?: JsonLdTeam): Record<string, u
     const image = httpUrl(p.imageUrl) ?? (p.imageUrl?.startsWith('//') ? `https:${p.imageUrl}` : null);
     const description = (p as Provider & { description?: string }).description;
     const badges = p.badges ?? [];
-    const isCredential = (b: { kind: string }) => ['consejo', 'regulator', 'accreditor'].includes(b.kind);
+    const isCredential = (b: ProviderBadge) => CREDENTIAL_KINDS.includes(b.kind);
     const ref = (type: string) => (x: { id: string; name: string }) => ({
         '@type': type, '@id': `${SITE_ORIGIN}/providers/${x.id}#provider`, name: x.name, url: `${SITE_ORIGIN}/providers/${x.id}`,
     });
     const member = (team?.practitioners ?? []).map(ref('Physician'));
     const memberOf = [
-        ...badges.filter((b) => !isCredential(b)).map((b) => ({ '@type': 'Organization', name: b.label || b.name, ...(httpUrl(b.url) ? { url: httpUrl(b.url) } : {}) })),
+        ...badges.filter((b) => !isCredential(b)).map(membershipLd),
         ...(team?.clinics ?? []).map(ref('MedicalClinic')),
     ];
     const hasCredential = badges.filter(isCredential).map((b) => ({

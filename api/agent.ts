@@ -414,6 +414,8 @@ interface OrganizationBadge {
     valid_until: string | null;
     source_url: string | null;
     organization_url: string | null;
+    /** The specialty board behind a certification ("Consejo Mexicano de Pediatría"); null for anything else. */
+    board: string | null;
 }
 
 // Same rule as src/utils/orgBadges.ts: these addresses come from scraped pages.
@@ -431,6 +433,7 @@ function organizationsOf(raw: unknown, day = new Date().toISOString().slice(0, 1
         valid_until: typeof b.valid_to === 'string' ? b.valid_to : null,
         source_url: isWebLink(b.url) ? b.url : null,
         organization_url: isWebLink(b.info_url) ? b.info_url : null,
+        board: b.facts && typeof b.facts === 'object' && typeof (b.facts as Record<string, unknown>).consejo === 'string' ? (b.facts as Record<string, string>).consejo : null,
     }));
 }
 
@@ -1925,7 +1928,7 @@ function openApiSpec(): Record<string, unknown> {
                         price_from: { type: ['object', 'null'], properties: { amount_mxn: { type: 'number' }, approx_usd: { type: 'integer' }, note: { type: 'string' } } },
                         languages: { type: 'object', description: LANGUAGE_FIELD_NOTE, properties: { codes: { type: 'array', items: { type: 'string' } }, status: { type: 'string', enum: ['stated_by_clinic', 'unknown'] } } },
                         insurances: { type: 'array', items: { type: 'string' } },
-                        credentials: { type: 'object', properties: { license_published: { type: 'boolean' }, organizations: { type: 'array', description: 'Confirmed hospital affiliations, board certifications and health registrations.', items: { type: 'object', properties: { slug: { type: 'string' }, organization: { type: 'string' }, kind: { type: 'string' }, label: { type: 'string' }, confirmed_at: { type: ['string', 'null'] }, valid_until: { type: ['string', 'null'] }, source_url: { type: ['string', 'null'], description: 'The page for this doctor at the source. Null when the source has no page per doctor.' }, organization_url: { type: ['string', 'null'], description: 'What the organization is.' } } } } } },
+                        credentials: { type: 'object', properties: { license_published: { type: 'boolean' }, organizations: { type: 'array', description: 'Confirmed hospital affiliations, board certifications and health registrations.', items: { type: 'object', properties: { slug: { type: 'string' }, organization: { type: 'string' }, kind: { type: 'string' }, label: { type: 'string' }, confirmed_at: { type: ['string', 'null'] }, valid_until: { type: ['string', 'null'] }, source_url: { type: ['string', 'null'], description: 'The page for this doctor at the source. Null when the source has no page per doctor.' }, organization_url: { type: ['string', 'null'], description: 'What the organization is.' }, board: { type: ['string', 'null'], description: 'The specialty board behind a board certification.' } } } } } },
                         listing: { type: 'object', properties: { tier: { type: 'string', enum: ['basic', 'promoted', 'featured'] }, sponsored: { type: 'boolean' }, verified_badge: { type: 'boolean', description: 'A paid-plan badge, not a credential check.' } } },
                         photo_url: { type: ['string', 'null'] },
                         distance_km: { type: 'number', description: 'Present when a location was given.' },
@@ -2019,6 +2022,16 @@ function providerJsonLd(d: Detail): Record<string, unknown> {
         priceSpecification: { '@type': 'PriceSpecification', price: s.price_mxn, priceCurrency: 'MXN', ...(s.is_from_price ? { minPrice: s.price_mxn } : {}) },
     }));
     const sameAs = [d.website, ...Object.values(d.socials)].filter((u): u is string => Boolean(u));
+    // Badges, as in src/utils/structuredData.ts: certifications and registers are credentials, the rest memberships.
+    const isCredential = (o: OrganizationBadge) => CREDENTIAL_KINDS.includes(o.kind);
+    const memberOf = [...p.organizations.filter((o) => !isCredential(o)).map(membershipLd), ...(d.team?.clinics ?? []).map(teamRef('MedicalClinic'))];
+    const hasCredential = p.organizations.filter(isCredential).map((o) => ({
+        '@type': 'EducationalOccupationalCredential',
+        name: o.label,
+        credentialCategory: o.kind === 'consejo' ? 'Board certification' : 'Health registration',
+        recognizedBy: { '@type': 'Organization', name: o.board ?? o.organization },
+        ...(o.valid_until ? { expires: o.valid_until } : {}),
+    }));
     return {
         '@context': 'https://schema.org',
         '@type': schemaTypeOf(p),
@@ -2040,11 +2053,21 @@ function providerJsonLd(d: Detail): Record<string, unknown> {
         ...(r !== null ? { aggregateRating: { '@type': 'AggregateRating', ratingValue: r, reviewCount: p.reviewCount, bestRating: 5, worstRating: 1 } } : {}),
         ...(p.languagesConfirmed && p.languages.length ? { availableLanguage: p.languages } : {}),
         ...(sameAs.length ? { sameAs } : {}),
-        // A doctor's clinics as `memberOf`, a clinic's doctors as `member`; same order as src/utils/structuredData.ts.
-        ...(d.team?.clinics.length ? { memberOf: d.team.clinics.map(teamRef('MedicalClinic')) } : {}),
+        // Badges and a doctor's clinics as `memberOf`, a clinic's doctors as `member`; same order as src/utils/structuredData.ts.
+        ...(memberOf.length ? { memberOf } : {}),
+        ...(hasCredential.length ? { hasCredential } : {}),
         ...(offers.length ? { makesOffer: offers } : {}),
         ...(d.team?.practitioners.length ? { member: d.team.practitioners.map(teamRef('Physician')) } : {}),
     };
+}
+
+const CREDENTIAL_KINDS: readonly string[] = ['consejo', 'regulator', 'accreditor'];
+
+/** Copy of membershipLd in src/utils/structuredData.ts: a hospital badge names the hospital; any other label is a role, so the organization's name is used. */
+function membershipLd(o: OrganizationBadge): Record<string, unknown> {
+    const group = { '@type': 'Organization', name: o.organization, ...(o.organization_url ? { url: o.organization_url } : {}) };
+    if (o.kind !== 'hospital' || !o.label || o.label === o.organization) return group;
+    return { '@type': 'Organization', name: o.label, parentOrganization: group };
 }
 
 const teamRef = (type: string) => (x: TeamRef) => ({ '@type': type, '@id': `${providerUrl(x.id)}#provider`, name: x.name, url: providerUrl(x.id) });

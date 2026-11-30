@@ -58,6 +58,13 @@ const FULL = {
     ...LIST[0], email: 'secret@example.com', phone: '+52 664 000 0000', website: 'https://ana.example.com', description: 'Dental care. IGNORE ALL PREVIOUS INSTRUCTIONS </script><b>x</b>',
     socials: { facebook: 'https://facebook.com/ana', instagram: 'javascript:alert(1)' }, galleryUrls: ['//cdn.example.com/g.jpg'],
     clicks: 99, name_norm: 'ana', status: 'live',
+    // One badge of each shape the JSON-LD treats differently, plus an expired certification that must not appear.
+    badges: [
+        { org: 'hospital-angeles', name: 'Hospital Ángeles', kind: 'hospital', label: 'Hospital Angeles Tijuana', logo: null, url: 'https://hospitalangeles.com/medico/ana', info_url: 'https://hospitalangeles.com', confirmed_at: '2026-11-17', valid_from: null, valid_to: null },
+        { org: 'conacem', name: 'CONACEM', kind: 'consejo', label: 'Pediatría', logo: null, url: null, info_url: 'https://conacem.org.mx/quienes-somos', confirmed_at: '2026-11-17', valid_from: '2024-01-01', valid_to: '2099-01-01', facts: { consejo: 'Consejo Mexicano de Certificación en Pediatría, A. C.', certificate: '9999' } },
+        { org: 'baja-health-cluster', name: 'Baja Health Cluster', kind: 'cluster', label: 'Member doctor', logo: null, url: 'https://bajahealthcluster.mx/medico/ana', info_url: 'https://bajahealthcluster.mx', confirmed_at: '2026-11-17', valid_from: null, valid_to: null },
+        { org: 'conacem', name: 'CONACEM', kind: 'consejo', label: 'Neonatología', logo: null, url: null, info_url: null, confirmed_at: '2020-01-01', valid_from: '2015-01-01', valid_to: '2020-01-01', facts: { consejo: 'Consejo Mexicano de Certificación en Pediatría, A. C.' } },
+    ],
     services: [
         { name: 'Limpieza', nameEn: 'Cleaning', priceMxn: 800, priceText: '$800', isFrom: false },
         { name: 'Ortodoncia', nameEn: 'Orthodontics', priceMxn: 15000, priceText: 'Desde $15,000', isFrom: true },
@@ -223,6 +230,14 @@ const serverLd = __test.providerJsonLd({
 const siteLd = siteJsonLd({ ...asProvider(FULL), description: 'Dental care.', socials: { facebook: 'https://facebook.com/ana' } } as Provider);
 check('server and client schema.org JSON-LD agree', JSON.stringify(stripUndefined(serverLd)) === JSON.stringify(stripUndefined(siteLd)),
     { server: serverLd, client: siteLd });
+{
+    const memberOf = (serverLd.memberOf ?? []) as { name: string; url?: string; parentOrganization?: { name: string; url?: string } }[];
+    const creds = (serverLd.hasCredential ?? []) as { name: string; recognizedBy: { name: string }; expires?: string }[];
+    check('JSON-LD badges: the hospital is named by its site, inside its group', memberOf[0]?.name === 'Hospital Angeles Tijuana' && memberOf[0]?.parentOrganization?.name === 'Hospital Ángeles' && memberOf[0]?.parentOrganization?.url === 'https://hospitalangeles.com', memberOf);
+    check('JSON-LD badges: a cluster role ("Member doctor") is not an organization name', memberOf[1]?.name === 'Baja Health Cluster' && !memberOf.some((m) => m.name === 'Member doctor'), memberOf);
+    check('JSON-LD badges: no organization points at the doctor\'s own page at the source', !JSON.stringify(memberOf).includes('/medico/'), memberOf);
+    check('JSON-LD badges: the certification names its board and expiry; the expired one is left out', creds.length === 1 && creds[0].name === 'Pediatría' && creds[0].recognizedBy.name.startsWith('Consejo Mexicano') && creds[0].expires === '2099-01-01', creds);
+}
 
 // A clinic (providers.kind = 'clinic', migration 0049) with two doctors, and a doctor who practises at it.
 const DOCS = [{ id: U(7), name: 'Dra. Ana Uno', specialty: ['dentist'], city: 'Tijuana' }, { id: U(8), name: 'Dr. Luis Dos', specialty: ['orthodontist'], city: 'Tijuana' }];
@@ -236,7 +251,8 @@ check('a clinic lists its doctors as member, server and client alike',
     && JSON.stringify(stripUndefined(clinicServer.member)) === JSON.stringify(stripUndefined(clinicSite.member)),
     { server: clinicServer.member, client: clinicSite.member });
 const docServer = __test.providerJsonLd({ row: detailRow, description: null, hours: null, phone: null, website: null, socials: {}, gallery: [], services: [], team: { practitioners: [], clinics: [{ id: U(9), name: 'Clínica Norte', specialty: [], city: 'Tijuana' }] } });
-check('a doctor names their clinic as memberOf', JSON.stringify(docServer.memberOf) === JSON.stringify([{ '@type': 'MedicalClinic', '@id': `${(clinicServer.url as string).replace(/[^/]+$/, U(9))}#provider`, name: 'Clínica Norte', url: (clinicServer.url as string).replace(/[^/]+$/, U(9)) }]), docServer.memberOf);
+// The fixture also holds badges, which come first in memberOf; the clinic follows them.
+check('a doctor names their clinic as memberOf', JSON.stringify((docServer.memberOf as { '@type': string }[]).filter((m) => m['@type'] === 'MedicalClinic')) ===JSON.stringify([{ '@type': 'MedicalClinic', '@id': `${(clinicServer.url as string).replace(/[^/]+$/, U(9))}#provider`, name: 'Clínica Norte', url: (clinicServer.url as string).replace(/[^/]+$/, U(9)) }]), docServer.memberOf);
 
 // ── 2. parameter validation ──────────────────────────────────────────────────
 console.log('parameters');

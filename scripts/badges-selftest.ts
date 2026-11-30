@@ -82,9 +82,11 @@ const provider = normalizeProvider(row as unknown as Provider);
 check('badges survive normalizing, in order', provider.badges?.length === 6 && provider.badges[0].org === 'hospital-angeles');
 check('a listing without badges has an empty list', normalizeProvider({ ...row, badges: null } as unknown as Provider).badges?.length === 0);
 
-const ld = providerJsonLd(provider) as { memberOf?: { name: string; url?: string }[]; hasCredential?: { credentialCategory: string; recognizedBy: { name: string } }[] };
+const ld = providerJsonLd(provider) as { memberOf?: { name: string; url?: string; parentOrganization?: { name: string } }[]; hasCredential?: { credentialCategory: string; recognizedBy: { name: string } }[] };
 const memberNames = (ld.memberOf ?? []).map((m) => m.name);
-check('JSON-LD: hospitals and the cluster are memberships', memberNames.length === 3 && memberNames.includes('Recovery centers'), memberNames);
+// A hospital badge names the hospital (its label); a cluster's label ("Recovery centers") is a directory section, so the cluster is named.
+check('JSON-LD: hospitals and the cluster are memberships, each named as an organization', memberNames.join('|') === 'Hospital Angeles Tijuana|Star Médica Ciudad Juárez|Baja Health Cluster', memberNames);
+check('JSON-LD: a hospital site sits inside its group', ld.memberOf?.[0]?.parentOrganization?.name === 'Hospital Ángeles', ld.memberOf?.[0]);
 const categories = (ld.hasCredential ?? []).map((c) => c.credentialCategory);
 check('JSON-LD: the certification and two registers are credentials', categories.filter((c) => c === 'Board certification').length === 1 && categories.filter((c) => c === 'Health registration').length === 2, categories);
 
