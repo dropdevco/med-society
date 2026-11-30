@@ -3,7 +3,8 @@ import { useTranslation } from 'react-i18next';
 import type { Provider, ProviderFilters } from '../../types/provider';
 import type { DiscoverRow } from '../../utils/discover';
 import { ProviderTile } from '../provider/ProviderTile';
-import { IconChevronLeft, IconChevronRight, IconArrowRight } from '../icons/Icons';
+import { IconArrowRight } from '../icons/Icons';
+import { RowArrows } from '../ui/RowArrows';
 
 interface DiscoverProps {
     rows: DiscoverRow[];
@@ -125,20 +126,7 @@ function Row({ row, rowIndex, onSelect, onSeeAll }: {
                     </span>
                 </button>
 
-                <div className="desktop-only" style={{ display: 'flex', gap: '0.4rem', flexShrink: 0 }}>
-                    <Arrow
-                        dir="left"
-                        disabled={edges.start}
-                        label={t('discover.scrollBack')}
-                        onClick={() => page(-1)}
-                    />
-                    <Arrow
-                        dir="right"
-                        disabled={edges.end}
-                        label={t('discover.scrollOn')}
-                        onClick={() => page(1)}
-                    />
-                </div>
+                <RowArrows start={edges.start} end={edges.end} onPage={page} />
             </div>
 
             <div ref={trackRef} onScroll={measure} className="ms-row-track">
@@ -157,30 +145,5 @@ function Row({ row, rowIndex, onSelect, onSeeAll }: {
                 ))}
             </div>
         </section>
-    );
-}
-
-function Arrow({ dir, disabled, label, onClick }: {
-    dir: 'left' | 'right'; disabled: boolean; label: string; onClick: () => void;
-}) {
-    return (
-        <button
-            onClick={onClick}
-            disabled={disabled}
-            aria-label={label}
-            title={label}
-            className="press"
-            style={{
-                width: 32, height: 32, borderRadius: '50%',
-                display: 'flex', alignItems: 'center', justifyContent: 'center',
-                background: 'var(--navy-800)',
-                border: '1px solid var(--border)',
-                color: disabled ? 'var(--gray-600)' : 'var(--white)',
-                opacity: disabled ? 0.45 : 1,
-                cursor: disabled ? 'default' : 'pointer',
-            }}
-        >
-            {dir === 'left' ? <IconChevronLeft size={16} weight={2.2} /> : <IconChevronRight size={16} weight={2.2} />}
-        </button>
     );
 }

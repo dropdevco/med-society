@@ -1,4 +1,4 @@
-import { useState, useSyncExternalStore } from 'react';
+import { Fragment, useState, useSyncExternalStore } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router-dom';
 import type { Hotel } from '../../types/hotel';
@@ -114,7 +114,16 @@ export function HotelCard({ hotel, surface, distanceKm, providerId, checkin, che
     const under = (tile: React.ReactNode) => (
         <div className="ms-hotel-item">
             {tile}
-            {has.length > 0 && <p className="ms-hotel-has">{has.map((a) => t(`hotels.amenity.${a}`)).join(' · ')}</p>}
+            {has.length > 0 && (
+                <p className="ms-hotel-has">
+                    {/* Each amenity stays whole: lines break between them, never inside "Wi-Fi". */}
+                    {has.map((a, i) => (
+                        <Fragment key={a}>
+                            <span>{t(`hotels.amenity.${a}`)}{i < has.length - 1 ? ' ·' : ''}</span>{' '}
+                        </Fragment>
+                    ))}
+                </p>
+            )}
         </div>
     );
     const style = { ['--mono-h' as string]: `${hueOf(hotel.id)}deg` } as React.CSSProperties;
