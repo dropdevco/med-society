@@ -151,8 +151,14 @@ check('logos ship with the site', !read('.gitignore').includes('public/logos/org
     // A view can only gain columns at the end: badges must follow production's last columns (0040_providers_kind).
     const view = /create or replace view public\.provider_list[\s\S]*?from public\.providers p/.exec(read('supabase/migrations/0043_sources_and_badges.sql'))?.[0] ?? '';
     check('provider_list keeps service_names and kind, then adds badges last', /"googlePlaceId",\s*service_names,\s*kind,\s*badges\s*from/.test(view));
-    // 0042 to 0046, 0050 and 0051 are in production; 0055 is new and must come after every other migration (production already holds 0052 to 0054 from other work).
-    check('our unapplied migration (0055) comes after every other one', files.filter((f) => /^\d{4}/.test(f) && !ours.includes(f)).every((f) => f.slice(0, 4) < '0055'));
+    // Every migration in `ours` is in production (schema_migrations, checked 30 Nov 2026). A new badge
+    // migration goes in `unapplied` until it is applied: it must be numbered after every other file, or
+    // production would run it out of order. Before choosing a number, check production and open PRs (AGENTS.md).
+    const unapplied: string[] = [];
+    for (const f of unapplied) {
+        check(`unapplied ${f} is in the list above`, ours.includes(f));
+        check(`unapplied ${f} comes after every other migration`, files.filter((x) => /^\d{4}/.test(x) && !unapplied.includes(x)).every((x) => x.slice(0, 4) < f.slice(0, 4)));
+    }
     for (const n of ['0005b_borderhealth_match_tighten', '0005c_borderhealth_match_speed', '0005d_borderhealth_match_materialize', '0005e_borderhealth_grants', '0005f_borderhealth_claim_fix', '0005g_borderhealth_hardening', '0015b_forum_trigger_grants', '0017b_forum_recipients_conflict', '0020b_clinic_teams', '0009b_grant_owner_update_socials']) {
         check(`production-only ${n} is in the repo and marked not to re-apply`, files.includes(`${n}.sql`) && read(`supabase/migrations/${n}.sql`).includes('Do not apply it again'));
     }
