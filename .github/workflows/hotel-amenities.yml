@@ -1,0 +1,40 @@
+# Weekly refresh of public.hotels.facilities: LiteAPI's amenity lists and
+# Google Maps' accessibility (scripts/hotels/amenities.ts, docs/hotels.md).
+#
+# Writes to production. The repository is public, so every key comes from
+# GitHub secrets (Settings → Secrets and variables → Actions) and is never
+# echoed; GitHub also masks secret values in the log. The script prints its
+# UUIDv7 run ID, which it stores on each row it writes.
+
+name: Hotel amenities (weekly)
+
+on:
+  schedule:
+    - cron: '17 9 * * 1' # Mondays 09:17 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: hotel-amenities
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - name: Refresh hotel amenities
+        run: npx tsx scripts/hotels/amenities.ts --commit
+        env:
+          NUITEE_API_KEY: ${{ secrets.NUITEE_API_KEY }}
+          GOOGLE_PLACES_SERVER_KEY: ${{ secrets.GOOGLE_PLACES_SERVER_KEY }}
+          VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}

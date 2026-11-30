@@ -1,7 +1,8 @@
 /**
- * What a hotel has, from two places: `facilities` (the booking supplier's list,
- * migration 0060, filled by scripts/hotels/amenities.ts) and `amenities` (what an
- * admin ticked from the hotel's own statements, migration 0054).
+ * What a hotel has, from two places: `facilities` (migration 0060, filled by
+ * scripts/hotels/amenities.ts: the booking supplier's list, except accessibility,
+ * which comes from Google Maps only) and `amenities` (what an admin ticked from
+ * the hotel's own statements, migration 0054).
  *
  * Present means yes. Absent means unknown, never "no": nothing on the site says
  * a hotel lacks something. api/agent.ts keeps a copy of the names, checked by
@@ -90,13 +91,17 @@ const BY_FACILITY: Partial<Record<AmenityKey, number[]>> = {
     restaurant: [3], bar: [7], room_service: [5],
     pool: [301, 104, 103, 192, 195, 120], gym: [11, 492, 1725], spa: [54, 236],
     airport_shuttle: [17, 139, 140, 209, 210, 690], shuttle: [304, 128, 129, 594, 595, 1869],
-    wheelchair: [185], accessible_features: [25, 186, 187, 188], grab_rails: [186], elevator: [48, 491],
+    // No accessibility here (wheelchair, accessible_features, grab_rails, elevator):
+    // decided 29 Nov 2026 (open question H1) to take it from Google Maps only, below.
     front_desk_24h: [8], air_conditioning: [109], laundry: [22], pets: [4], family_rooms: [28],
 };
 const BY_ROOM: Partial<Record<AmenityKey, number[]>> = { kitchen: [186], fridge: [281, 215], microwave: [214] };
 const PARKING_IDS = [2, 161, 181, 52, 46, 674];
 
-/** The keys a supplier record supports. Room items count when any room has them. */
+/** The keys that only Google Maps may set. A LiteAPI record never yields one. */
+export const ACCESSIBILITY_KEYS = ['wheelchair', 'accessible_features', 'grab_rails', 'elevator'] as const satisfies readonly AmenityKey[];
+
+/** The keys a supplier record supports, accessibility excepted. Room items count when any room has them. */
 export function facilitiesFrom(record: SupplierRecord): AmenityKey[] {
     const ids = new Set((record.facilities ?? []).map((f) => f.facilityId));
     const inRooms = new Set((record.rooms ?? []).flatMap((r) => (r.roomAmenities ?? []).map((a) => a.amenitiesId)));
@@ -112,4 +117,26 @@ export function facilitiesFrom(record: SupplierRecord): AmenityKey[] {
         else if (PARKING_IDS.some((id) => ids.has(id))) have.add('parking');
     }
     return amenitiesOf({ facilities: [...have] });
+}
+
+// ── From Google Maps (Places API (New), field mask accessibilityOptions) ─────
+
+/** Google's `accessibilityOptions`. Each is true, false or missing (Google does not know). */
+export interface GoogleAccessibility {
+    wheelchairAccessibleEntrance?: boolean | null;
+    wheelchairAccessibleRestroom?: boolean | null;
+    wheelchairAccessibleSeating?: boolean | null;
+    wheelchairAccessibleParking?: boolean | null;
+}
+
+/**
+ * Accessibility only when Google says yes: a wheelchair-accessible entrance is
+ * `wheelchair`; a yes on restroom, seating or parking alone is the weaker
+ * `accessible_features`. False and missing both leave it unset (unknown).
+ */
+export function accessibilityFrom(options: GoogleAccessibility | null | undefined): AmenityKey[] {
+    if (!options) return [];
+    if (options.wheelchairAccessibleEntrance === true) return ['wheelchair'];
+    const other = [options.wheelchairAccessibleRestroom, options.wheelchairAccessibleSeating, options.wheelchairAccessibleParking];
+    return other.some((v) => v === true) ? ['accessible_features'] : [];
 }

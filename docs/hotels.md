@@ -77,14 +77,29 @@ The database enforces this. Visitors and non-admins only ever read `status = 'li
 
 A hotel's amenities come from two places, merged by `amenitiesOf` (`src/utils/hotelAmenities.ts`):
 
-- **`facilities`** (migration [0060](../supabase/migrations/0060_hotel_facilities.sql)): what LiteAPI's hotel record lists, such as pool, gym, free Wi-Fi, parking, breakfast, restaurant, airport shuttle, wheelchair access, kitchen and pets. Never edited by hand. Fill or refresh it with:
+- **`facilities`** (migration [0060](../supabase/migrations/0060_hotel_facilities.sql)): never edited by hand, filled by `scripts/hotels/amenities.ts` from two sources:
+  - **LiteAPI's hotel record**: pool, gym, free Wi-Fi, parking, breakfast, restaurant, airport shuttle, kitchen, pets and the rest. Only hotels with a LiteAPI match (`LITE_IDS`) get these: 38 of 40 on 29 November 2026.
+  - **Google Maps, for accessibility only** (decided 29 November 2026, open question H1). LiteAPI's wheelchair, grab-rail, elevator and "facilities for disabled guests" items are ignored. For each hotel's `google_place_id`, one Place Details (New) call with the field mask `accessibilityOptions` and nothing else, with `GOOGLE_PLACES_SERVER_KEY` in a header. A wheelchair-accessible entrance gives `wheelchair`. A yes on only the restroom, seating or parking gives the weaker `accessible_features`. If Google says no, has no answer, or can't be read, accessibility is left unset (unknown).
 
   ```bash
-  npx tsx scripts/hotels/amenities.ts            # dry run
-  npx tsx scripts/hotels/amenities.ts --commit   # writes, with a run ID and time on each row
+  npx tsx scripts/hotels/amenities.ts            # dry run; with no Places key it skips accessibility and says so
+  npx tsx scripts/hotels/amenities.ts --commit   # writes, with a run ID and time on each row; refuses without the Places key
   ```
 
-  Only hotels with a LiteAPI match (`LITE_IDS`) get any: 38 of 40 on 29 November 2026.
+  If LiteAPI can't be read for a hotel, its other amenities stay as they were. A hotel where neither source can be read is left untouched and counted as unread.
+
+  **Cost per run:** one Google call per hotel with a place ID, so about 40. `accessibilityOptions` is billed as Place Details Pro, US$17 per 1,000 at list price: about US$0.70 a run. Weekly, that is about 175 calls a month, inside the 5,000 free Pro calls a month as long as nothing else uses that allowance. Check Google's [pricing page](https://developers.google.com/maps/billing-and-pricing/pricing) before raising the frequency. The weekly refresh also keeps Google-derived data under the 30-day caching limit in Google's terms.
+
+  **Weekly refresh.** [`.github/workflows/hotel-amenities.yml`](../.github/workflows/hotel-amenities.yml) runs `--commit` every Monday at 09:17 UTC. It can also be started by hand: Actions → "Hotel amenities (weekly)" → Run workflow. The log shows the run's UUIDv7 run ID, which is also stored on each row as `facilities_run_id`. The repository is public, so the keys are GitHub secrets that are never echoed. Add these under Settings → Secrets and variables → Actions → New repository secret, with the same values as in Vercel:
+
+  | Secret | What |
+  |---|---|
+  | `NUITEE_API_KEY` | LiteAPI key |
+  | `GOOGLE_PLACES_SERVER_KEY` | Server Places key (Places API (New), restricted by API, not by referrer) |
+  | `VITE_SUPABASE_URL` | Production Supabase URL |
+  | `SUPABASE_SERVICE_ROLE_KEY` | Service-role key, needed to write `hotels` |
+
+  Until all four are set, the scheduled run fails without writing anything.
 - **`amenities`** (0054): what an admin ticks from the hotel's own statements, listed below.
 
 **Present means yes. Absent means unknown, never "no".** Nothing on the site or in the agent says a hotel lacks something.
@@ -98,7 +113,7 @@ What an admin can tick:
 | `clinic_shuttle` | The hotel drives guests to clinics or hospitals |
 | `airport_shuttle` | Shuttle to TIJ / CJS, or across to SAN / ELP |
 | `border_shuttle` | Shuttle to a border crossing (San Ysidro, Otay, Paso del Norte…) |
-| `accessible` | Step-free rooms or wheelchair access |
+| `accessible` | Step-free rooms or wheelchair access, as the hotel itself states it (separate from the Google-derived `facilities`) |
 | `kitchenette` | In-room kitchen, for longer recoveries |
 | `quiet_recovery` | Rooms suited to rest after a procedure: quiet, blackout, room service |
 | `nurse_on_call` | A nurse is available on site or on call |

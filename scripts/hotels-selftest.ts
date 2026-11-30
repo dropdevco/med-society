@@ -4,7 +4,7 @@
  *   npx tsx scripts/hotels-selftest.ts
  */
 import * as fs from 'fs';
-import { AMENITY_FILTERS, AMENITY_KEYS, amenitiesOf, cardAmenities, facilitiesFrom, matchesFilters } from '../src/utils/hotelAmenities';
+import { ACCESSIBILITY_KEYS, AMENITY_FILTERS, AMENITY_KEYS, accessibilityFrom, amenitiesOf, cardAmenities, facilitiesFrom, matchesFilters } from '../src/utils/hotelAmenities';
 import { addDays, buildBookingHref, earnsCommission, validOccupancy, validStay } from '../src/utils/hotelLinks';
 import { bookingSearchUrl, clusterCentres, describe, describeCrossing, isUnsuitableName, pick, priceBand, rejectReason, scoreNearCrossing, type Candidate } from './hotels/pick';
 import * as rates from '../api/hotel-rates';
@@ -256,7 +256,17 @@ console.log('amenities (src/utils/hotelAmenities, its copy in api/agent.ts, migr
     const allowed = [...sql.slice(sql.indexOf('array[')).matchAll(/'(\w+)'/g)].map((m) => m[1]);
     const record = { facilities: Array.from({ length: 2000 }, (_, facilityId) => ({ facilityId })), rooms: [{ roomAmenities: Array.from({ length: 2000 }, (_, amenitiesId) => ({ amenitiesId })) }] };
     const reachable = [...facilitiesFrom(record), ...facilitiesFrom({ facilities: [{ facilityId: 47 }, { facilityId: 43 }, { facilityId: 304 }, { facilityId: 25 }], parking: 'PAID' })];
+    reachable.push(...accessibilityFrom({ wheelchairAccessibleEntrance: true }), ...accessibilityFrom({ wheelchairAccessibleParking: true }));
     check('everything the importer can write is allowed by the database', reachable.length > 20 && reachable.every((k) => allowed.includes(k)), reachable.filter((k) => !allowed.includes(k)));
+    check('accessibility never comes from LiteAPI (H1: Google Maps only)', !facilitiesFrom(record).some((k) => (ACCESSIBILITY_KEYS as readonly string[]).includes(k)), facilitiesFrom(record));
+    check('Google: an accessible entrance is wheelchair access', accessibilityFrom({ wheelchairAccessibleEntrance: true, wheelchairAccessibleRestroom: true }).join() === 'wheelchair');
+    check('Google: a yes on restroom, seating or parking alone is the weaker claim', ['wheelchairAccessibleRestroom', 'wheelchairAccessibleSeating', 'wheelchairAccessibleParking'].every((f) => accessibilityFrom({ [f]: true }).join() === 'accessible_features'));
+    check('Google: no, missing or no answer claims nothing', [undefined, null, {}, { wheelchairAccessibleEntrance: false, wheelchairAccessibleParking: false }, { wheelchairAccessibleEntrance: null }].every((o) => accessibilityFrom(o).length === 0));
+    const script = fs.readFileSync(new URL('./hotels/amenities.ts', import.meta.url), 'utf8');
+    check('the Places call asks for accessibilityOptions only, key in a header', /'X-Goog-FieldMask': 'accessibilityOptions'/.test(script) && !/places\.googleapis\.com[^`]*key=/.test(script));
+    const workflow = fs.readFileSync(new URL('../.github/workflows/hotel-amenities.yml', import.meta.url), 'utf8');
+    check('weekly workflow: scheduled, manual, commits, secrets from GitHub, prints none', /schedule:/.test(workflow) && /workflow_dispatch:/.test(workflow) && /amenities\.ts --commit/.test(workflow)
+        && ['NUITEE_API_KEY', 'GOOGLE_PLACES_SERVER_KEY', 'VITE_SUPABASE_URL', 'SUPABASE_SERVICE_ROLE_KEY'].every((k) => workflow.includes(`\${{ secrets.${k} }}`)) && !/echo[^\n]*secrets\./.test(workflow));
     check('nothing listed means nothing claimed', facilitiesFrom({}).length === 0 && amenitiesOf({}).length === 0);
     check('the parking field wins over a listed "Parking"', facilitiesFrom({ parking: 'NOT_AVAILABLE', facilities: [{ facilityId: 2 }] }).length === 0 && facilitiesFrom({ parking: 'FREE' }).join() === 'free_parking');
     check('admin ticks and supplier facts merge', amenitiesOf({ amenities: ['accessible', 'clinic_shuttle'], facilities: ['accessible_features', 'pool'] }).join() === 'clinic_shuttle,pool,wheelchair');
