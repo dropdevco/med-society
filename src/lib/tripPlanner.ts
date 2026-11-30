@@ -11,6 +11,14 @@ import type { PlanAsk, Proposal } from '../utils/tripPlan';
 /** On in builds with VITE_TRIP_AI=on (and My trips on). Needs migration 0066 and TRIP_AI=on on the server. */
 export const TRIP_AI_ON = TRIPS_ON && import.meta.env?.VITE_TRIP_AI === 'on';
 
+/**
+ * The consent page for AI assistants (/oauth/consent). Keep it off: a Supabase
+ * OAuth token has the same access as the traveller's own sign-in, so an allowed
+ * app could go past our MCP tools. See "Account connections" in
+ * docs/roadmap/ai-trip-planner.md before turning this or TRIP_AI_ACCOUNT on.
+ */
+export const TRIP_AI_ACCOUNT_ON = TRIP_AI_ON && import.meta.env?.VITE_TRIP_AI_ACCOUNT === 'on';
+
 export interface PlanResult { proposal_id: string; source: 'ai' | 'rules'; trip_id: string | null; proposal: Proposal }
 export class PlanError extends Error {
     code: string;

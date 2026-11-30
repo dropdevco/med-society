@@ -3992,6 +3992,7 @@ async function siteRoute(res: Res, params: URLSearchParams) {
 // TRIP_PLAN_MODEL picks the OpenRouter model (default anthropic/claude-sonnet-5.5; "stub" = no model call).
 
 const tripAiOn = () => process.env.TRIP_AI === 'on';
+// Keep off: see "Account connections" in docs/roadmap/ai-trip-planner.md.
 const tripAccountOn = () => tripAiOn() && process.env.TRIP_AI_ACCOUNT === 'on';
 const planModel = () => process.env.TRIP_PLAN_MODEL || 'anthropic/claude-sonnet-5.5';
 const PLAN_ITEM_COLS = 'id,trip_id,kind,source,booking_id,inquiry_id,provider_id,on_day,at_time,until_day,until_time,title,place,confirmation,notes';

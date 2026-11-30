@@ -9,7 +9,7 @@ MedSociety is a client-rendered React app, which an AI agent or script that does
 | REST API | `/api/v1/*` | Scripts, n8n/Make/GHL, any HTTP client. Read-only; key optional (see Access). |
 | OpenAPI 3.1 | `/openapi.json` | Importing the API into a tool or an agent framework. Generated from the same table that validates requests. |
 | MCP server | `/mcp` | Claude, ChatGPT, Cursor, any MCP client. Streamable HTTP, stateless, key optional. 8 read-only directory tools, plus two trip-planning tools when `TRIP_AI=on`. |
-| MCP for a traveller's trips | `/mcp/account` | The same tools plus the traveller's own trips. It needs their MedSociety sign-in (OAuth 2.1, with Supabase Auth as the authorization server) and is on only with `TRIP_AI_ACCOUNT=on`. See *Trip planning* below. |
+| MCP for a traveller's trips | `/mcp/account` | The same tools plus the traveller's own trips. It needs their MedSociety sign-in (OAuth 2.1, with Supabase Auth as the authorization server) and is on only with `TRIP_AI_ACCOUNT=on`. **Held back, not available**: see *Account connections* in [the planner's design](roadmap/ai-trip-planner.md). See *Trip planning* below. |
 | `llms.txt` / `llms-full.txt` | `/llms.txt`, `/llms-full.txt` | An LLM that is pointed at the site: what it is, how to use it, what to be careful about. |
 | Readable pages | `/`, `/providers/:id`, `/pricing`, `/contact` | Crawlers and agents that fetch HTML: real `<title>`, canonical, schema.org JSON-LD and a readable copy of the page inside `#root` (React replaces it on mount). `Accept: text/markdown` or `application/json` on the same URL returns those instead. |
 | Sitemaps | `/sitemap.xml` | Every provider page. |
@@ -76,7 +76,7 @@ The full design is in [roadmap/ai-trip-planner.md](roadmap/ai-trip-planner.md).
   - `plan_trip_draft` / `POST /api/v1/trip-plan/draft` builds a day-by-day draft by rules from public data: the visit, the nearest curated hotels, airport and crossing, rides and published things to do. It also returns the facts, each with a `ref`, for the calling AI to rework.
   - `check_trip_plan` / `POST /api/v1/trip-plan/check` returns what we would accept, what we would drop and why (a hotel, thing to do or doctor not from our lists, impossible days), and the trip page's warnings.
   - Neither calls a model or saves anything.
-- **The traveller's own trips** (`/mcp/account`, `TRIP_AI_ACCOUNT=on`):
+- **The traveller's own trips** (`/mcp/account`, `TRIP_AI_ACCOUNT=on`). **Held back and not safe to turn on**: a Supabase OAuth token has the traveller's full access, not only trips ([why](roadmap/ai-trip-planner.md#account-connections-held-back)). As built:
   - The tools are `list_my_trips`, `get_my_trip` (no notes, booking numbers or prices), `propose_trip_changes` (saves a pending proposal and returns a `review_url`), and `apply_trip_proposal`. `apply_trip_proposal` is marked destructive, so clients ask first.
   - Without a valid token the endpoint answers 401 with `WWW-Authenticate: Bearer resource_metadata="/.well-known/oauth-protected-resource/mcp/account"`. That metadata names `<supabase>/auth/v1` as the authorization server, so MCP clients can run the OAuth flow. The consent screen is `/oauth/consent`.
   - The token is the traveller's own Supabase token. Every read and write goes through the anon key plus that token, so row level security decides; no shared key or service key is used.

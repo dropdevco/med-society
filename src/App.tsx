@@ -1,7 +1,7 @@
 import { lazy, Suspense } from 'react';
 import { BOOKING_ON } from './utils/hotelBooking';
 import { RECORDS_ON, TRIPS_ON } from './utils/trips';
-import { TRIP_AI_ON } from './lib/tripPlanner';
+import { TRIP_AI_ACCOUNT_ON } from './lib/tripPlanner';
 import { FLIGHT_BOOKING_ON, FLIGHT_LIVE } from './utils/flightSearch';
 import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { Navbar } from './components/layout/Navbar';
@@ -92,7 +92,7 @@ function AppRoutes() {
         {TRIPS_ON && <Route path="/trips/:id" element={<Suspense fallback={null}><TripPage /></Suspense>} />}
         {TRIPS_ON && <Route path="/share/:token" element={<Suspense fallback={null}><SharedTripPage /></Suspense>} />}
         {/* Where an AI assistant asks to use a traveller's trips (Supabase OAuth server, docs/roadmap/ai-trip-planner.md). */}
-        {TRIP_AI_ON && <Route path="/oauth/consent" element={<Suspense fallback={null}><OAuthConsentPage /></Suspense>} />}
+        {TRIP_AI_ACCOUNT_ON && <Route path="/oauth/consent" element={<Suspense fallback={null}><OAuthConsentPage /></Suspense>} />}
         {/* How to get to the clinics: airports, crossing, what to bring (docs/travel-booking.md, F2). */}
         <Route path="/getting-here" element={<Suspense fallback={null}><GettingHerePage /></Suspense>} />
         {/* The two forums, deployed but unlisted: random paths, no links

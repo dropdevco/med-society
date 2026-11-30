@@ -1,6 +1,6 @@
 # AI trip planner
 
-Status: **built, not deployed** (30 November 2026). The code is on branch `feat/ai-trip-planner` and not merged. **Migration 0066 is applied to production** (30 November 2026). `TRIP_AI=on` and `VITE_TRIP_AI=on` are set in Vercel for production and preview, so they take effect when the branch is deployed. `TRIP_AI_ACCOUNT` is not set, because it waits for Supabase's OAuth server. The plan was approved by the user on 29 November 2026.
+Status: **built, not deployed** (30 November 2026). The code is on branch `feat/ai-trip-planner` and not merged. **Migration 0066 is applied to production** (30 November 2026). `TRIP_AI=on` and `VITE_TRIP_AI=on` are set in Vercel for production and preview, so they take effect when the branch is deployed. **Account connections are held back** (`TRIP_AI_ACCOUNT` and `VITE_TRIP_AI_ACCOUNT` are not set); see *Account connections* below. The plan was approved by the user on 29 November 2026.
 
 ## The rule everything follows
 
@@ -43,14 +43,27 @@ A typed-in flight in the form `DEN → SAN` with a departure and an arrival time
 - `plan_trip_draft`, also available as `POST /api/v1/trip-plan/draft`. It returns a rule-built draft, its checks, and the facts used to rework it: nearest hotels with distances, things to do, airports, crossings and the doctor, each with a `ref`.
 - `check_trip_plan`, also available as `POST /api/v1/trip-plan/check`. It returns what we would accept, what we would drop and why, and the trip page's warnings.
 
-**The traveller's own trips, at `/mcp/account`:**
+**The traveller's own trips, at `/mcp/account` (built, held back; see below):**
 
 - The tools are `list_my_trips`, `get_my_trip`, `propose_trip_changes` and `apply_trip_proposal`. `apply_trip_proposal` is marked destructive, so clients ask the person first.
 - `get_my_trip` never returns notes, booking numbers or prices.
 - **Sign-in is OAuth 2.1, with Supabase Auth as the authorization server.** Without a valid token, `/mcp/account` answers 401 with `WWW-Authenticate: Bearer resource_metadata=".../.well-known/oauth-protected-resource/mcp/account"`. That metadata (RFC 9728) names `<supabase>/auth/v1` as the authorization server.
 - The client receives the traveller's own Supabase token. Every database call uses the anon key plus that token, so row level security (`can_edit_trip`) decides access. No service key and no shared key are involved.
-- The consent screen is `/oauth/consent`. It lists what the assistant can and cannot do and offers Allow or Don't allow.
+- The consent screen is `/oauth/consent`. It lists what the assistant can and cannot do and offers Allow or Don't allow. It is only built with `VITE_TRIP_AI_ACCOUNT=on`.
 - **Why not a personal access token?** It would need its own table, and the server would have to act as the user with the service-role key, which bypasses RLS. One bug would then expose every trip. A pasted token also tends to end up in config files.
+
+## Account connections: held back
+
+**Do not turn on `TRIP_AI_ACCOUNT` or `VITE_TRIP_AI_ACCOUNT`, and keep Supabase's OAuth server off** (decided 30 November 2026).
+
+A Supabase OAuth access token has the same access as the traveller's own sign-in. Scopes only affect identity data; the token just carries an extra `client_id` claim ([Supabase docs](https://supabase.com/docs/guides/auth/oauth-server/token-security)). Nothing here checks that claim. An app the traveller allowed could therefore skip the MCP tools, call Supabase directly, and read or change anything that person can: booking numbers, prices, notes, and for an admin or clinic account, their powers too. The consent screen's "cannot see" line would not be true.
+
+Before turning it on:
+
+1. Refuse tokens that have a `client_id` everywhere except what the trip tools need: every table's row level security, every `security definer` function, Storage, Realtime and every `api/` endpoint that accepts a sign-in token. Test each.
+2. Check what such a token can do to the account itself through Supabase Auth (e-mail, password, passkeys, sign-in factors). Not checked yet.
+3. Or replace the design: our own server issues the assistant a token that only works on `/mcp/account`, and the Supabase token never leaves the server.
+4. Make the consent screen's wording match what is enforced.
 
 ## The model
 
@@ -92,9 +105,10 @@ apply_trip_proposal(p_id, p_ops int[])   security invoker: writes the chosen ops
 
 | Flag | Where | What |
 |---|---|---|
-| `VITE_TRIP_AI=on` | build | The Plan with AI buttons, the proposal cards and `/oauth/consent`. Needs `VITE_TRIPS=on` and 0066. When off, My trips doesn't read `proposal_id`, so builds without 0066 keep working. |
+| `VITE_TRIP_AI=on` | build | The Plan with AI buttons and the proposal cards. Needs `VITE_TRIPS=on` and 0066. When off, My trips doesn't read `proposal_id`, so builds without 0066 keep working. |
 | `TRIP_AI=on` | server | `route=trip-plan`, plus `plan_trip_draft` and `check_trip_plan` on `/mcp` and REST. |
-| `TRIP_AI_ACCOUNT=on` | server | `/mcp/account` and the protected-resource metadata. Needs Supabase's OAuth server switched on. |
+| `TRIP_AI_ACCOUNT=on` | server | **Held back.** `/mcp/account` and the protected-resource metadata. Needs Supabase's OAuth server switched on. |
+| `VITE_TRIP_AI_ACCOUNT=on` | build | **Held back.** The `/oauth/consent` page. |
 | `TRIP_PLAN_MODEL` | server | The OpenRouter model id, or `stub`. |
 
 ## Files
@@ -111,11 +125,7 @@ apply_trip_proposal(p_id, p_ops int[])   security invoker: writes the chosen ops
 1. ~~Apply 0066 to production~~: done 30 November 2026, along with revoking execute on the trigger-only `trip_proposals_guard`.
 2. ~~Set `TRIP_AI` and `VITE_TRIP_AI` in Vercel~~: done for production and preview. Previews have no `OPENROUTER_API_KEY`, so they use the rules plan.
 3. ~~One real model call~~: done, see the cost above. Still to do: set a monthly cost limit on the OpenRouter key.
-4. For other AIs with accounts:
-   - Switch on Supabase Auth's OAuth 2.1 server, with dynamic client registration, which Claude and ChatGPT use.
-   - Set its authorization path to `/oauth/consent`.
-   - Then set `TRIP_AI_ACCOUNT=on`.
-   - **Still to check:** that the OAuth server is available on our plan, and the exact scopes Supabase issues. The metadata currently advertises `openid email`.
+4. For other AIs with accounts: **held back**, see *Account connections*. Not part of this release.
 5. Check on a Vercel preview that `api/_tripRules.ts` is bundled into `api/agent.ts` and not counted as a function.
 
 ## Not built

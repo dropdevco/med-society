@@ -123,7 +123,7 @@ Decided with the user the same day: the team confirms dates, activities are our 
 
 ### T5: the AI trip planner, as built (29 November 2026, not deployed)
 
-The traveller asks in their own words, the AI proposes the visit, hotel, flights, crossing, rides, meals and things to do, and the traveller ticks what goes in the trip. Nothing is booked or paid for. Other AIs can do the same through MCP: they get a draft without an account, and they change a real trip only with the traveller's own sign-in (OAuth through Supabase Auth). The trip checks now also see typed-in flights written as `DEN → SAN` with times, and a typed-in flight home with no times. Migration `0066_trip_proposals.sql` is not yet applied, and the feature is behind `VITE_TRIP_AI` / `TRIP_AI`. The full design, the model and cost, and what the model sees are in [ai-trip-planner.md](ai-trip-planner.md).
+The traveller asks in their own words, the AI proposes the visit, hotel, flights, crossing, rides, meals and things to do, and the traveller ticks what goes in the trip. Nothing is booked or paid for. Other AIs get a draft through MCP without an account. Changing a real trip with the traveller's sign-in (OAuth through Supabase Auth) is built but held back, because such a token is not limited to trips. The trip checks now also see typed-in flights written as `DEN → SAN` with times, and a typed-in flight home with no times. Migration `0066_trip_proposals.sql` is applied to production, and the feature is behind `VITE_TRIP_AI` / `TRIP_AI`. The full design, the model and cost, and what the model sees are in [ai-trip-planner.md](ai-trip-planner.md).
 
 | Phase | What | Depends on |
 |---|---|---|
@@ -131,7 +131,7 @@ The traveller asks in their own words, the AI proposes the visit, hotel, flights
 | **T2** | New bookings and inquiries join or create a trip automatically; the checks; "Plan your trip" after an inquiry | T1 |
 | **T3** | Share link with the medical part hidden, the map, day-before e-mails through GHL | T2; GHL sender (B14) |
 | **T4** | Clinic-confirmed appointment dates, changing the appointment by messaging the clinic, a curated activities list, companions who can edit | Doctor-side scheduling (D2), conversations (D7) |
-| **T5** | The AI trip planner on the site and through MCP ([ai-trip-planner.md](ai-trip-planner.md)) | T1–T4; 0066; Supabase OAuth server for other AIs with accounts |
+| **T5** | The AI trip planner on the site and through MCP ([ai-trip-planner.md](ai-trip-planner.md)) | T1–T4; 0066. Account connections for other AIs are held back |
 
 ## Decisions this needs
 

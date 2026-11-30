@@ -3,8 +3,9 @@
  * sends a traveller when an AI assistant (Claude, ChatGPT…) asks to use their
  * trips through /mcp/account (docs/roadmap/ai-trip-planner.md). Set this path
  * as the "authorization path" when the OAuth server is switched on in Supabase.
- * The assistant gets the traveller's own sign-in, so row level security keeps
- * deciding what it can see; it never gets a shared key.
+ * NOT SAFE TO TURN ON YET (VITE_TRIP_AI_ACCOUNT). The assistant gets a token
+ * with the traveller's full access, not only trips, so this page's "cannot see"
+ * line is not enforced. See "Account connections" in the roadmap doc.
  */
 import { useEffect, useState } from 'react';
 import { Navigate, useSearchParams } from 'react-router-dom';
