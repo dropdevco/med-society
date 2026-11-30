@@ -5,9 +5,10 @@ import type { MapBox, Provider } from '../../types/provider';
 import { IconLocate, IconMapPin } from '../icons/Icons';
 import { specialtyColor } from '../../utils/specialtyColors';
 import { MAPS_API_KEY as API_KEY } from '../../lib/googleMaps';
-import { ratingOf } from '../../utils/rating';
+import { formatPriceShort } from '../../utils/currency';
+import { dotPin, pricePin, pillWidth, PILL_HEIGHT } from './pins';
+import { MapPreviewCard, PREVIEW_WIDTH, PREVIEW_HEIGHT } from './MapPreviewCard';
 import { darkMapStyles, lightMapStyles } from './mapStyles';
-import { placeLabel } from '../../utils/place';
 import { REGIONS, DEFAULT_REGION, type RegionId } from '../../utils/region';
 import { boundsOf, framingBoxOf } from '../../utils/mapBounds';
 
@@ -123,10 +124,24 @@ function movedMaterially(camera: MapBox, area: MapBox): boolean {
         || Math.abs(camera.west - area.west) / lngSpan > AREA_CHANGE_THRESHOLD;
 }
 
-function escapeHtml(s: string): string {
-    return s.replace(/[&<>"']/g, (c) => (
-        { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c] as string
-    ));
+/** Gap kept between two price pills before the lower-ranked one becomes a dot. */
+const PILL_GAP = 2;
+/** Space between the pin's centre and the preview card. */
+const PREVIEW_OFFSET = 24;
+
+/** Where a coordinate sits inside the map's box, in CSS pixels. */
+function pixelOf(map: google.maps.Map, lat: number, lng: number): { x: number; y: number } | null {
+    const projection = map.getProjection();
+    const bounds = map.getBounds();
+    const zoom = map.getZoom();
+    if (!projection || !bounds || zoom === undefined) return null;
+    const corner = projection.fromLatLngToPoint(
+        new google.maps.LatLng(bounds.getNorthEast().lat(), bounds.getSouthWest().lng()),
+    );
+    const point = projection.fromLatLngToPoint(new google.maps.LatLng(lat, lng));
+    if (!corner || !point) return null;
+    const scale = 2 ** zoom;
+    return { x: (point.x - corner.x) * scale, y: (point.y - corner.y) * scale };
 }
 
 export function MapView({
@@ -135,11 +150,15 @@ export function MapView({
     mapArea = null, fitKey,
     maxPins = DEFAULT_MAX_PINS, onVisibleCountChange, topNote,
 }: MapViewProps) {
-    const { t } = useTranslation();
+    const { t, i18n } = useTranslation();
     const containerRef = useRef<HTMLDivElement>(null);
     const [mapInstance, setMapInstance] = useState<google.maps.Map | null>(null);
     const markersRef = useRef<Map<string, google.maps.Marker>>(new Map());
-    const infoRef = useRef<google.maps.InfoWindow | null>(null);
+    /** The pin being pointed at and where its preview card goes. */
+    const [preview, setPreview] = useState<{ id: string; left: number; top: number } | null>(null);
+    /** Priced providers whose pill fits without covering a better-ranked one. */
+    const pillIdsRef = useRef<Set<string>>(new Set());
+    const langRef = useRef(i18n.language);
     /** Marker key -> the provider that marker currently stands for. */
     const cellByKeyRef = useRef<Map<string, string>>(new Map());
     const [userLoc, setUserLoc] = useState<{ lat: number; lng: number } | null>(null);
@@ -156,7 +175,6 @@ export function MapView({
     const onSelectRef = useRef(onProviderSelect);
     const onFocusRef = useRef(onProviderFocus);
     const hoveredIdRef = useRef<string | null>(null);
-    const overviewHtmlRef = useRef<(p: Provider) => string>(() => '');
 
     /**
      * The draw pass reads these rather than closing over them, so changing the
@@ -202,30 +220,25 @@ export function MapView({
     const initialFrameRef = useRef(frame);
 
     // ── Marker icon builder ────────────────────────────────────────────────
-    const makeIcon = useCallback((
-        provider: Provider,
-        isHovered = false,
-    ): google.maps.Symbol => {
-        // Two states have to be tellable apart at a glance, on a pin eight
-        // pixels across. Hover inverts the idle fill — white disc, heavy dark
-        // ring — so it reads as "this one" at a glance.
-        //
-        // Idle pins are tinted by *specialty*, not by side of the border. The
-        // country was never the question anyone brought to the map — "where
-        // are the dentists" is — and the border is already drawn as a line, so
-        // spending the pin colour on it said the same thing twice.
-        const idleFill = provider.promoted
-            ? '#0f6b52'
-            : specialtyColor(provider.specialty[0]);
+    /**
+     * A price pill where the provider publishes a price and there is room for
+     * it, otherwise a small pin tinted by *specialty* ("where are the
+     * dentists"). The one being pointed at is always shown in full, inverted.
+     */
+    const makeIcon = useCallback((provider: Provider, isHovered = false): google.maps.Icon => {
+        const state = { active: isHovered, promoted: Boolean(provider.promoted) };
+        const price = provider.priceFromMxn;
+        if (price != null && (isHovered || pillIdsRef.current.has(provider.id))) {
+            return pricePin(formatPriceShort(price, langRef.current), state);
+        }
+        return dotPin(specialtyColor(provider.specialty[0]), state);
+    }, []);
 
-        return {
-            path: google.maps.SymbolPath.CIRCLE,
-            fillColor: isHovered ? '#ffffff' : idleFill,
-            fillOpacity: 1,
-            strokeColor: isHovered ? '#1b1d22' : '#ffffff',
-            strokeWeight: isHovered ? 5 : 2.5,
-            scale: isHovered ? 11 : provider.promoted ? 10 : 8,
-        };
+    /** Hovered over everything, then promoted, then pills over plain pins. */
+    const zIndexOf = useCallback((provider: Provider, isHovered: boolean) => {
+        if (isHovered) return 998;
+        if (provider.promoted) return 50;
+        return pillIdsRef.current.has(provider.id) ? 10 : 1;
     }, []);
 
     /**
@@ -240,59 +253,21 @@ export function MapView({
         if (!marker || !provider) return;
         const isHovered = hoveredIdRef.current === id;
         marker.setIcon(makeIcon(provider, isHovered));
-        marker.setZIndex(isHovered ? 998 : provider.promoted ? 50 : 1);
-    }, [makeIcon]);
+        marker.setZIndex(zIndexOf(provider, isHovered));
+    }, [makeIcon, zIndexOf]);
 
-    // ── Hover overview card ────────────────────────────────────────────────
-    const overviewHtml = useCallback((p: Provider) => {
-        const specialties = p.specialty
-            .map((s) => t(`specialties.${s}`, { defaultValue: s }))
-            .join(' · ');
-        const side = placeLabel(p);
-        const accent = p.country === 'MX' ? 'var(--mx)' : 'var(--us)';
-
-        const star =
-            '<svg width="13" height="13" viewBox="0 0 24 24" fill="var(--star)" style="flex-shrink:0">' +
-            '<path d="M12 3.6l2.6 5.3 5.85.85-4.23 4.12 1 5.83L12 16.95l-5.22 2.75 1-5.83L3.55 9.75 9.4 8.9z"/></svg>';
-
-        // Same rule as the cards: never print 0.0 for a provider the source
-        // never rated. `rating.toFixed(1)` here was the last place saying it.
-        const rated = ratingOf(p);
-        const ratingHtml = rated === null
-            ? `<span style="color:var(--gray-400);">${escapeHtml(t('card.unrated'))}</span>`
-            : `${star}<strong>${rated.toFixed(1)}</strong>`
-              + `<span style="color:var(--gray-400);">(${p.reviewCount.toLocaleString()})</span>`;
-
-        return `
-      <div style="font-family:'Plus Jakarta Sans',system-ui,sans-serif;padding:13px 15px;max-width:265px;color:var(--white);">
-        <div style="display:flex;align-items:center;gap:6px;margin-bottom:6px;">
-          <span style="width:7px;height:7px;border-radius:50%;background:${accent};flex-shrink:0;"></span>
-          <span style="font-size:11px;font-weight:700;letter-spacing:.09em;text-transform:uppercase;color:${accent};">
-            ${escapeHtml(side)}
-          </span>
-          ${p.promoted
-                ? '<span style="font-size:10px;font-weight:700;letter-spacing:.09em;text-transform:uppercase;color:var(--accent);border:1px solid var(--border-strong);border-radius:99px;padding:1px 6px;">'
-                + escapeHtml(t('drawer.promoted')) + '</span>'
-                : ''}
-        </div>
-        <div style="font-size:15px;font-weight:700;line-height:1.3;margin-bottom:3px;">
-          ${escapeHtml(p.name)}
-        </div>
-        <div style="font-size:12px;color:var(--gray-400);line-height:1.45;margin-bottom:8px;">
-          ${escapeHtml(specialties)}
-        </div>
-        <div style="display:flex;align-items:center;gap:5px;font-size:12px;color:var(--white);">
-          ${ratingHtml}
-          <span style="color:var(--border-strong);">|</span>
-          <span style="color:var(--gray-400);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">
-            ${escapeHtml(p.city)}
-          </span>
-        </div>
-        <div style="margin-top:9px;font-size:11px;font-weight:600;color:var(--accent);">
-          ${escapeHtml(t('map.clickForDetails'))}
-        </div>
-      </div>`;
-    }, [t]);
+    // ── Hover preview card ─────────────────────────────────────────────────
+    const showPreview = useCallback((map: google.maps.Map, p: Provider) => {
+        const at = pixelOf(map, p.lat, p.lng);
+        const node = containerRef.current;
+        if (!at || !node) return;
+        // Above the pin where it fits, below it near the top edge, and never
+        // past either side.
+        const left = Math.min(Math.max(at.x - PREVIEW_WIDTH / 2, 8), Math.max(8, node.clientWidth - PREVIEW_WIDTH - 8));
+        const above = at.y - PREVIEW_OFFSET - PREVIEW_HEIGHT;
+        const below = Math.min(at.y + PREVIEW_OFFSET, node.clientHeight - PREVIEW_HEIGHT - 8);
+        setPreview({ id: p.id, left, top: above >= 8 ? above : Math.max(8, below) });
+    }, []);
 
     /**
      * Keep the marker listeners' view of the world current. Written in an
@@ -306,10 +281,10 @@ export function MapView({
         onSelectRef.current = onProviderSelect;
         onFocusRef.current = onProviderFocus;
         onVisibleCountChangeRef.current = onVisibleCountChange;
-        overviewHtmlRef.current = overviewHtml;
+        langRef.current = i18n.language;
     }, [
         providersById, providers, maxPins, onProviderSelect, onProviderFocus,
-        onVisibleCountChange, overviewHtml,
+        onVisibleCountChange, i18n.language,
     ]);
 
     // ── Init map ───────────────────────────────────────────────────────────
@@ -335,6 +310,8 @@ export function MapView({
                     minZoom: 9,
                     maxZoom: 18,
                     zoomControl: true,
+                    // Top right, clear of the feedback button in the corner below.
+                    zoomControlOptions: { position: google.maps.ControlPosition.RIGHT_TOP },
                     streetViewControl: false,
                     mapTypeControl: false,
                     fullscreenControl: false,
@@ -508,11 +485,6 @@ export function MapView({
     useEffect(() => {
         if (!mapInstance) return;
 
-        if (!infoRef.current) {
-            infoRef.current = new google.maps.InfoWindow({ disableAutoPan: true });
-        }
-        const info = infoRef.current;
-
         const draw = () => {
             const bounds = mapInstance.getBounds();
             if (!bounds) return;
@@ -563,6 +535,26 @@ export function MapView({
                 }
             }
 
+            // Which priced providers get a pill: promoted first, then the list's
+            // own order, each only if it covers none already placed. The rest
+            // stay as small pins until a closer zoom makes room.
+            const pills = new Set<string>();
+            const placed: { x: number; y: number; w: number }[] = [];
+            const byRank = [...drawn].sort((a, b) => Number(Boolean(b.promoted)) - Number(Boolean(a.promoted)));
+            for (const p of byRank) {
+                if (p.priceFromMxn == null) continue;
+                const at = pixelOf(mapInstance, p.lat, p.lng);
+                if (!at) continue;
+                const w = pillWidth(formatPriceShort(p.priceFromMxn, langRef.current));
+                const clash = placed.some((o) =>
+                    Math.abs(o.x - at.x) < (o.w + w) / 2 + PILL_GAP
+                    && Math.abs(o.y - at.y) < PILL_HEIGHT + PILL_GAP);
+                if (clash) continue;
+                placed.push({ ...at, w });
+                pills.add(p.id);
+            }
+            pillIdsRef.current = pills;
+
             const needed = new Set<string>();
 
             for (const provider of drawn) {
@@ -574,9 +566,12 @@ export function MapView({
                     marker = new google.maps.Marker({
                         map: mapInstance,
                         position: { lat: provider.lat, lng: provider.lng },
-                        optimized: true,
+                        // The optimized canvas renderer softens the pill text.
+                        optimized: false,
                     });
                     markersRef.current.set(key, marker);
+                    // `marker` is reassigned, so the listeners close over a constant.
+                    const pin = marker;
 
                     // Listeners are attached once per marker and read whatever
                     // the marker currently represents from a ref, so a recycled
@@ -584,7 +579,7 @@ export function MapView({
                     marker.addListener('click', () => {
                         const id = cellByKeyRef.current.get(key);
                         if (!id) return;
-                        info.close();
+                        setPreview(null);
                         const current = providersByIdRef.current.get(id);
                         if (current) onSelectRef.current(current);
                     });
@@ -593,15 +588,25 @@ export function MapView({
                         if (!id) return;
                         const current = providersByIdRef.current.get(id);
                         if (!current) return;
-                        info.setContent(overviewHtmlRef.current(current));
-                        info.open({ map: mapInstance, anchor: marker });
+                        // The pin answers the pointer itself, as well as via the
+                        // list: pill inverts, grows, and comes to the front.
+                        pin.setIcon(makeIcon(current, true));
+                        pin.setZIndex(zIndexOf(current, true));
+                        showPreview(mapInstance, current);
                         // Highlight only — the cursor crosses a dozen pins while
                         // panning, and scrolling the list on each would jerk the
                         // page. Scrolling stays on click, via onProviderSelect.
                         onFocusRef.current?.(current.id);
                     });
                     marker.addListener('mouseout', () => {
-                        info.close();
+                        const id = cellByKeyRef.current.get(key);
+                        const current = id ? providersByIdRef.current.get(id) : undefined;
+                        if (current) {
+                            const listHover = hoveredIdRef.current === current.id;
+                            pin.setIcon(makeIcon(current, listHover));
+                            pin.setZIndex(zIndexOf(current, listHover));
+                        }
+                        setPreview(null);
                         onFocusRef.current?.(null);
                     });
                 } else {
@@ -612,7 +617,7 @@ export function MapView({
                 const isHovered = hoveredIdRef.current === provider.id;
                 marker.setIcon(makeIcon(provider, isHovered));
                 marker.setTitle(provider.name);
-                marker.setZIndex(isHovered ? 998 : provider.promoted ? 50 : 1);
+                marker.setZIndex(zIndexOf(provider, isHovered));
             }
 
             // Retire anything the new viewport no longer needs.
@@ -646,8 +651,10 @@ export function MapView({
         drawRef.current = draw;
         draw();
         const listener = mapInstance.addListener('idle', draw);
-        return () => listener.remove();
-    }, [mapInstance, makeIcon]);
+        // A moving camera leaves the card behind its pin.
+        const moving = mapInstance.addListener('bounds_changed', () => setPreview(null));
+        return () => { listener.remove(); moving.remove(); };
+    }, [mapInstance, makeIcon, zIndexOf, showPreview]);
 
     /**
      * Is this provider inside the camera box right now?
@@ -677,7 +684,7 @@ export function MapView({
      */
     useEffect(() => {
         drawRef.current();
-    }, [providers, maxPins, mapInstance]);
+    }, [providers, maxPins, mapInstance, i18n.language]);
 
     // ── Hover styling ──────────────────────────────────────────────────────
     /**
@@ -851,6 +858,15 @@ export function MapView({
     return (
         <div style={{ position: 'relative', width: '100%', height: '100%' }}>
             <div ref={containerRef} style={{ width: '100%', height: '100%' }} />
+
+            {preview && providersById.get(preview.id) && (
+                <MapPreviewCard
+                    key={preview.id}
+                    provider={providersById.get(preview.id)!}
+                    left={preview.left}
+                    top={preview.top}
+                />
+            )}
 
             <button
                 onClick={locateUser}

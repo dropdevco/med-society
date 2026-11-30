@@ -45,3 +45,8 @@ export function formatPrice(mxn: number, lang: string): string {
     }
     return `$${mxn.toLocaleString('en-US')} MXN`;
 }
+
+/** The same price without the currency code, for a map pin: "$88", "$1,500". */
+export function formatPriceShort(mxn: number, lang: string): string {
+    return formatPrice(mxn, lang).replace(/ (USD|MXN)$/, '');
+}

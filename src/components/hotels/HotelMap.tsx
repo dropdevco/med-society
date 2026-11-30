@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react';
 import { importLibrary } from '@googlemaps/js-api-loader';
 import { MAPS_API_KEY } from '../../lib/googleMaps';
 import { darkMapStyles, lightMapStyles } from '../map/mapStyles';
+import { placePin } from '../map/pins';
 import type { Hotel } from '../../types/hotel';
 
 interface Props {
@@ -43,14 +44,14 @@ export function HotelMap({ hotels, center, origin }: Props) {
                 }
                 const map = mapRef.current;
                 markers.current.forEach((m) => m.setMap(null));
-                const dot = (fillColor: string, scale: number) => ({ path: google.maps.SymbolPath.CIRCLE, scale, fillColor, fillOpacity: 1, strokeColor: '#fff', strokeWeight: 2.5 });
-                markers.current = hotels.map((h) => new google.maps.Marker({ map, position: { lat: h.lat, lng: h.lng }, title: h.name, icon: dot('#0f6b52', 9) }));
+                markers.current = hotels.map((h) => new google.maps.Marker({ map, position: { lat: h.lat, lng: h.lng }, title: h.name, icon: placePin('hotel', 'light') }));
                 const bounds = new google.maps.LatLngBounds();
                 hotels.forEach((h) => bounds.extend({ lat: h.lat, lng: h.lng }));
                 if (origin) {
                     markers.current.push(new google.maps.Marker({
                         map, position: origin, title: origin.name,
-                        icon: dot('#e11d48', 8),
+                        icon: placePin('clinic', 'dark'),
+                        zIndex: 1000,
                     }));
                     bounds.extend(origin);
                 }

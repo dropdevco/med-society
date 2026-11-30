@@ -111,7 +111,6 @@
     "viewList": "Ver lista",
     "viewMap": "Ver mapa",
     "findMe": "Encontrar mi ubicación",
-    "clickForDetails": "Haz clic para ver todo",
     "previewMode": "Vista previa del mapa",
     "previewHint": "Agrega VITE_GOOGLE_MAPS_API_KEY a .env.local para cargar el mapa en vivo.",
     "listShort": "Lista",

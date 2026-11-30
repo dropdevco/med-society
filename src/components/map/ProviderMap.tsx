@@ -3,6 +3,7 @@ import { importLibrary } from '@googlemaps/js-api-loader';
 import { useTranslation } from 'react-i18next';
 import { MAPS_API_KEY as API_KEY } from '../../lib/googleMaps';
 import { darkMapStyles, lightMapStyles } from './mapStyles';
+import { placePin } from './pins';
 import { IconMapPin } from '../icons/Icons';
 
 interface ProviderMapProps {
@@ -80,6 +81,7 @@ export function ProviderMap({ lat, lng, name, address, directionsUrl }: Provider
                 map: mapInstance,
                 position: { lat, lng },
                 title: name,
+                icon: placePin('clinic', 'dark'),
             });
         } else {
             markerRef.current.setPosition({ lat, lng });
