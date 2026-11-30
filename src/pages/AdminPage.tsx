@@ -13,6 +13,7 @@ import { FeedbackPanel } from '../components/admin/FeedbackPanel';
 import { VerificationPanel } from '../components/admin/VerificationPanel';
 import { ClaimsPanel } from '../components/admin/ClaimsPanel';
 import { HotelsPanel } from '../components/admin/HotelsPanel';
+import { TripActivitiesPanel, TripRequestsPanel } from '../components/admin/TripsAdminPanel';
 import { SEGMENTS, SEGMENT_LABEL, regionName } from '../components/admin/labels';
 import '../components/admin/admin.css';
 
@@ -27,6 +28,8 @@ const TABS = [
     ['verification', 'Verification'],
     ['billing', 'Billing'],
     ['hotels', 'Hotels'],
+    ['requests', 'Trip requests'],
+    ['activities', 'Things to do'],
     ['clinic', 'Clinic lookup'],
 ] as const;
 type Tab = (typeof TABS)[number][0];
@@ -122,6 +125,8 @@ export function AdminPage() {
             {tab === 'verification' && <VerificationPanel />}
             {tab === 'billing' && <BillingPanel />}
             {tab === 'hotels' && <HotelsPanel />}
+            {tab === 'requests' && <TripRequestsPanel />}
+            {tab === 'activities' && <TripActivitiesPanel />}
             {tab === 'clinic' && <ClinicLookup />}
         </main>
     );

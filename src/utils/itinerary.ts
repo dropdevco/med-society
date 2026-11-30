@@ -16,6 +16,8 @@ export const MANUAL_KINDS: ItemKind[] = ['visit', 'hotel', 'flight', 'crossing',
 
 export interface Trip {
     id: string; name: string; region: RegionId | null; starts_on: string; ends_on: string;
+    /** The owner (0065): a companion sees trips whose user_id is someone else's. */
+    user_id?: string;
     /** The read-only link's token (0064), when the owner shares the trip. */
     share_token?: string | null;
     share_medical?: boolean;
@@ -24,7 +26,7 @@ export interface TripItem {
     id: string;
     trip_id: string;
     kind: ItemKind;
-    source: 'manual' | 'booked' | 'requested';
+    source: 'manual' | 'booked' | 'requested' | 'confirmed';
     booking_id: string | null;
     inquiry_id?: string | null;
     provider_id?: string | null;

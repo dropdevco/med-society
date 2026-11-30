@@ -113,3 +113,67 @@ update public.trips set share_token = current_setting('test.tok'), starts_on = c
 set role anon;
 select 'a week after the trip, the link stops working', public.shared_trip(current_setting('test.tok')) is null;
 reset role;
+
+-- 0065: confirmed dates, things to do, companions.
+insert into auth.users values ('00000000-0000-0000-0000-00000000000c', 'boss@example.com', now());
+insert into public.app_admins values ('boss@example.com');
+set role authenticated;
+set test.uid = '00000000-0000-0000-0000-00000000000a';
+insert into public.trips (id, name, starts_on, ends_on) values ('30000000-0000-0000-0000-00000000000d', 'Fourth', current_date + 30, current_date + 33);
+insert into public.trip_items (id, trip_id, kind, source, inquiry_id, title) values ('40000000-0000-0000-0000-00000000000a', '30000000-0000-0000-0000-00000000000d', 'visit', 'requested', '10000000-0000-0000-0000-00000000000a', 'Clinica Uno');
+do $$ begin insert into public.trip_items (trip_id, kind, source, on_day, title) values ('30000000-0000-0000-0000-00000000000d', 'visit', 'confirmed', current_date + 31, 'Fake'); raise exception 'typed a confirmed date'; exception when check_violation then raise notice 'ok: nobody types a confirmed date'; end $$;
+do $$ begin perform public.admin_request_confirm('10000000-0000-0000-0000-00000000000a', current_date + 31, '10:30', 'Bring ID'); raise exception 'patient confirmed'; exception when insufficient_privilege then raise notice 'ok: only admins confirm dates'; end $$;
+do $$ begin perform * from public.admin_trip_requests(10); raise exception 'patient listed requests'; exception when insufficient_privilege then raise notice 'ok: only admins list requests'; end $$;
+set test.uid = '00000000-0000-0000-0000-00000000000c';
+select 'an admin sees the request and that it is in a trip', bool_and(in_trip) from public.admin_trip_requests(10) where id = '10000000-0000-0000-0000-00000000000a';
+select public.admin_request_confirm('10000000-0000-0000-0000-00000000000a', current_date + 31, '10:30', 'Bring ID') is null as confirmed;
+set test.uid = '00000000-0000-0000-0000-00000000000a';
+select 'the trip item takes the confirmed date and time', source = 'confirmed' and on_day = current_date + 31 and at_time = '10:30' from public.trip_items where id = '40000000-0000-0000-0000-00000000000a';
+select 'the patient sees the confirmed date and note', appointment_on = current_date + 31 and appointment_note = 'Bring ID' from public.my_patient_inquiries() where id = '10000000-0000-0000-0000-00000000000a';
+update public.trip_items set on_day = current_date + 32, at_time = '18:00' where id = '40000000-0000-0000-0000-00000000000a';
+select 'the patient cannot move a confirmed date', on_day = current_date + 31 and at_time = '10:30' from public.trip_items where id = '40000000-0000-0000-0000-00000000000a';
+reset role;
+select 'the request shows the clinic was contacted', status = 'contacted' from public.patient_inquiries where id = '10000000-0000-0000-0000-00000000000a';
+
+set role anon;
+select 'the public sees only live activities', count(*) = 0 from public.trip_activities;
+reset role;
+set role authenticated;
+set test.uid = '00000000-0000-0000-0000-00000000000c';
+select 'admins see the drafts', count(*) >= 8 from public.trip_activities;
+update public.trip_activities set status = 'live' where name = 'Parque Central';
+set test.uid = '00000000-0000-0000-0000-00000000000a';
+select 'a published one shows to everyone', count(*) = 1 from public.trip_activities;
+do $$ begin insert into public.trip_activities (region, name) values ('elpaso-juarez', 'Mine'); raise exception 'patient wrote activities'; exception when insufficient_privilege then raise notice 'ok: only admins write activities'; end $$;
+
+-- Companions.
+select set_config('test.inv', public.trip_invite_create('30000000-0000-0000-0000-00000000000d', 'Ben'), false) is not null as invited;
+set test.uid = '00000000-0000-0000-0000-00000000000b';
+do $$ begin perform public.trip_invite_create('30000000-0000-0000-0000-00000000000d', 'x'); raise exception 'stranger invited'; exception when insufficient_privilege then raise notice 'ok: only the owner invites'; end $$;
+select 'before accepting, Ben sees nothing of the trip', (select count(*) from public.trips where id = '30000000-0000-0000-0000-00000000000d') = 0;
+reset role;
+set role anon;
+select 'the invite shows only the name and dates', (public.trip_invite_preview(current_setting('test.inv')))->>'name' = 'Fourth' and public.trip_invite_preview(current_setting('test.inv'))::text !~ '(user_id|email|Clinica)';
+reset role;
+set role authenticated;
+set test.uid = '00000000-0000-0000-0000-00000000000b';
+select 'Ben accepts', public.trip_invite_accept(current_setting('test.inv')) = '30000000-0000-0000-0000-00000000000d';
+select 'the invite link works once', public.trip_invite_preview(current_setting('test.inv')) is null;
+select 'Ben now sees the trip and its items', (select count(*) from public.trips where id = '30000000-0000-0000-0000-00000000000d') = 1 and (select count(*) from public.trip_items where trip_id = '30000000-0000-0000-0000-00000000000d') = 1;
+insert into public.trip_items (trip_id, kind, on_day, title) values ('30000000-0000-0000-0000-00000000000d', 'meal', current_date + 31, 'Tacos');
+update public.trip_items set notes = 'after the visit' where id = '40000000-0000-0000-0000-00000000000a';
+select 'Ben can add and edit items, even the one linked to the request of Ana', (select count(*) from public.trip_items where trip_id = '30000000-0000-0000-0000-00000000000d') = 2 and (select notes from public.trip_items where id = '40000000-0000-0000-0000-00000000000a') = 'after the visit';
+update public.trips set name = 'Bens trip' where id = '30000000-0000-0000-0000-00000000000d';
+delete from public.trips where id = '30000000-0000-0000-0000-00000000000d';
+do $$ begin perform public.trip_share_set('30000000-0000-0000-0000-00000000000d', true, false); raise exception 'companion shared'; exception when insufficient_privilege then raise notice 'ok: a companion cannot share'; end $$;
+do $$ begin insert into public.trip_items (trip_id, kind, source, inquiry_id, title) values ('30000000-0000-0000-0000-00000000000d', 'visit', 'requested', '10000000-0000-0000-0000-00000000000a', 'x'); raise exception 'linked the request of Ana'; exception when insufficient_privilege then raise notice 'ok: a companion cannot link the requests of the owner anew'; end $$;
+select 'Ben sees the bookings of the trip through trip_bookings only', (select count(*) from public.trip_bookings('30000000-0000-0000-0000-00000000000d')) = 0;
+reset role;
+select 'Ben could not rename or delete the trip', (select name from public.trips where id = '30000000-0000-0000-0000-00000000000d') = 'Fourth';
+set role authenticated;
+set test.uid = '00000000-0000-0000-0000-00000000000a';
+select 'the owner sees who is on the trip', count(*) = 1 and bool_and(accepted_at is not null) from public.trip_members where trip_id = '30000000-0000-0000-0000-00000000000d';
+delete from public.trip_members where trip_id = '30000000-0000-0000-0000-00000000000d';
+set test.uid = '00000000-0000-0000-0000-00000000000b';
+select 'removed, Ben no longer sees it', (select count(*) from public.trips where id = '30000000-0000-0000-0000-00000000000d') = 0;
+reset role;

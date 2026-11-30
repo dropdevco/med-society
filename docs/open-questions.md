@@ -30,7 +30,6 @@ Last updated 29 November 2026.
 | B18 | Should the listing "Wyndham Garden Tijuana" be renamed? The booking supplier calls the same property (same phone and street number) "Hotel Palacio Azteca Tijuana, Trademark by Wyndham" | Guests would see one name on our page and may see the other on a voucher | 29 Nov |
 | B19 | Is the team reopening D9 (trip layer in V3) to build My trips now? | Decides whether the itinerary (see [roadmap/trip-itinerary.md](roadmap/trip-itinerary.md)) is built before V3 | 29 Nov |
 | B20 | May a shared trip link ever show the doctor and specialty, or only "Appointment" and the time? | Health details shared with family; part of the D7 HIPAA review | 29 Nov |
-| B21 | Activities on a trip: our own curated list, or a supplier such as Viator or GetYourGuide (affiliate)? | Until decided, activities are typed in by the patient | 29 Nov |
 
 ## Hotel amenities
 
@@ -58,4 +57,6 @@ These come from earlier notes and may be out of date: check before acting.
 
 | # | Question | Answer | Date |
 |---|---|---|---|
+| B21 | Activities on a trip: our own curated list, or a supplier? | Our own curated list per city, written and published by the team in Admin → Things to do. No affiliate for now | 29 Nov |
+| T4 | Who confirms a patient's appointment date? Can companions edit a trip? | The MedSociety team, in Admin → Trip requests (clinics still don't see requests). Yes: invite links the owner sends themself, one use each | 29 Nov |
 | | | | |

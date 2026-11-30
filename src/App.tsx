@@ -24,6 +24,7 @@ const ReservationsPage = lazy(() => import('./pages/ReservationsPage').then((m) 
 const TripsPage = lazy(() => import('./pages/MyTripsPage').then((m) => ({ default: m.TripsPage })));
 const TripPage = lazy(() => import('./pages/MyTripsPage').then((m) => ({ default: m.TripPage })));
 const SharedTripPage = lazy(() => import('./pages/MyTripsPage').then((m) => ({ default: m.SharedTripPage })));
+const JoinTripPage = lazy(() => import('./pages/MyTripsPage').then((m) => ({ default: m.JoinTripPage })));
 const FlightsPage = lazy(() => import('./pages/FlightsPage').then((m) => ({ default: m.FlightsPage })));
 const FlightBookDonePage = lazy(() => import('./pages/FlightsPage').then((m) => ({ default: m.FlightBookDonePage })));
 import { ForumPage } from './pages/ForumPage';
@@ -85,6 +86,7 @@ function AppRoutes() {
         {FLIGHT_BOOKING_ON && <Route path="/flights/done" element={<Suspense fallback={null}><FlightBookDonePage /></Suspense>} />}
         {RECORDS_ON && <Route path="/reservations" element={<Suspense fallback={null}><ReservationsPage /></Suspense>} />}
         {TRIPS_ON && <Route path="/trips" element={<Suspense fallback={null}><TripsPage /></Suspense>} />}
+        {TRIPS_ON && <Route path="/trips/join/:token" element={<Suspense fallback={null}><JoinTripPage /></Suspense>} />}
         {TRIPS_ON && <Route path="/trips/:id" element={<Suspense fallback={null}><TripPage /></Suspense>} />}
         {TRIPS_ON && <Route path="/share/:token" element={<Suspense fallback={null}><SharedTripPage /></Suspense>} />}
         {/* How to get to the clinics: airports, crossing, what to bring (docs/travel-booking.md, F2). */}

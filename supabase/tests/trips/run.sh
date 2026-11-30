@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runs 0061, 0062_trips, 0063_trip_requests and 0064_trip_share in a throwaway local Postgres 17 (never production) with made-up trips.
+# Runs 0061, 0062_trips, 0063_trip_requests, 0064_trip_share and 0065_trip_t4 in a throwaway local Postgres 17 (never production) with made-up trips.
 #   bash supabase/tests/trips/run.sh
 set -euo pipefail
 export MSYS_NO_PATHCONV=1   # Git Bash: keep /sql paths inside the container as written
@@ -16,6 +16,7 @@ psql -f /migrations/0061_travel_bookings.sql
 psql -f /migrations/0062_trips.sql && psql -f /migrations/0062_trips.sql && echo "0062 applied (twice, to prove it re-runs)"
 psql -f /migrations/0063_trip_requests.sql && psql -f /migrations/0063_trip_requests.sql && echo "0063 applied (twice)"
 psql -f /migrations/0064_trip_share.sql && psql -f /migrations/0064_trip_share.sql && echo "0064 applied (twice)"
+psql -f /migrations/0065_trip_t4.sql && psql -f /migrations/0065_trip_t4.sql && echo "0065 applied (twice)"
 out="$(psql -f /sql/exercise.sql 2>&1)" || { echo "$out"; echo "FAILED: a script stopped on an error"; exit 1; }
 echo "$out"
 if echo "$out" | grep -qE ' \| f$'; then echo "FAILED: a check returned false"; exit 1; fi

@@ -1,6 +1,6 @@
 # My trips: one itinerary for the doctor's visit, hotel, flights and the rest
 
-Status: **T1, T2 and T3 (without reminders) built, not live** (29 November 2026), behind `VITE_TRIPS=on`, at the user's request after the conflict with D9 below was raised. Migration `0062_trips.sql` is written and tested but not applied to production, and it needs 0061 first. T2–T4 are not built.
+Status: **T1–T4 built (T3 without reminders), not live** (29 November 2026), behind `VITE_TRIPS=on`, at the user's request after the conflict with D9 below was raised. Migration `0062_trips.sql` is written and tested but not applied to production, and it needs 0061 first. T2–T4 are not built.
 
 ## The idea in one paragraph
 
@@ -110,6 +110,16 @@ trip_items   id, trip_id, kind (visit|hotel|flight|crossing|ride|activity|meal|n
 - `/share/:token` is the family's page. It is read only, needs no account, is marked `noindex`, and ends with a "Find a doctor" invitation. The owner's Share panel has Copy, Send (the phone's share sheet), See what they see, and Stop sharing.
 - A trip map, loaded only when someone presses "Show the trip on a map", because Google bills per map load. It shows hotels (matched by name to our hotels list), clinics (from the visit's listing), our airports, and the region's border crossings. It is locked to the trip's area like every map on the site, and it gives the straight-line distance from the hotel to the clinic. Places typed in by address aren't placed, since that would need a paid geocoding call.
 - **Not built: the day-before e-mails.** They wait for open question B14 (GHL sender and permission), and sending real e-mails needs the user's go-ahead.
+
+### What T4 adds, as built (29 November 2026)
+
+Decided with the user the same day: the team confirms dates, activities are our own list, and companions can edit.
+
+- Migration `0065_trip_t4.sql`.
+- **Confirmed dates.** The team records the date a clinic gave in Admin → Trip requests, through `admin_request_confirm`. Every trip item linked to that request becomes "Confirmed by the clinic" with that day and time. A trigger keeps it so: a patient can't move a confirmed date or type a confirmed one. Any note for the patient ("bring your X-rays") shows on the visit. Clinics still don't see requests, and nothing is sent to them.
+- **Things to do.** `trip_activities` holds a short list per city, written and published in Admin → Things to do. Eight drafts were seeded and must be checked before publishing; they have no map positions yet. The trip page shows the published ones with "+ Add", which opens the add dialog with the name and place filled in.
+- **Companions.** The owner makes a one-use invite link under "Who's coming" and sends it themself; no e-mail is sent. The companion opens `/trips/join/:token`, signs in and joins. Companions can add, change and remove items and see the trip's bookings (without price or manage token, via `trip_bookings`). Only the owner can rename the trip, change its dates, share it, invite, or delete it. The owner can remove a companion, and a companion can leave.
+- Not built: activities from a supplier, and e-mailing invites (both wait on B14 or a new decision).
 
 | Phase | What | Depends on |
 |---|---|---|
