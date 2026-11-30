@@ -111,7 +111,6 @@
     "viewList": "View list",
     "viewMap": "View map",
     "findMe": "Find my location",
-    "clickForDetails": "Click for full details",
     "previewMode": "Map preview mode",
     "previewHint": "Add VITE_GOOGLE_MAPS_API_KEY to .env.local to load the live map.",
     "listShort": "List",
