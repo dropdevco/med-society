@@ -1,6 +1,6 @@
 # Juárez Med Travel
 
-Status: built 30 Nov 2026 · Owner: Emilio · Adapter: `scripts/sources/adapters/juarez-med-travel.ts`
+Status: built 30 Nov 2026; migration 0067 applied to production 30 Nov 2026 · Owner: Emilio · Adapter: `scripts/sources/adapters/juarez-med-travel.ts`
 
 Juárez Med Travel (<https://juarezmedtravel.org/en/>) is the site of the **Clúster de Salud y Turismo Médico de Ciudad Juárez**, a medical-tourism cluster of doctors and dentists in Ciudad Juárez. A member matched to one of our listings gets an **affiliation** badge, kind `cluster` like Baja Health Cluster ([groupings](../groupings.md)). This is membership in an industry cluster, not a credential check, and it does not mean "Verified" ([ADR 0005](../adr/0005-meaning-of-verified.md)).
 
@@ -66,7 +66,7 @@ npm run sources -- --source=juarez-med-travel --commit   # scrape and load (need
 
 ## To switch it on in production
 
-1. Apply migration `0067_juarez_med_travel.sql` (organization and source rows). **Before** the code reaches `main`: the weekly run loads every source, and a load into a source the database does not know fails and stops the sources after it.
+1. Apply migration `0067_juarez_med_travel.sql` (organization and source rows; **done 30 Nov 2026**). It goes in **before** the code reaches `main`: the weekly run loads every source, and a load into a source the database does not know fails and stops the sources after it.
 2. Merge. The weekly run (Mondays 06:00 Mexico City) then reads and loads it with the others; or run it once by hand from `dropdevco/med-society-ops` → Actions → Weekly source run, source `juarez-med-travel`.
 3. Review the queue in `/admin` → Verification.
 4. If the letter's date is wanted later: add it here, in the register and in `data_sources.permission_granted_on`.
