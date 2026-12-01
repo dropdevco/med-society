@@ -1,5 +1,5 @@
 /**
- * Checks for how all six organization badges reach a patient: which group each
+ * Checks for how the organization badges (the first six, then Juárez Med Travel) reach a patient: which group each
  * sits in, where its link goes, how a card lays them out, the structured data,
  * the agent API, both languages, and that nothing is left out of the seed or
  * the logo list. Made-up clinic and doctor; no network.
@@ -120,6 +120,28 @@ for (const b of all) {
     check(`${b.org}: in the permissions register`, register.includes(`\`${b.org}\``));
 }
 
+// ── Juárez Med Travel (0067): a cluster like Baja Health Cluster, named in both languages ──
+{
+    const jmt = badge('juarez-med-travel', 'Juárez Med Travel', 'cluster', 'Juárez Med Travel', 'https://juarezmedtravel.org/directorio-salud-turismo-medico-ciudad-juarez/medicina/oftalmologia', 'https://juarezmedtravel.org/quienes-somos');
+    check('juarez-med-travel: group affiliation', groupOf(jmt) === 'affiliation', groupOf(jmt));
+    check('juarez-med-travel: links to the page that lists the member', badgeLink(jmt)?.kind === 'source' && badgeLink(jmt)?.href === jmt.url, badgeLink(jmt));
+    check('juarez-med-travel: without a page it says what the cluster is', badgeLink({ ...jmt, url: null })?.kind === 'about');
+    check('juarez-med-travel: the label is its name, so the card shows no English-only text', jmt.label === jmt.name);
+    check('juarez-med-travel: sits with the affiliations on a card', cardRow([conacem, jmt]).verified.length === 1 && cardRow([conacem, jmt]).shown[0] === jmt);
+    check('juarez-med-travel: chip name before any listing loads', orgName('juarez-med-travel') === 'Juárez Med Travel');
+    const jApi = __test.organizationsOf([jmt])[0];
+    check('juarez-med-travel: the API names it by slug, with both links', jApi?.slug === 'juarez-med-travel' && jApi.source_url === jmt.url && jApi.organization_url === jmt.info_url, jApi);
+    check('juarez-med-travel: the agent lists its slug for the organization filter', read('api/agent.ts').includes('baja-health-cluster, juarez-med-travel.'));
+    const ld = providerJsonLd({ id: 'p-jmt', name: 'Dra. Eva Prueba', region: 'elpaso-juarez', specialty: [], badges: [jmt] } as unknown as Provider) as { memberOf?: Array<{ name?: string }> };
+    check('juarez-med-travel: JSON-LD has it as a membership', (ld.memberOf ?? []).some((m) => m.name === 'Juárez Med Travel'), ld.memberOf);
+    const m = read('supabase/migrations/0067_juarez_med_travel.sql');
+    check('juarez-med-travel: seeded as a cluster with a doctor source', m.includes("('juarez-med-travel', 'Juárez Med Travel', 'cluster'") && /'permission'/.test(m) && m.includes("true, 'doctor'"));
+    check('juarez-med-travel: in the permissions register, with its source page', register.includes('`juarez-med-travel`') && existsSync(new URL('../docs/sources/juarez-med-travel.md', import.meta.url)));
+    const logo = new URL('../public/logos/orgs/juarez-med-travel.png', import.meta.url);
+    check('juarez-med-travel: logo turned on, its file ships and is small enough for a card', m.includes("'/logos/orgs/juarez-med-travel.png', timestamptz '2026-11-30") && existsSync(logo) && statSync(logo).size < 40_000);
+    check('juarez-med-travel: its logo use is in the register', /\| Juárez Med Travel \| `juarez-med-travel` \| `juarez-med-travel\.png` \|/.test(register));
+}
+
 check('logos ship with the site', !read('.gitignore').includes('public/logos/orgs'));
 
 // ── A doctor is never asked for the internal ID ───────────────────────────
@@ -136,7 +158,7 @@ check('logos ship with the site', !read('.gitignore').includes('public/logos/org
 // ── Migrations ────────────────────────────────────────────────────────────
 {
     const files = readdirSync(new URL('../supabase/migrations', import.meta.url)).filter((f) => f.endsWith('.sql'));
-    const ours = ['0042_doctor_identity.sql', '0043_sources_and_badges.sql', '0044_facility_badges.sql', '0045_organization_logos.sql', '0046_facility_candidates_index.sql', '0050_organization_groups.sql', '0051_match_scores.sql', '0055_review_compare.sql'];
+    const ours = ['0042_doctor_identity.sql', '0043_sources_and_badges.sql', '0044_facility_badges.sql', '0045_organization_logos.sql', '0046_facility_candidates_index.sql', '0050_organization_groups.sql', '0051_match_scores.sql', '0055_review_compare.sql', '0067_juarez_med_travel.sql'];
     for (const f of ours) {
         check(`${f}: exists and no other file has its number`, files.filter((x) => x.startsWith(f.slice(0, 4))).join() === f);
         check(`${f}: says how to undo it`, /rollback/i.test(read(`supabase/migrations/${f}`)));
@@ -151,8 +173,8 @@ check('logos ship with the site', !read('.gitignore').includes('public/logos/org
     // A view can only gain columns at the end: badges must follow production's last columns (0040_providers_kind).
     const view = /create or replace view public\.provider_list[\s\S]*?from public\.providers p/.exec(read('supabase/migrations/0043_sources_and_badges.sql'))?.[0] ?? '';
     check('provider_list keeps service_names and kind, then adds badges last', /"googlePlaceId",\s*service_names,\s*kind,\s*badges\s*from/.test(view));
-    // Every migration in `ours` is in production (schema_migrations, checked 30 Nov 2026). A new badge
-    // migration goes in `unapplied` until it is applied: it must be numbered after every other file, or
+    // Every migration in `ours` is in production (schema_migrations, checked 30 Nov 2026: 0067 applied that day, the last).
+    // A new badge migration goes in `unapplied` until it is applied: it must be numbered after every other file, or
     // production would run it out of order. Before choosing a number, check production and open PRs (AGENTS.md).
     const unapplied: string[] = [];
     for (const f of unapplied) {

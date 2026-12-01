@@ -65,6 +65,7 @@ const ORG_NAMES: Record<string, string> = {
     'coepris-bc': 'COEPRIS Baja California',
     'padron-salud-bc': 'Padrón Estatal de Salud',
     'baja-health-cluster': 'Baja Health Cluster',
+    'juarez-med-travel': 'Juárez Med Travel',
 };
 export const orgName = (slug: string) => ORG_NAMES[slug] ?? slug.split('-').map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(' ');
 

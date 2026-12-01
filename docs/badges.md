@@ -21,7 +21,7 @@ source run (run_id) → source_entries → doctor_source_ids (matched once) → 
 | Group | Organization kinds | Label | Ring colour |
 |---|---|---|---|
 | Credential | `consejo` | Certified specialty ("Radiología e Imagen") | `--accent` |
-| Affiliation | `hospital`, `colegio`, `association` | Hospital site ("Star Médica Ciudad Juárez"), directory ("Recovery centers") | `--affil` |
+| Affiliation | `hospital`, `colegio`, `association`, `cluster` | Hospital site ("Star Médica Ciudad Juárez"), directory ("Recovery centers"), or the organization's own name where a label would be English-only ("Juárez Med Travel") | `--affil` |
 | Facility | `regulator`, `accreditor` | Register ("REPSSABI") | `--facility` |
 
 ## How a badge is earned and lost
