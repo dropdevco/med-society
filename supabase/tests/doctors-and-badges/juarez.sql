@@ -6,9 +6,9 @@ select 'Juárez Med Travel is a cluster with its own doctor source' as check,
      and d.entity = 'doctor' and d.doctor_links = true and d.cadence = 'weekly') as ok;
 select 'its permission is recorded, the letter date left empty until it is known' as check,
   (select access = 'permission' and permission_granted_on is null and permission_scope like 'Scrape, store and display a badge%'
-     and permission_ref like 'Written permission on paper%' from public.data_sources where slug = 'juarez-med-travel') as ok;
-select 'no logo shows until its file ships and the permission date is set' as check,
-  (select logo_permission_at is null and logo_url is null from public.organizations where slug = 'juarez-med-travel') as ok;
+     and permission_ref like 'Written permission on paper, granted to DropDev%' from public.data_sources where slug = 'juarez-med-travel') as ok;
+select 'its logo is authorized and points at the file that ships' as check,
+  (select logo_permission_at = timestamptz '2026-11-30 00:00:00+00' and logo_url = '/logos/orgs/juarez-med-travel.png' from public.organizations where slug = 'juarez-med-travel') as ok;
 
 -- A member a reviewer confirmed (the source prints no cédula, so nothing confirms on its own).
 insert into public.providers (id, name, region, specialty) values
@@ -29,5 +29,5 @@ select 'sync creates the badge' as check,
   (public.sync_source_badges('juarez-med-travel', '01a20000-0000-7000-8000-000000007a73', true)->>'renewed')::int = 1 as ok;
 select 'the card reads the organization''s name as an affiliation, linked to the page that lists the member' as check,
   (select b->>'org' = 'juarez-med-travel' and b->>'kind' = 'cluster' and b->>'label' = 'Juárez Med Travel' and b->>'name' = 'Juárez Med Travel'
-     and b->>'url' = 'https://juarezmedtravel.org/directorio-salud-turismo-medico-ciudad-juarez/medicina/oftalmologia' and b->>'logo' is null
+     and b->>'url' = 'https://juarezmedtravel.org/directorio-salud-turismo-medico-ciudad-juarez/medicina/oftalmologia' and b->>'logo' = '/logos/orgs/juarez-med-travel.png'
    from public.provider_list p, jsonb_array_elements(p.badges) b where p.id = '00000000-0000-4000-8000-000000007a71') as ok;

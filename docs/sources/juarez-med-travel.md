@@ -1,25 +1,25 @@
 # Juárez Med Travel
 
-Status: built 30 Nov 2026, dry runs only until migration 0067 is applied · Owner: Emilio · Adapter: `scripts/sources/adapters/juarez-med-travel.ts`
+Status: built 30 Nov 2026 · Owner: Emilio · Adapter: `scripts/sources/adapters/juarez-med-travel.ts`
 
 Juárez Med Travel (<https://juarezmedtravel.org/en/>) is the site of the **Clúster de Salud y Turismo Médico de Ciudad Juárez**, a medical-tourism cluster of doctors and dentists in Ciudad Juárez. A member matched to one of our listings gets an **affiliation** badge, kind `cluster` like Baja Health Cluster ([groupings](../groupings.md)). This is membership in an industry cluster, not a credential check, and it does not mean "Verified" ([ADR 0005](../adr/0005-meaning-of-verified.md)).
 
 ## Access
 
-Permission, on paper. Reported by Emilio on 30 Nov 2026, from the team's account of the letter:
+Permission, on paper. Recorded by Emilio on 30 Nov 2026, from the team's account of the letter:
 
 | Item | Recorded |
 |---|---|
-| Signed by | **to be confirmed** |
-| Date of the letter | **to be confirmed** (`data_sources.permission_granted_on` stays null, the adapter says `pending`) |
-| Where the written record is kept | a paper copy; **who holds it is to be confirmed** (signed copies go to the team vault, never this repository) |
+| Granted to | DropDev |
+| Date of the letter | not recorded (`data_sources.permission_granted_on` stays null) |
+| Where the written record is kept | a paper copy, kept by DropDev (never in this repository) |
 | Allows | automated reading (scrape), storing the data, showing a badge, logo use |
 | Waives | robots.txt and access blocks (Emilio, 30 Nov 2026). **Not used**: robots.txt allows the directory and the site serves `MedSocietyBot`, so the adapter leaves `permission.waives` empty, reads robots.txt every run and identifies as `MedSocietyBot`. If the site ever blocks us, adding `waives` is a decision to make then, not a fallback |
 | Conditions | none |
 
-Per [ADR 0002](../adr/0002-source-access-policy.md), permission letters are tracked with date, scope, conditions and where the signed copy is kept. Emilio confirmed on 30 Nov 2026 that we hold the written permission and asked to build with the three missing items marked pending; fill them in here, in the register and in `data_sources` when the paper copy is checked.
+Per [ADR 0002](../adr/0002-source-access-policy.md), permission letters are tracked with date, scope, conditions and where the signed copy is kept. Emilio confirmed on 30 Nov 2026 that DropDev holds the written permission. If the letter's date is wanted later, add it here, in the register and in `data_sources.permission_granted_on`.
 
-Logo use is authorized, but no logo ships yet: a logo shows only once its file is in `public/logos/orgs/juarez-med-travel.png` and `organizations.logo_permission_at` is set ([badges](../badges.md#display)).
+Logo use is authorized. The file is the cluster's horizontal logo (300×72, from its site), at `public/logos/orgs/juarez-med-travel.png`; migration 0067 sets `logo_url` and `logo_permission_at` (30 Nov 2026), see [Logo use](README.md#logo-use).
 
 ## What the site publishes (30 Nov 2026)
 
@@ -69,5 +69,4 @@ npm run sources -- --source=juarez-med-travel --commit   # scrape and load (need
 1. Apply migration `0067_juarez_med_travel.sql` (organization and source rows). **Before** the code reaches `main`: the weekly run loads every source, and a load into a source the database does not know fails and stops the sources after it.
 2. Merge. The weekly run (Mondays 06:00 Mexico City) then reads and loads it with the others; or run it once by hand from `dropdevco/med-society-ops` → Actions → Weekly source run, source `juarez-med-travel`.
 3. Review the queue in `/admin` → Verification.
-4. When the letter's details are known: fill them in here and in the register, and set `data_sources.permission_granted_on` and `permission_ref`.
-5. Logo, if wanted: add the file, set `logo_url` and `logo_permission_at`, and rebuild badges as migration 0045 does.
+4. If the letter's date is wanted later: add it here, in the register and in `data_sources.permission_granted_on`.

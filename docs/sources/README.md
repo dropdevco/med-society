@@ -29,7 +29,7 @@ Every outside source the pipeline in `scripts/sources/` reads, or plans to read,
 | bajahealthtourism.com.mx catalogue, **watch only** | `bajahealthtourism-watch` | regulator | open | The site's public JSON API; robots.txt allows all. Flags new doctors, hospitals, clinics and hotels; makes no badges. The API exposes personal data we never keep. See [bajahealthtourism-watch.md](bajahealthtourism-watch.md) | B, JSON | No | Daily | **Built** (21 Nov) |
 | Google Places, hotels near the clinics | `google-places-hotels` | licensed API (lodging, not doctors) | licensed | Google Maps Platform terms, the same key and basis as the provider sweeps in `scripts/doctoralia/`. Only the place ID may be kept indefinitely; like providers, we also keep name, address, coordinates and rating. Photos are never stored (served through `/api/place-photo`). Not run by `scripts/sources/`: `scripts/hotels/find.ts`, see [docs/hotels.md](../hotels.md) | B, JSON | No | By hand | **Built** (19 Nov 2026) |
 | LiteAPI hotel records (facilities) | `liteapi-hotels` | licensed API (lodging, not doctors) | licensed | LiteAPI (Nuitee) API key and its terms; whether storing facilities is covered is [open question B5](../open-questions.md). Not run by `scripts/sources/`: `scripts/hotels/amenities.ts`, see [docs/hotels.md](../hotels.md#amenities) | B, JSON | No | By hand | **Built** (29 Nov 2026) |
-| Juárez Med Travel (Clúster de Salud y Turismo Médico de Ciudad Juárez), `juarezmedtravel.org` | `juarez-med-travel` | cluster | permission | Written permission, **paper copy** (reported by Emilio, 30 Nov 2026): scrape, store, show a badge, logo use; no conditions. **Waives** robots.txt and access blocks, but neither is used: robots.txt allows the directory, so the adapter reads it and identifies as `MedSocietyBot`. **Still to record: who signed it, its date, and who holds the paper copy.** See [juarez-med-travel.md](juarez-med-travel.md) | A, 14 specialty pages | No | Weekly | **Built** (30 Nov), dry run only until migration 0067 is applied |
+| Juárez Med Travel (Clúster de Salud y Turismo Médico de Ciudad Juárez), `juarezmedtravel.org` | `juarez-med-travel` | cluster | permission | Written permission on paper, **granted to DropDev; the paper copy is kept by DropDev** (recorded 30 Nov 2026): scrape, store, show a badge, logo use; no conditions. **Waives** robots.txt and access blocks, but neither is used: robots.txt allows the directory, so the adapter reads it and identifies as `MedSocietyBot`. The letter's date is not recorded. Logo use authorized, see below. See [juarez-med-travel.md](juarez-med-travel.md) | A, 14 specialty pages | No | Weekly | **Built** (30 Nov) |
 | CMMI | — | consejo | export | Statute clause 18.4 promises the directory on request. Its certifications are also in CONACEM | — | — | — | **Dropped** 21 Nov 2026: covered by CONACEM ([ADR 0015](../adr/0015-certifications-from-conacem-only.md)) |
 
 Records outside our two regions are stored too (with no region, never matched to a listing): GHA and JCI are read worldwide. Consejos and colegios other than CONACEM were dropped on 21 Nov 2026 ([ADR 0015](../adr/0015-certifications-from-conacem-only.md)).
@@ -41,7 +41,7 @@ Permissions received on 4 Nov 2026 (Star Médica, CONACEM) are recorded from the
 
 ## Logo use
 
-Authorization to show the logo on medsociety.one, recorded 6 Nov 2026 for all six organizations below. A logo shows only when `organizations.logo_permission_at` is set, which migration 0045 does for these six. Any new organization starts without one.
+Authorization to show the logo on medsociety.one, recorded 6 Nov 2026 for the first six organizations below (migration 0045) and 30 Nov 2026 for Juárez Med Travel (migration 0067). A logo shows only when `organizations.logo_permission_at` is set. Any new organization starts without one.
 
 | Organization | Slug | File | Note |
 |---|---|---|---|
@@ -51,6 +51,7 @@ Authorization to show the logo on medsociety.one, recorded 6 Nov 2026 for all si
 | COEPRIS Baja California | `coepris-bc` | `coepris-bc.png` | Their logo has white lettering, so we placed it on their site's burgundy (`#6a1c32`) to read on a white tile |
 | Padrón Estatal de Salud | `padron-salud-bc` | `padron-salud-bc.png` | The logo of the Secretaría de Turismo, which runs the site |
 | Baja Health Cluster | `baja-health-cluster` | `baja-health-cluster.png` | |
+| Juárez Med Travel | `juarez-med-travel` | `juarez-med-travel.png` | Recorded 30 Nov 2026 with the source's permission, migration 0067. The cluster's horizontal logo (300×72), as its site serves it |
 
 The date is when we recorded the authorization. Each organization's own date and the location of its written OK are still to be added here.
 

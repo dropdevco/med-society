@@ -135,8 +135,9 @@ for (const b of all) {
     const m = read('supabase/migrations/0067_juarez_med_travel.sql');
     check('juarez-med-travel: seeded as a cluster with a doctor source', m.includes("('juarez-med-travel', 'Juárez Med Travel', 'cluster'") && /'permission'/.test(m) && m.includes("true, 'doctor'"));
     check('juarez-med-travel: in the permissions register, with its source page', register.includes('`juarez-med-travel`') && existsSync(new URL('../docs/sources/juarez-med-travel.md', import.meta.url)));
-    const sql = m.split(/\r?\n/).filter((l) => !l.trim().startsWith('--')).join(' ');
-    check('juarez-med-travel: no logo until its file ships', !sql.includes('logo_permission_at') || existsSync(new URL('../public/logos/orgs/juarez-med-travel.png', import.meta.url)));
+    const logo = new URL('../public/logos/orgs/juarez-med-travel.png', import.meta.url);
+    check('juarez-med-travel: logo turned on, its file ships and is small enough for a card', m.includes("'/logos/orgs/juarez-med-travel.png', timestamptz '2026-11-30") && existsSync(logo) && statSync(logo).size < 40_000);
+    check('juarez-med-travel: its logo use is in the register', /\| Juárez Med Travel \| `juarez-med-travel` \| `juarez-med-travel\.png` \|/.test(register));
 }
 
 check('logos ship with the site', !read('.gitignore').includes('public/logos/orgs'));

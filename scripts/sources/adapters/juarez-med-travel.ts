@@ -218,11 +218,11 @@ export const juarezMedTravel: SourceAdapter = {
     entity: 'doctor',
     access: 'permission',
     permission: {
-        // Signer, date and the paper copy's holder are still to be recorded (docs/sources/juarez-med-travel.md).
-        grantedOn: 'pending',
+        // The letter's date is not recorded yet (docs/sources/juarez-med-travel.md).
+        grantedOn: 'date not recorded',
         scope: 'Scrape, store and display a badge; logo use',
         conditions: 'None',
-        reference: 'Written permission on paper, reported by Emilio on 30 Nov 2026; holder of the paper copy to be recorded',
+        reference: 'Written permission on paper, granted to DropDev; paper copy kept by DropDev (recorded 30 Nov 2026)',
     },
     targets: TARGETS,
     collect,
