@@ -264,6 +264,9 @@ const GENERIC_ORG_WORDS = new Set([
     'hospital', 'hospitales', 'clinica', 'clinicas', 'clinic', 'clinics', 'centro', 'center', 'centre',
     'medico', 'medica', 'medical', 'colegio', 'consejo', 'asociacion', 'association', 'sociedad', 'society',
     'grupo', 'group', 'mexicano', 'mexicana', 'nacional', 'general', 'salud', 'health',
+    // City and travel words that sit in an organization's name ("Juárez Med Travel"): "juarez" alone is a
+    // place, so it must not lift one cluster's members above every other doctor in Juárez.
+    'juarez', 'ciudad', 'tijuana', 'med', 'travel', 'turismo', 'tourism', 'cluster',
 ]);
 
 /**
