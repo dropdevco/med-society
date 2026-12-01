@@ -148,6 +148,7 @@ adapters/index.ts           every adapter the CLI knows, in run order
 adapters/hospital-angeles.ts  static HTML, two city pages
 adapters/starmedica.ts      real browser, one search per specialty (100-result cap)
 adapters/conacem.ts         lookups by surname pair for doctors the hospital sources list
+adapters/juarez-med-travel.ts  static HTML, 14 specialty pages read as one target
 selftest.ts                 synthetic fixtures only
 ```
 

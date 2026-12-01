@@ -24,6 +24,7 @@ import { entryRow } from './lib/load';
 import { parseDirectory as parseGha, readTerm } from './adapters/gha';
 import { appScriptUrl, discoverConfig, isChallenge, jci, searchBody, toEntry as jciToEntry } from './adapters/jci';
 import { municipalityNames, watchEntry } from './adapters/bajahealthtourism-watch';
+import { LABEL as JMT_LABEL, TARGETS as JMT_TARGETS, juarezMedTravel, mergeCards as jmtMerge, parseCards as jmtCards } from './adapters/juarez-med-travel';
 import { normalizeCountry, regionOf } from './lib/places';
 import { watchFlags } from './run';
 import { decide, decideFacility, type NameCandidate } from './lib/match';
@@ -296,6 +297,38 @@ check('Cluster doctors: no cédula from a bare number', parseBhcProfile('<p>Tel 
 check('Cluster doctors: English forms the site uses', parseBhcProfile('<p>UABC, class of 2009. Professional license 9999003. Treatments</p>').cedulas.join() === '9999003' && parseBhcProfile('<p>Professional License: No. 13333.National Registry (DGP): No. 9999004.Postgraduate</p>').cedulas.join() === '9999004');
 check('Cluster doctors: "license number: in process" is no cédula', parseBhcProfile('<p>Professional License Number: In process (due to subspecialty)GPA: 8.87</p>').cedulas.length === 0);
 
+// Juárez Med Travel: synthetic specialty pages in the site's Avada shape (made-up names).
+const jmtCol = (...heads: string[]) => `<div class="fusion-layout-column"><div class="fusion-column-wrapper"><img src="x.png">${heads.map((h) => `<div class="fusion-title"><h1 class="fusion-title-heading">${h}</h1></div>`).join('')}<a class="fusion-button" target="_self"><span>Mas Información </span></a></div></div>`;
+const jmtPage = (...cols: string[]) => `<html><body><header><h1 class="fusion-title-heading">Bienvenidos</h1></header><main id="main">${jmtCol('Usted esta aquí &gt;')}<div class="fusion-layout-column">${jmtCol('Odontología General')}</div>${cols.join('')}</main><footer>contacto@ejemplo.test</footer></body></html>`;
+const jmtGeneral = jmtCards(jmtPage(
+    jmtCol('Dr. Mario Prueba Ejemplo Uno', 'Cirujano Dentista', 'Presidente Clúster Médico'),
+    jmtCol('Dra. Ana Prueba Dos', 'Cirujano Dentista', 'Implantes Dentales / Periodoncia'),
+    jmtCol('Dr . Beto O. Prueba Tres', 'Cirujano Dentista'),
+    jmtCol('Médico / Institución', 'Disciplina'),
+));
+check('JMT: one card per member, the template card and page headings skipped', jmtGeneral.length === 3, jmtGeneral);
+check('JMT: title split from the name, "Dr ." read', jmtGeneral[0].title === 'Dr.' && jmtGeneral[0].name === 'Mario Prueba Ejemplo Uno' && jmtGeneral[2].title === 'Dr.' && jmtGeneral[2].name === 'Beto O. Prueba Tres', jmtGeneral.map((c) => [c.title, c.name]));
+check('JMT: a post is a role, not a specialty; "a / b" is two specialties', jmtGeneral[0].roles.join() === 'Presidente Clúster Médico' && jmtGeneral[0].specialties.join() === 'Cirujano Dentista' && jmtGeneral[1].specialties.join() === 'Cirujano Dentista,Implantes Dentales,Periodoncia', jmtGeneral);
+check('JMT: an empty template page has no members', jmtCards(jmtPage(jmtCol('Médico / Institución', 'Disciplina'))).length === 0);
+const jmtT = (key: string) => JMT_TARGETS.find((t) => t.key === key)!;
+const jmtImplants = jmtCards(jmtPage(jmtCol('Dr. Mario Prueba Ejemplo', 'Cirujano Dentista', 'Presidente del Clúster Medico'), jmtCol('Dra. Ana Prueba Dos', 'Implantes Dentales')));
+const jmtEye = jmtCards(jmtPage(jmtCol('Dra. Eva Prueba', 'Oftalmología')));
+const jmt = jmtMerge([
+    ...jmtGeneral.map((card) => ({ card, target: jmtT('odontologia-general') })),
+    ...jmtImplants.map((card) => ({ card, target: jmtT('implantes-dentales') })),
+    ...jmtEye.map((card) => ({ card, target: jmtT('oftalmologia') })),
+]);
+const jmtMario = jmt.find((e) => e.name.startsWith('Mario'));
+check('JMT: one record per member across pages; a dropped surname merges into the full name', jmt.length === 4 && jmtMario?.name === 'Mario Prueba Ejemplo Uno' && jmtMario.externalId === 'mario-prueba-ejemplo-uno', jmt.map((e) => e.externalId));
+check('JMT: the merged member keeps every page and one post', jmtMario?.extra?.pages === 'odontologia-general, implantes-dentales' && jmtMario.extra?.role === 'Presidente Clúster Médico', jmtMario?.extra);
+check('JMT: a two-word name never absorbs a longer one', jmtMerge([{ card: { name: 'Ana Prueba', title: null, specialties: [], roles: [] }, target: jmtT('oftalmologia') }, { card: { name: 'Ana Prueba Otra', title: null, specialties: [], roles: [] }, target: jmtT('oftalmologia') }]).length === 2);
+const jmtEva = jmt.find((e) => e.name === 'Eva Prueba')!;
+check('JMT: no cédula, no address, Juárez region, linked to the page that lists them', jmtEva.cedulas.length === 0 && jmtEva.sites.length === 0 && jmtEva.region === 'elpaso-juarez' && jmtEva.url === jmtT('oftalmologia').url && jmtEva.photoUrl === null, jmtEva);
+check('JMT: doctors and dentists told apart', jmtEva.extra?.member === 'doctor' && jmtMario?.extra?.member === 'dentist');
+check('JMT: no contact detail is read', !JSON.stringify(jmt).includes('contacto@'));
+check('JMT: every page is in our region, on the cluster site', JMT_TARGETS.length === 14 && JMT_TARGETS.every((t) => t.region === 'elpaso-juarez' && t.url.startsWith('https://juarezmedtravel.org/')));
+check('JMT: permission recorded, no waiver used, so robots.txt is read as MedSocietyBot', juarezMedTravel.access === 'permission' && !!juarezMedTravel.permission && !juarezMedTravel.permission.waives?.length && juarezMedTravel.kind === 'cluster' && juarezMedTravel.entity === 'doctor');
+
 const place = { provider_id: 'p1', name: 'Casa Prueba', similarity: 1, region: 'sandiego-tijuana' };
 check('facility match: a register number we hold confirms', decideFacility({ registerListing: 'p9', candidates: [place] }).status === 'confirmed' && decideFacility({ registerListing: 'p9', candidates: [place] }).providerId === 'p9');
 check('facility match: an exact name alone waits for a person', decideFacility({ registerListing: null, candidates: [place] }).status === 'probable');
@@ -312,6 +345,7 @@ const badgeRows = {
     padron: entryRow({ ...pe!, ...run }, 'padron-salud-bc'),
     cluster: entryRow({ ...ch[0], ...run }, 'baja-health-cluster'),
     clusterDoctor: entryRow({ ...bhcEntry, ...run }, 'baja-health-cluster-doctors'),
+    juarez: entryRow({ ...jmtEva, ...run }, 'juarez-med-travel'),
 };
 check('label: Hospital Ángeles shows the hospital', badgeRows.angeles.label === 'Hospital Angeles Tijuana', badgeRows.angeles.label);
 check('label: Star Médica shows the hospital', badgeRows.star.label === 'Star Médica Ciudad Juárez', badgeRows.star.label);
@@ -320,6 +354,7 @@ check('label: COEPRIS shows the register and number', badgeRows.coepris.label ==
 check('label: the Padrón keeps the number that ties it to COEPRIS', badgeRows.padron.label === 'Padrón Estatal de Salud' && badgeRows.padron.facts.register === '20260000001', badgeRows.padron);
 check('label: the cluster says what list it is', badgeRows.cluster.label === 'Recovery centers' && badgeRows.cluster.valid_to === null, badgeRows.cluster);
 check('label: a cluster doctor reads as a member', badgeRows.clusterDoctor.label === 'Member doctor', badgeRows.clusterDoctor);
+check('label: Juárez Med Travel reads as its own name, the same in English and Spanish', badgeRows.juarez.label === JMT_LABEL && JMT_LABEL === juarezMedTravel.name, badgeRows.juarez);
 
 // ── History rebuilt from the database (fresh runners, docs/adr/0011) ──────────
 {
@@ -358,7 +393,7 @@ check('label: a cluster doctor reads as a member', badgeRows.clusterDoctor.label
 }
 
 const slugs = Object.keys(ADAPTERS);
-check('all ten sources run', slugs.length === 10 && ['hospital-angeles', 'starmedica', 'conacem', 'coepris-bc', 'padron-salud-bc', 'baja-health-cluster', 'baja-health-cluster-doctors', 'gha', 'jci', 'bajahealthtourism-watch'].every((s) => slugs.includes(s)), slugs);
+check('all eleven sources run', slugs.length === 11 && ['hospital-angeles', 'starmedica', 'conacem', 'coepris-bc', 'padron-salud-bc', 'baja-health-cluster', 'baja-health-cluster-doctors', 'juarez-med-travel', 'gha', 'jci', 'bajahealthtourism-watch'].every((s) => slugs.includes(s)), slugs);
 check('facilities are marked, doctors are not', JSON.stringify(slugs.filter((s) => ADAPTERS[s].entity === 'facility')) === JSON.stringify(['coepris-bc', 'padron-salud-bc', 'baja-health-cluster', 'gha', 'jci']));
 check('the watch is the only watch-only source', JSON.stringify(slugs.filter((s) => ADAPTERS[s].entity === 'watch')) === JSON.stringify(['bajahealthtourism-watch']));
 check('COEPRIS loads before the sources that match on its numbers', slugs.indexOf('coepris-bc') < slugs.indexOf('padron-salud-bc'));

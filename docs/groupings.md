@@ -57,7 +57,7 @@ Anyone whose badge we show. Each has a name, a logo (shown only with permission 
 | `consejo` | A specialty board that certifies doctors | **Credential** | CONACEM |
 | `colegio` | A professional college (colegio) of doctors | Affiliation | none (colegios dropped 21 Nov 2026, [ADR 0015](adr/0015-certifications-from-conacem-only.md)) |
 | `association` | A professional or industry association | Affiliation | none yet (ACERBAC not readable) |
-| `cluster` | A regional business cluster of many kinds of providers | Affiliation | Baja Health Cluster |
+| `cluster` | A regional business cluster of many kinds of providers | Affiliation | Baja Health Cluster, Juárez Med Travel |
 | `wellness_center` | A wellness or recovery network listing its members | Affiliation | none yet |
 | `regulator` | A government body that registers facilities | **Facility** | COEPRIS BC, Padrón Estatal de Salud |
 | `accreditor` | A body that accredits facilities | **Facility** | GHA, JCI (worldwide; only records in our regions are matched) |
@@ -68,7 +68,7 @@ The site shows badges in this order: **Credential** (a qualification was checked
 
 A cluster is not a different thing from an organization: it is one **kind** of organization. A cluster differs from an association in who its members are. An association is usually one profession or one sector; a cluster mixes doctors, dentists, hospitals and recovery centers in one region. Both read as affiliations.
 
-Baja Health Cluster is the one cluster today. It has two sources, and both feed the same organization, so "doctors at Baja Health Cluster" in search returns its doctors **and** its recovery centers.
+There are two clusters. Juárez Med Travel (the Clúster de Salud y Turismo Médico de Ciudad Juárez, [source page](sources/juarez-med-travel.md)) has one source, its doctor and dentist directory. Baja Health Cluster has two sources, and both feed the same organization, so "doctors at Baja Health Cluster" in search returns its doctors **and** its recovery centers.
 
 ### Source (`data_sources`) and entity
 
@@ -81,6 +81,7 @@ One list we read, on a weekly schedule, under the access rules of [ADR 0002](adr
 | `conacem` | CONACEM | doctor | Board-certified specialists |
 | `baja-health-cluster-doctors` | Baja Health Cluster | doctor | 106 member doctors and dentists |
 | `baja-health-cluster` | Baja Health Cluster | facility | Member recovery centers |
+| `juarez-med-travel` | Juárez Med Travel | doctor | 27 member doctors and dentists in Ciudad Juárez (30 Nov 2026), no cédulas |
 | `coepris-bc` | COEPRIS BC | facility | Registered recovery residences |
 | `padron-salud-bc` | Padrón Estatal de Salud | facility | The state's register of facilities |
 | `doctoralia`, `manual`, `ai-scorer` | none | doctor | Not badge sources: the original import, badges changed by hand, and the AI scorer's runs |
