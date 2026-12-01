@@ -83,4 +83,4 @@ bash supabase/tests/doctors-and-badges/run.sh  # 0042 to 0045 in a throwaway Pos
 
 ## Not built yet
 
-A "member of" search filter, facility badges beyond recovery centers (the rest of REPSSABI, CLUES), a "recovery center" specialty and real listings for the centers, new listings for unmatched doctors, the Verified badge's new meaning ([ADR 0005](adr/0005-meaning-of-verified.md)), and tier 2 matching (a cédula one digit off).
+A filter by badge type (designed in [badge-filters.md](badge-filters.md); the per-organization filter `?org=` is built), facility badges beyond recovery centers (the rest of REPSSABI, CLUES), a "recovery center" specialty and real listings for the centers, new listings for unmatched doctors, the Verified badge's new meaning ([ADR 0005](adr/0005-meaning-of-verified.md)), and tier 2 matching (a cédula one digit off).

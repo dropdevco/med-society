@@ -49,7 +49,8 @@ const LIST = [
     { ...base, id: U(3), name: 'Dental Plus', specialty: ['dentist'], rating: 4.2, reviewCount: 40, tier: 'featured', promoted: true, verified: true },
     { ...base, id: U(4), name: 'Dr. Beto Ruiz', specialty: ['pediatrics'], rating: 0, reviewCount: 0 },
     { ...base, id: U(5), name: 'Hospital General', specialty: ['cardiology', 'dentist', 'pediatrics', 'neurology', 'orthopedics', 'urgent_care'], rating: 4.8, reviewCount: 900 },
-    { ...base, id: U(6), name: 'San Diego Smiles', specialty: ['dentist'], country: 'US', city: 'San Diego', rating: 4.9, reviewCount: 300, postalCode: '92101', lat: 32.71, lng: -117.16 },
+    { ...base, id: U(6), name: 'San Diego Smiles', specialty: ['dentist'], country: 'US', city: 'San Diego', rating: 4.9, reviewCount: 300, postalCode: '92101', lat: 32.71, lng: -117.16,
+        badges: [{ org: 'hospital-angeles', name: 'Hospital Ángeles', kind: 'hospital', label: 'Tijuana', logo: null, url: null, confirmed_at: '2026-11-17', valid_from: null, valid_to: null }] },
 ];
 const JUAREZ = [
     { ...base, id: U(20), name: 'Dra. Carmen Soto', specialty: ['mental_health'], region: 'elpaso-juarez', city: 'Ciudad Juárez', lat: 31.7, lng: -106.4, postalCode: '32350', rating: 5, reviewCount: 427 },
@@ -411,6 +412,9 @@ r = await get(`route=page&kind=provider&id=${U(99)}`);
 check('missing provider: real 404 status, noindex, not a soft 404', r.status === 404 && /noindex/.test(r.body));
 r = await get('route=page&kind=home&region=sandiego-tijuana&spec=dentist&list=1');
 check('home with the website\'s own search parameters renders those results', r.status === 200 && r.body.includes('Search results: Dentist · San Diego – Tijuana') && r.body.includes('5 providers match') && /noindex, follow/.test(r.body));
+r = await get('route=page&kind=home&region=sandiego-tijuana&org=hospital-angeles');
+check('home with the website\'s org= filter applies it (only the badged dentist), and links the same search as organization=',
+    r.status === 200 && r.body.includes('1 provider matches') && r.body.includes('San Diego Smiles') && r.body.includes('organization=hospital-angeles'), r.body.slice(0, 400));
 r = await get('route=page&kind=home');
 check('plain home lists regions and browse links', r.body.includes('Browse San Diego – Tijuana by specialty') && r.body.includes('/openapi.json'));
 r = await get('route=page&kind=home&spec=bogus&list=1');

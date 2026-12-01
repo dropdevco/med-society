@@ -116,7 +116,7 @@ A name alone used to be never enough ([ADR 0004](adr/0004-matching-and-freshness
 
 ## Groups on the site
 
-"Doctors at X" is a search filter on organizations: `?org=starmedica`, and several are allowed (`?org=starmedica&org=hospital-angeles`). The filter panel lists each organization with how many results carry its badge. The agent API takes the same filter as `organization`.
+"Doctors at X" is a search filter on organizations: `?org=starmedica`, and several are allowed (`?org=starmedica&org=hospital-angeles`). The filter panel lists each organization with how many results carry its badge. The agent API takes the same filter as `organization`. A second axis, by kind of badge (`?badge=certified`), is designed in [badge-filters.md](badge-filters.md).
 
 There is no separate groups table: an organization **is** the group.
 
