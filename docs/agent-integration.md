@@ -8,7 +8,8 @@ MedSociety is a client-rendered React app, which an AI agent or script that does
 |---|---|---|
 | REST API | `/api/v1/*` | Scripts, n8n/Make/GHL, any HTTP client. Read-only; key optional (see Access). |
 | OpenAPI 3.1 | `/openapi.json` | Importing the API into a tool or an agent framework. Generated from the same table that validates requests. |
-| MCP server | `/mcp` | Claude, ChatGPT, Cursor, any MCP client. Streamable HTTP, stateless, key optional. 7 read-only tools. |
+| MCP server | `/mcp` | Claude, ChatGPT, Cursor, any MCP client. Streamable HTTP, stateless, key optional. 8 read-only directory tools, plus two trip-planning tools when `TRIP_AI=on`. |
+| MCP for a traveller's trips | `/mcp/account` | The same tools plus the traveller's own trips. It needs their MedSociety sign-in (OAuth 2.1, with Supabase Auth as the authorization server) and is on only with `TRIP_AI_ACCOUNT=on`. **Held back, not available**: see *Account connections* in [the planner's design](roadmap/ai-trip-planner.md). See *Trip planning* below. |
 | `llms.txt` / `llms-full.txt` | `/llms.txt`, `/llms-full.txt` | An LLM that is pointed at the site: what it is, how to use it, what to be careful about. |
 | Readable pages | `/`, `/providers/:id`, `/pricing`, `/contact` | Crawlers and agents that fetch HTML: real `<title>`, canonical, schema.org JSON-LD and a readable copy of the page inside `#root` (React replaces it on mount). `Accept: text/markdown` or `application/json` on the same URL returns those instead. |
 | Sitemaps | `/sitemap.xml` | Every provider page. |
@@ -67,14 +68,30 @@ The API says what the site means, instead of leaving an agent to guess:
 - **Untrusted text.** Reviews, descriptions and service names are third-party content; every response says so, and the MCP server instructions tell the model to treat them as data.
 - **Not exposed:** clinic e-mail addresses, internal columns, anything the anon key could not already read. Patients message a clinic from the form on its page; the API sends nothing.
 
+## Trip planning (AI planner, off by default)
+
+The full design is in [roadmap/ai-trip-planner.md](roadmap/ai-trip-planner.md).
+
+- **No account needed** (`TRIP_AI=on`):
+  - `plan_trip_draft` / `POST /api/v1/trip-plan/draft` builds a day-by-day draft by rules from public data: the visit, the nearest curated hotels, airport and crossing, rides and published things to do. It also returns the facts, each with a `ref`, for the calling AI to rework.
+  - `check_trip_plan` / `POST /api/v1/trip-plan/check` returns what we would accept, what we would drop and why (a hotel, thing to do or doctor not from our lists, impossible days), and the trip page's warnings.
+  - Neither calls a model or saves anything.
+- **The traveller's own trips** (`/mcp/account`, `TRIP_AI_ACCOUNT=on`). **Held back and not safe to turn on**: a Supabase OAuth token has the traveller's full access, not only trips ([why](roadmap/ai-trip-planner.md#account-connections-held-back)). As built:
+  - The tools are `list_my_trips`, `get_my_trip` (no notes, booking numbers or prices), `propose_trip_changes` (saves a pending proposal and returns a `review_url`), and `apply_trip_proposal`. `apply_trip_proposal` is marked destructive, so clients ask first.
+  - Without a valid token the endpoint answers 401 with `WWW-Authenticate: Bearer resource_metadata="/.well-known/oauth-protected-resource/mcp/account"`. That metadata names `<supabase>/auth/v1` as the authorization server, so MCP clients can run the OAuth flow. The consent screen is `/oauth/consent`.
+  - The token is the traveller's own Supabase token. Every read and write goes through the anon key plus that token, so row level security decides; no shared key or service key is used.
+  - A traveller's token sent to `/mcp` or the REST API is treated as anonymous access, not rejected as a bad API key.
+- **An AI never books or pays.** It proposes trip items, and the traveller accepts them.
+- Our own model is used only for the site's "Plan with AI" (`/api/agent?route=trip-plan`, signed in). It runs on OpenRouter, using `TRIP_PLAN_MODEL`.
+
 ## Keeping it in step with the site
 
-`api/agent.ts` is self-contained (like every file in `api/`), so it carries copies of the search scoring, filters, rating math and schema.org builder from `src/`. `npx tsx scripts/agent-selftest.ts` compares them to the real modules and exercises the handler end to end (no network). Run it whenever you touch `src/utils/{search,filters,rating,region}.ts`, `src/utils/structuredData.ts`, the specialty list, or `api/agent.ts`. Adding a specialty means: `src/types/provider.ts`, the locale files, `SPECIALTY_NAMES` and `SYNONYM_GROUPS` in `api/agent.ts`.
+`api/agent.ts` is self-contained (like every file in `api/`), so it carries copies of the search scoring, filters, rating math and schema.org builder from `src/`. `npx tsx scripts/agent-selftest.ts` compares them to the real modules (the trip rules are different: `api/_tripRules.ts` is generated from `src/utils/itinerary.ts` and `src/utils/tripPlan.ts` by `npx tsx scripts/trip-rules-sync.ts`, and the self-test fails when it is out of date) and exercises the handler end to end (no network). Run it whenever you touch `src/utils/{search,filters,rating,region}.ts`, `src/utils/structuredData.ts`, the specialty list, or `api/agent.ts`. Adding a specialty means: `src/types/provider.ts`, the locale files, `SPECIALTY_NAMES` and `SYNONYM_GROUPS` in `api/agent.ts`.
 
 ## Operations
 
 - One function (`api/agent.ts`) behind the rewrites in `vercel.json`; Vercel counts each file in `api/` against the plan limit (this brings it to 11 of 12 on Hobby).
-- Uses the **anon** Supabase key only (`VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`, already set). One new, optional env var: `AGENT_API_KEYS`. `PUBLIC_SITE_URL` (optional) sets the canonical origin, default `https://www.medsociety.one`. The symptom search needs what `api/ai-search.ts` needs.
+- Uses the **anon** Supabase key only (`VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`, already set). One new, optional env var: `AGENT_API_KEYS`. The trip planner adds `TRIP_AI`, `TRIP_AI_ACCOUNT` and `TRIP_PLAN_MODEL`, all optional and off by default. `PUBLIC_SITE_URL` (optional) sets the canonical origin, default `https://www.medsociety.one`. The symptom search needs what `api/ai-search.ts` needs.
 - Each region's lean directory (4–9k rows) is cached in memory for 10 minutes per instance and served stale if a refresh fails. API responses are CDN-cached 5 minutes, pages 10.
 - If the database is unreachable, page URLs fall back to the plain app shell, so people are never locked out. If the shell itself cannot be fetched, a plain readable page is served.
 - In dev (`npm run dev`) the non-page routes work at the same URLs. To see the pre-rendered HTML of a page in dev, use `/api/agent?route=page&kind=provider&id=<uuid>`.

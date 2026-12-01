@@ -22,6 +22,9 @@ import { providerJsonLd as siteJsonLd } from '../src/utils/structuredData';
 import { normalizeProvider } from '../src/utils/normalizeProvider';
 import type { Provider, Specialty } from '../src/types/provider';
 import es from '../src/i18n/locales/es.json';
+import { readFileSync } from 'node:fs';
+import * as siteRules from '../src/utils/tripPlan';
+import * as serverRules from '../api/_tripRules';
 
 process.env.VITE_SUPABASE_URL = 'https://example.supabase.co';
 process.env.VITE_SUPABASE_ANON_KEY = 'anon-key';
@@ -74,6 +77,8 @@ const FULL = {
 };
 const SHELL = '<!doctype html><html lang="en"><head><title>Old</title>\n<meta name="description" content="old" />\n<meta property="og:title" content="old" />\n<meta name="twitter:card" content="summary" />\n</head><body><div id="root"></div></body></html>';
 
+/** The trip planner tests answer their own requests first (null = not theirs). */
+let planStub: ((url: string, init?: RequestInit) => Response | null) | null = null;
 let failList = false;
 let calls: string[] = [];
 /** What /rest/v1/directory_snapshot returns; null = the table does not exist. */
@@ -81,6 +86,8 @@ let snapshot: { rows: unknown; row_count: number; checked_at: string }[] | null 
 globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     calls.push(`${init?.method ?? 'GET'} ${url}`);
+    const planned = planStub?.(url, init);
+    if (planned) return planned;
     if (failList && url.includes('/rest/v1/')) return new Response('down', { status: 503 });
     const json = (body: unknown, total?: number) => new Response(JSON.stringify(body), {
         status: 200,
@@ -545,6 +552,119 @@ check('grab: ink is the dark text colour', grabbed.ink === '#1d1e20', grabbed);
 check('grab: a different hue becomes the warm colour', grabbed.warm === '#dd7d30', grabbed);
 check('grab: logo is the img that says logo, made absolute', grabbed.logo === 'https://clinic.example/logo.svg', grabbed);
 check('grab: photos skip tiny, gif and non-https images, and keep page order', JSON.stringify(grabbed.images) === JSON.stringify(['https://clinic.example/img/hero.jpg', 'https://clinic.example/img/room.jpg', 'https://clinic.example/img/lounge.jpg']), grabbed.images);
+
+
+// ── AI trip planner (docs/roadmap/ai-trip-planner.md) ──
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- parsed test responses are asserted on loosely
+type Loose = any;
+console.log('trip planner');
+{
+    const { buildTripRules } = await import('./trip-rules-sync');
+    const have = readFileSync(new URL('../api/_tripRules.ts', import.meta.url), 'utf-8').replace(/\r\n/g, '\n');
+    check('plan: api/_tripRules.ts is the current copy of src/utils/itinerary.ts and tripPlan.ts (run npx tsx scripts/trip-rules-sync.ts)', have === buildTripRules());
+    const facts = { region: 'sandiego-tijuana' as const, city: 'Tijuana', usCity: 'San Diego', visit: null, hotels: [], activities: [], airports: [{ code: 'SAN', name: 'San Diego (SAN)', side: 'us' as const }], crossings: ['San Ysidro'] };
+    check('plan: the server copy drafts exactly like the site', JSON.stringify(serverRules.draftPlan({ region: 'sandiego-tijuana', nights: 2, from: 'DEN' }, facts, '2027-03-01', 'es'))
+        === JSON.stringify(siteRules.draftPlan({ region: 'sandiego-tijuana', nights: 2, from: 'DEN' }, facts, '2027-03-01', 'es')));
+}
+const mcpList = async (path = 'route=mcp', headers: Record<string, string> = {}) => {
+    const r = await call('POST', `/api/agent?${path}`, { headers: { 'content-type': 'application/json', ...headers }, body: { jsonrpc: '2.0', id: 1, method: 'tools/list' } });
+    return r.status === 200 ? (r.json().result.tools as { name: string }[]).map((t) => t.name) : r.status;
+};
+const mcpCall = async (name: string, args: unknown, path = 'route=mcp', headers: Record<string, string> = {}) => {
+    const r = await call('POST', `/api/agent?${path}`, { headers: { 'content-type': 'application/json', ...headers }, body: { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name, arguments: args } } });
+    return r.json().result as { isError: boolean; structuredContent?: Loose; content: { text: string }[] };
+};
+delete process.env.TRIP_AI; delete process.env.TRIP_AI_ACCOUNT;
+check('plan: off by default, no planning tools on /mcp', Array.isArray(await mcpList()) && !(await mcpList() as string[]).includes('plan_trip_draft'));
+check('plan: off by default, /api/agent?route=trip-plan is a 404', (await call('POST', '/api/agent?route=trip-plan', { body: {} })).status === 404);
+check('plan: off by default, /mcp/account is a 404', (await call('POST', '/api/agent?route=mcp&account=1', { body: { jsonrpc: '2.0', id: 1, method: 'tools/list' } })).status === 404);
+check('plan: off by default, no protected-resource metadata', (await get('route=oauth-resource')).status === 404);
+
+process.env.TRIP_AI = 'on';
+process.env.TRIP_PLAN_MODEL = 'anthropic/test-model';
+process.env.OPENROUTER_API_KEY = 'test-openrouter-key';
+const TOKEN = 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ1In0.c2lnbmF0dXJl';
+const ME = '00000000-0000-4000-8000-0000000000aa';
+const TRIP_ID = U(500);
+const seen: { url: string; body: Loose }[] = [];
+let modelReply: unknown = null;
+planStub = (url, init) => {
+    const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+    const auth = (init?.headers as Record<string, string> | undefined)?.Authorization ?? '';
+    if (url.includes('/auth/v1/user')) return auth === `Bearer ${TOKEN}` ? Response.json({ id: ME }) : new Response('{}', { status: 401 });
+    if (url.includes('/rest/v1/trip_activities')) return Response.json([{ id: U(600), kind: 'activity', name: 'Parque Morelos', place: 'Blvd. Insurgentes', family: true }]);
+    if (url.includes('/rest/v1/trips?')) { if (auth !== `Bearer ${TOKEN}`) return new Response('{}', { status: 401 }); return Response.json([{ id: TRIP_ID, user_id: ME, name: 'Tijuana', region: 'sandiego-tijuana', starts_on: '2027-03-11', ends_on: '2027-03-13' }]); }
+    if (url.includes('/rest/v1/trip_items?')) return Response.json([
+        { id: U(501), trip_id: TRIP_ID, kind: 'visit', source: 'confirmed', booking_id: null, inquiry_id: U(9), provider_id: U(1), on_day: '2027-03-12', at_time: '10:00:00', until_day: null, until_time: null, title: 'Dr. Ana Lopez', place: '', confirmation: 'CLINIC-77', notes: 'bring my insulin list' },
+        { id: U(502), trip_id: TRIP_ID, kind: 'hotel', source: 'booked', booking_id: U(8), inquiry_id: null, provider_id: null, on_day: '2027-03-11', at_time: null, until_day: null, until_time: null, title: '', place: '', confirmation: '', notes: '' },
+    ]);
+    if (url.includes('/rpc/my_trip_proposals_today')) return Response.json(3);
+    if (url.includes('/rest/v1/trip_proposals?select=id,summary')) return Response.json([]);
+    if (url.includes('/rest/v1/trip_proposals') && init?.method === 'POST') { seen.push({ url, body }); return Response.json([{ id: U(700) }], { status: 201 }); }
+    if (url.includes('/rpc/apply_trip_proposal')) { seen.push({ url, body }); return Response.json(TRIP_ID); }
+    if (url.includes('openrouter.ai')) { seen.push({ url, body }); return Response.json({ choices: [{ message: { content: `Sure:\n${JSON.stringify(modelReply)}` } }] }); }
+    return null;
+};
+{
+    const tools = await mcpList() as string[];
+    check('plan: on, /mcp lists plan_trip_draft and check_trip_plan but no account tools', tools.includes('plan_trip_draft') && tools.includes('check_trip_plan') && !tools.includes('apply_trip_proposal'), tools);
+    const d = await mcpCall('plan_trip_draft', { region: 'sandiego-tijuana', provider_id: U(1), visit_day: '2027-03-12', visit_time: '10:00', nights: 2, from: 'DEN' });
+    const data = d.structuredContent?.data;
+    check('plan: an anonymous draft comes back with a hotel from our list and the visit', !d.isError && data.draft.ops.some((o: Loose) => o.kind === 'hotel' && o.ref === `hotel:${U(201)}`) && data.draft.ops.some((o: Loose) => o.kind === 'visit'), d.content[0].text.slice(0, 300));
+    check('plan: the draft\'s facts carry refs, not contact details', !JSON.stringify(data.facts).includes('secret@example.com') && !JSON.stringify(data.facts).includes('+52 664') && data.facts.things_to_do[0].ref === `activity:${U(600)}`);
+    check('plan: drafting called no model', !seen.some((s) => s.url.includes('openrouter')));
+    const c = await mcpCall('check_trip_plan', { region: 'sandiego-tijuana', trip: { starts_on: '2027-03-11', ends_on: '2027-03-13' }, ops: [{ op: 'add', kind: 'hotel', day: '2027-03-11', until_day: '2027-03-13', ref: 'hotel:invented' }, { op: 'add', kind: 'note', day: '2027-03-12', title: 'Rest' }] });
+    check('plan: check_trip_plan drops an invented hotel and says why', c.structuredContent.data.dropped.some((x: Loose) => x.reason === 'hotel not from our list') && c.structuredContent.data.accepted.length === 1);
+    check('plan: check_trip_plan warns about nights without a place to stay', c.structuredContent.data.checks.some((x: Loose) => x.id === 'noHotel'), c.structuredContent.data.checks);
+    const r = await call('POST', '/api/agent?route=v1&path=trip-plan/draft', { body: { region: 'elpaso-juarez', nights: 1 } });
+    check('plan: REST POST /api/v1/trip-plan/draft works too', r.status === 200 && r.json().data.draft.ops.length > 0, r.body.slice(0, 200));
+    check('plan: OpenAPI lists the two planning endpoints when on', Boolean((await get('route=openapi')).json().paths['/api/v1/trip-plan/check']));
+
+    check('plan: the site route needs a sign-in', (await call('POST', '/api/agent?route=trip-plan', { body: { message: 'hi' } })).status === 401);
+    check('plan: a made-up token is refused', (await call('POST', '/api/agent?route=trip-plan', { headers: { authorization: 'Bearer eyJx.eyJy.zzz' }, body: {} })).status === 401);
+    modelReply = { summary: 'Two calm days.', ops: [
+        { op: 'add', kind: 'hotel', day: '2027-03-11', until_day: '2027-03-13', ref: 'hotel:fake', title: 'Grand Invented' },
+        { op: 'add', kind: 'activity', day: '2027-03-13', ref: `activity:${U(600)}`, why: 'Gentle' },
+        { op: 'update', item_id: U(501), patch: { day: '2027-03-13' } },
+        { op: 'remove', item_id: U(502) },
+    ] };
+    const p = await call('POST', '/api/agent?route=trip-plan', { headers: { authorization: `Bearer ${TOKEN}` }, body: { trip_id: TRIP_ID, message: 'Something calm the day after', lang: 'en' } });
+    const out = p.json();
+    check('plan: the site gets a saved proposal', p.status === 200 && out.data.proposal_id === U(700) && out.data.source === 'ai', p.body.slice(0, 300));
+    const ops = out.data?.proposal?.ops ?? [];
+    check('plan: only the listed activity survives (no invented hotel, no change to a confirmed visit or booked hotel)', ops.length === 1 && ops[0].item.title === 'Parque Morelos', ops);
+    const sent = seen.find((s) => s.url.includes('openrouter'))?.body;
+    const prompt = JSON.stringify(sent?.messages ?? '');
+    check('plan: the model call asks providers not to keep the data', sent?.provider?.data_collection === 'deny' && sent?.model === 'anthropic/test-model');
+    check('plan: notes, confirmation numbers and booking ids never reach the model', !/insulin|CLINIC-77|00000000-0000-4000-8000-000000000008/.test(prompt), prompt.slice(0, 200));
+    check('plan: the facts and the request are fenced as data', prompt.includes('<facts>') && prompt.includes('<request>Something calm the day after</request>'));
+    const saved = seen.find((s) => s.url.includes('trip_proposals'))?.body;
+    check('plan: the saved proposal holds the changes, not the typed request', saved && saved.trip_id === TRIP_ID && saved.via === 'site' && !JSON.stringify(saved).includes('Something calm'), saved);
+    modelReply = 'garbage';
+    seen.length = 0;
+    const f = await call('POST', '/api/agent?route=trip-plan', { headers: { authorization: `Bearer ${TOKEN}` }, body: { trip_id: TRIP_ID, message: 'plan it', lang: 'es' } });
+    check('plan: a useless model answer falls back to the rules plan', f.status === 200 && f.json().data.source === 'rules' && f.json().data.proposal.ops.length > 0, f.body.slice(0, 300));
+
+    process.env.TRIP_AI_ACCOUNT = 'on';
+    const noAuth = await call('POST', '/api/agent?route=mcp&account=1', { body: { jsonrpc: '2.0', id: 1, method: 'tools/list' } });
+    check('plan: /mcp/account without sign-in is a 401 that points at the sign-in', noAuth.status === 401 && /resource_metadata=".*oauth-protected-resource\/mcp\/account"/.test(noAuth.headers['www-authenticate'] ?? ''), noAuth.headers);
+    const meta = (await get('route=oauth-resource')).json();
+    check('plan: protected-resource metadata names Supabase Auth as the authorization server', meta.resource.endsWith('/mcp/account') && meta.authorization_servers[0] === 'https://example.supabase.co/auth/v1');
+    const acct = await mcpList('route=mcp&account=1', { authorization: `Bearer ${TOKEN}` }) as string[];
+    check('plan: signed in, /mcp/account adds the trip tools', ['list_my_trips', 'get_my_trip', 'propose_trip_changes', 'apply_trip_proposal'].every((n) => acct.includes(n)), acct);
+    check('plan: the plain /mcp still has no account tools with a token', !(await mcpList('route=mcp', { authorization: `Bearer ${TOKEN}` }) as string[]).includes('apply_trip_proposal'));
+    const g = await mcpCall('get_my_trip', { trip_id: TRIP_ID }, 'route=mcp&account=1', { authorization: `Bearer ${TOKEN}` });
+    check('plan: get_my_trip leaves out notes and confirmation numbers', !g.isError && !/insulin|CLINIC-77/.test(g.content[0].text), g.content[0].text.slice(0, 300));
+    seen.length = 0;
+    const pr = await mcpCall('propose_trip_changes', { trip_id: TRIP_ID, summary: 'x', ops: [{ op: 'add', kind: 'activity', day: '2027-03-13', ref: `activity:${U(600)}` }] }, 'route=mcp&account=1', { authorization: `Bearer ${TOKEN}` });
+    check('plan: propose_trip_changes saves a proposal via mcp and returns a review link', !pr.isError && pr.structuredContent.data.review_url.endsWith(`/trips/${TRIP_ID}?proposal=${U(700)}`) && seen.some((s) => s.url.includes('trip_proposals') && s.body.via === 'mcp'));
+    const ap = await mcpCall('apply_trip_proposal', { proposal_id: U(700), ops: [0] }, 'route=mcp&account=1', { authorization: `Bearer ${TOKEN}` });
+    check('plan: apply_trip_proposal runs as the traveller', !ap.isError && seen.some((s) => s.url.includes('apply_trip_proposal') && s.body.p_ops[0] === 0));
+    const tl = (await call('POST', '/api/agent?route=mcp&account=1', { headers: { authorization: `Bearer ${TOKEN}` }, body: { jsonrpc: '2.0', id: 1, method: 'tools/list' } })).json().result.tools as { name: string; annotations: { destructiveHint: boolean } }[];
+    check('plan: applying is marked destructive so clients ask first', tl.find((t) => t.name === 'apply_trip_proposal')?.annotations.destructiveHint === true);
+}
+planStub = null;
+delete process.env.TRIP_AI; delete process.env.TRIP_AI_ACCOUNT; delete process.env.TRIP_PLAN_MODEL; delete process.env.OPENROUTER_API_KEY;
 
 console.log(failures ? `\n${failures} check(s) FAILED` : '\nall checks passed');
 process.exit(failures ? 1 : 0);

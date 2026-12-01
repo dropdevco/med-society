@@ -3490,6 +3490,44 @@ input[type='file']::file-selector-button { margin-right: 0.7rem; padding: 0.5rem
 .ms-mytrip-dialog .ms-book-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .ms-mytrip-dialog .ms-book-fields .is-wide { grid-column: 1 / -1; }
 .ms-book-fields textarea { min-width: 0; padding: 0.75rem 0.85rem; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--surface); color: var(--white); font: inherit; font-weight: 400; resize: vertical; }
+/* AI trip planner (docs/roadmap/ai-trip-planner.md) */
+.ms-mytrips-headbtns { display: flex; flex-wrap: wrap; gap: 0.55rem; }
+.ms-planner-open { gap: 0.4rem; }
+.ms-planner { margin-top: 1.1rem; padding: 1.2rem 1.25rem; border: 1px solid color-mix(in srgb, var(--accent) 40%, var(--border-strong)); border-radius: calc(var(--radius) + 4px); background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 7%, var(--surface)), var(--surface)); }
+.ms-planner-head h2 { margin: 0.45rem 0 0.2rem; font-size: 1.25rem; }
+.ms-planner-head .ms-mytrips-note { margin-top: 0.35rem; }
+.ms-planner-badge { display: inline-flex; align-items: center; gap: 0.35rem; padding: 0.18rem 0.6rem; border-radius: var(--radius-pill); background: var(--gold-dim); color: var(--accent); font-size: 0.72rem; font-weight: 800; letter-spacing: 0.04em; text-transform: uppercase; }
+.ms-planner-summary { margin: 0.4rem 0 0; font-size: 0.98rem; line-height: 1.5; }
+.ms-planner-trip { margin: 0.35rem 0 0; font-weight: 750; }
+.ms-planner-form { display: grid; gap: 0.9rem; margin-top: 1rem; }
+.ms-planner-ask { display: grid; gap: 0.4rem; font-weight: 750; font-size: 0.9rem; }
+.ms-planner-ask textarea, .ms-planner-grid input { min-width: 0; width: 100%; padding: 0.75rem 0.85rem; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--navy-800); color: var(--white); font: inherit; font-weight: 400; box-sizing: border-box; }
+.ms-planner-ask textarea { resize: vertical; min-height: 5.5rem; line-height: 1.45; }
+.ms-planner-grid input { min-height: 44px; }
+.ms-planner-more summary { cursor: pointer; font-size: 0.88rem; font-weight: 750; color: var(--gray-400); }
+.ms-planner-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(11.5rem, 1fr)); gap: 0.75rem; margin-top: 0.75rem; }
+.ms-planner-grid label { display: grid; gap: 0.3rem; min-width: 0; font-size: 0.8rem; font-weight: 750; color: var(--gray-400); }
+.ms-planner-fine { margin: 0.2rem 0 0; font-size: 0.78rem; line-height: 1.45; color: var(--gray-500); }
+.ms-planner-wait { margin: 0; font-size: 0.85rem; color: var(--gray-400); }
+.ms-planner-day { margin-top: 1rem; }
+.ms-planner-day h3 { margin: 0 0 0.45rem; font-size: 0.82rem; font-weight: 800; letter-spacing: 0.05em; text-transform: uppercase; color: var(--gray-400); }
+.ms-planner-day ul, .ms-planner-checks { margin: 0; padding: 0; list-style: none; display: grid; gap: 0.5rem; }
+.ms-planner-checks { margin-top: 0.4rem; gap: 0.2rem; font-size: 0.88rem; }
+.ms-planner-checks li::before { content: '• '; color: var(--accent); }
+.ms-planner-op label { display: grid; grid-template-columns: auto auto 1fr; align-items: start; gap: 0.75rem; padding: 0.75rem 0.85rem; border: 1px solid var(--border-strong); border-radius: var(--radius); background: var(--navy-800); cursor: pointer; }
+.ms-planner-op input[type="checkbox"] { width: 1.25rem; height: 1.25rem; margin: 0.15rem 0 0; accent-color: var(--accent); }
+.ms-planner-op i { display: grid; place-items: center; width: 2rem; height: 2rem; border-radius: 50%; background: var(--surface); color: var(--accent); }
+.ms-planner-op-what { display: grid; gap: 0.15rem; min-width: 0; }
+.ms-planner-op-what b { font-size: 0.98rem; overflow-wrap: anywhere; }
+.ms-planner-op-what small { color: var(--gray-400); font-size: 0.82rem; overflow-wrap: anywhere; }
+.ms-planner-op .ms-planner-why { color: var(--gray-500); font-style: italic; }
+.ms-planner-op.is-remove b { text-decoration: line-through; }
+.ms-planner-op.is-off label { opacity: 0.55; border-style: dashed; }
+.ms-planner .ms-mytrips-check { margin-top: 1rem; }
+.ms-planner-pending .ms-mytrips-check p b { display: inline-flex; align-items: center; gap: 0.3rem; }
+.ms-mytrip-tags em.is-ai { background: var(--gold-dim); border-color: transparent; color: var(--accent); }
+.ms-oauth { max-width: 34rem; margin: 2rem auto; }
+.ms-oauth ul { margin: 0.8rem 0 0; padding-left: 1.1rem; line-height: 1.55; }
 @media (max-width: 560px) {
   .ms-mytrip-next { grid-template-columns: auto 1fr; gap: 0.9rem; padding: 1rem; }
   .ms-mytrip-next > i { display: none; }
@@ -3503,6 +3541,15 @@ input[type='file']::file-selector-button { margin-right: 0.7rem; padding: 0.5rem
   .ms-mytrip-kinds label { font-size: 0.68rem; padding-inline: 0.15rem; }
   .ms-mytrip-dialog { padding: 1.1rem; }
   .ms-mytrip-dialog .ms-book-fields { grid-template-columns: 1fr; }
+  .ms-planner { padding: 1rem; }
+  .ms-planner-grid { grid-template-columns: 1fr 1fr; }
+  .ms-planner-grid label.is-wide { grid-column: 1 / -1; }
+  .ms-planner-op label { grid-template-columns: auto 1fr; }
+  .ms-planner-op i { display: none; }
+  .ms-planner .ms-mytrips-actions { justify-content: stretch; }
+  .ms-planner .ms-mytrips-actions > button { flex: 1 1 auto; }
+  .ms-mytrips-headbtns { width: 100%; }
+  .ms-mytrips-headbtns > button { flex: 1 1 auto; }
 }
 @media print {
   body * { visibility: hidden; }
