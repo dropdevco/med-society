@@ -11,6 +11,10 @@
  *   claimant_rejected    the reviewer's reason, and when they may try again
  *   team_new_claim       to CLAIM_NOTIFY_TO: a claim is waiting in /admin
  *
+ * The same drain sends one more e-mail, from public.doctor_request_emails
+ * (migration 0068): the link to their profile, to a doctor, queued only when an
+ * admin has checked the listing and pressed send in /add-doctor or /admin.
+ *
  * Every claimant e-mail is in both languages, Spanish first for a Mexican
  * listing. No e-mail ever carries the claimant's documents or ID numbers.
  *
@@ -216,8 +220,8 @@ async function ghl(path: string, pit: string, version: string, payload: unknown)
 }
 
 /** Find-or-create the GHL contact for an address. No tags: an upsert must not touch a customer's billing tags. */
-async function contactFor(cfg: Cfg, email: string, name: string | null): Promise<string> {
-    const payload: Record<string, unknown> = { locationId: cfg.location, email, source: 'MedSociety claim' };
+async function contactFor(cfg: Cfg, email: string, name: string | null, source: string): Promise<string> {
+    const payload: Record<string, unknown> = { locationId: cfg.location, email, source };
     if (name) payload.name = name;
     const r = await ghl('/contacts/upsert', cfg.pit, '2021-07-28', payload);
     const id = (r.json?.contact as { id?: unknown } | undefined)?.id;
@@ -225,8 +229,8 @@ async function contactFor(cfg: Cfg, email: string, name: string | null): Promise
     return id;
 }
 
-async function sendEmail(cfg: Cfg, to: string, name: string | null, subject: string, html: string): Promise<string> {
-    const contactId = await contactFor(cfg, to, name);
+async function sendEmail(cfg: Cfg, to: string, name: string | null, subject: string, html: string, source = 'MedSociety claim'): Promise<string> {
+    const contactId = await contactFor(cfg, to, name, source);
     const payload: Record<string, unknown> = { type: 'Email', contactId, subject, html };
     if (cfg.from) payload.emailFrom = cfg.from;
     const r = await ghl('/conversations/messages', cfg.pit, '2021-04-15', payload);
@@ -342,6 +346,77 @@ export async function drain(cfg: Cfg): Promise<{ sent: number; failed: number; s
     return { sent, failed, skipped };
 }
 
+// ── Doctor profile links (/add-doctor, migration 0068) ──────────────────────
+
+/** One row of doctor_request_emails_take. */
+export interface QueuedDoctorEmail {
+    id: string;
+    request_id: string;
+    attempts: number;
+    to_email: string;
+    doctor_name: string;
+    country: string | null;
+    provider_id: string;
+    claimed: boolean;
+}
+
+/**
+ * The e-mail a doctor gets once an admin has checked their listing: the link to
+ * their profile, how to correct or remove it, and how to claim it. Both
+ * languages, Spanish first unless the listing is in the US. Exported for the
+ * self-test. The same message for sending by hand is in src/lib/addDoctorRules.ts.
+ */
+export function renderDoctorEmail(e: QueuedDoctorEmail, site: string): { subject: string; html: string } {
+    const name = e.doctor_name.trim();
+    const listing = `${site}/providers/${e.provider_id}`;
+    const claim = `${site}/claim/${e.provider_id}`;
+    const spanishFirst = (e.country || 'MX') !== 'US';
+    const es: Block = {
+        heading: 'Su perfil en MedSociety',
+        paragraphs: [
+            `Hola ${name}:`,
+            'MedSociety es un directorio para pacientes que buscan atención médica en la frontera entre México y Estados Unidos. Este es su perfil:',
+            listing,
+            ...(e.claimed ? [] : [`Si quiere administrarlo usted mismo (fotos, horarios, servicios), verifique su identidad una sola vez aquí: ${claim}`]),
+            'Si algún dato está mal, o si no desea aparecer, responda a este correo y lo corregimos o lo quitamos.',
+        ],
+        button: { label: 'Ver mi perfil', href: listing },
+    };
+    const en: Block = {
+        heading: 'Your MedSociety profile',
+        paragraphs: [
+            `Hi ${name},`,
+            'MedSociety is a directory for patients looking for care across the US–Mexico border. This is your profile:',
+            listing,
+            ...(e.claimed ? [] : [`To manage it yourself (photos, hours, services), verify your identity once here: ${claim}`]),
+            'If anything is wrong, or you would rather not be listed, reply to this e-mail and we will fix it or take it down.',
+        ],
+        button: { label: 'See my profile', href: listing },
+    };
+    return {
+        subject: spanishFirst ? 'Su perfil en MedSociety · Your MedSociety profile' : 'Your MedSociety profile · Su perfil en MedSociety',
+        html: page(spanishFirst ? [es, en] : [en, es]),
+    };
+}
+
+/** Sends queued profile links, up to one batch. Failures stay queued for the next run. */
+export async function drainDoctorRequests(cfg: Cfg): Promise<{ sent: number; failed: number }> {
+    const rows = await rpc<QueuedDoctorEmail[]>(cfg, 'doctor_request_emails_take', { p_limit: BATCH });
+    let sent = 0, failed = 0;
+    for (const e of rows ?? []) {
+        const { subject, html } = renderDoctorEmail(e, cfg.site);
+        try {
+            const id = await sendEmail(cfg, e.to_email.toLowerCase(), e.doctor_name, subject, html, 'MedSociety doctor outreach');
+            await rpc(cfg, 'doctor_request_emails_done', { p_id: e.id, p_ok: true, p_message_id: id || null });
+            sent++;
+        } catch (err) {
+            failed++;
+            await rpc(cfg, 'doctor_request_emails_done', { p_id: e.id, p_ok: false, p_error: (err as Error).message }).catch(() => undefined);
+        }
+    }
+    return { sent, failed };
+}
+
 export default async function handler(req: Req, res: Res) {
     const cfg = config();
     if (!cfg.url || !cfg.key || !cfg.pit) {
@@ -373,7 +448,17 @@ export default async function handler(req: Req, res: Res) {
     try {
         const out = await drain(cfg);
         if (out.failed) console.error(`claim-notify: ${out.failed} e-mail(s) failed; they stay queued`);
-        return res.status(200).json(out);
+        // Doctor requests share the drain. A failure there (say, 0068 not yet
+        // applied) must not hide that the claim e-mails went out.
+        let doctors: { sent: number; failed: number } | { error: string };
+        try {
+            doctors = await drainDoctorRequests(cfg);
+            if (doctors.failed) console.error(`claim-notify: ${doctors.failed} doctor e-mail(s) failed; they stay queued`);
+        } catch (err) {
+            console.error('claim-notify doctors:', (err as Error).message);
+            doctors = { error: 'doctor_drain_failed' };
+        }
+        return res.status(200).json({ ...out, doctors });
     } catch (err) {
         console.error('claim-notify:', (err as Error).message);
         return res.status(500).json({ error: 'drain_failed' });

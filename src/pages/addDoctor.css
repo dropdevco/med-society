@@ -1,0 +1,53 @@
+/* /add-doctor and the check-and-send block in /admin. Builds on admin.css (adm-*);
+   only what that file lacks. Works on a phone. */
+.ad { max-width: 760px; }
+.ad-card h2 { font-size: 18px; margin: 0 0 6px; }
+.ad-hint { margin: 0 0 14px; font-size: 14px; color: var(--gray-300); }
+.ad-opt { font-weight: 400; color: var(--gray-400); font-size: 12px; }
+
+.ad-steps { list-style: none; display: flex; gap: 6px; flex-wrap: wrap; margin: 0 0 16px; padding: 0; }
+.ad-steps li { font-size: 12px; font-weight: 600; color: var(--gray-400); padding: 5px 10px; border: 1px solid var(--border); border-radius: 100px; }
+.ad-steps li.on { color: var(--white); border-color: var(--accent); }
+
+.ad-form { display: flex; flex-direction: column; gap: 14px; }
+.ad-form label, .ad-form legend { display: flex; flex-direction: column; gap: 6px; font-size: 13px; font-weight: 600; color: var(--gray-300); }
+.ad-form legend { flex-direction: row; gap: 8px; align-items: baseline; margin-bottom: 8px; padding: 0; }
+.ad-form fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
+.ad-form .adm-input { max-width: none; }
+.ad-form textarea.adm-input { resize: vertical; min-height: 80px; }
+.ad-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+@media (max-width: 560px) { .ad-row { grid-template-columns: minmax(0, 1fr); } }
+
+.ad-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.ad-check { display: flex; flex-direction: column; gap: 12px; }
+.ad-step { font-size: 15px; margin: 6px 0 0; color: var(--white); }
+.ad-check .ad-step + .adm-fb-acts { margin-top: 0; }
+.ad-ok { margin: 0; font-size: 14px; font-weight: 600; color: var(--accent); }
+.ad-check .adm-input { max-width: 420px; }
+.ad-check a[aria-disabled="true"] { opacity: 0.5; pointer-events: none; }
+.ad-hide summary { cursor: pointer; font-size: 13px; color: var(--gray-400); padding: 8px 0; }
+.ad-hide[open] { display: flex; flex-direction: column; gap: 10px; }
+.ad-chip { font: inherit; font-size: 13px; color: var(--gray-300); background: none; border: 1px solid var(--border-strong); border-radius: 100px; padding: 7px 12px; min-height: 36px; cursor: pointer; }
+.ad-chip.on { background: var(--accent-dim); color: var(--accent); border-color: var(--accent); }
+.ad-chip:focus-visible, .ad-agree input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.ad-edit { display: grid; gap: 10px; }
+.ad-agree { display: flex; flex-direction: row !important; align-items: flex-start; gap: 10px !important; font-weight: 500 !important; color: var(--white) !important; font-size: 14px !important; }
+.ad-agree input { width: 20px; height: 20px; margin: 1px 0 0; flex: none; accent-color: var(--accent); }
+
+.ad-missing { border: 1px solid var(--border-strong); border-left: 3px solid var(--star); border-radius: var(--radius-sm); padding: 10px 12px; font-size: 14px; }
+.ad-missing p { margin: 0; }
+.ad-missing p + p { margin-top: 8px; }
+
+.ad-acts { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 14px; }
+.ad-form .ad-acts { margin-top: 4px; }
+
+.ad-hits { margin-top: 18px; display: flex; flex-direction: column; gap: 10px; }
+.ad-none { margin: 0; font-size: 15px; font-weight: 600; }
+.ad-hit { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 12px; }
+.ad-hit > div:first-child { display: flex; flex-direction: column; gap: 4px; min-width: 0; font-size: 13px; color: var(--gray-300); }
+.ad-hit b { color: var(--white); font-size: 15px; }
+.ad-hit .adm-badge { align-self: flex-start; }
+.ad-hit-acts { display: flex; gap: 8px; }
+
+.ad .adm-card + .adm-card { margin-top: 16px; }
