@@ -631,6 +631,21 @@ export function IconGastroenterology(p: IconProps) {
     );
 }
 
+/** Thoracic surgery & pulmonology: the windpipe forking into two lungs. */
+export function IconThoracic(p: IconProps) {
+    return (
+        <Svg {...p}>
+            <path d="M12 3v7.4M12 10.4l-2.6 2.2M12 10.4l2.6 2.2" />
+            <path d="M9.4 7.4C6 8.2 3.4 12.8 3.4 17.6c0 2.2 1 3.2 2.6 2.8l2.4-.7c1.1-.3 1.8-1.2 1.8-2.4V8.6c0-.8-.2-1.3-.8-1.2z" />
+            <path d="M14.6 7.4c3.4.8 6 5.4 6 10.2 0 2.2-1 3.2-2.6 2.8l-2.4-.7c-1.1-.3-1.8-1.2-1.8-2.4V8.6c0-.8.2-1.3.8-1.2z" />
+            <Soft>
+                <path d="M10.2 14.4l-2.4 2M7.9 13.6v2.8" />
+                <path d="M13.8 14.4l2.4 2M16.1 13.6v2.8" />
+            </Soft>
+        </Svg>
+    );
+}
+
 /** Orthopedics: a long bone. */
 /** Orthopedics & trauma: a long bone, bandaged where it would break. */
 export function IconOrthopedics(p: IconProps) {
@@ -747,6 +762,7 @@ const SPECIALTY_ICONS: Record<string, IconComponent> = {
     otolaryngology: IconOtolaryngology,
     orthopedics: IconOrthopedics,
     gastroenterology: IconGastroenterology,
+    thoracic_pulmonology: IconThoracic,
 };
 
 /** Renders the icon for a specialty key, falling back to the clinic mark. */

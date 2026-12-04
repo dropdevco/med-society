@@ -41,7 +41,8 @@ export type Specialty =
   | 'neurology'
   | 'otolaryngology'
   | 'orthopedics'
-  | 'gastroenterology';
+  | 'gastroenterology'
+  | 'thoracic_pulmonology';
 
 export const SpecialtyLabels: Record<Specialty, string> = {
   dentist: 'Dentist',
@@ -63,6 +64,7 @@ export const SpecialtyLabels: Record<Specialty, string> = {
   otolaryngology: 'Ear, Nose & Throat',
   orthopedics: 'Orthopedics',
   gastroenterology: 'Gastroenterology',
+  thoracic_pulmonology: 'Thoracic Surgery & Pulmonology',
 };
 
 /** One published service, as scraped from a Doctoralia profile. */

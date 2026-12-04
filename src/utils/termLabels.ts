@@ -44,6 +44,7 @@ const LABELS: Record<string, { en: string; es: string }> = {
     cardiology_visit: { en: 'Cardiologist', es: 'Cardiólogo' },
     orthopedic_visit: { en: 'Orthopedist', es: 'Ortopedista' },
     endoscopy: { en: 'Endoscopy / colonoscopy', es: 'Endoscopía y colonoscopía' },
+    pulmonology_visit: { en: 'Lung & chest specialist', es: 'Neumólogo o cirujano de tórax' },
     english_speaking: { en: 'English-speaking doctor', es: 'Doctor que hable inglés' },
     spanish_speaking: { en: 'Spanish-speaking doctor', es: 'Doctor que hable español' },
 };

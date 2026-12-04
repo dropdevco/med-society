@@ -28,7 +28,7 @@ import urgentCare from '../../assets/icons3d/urgent-care.webp';
 import vision from '../../assets/icons3d/vision.webp';
 import type { Specialty } from '../../types/provider';
 
-/** Gastroenterology has no render yet; callers fall back to its line icon. */
+/** Gastroenterology and thoracic care have no render yet; callers fall back to the line icon. */
 export const SPECIALTY_ART: Partial<Record<Specialty, string>> = {
     dentist,
     // Folded into Dentist (same as the line icons).
