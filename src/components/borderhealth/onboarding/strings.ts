@@ -261,6 +261,7 @@ const es: Strings = {
         otolaryngology: 'Otorrinolaringología',
         orthopedics: 'Ortopedia y traumatología',
         gastroenterology: 'Gastroenterología',
+        thoracic_pulmonology: 'Cirugía de tórax y neumología',
     },
 };
 
@@ -403,6 +404,7 @@ const en: Strings = {
         otolaryngology: 'Ear, nose & throat',
         orthopedics: 'Orthopedics & trauma',
         gastroenterology: 'Gastroenterology',
+        thoracic_pulmonology: 'Thoracic surgery & pulmonology',
     },
 };
 

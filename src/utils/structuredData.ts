@@ -17,6 +17,7 @@ const MEDICAL_SPECIALTY: Partial<Record<Specialty, string>> = {
     obgyn: 'Gynecologic', optometry: 'Optometric', pediatrics: 'Pediatric', cardiology: 'Cardiovascular',
     urgent_care: 'Emergency', mental_health: 'Psychiatric', neurology: 'Neurologic', otolaryngology: 'Otolaryngologic',
     orthopedics: 'Musculoskeletal', gastroenterology: 'Gastroenterologic', plastic_surgery: 'PlasticSurgery',
+    thoracic_pulmonology: 'Pulmonary',
     general: 'PrimaryCare',
 };
 

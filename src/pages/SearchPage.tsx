@@ -30,6 +30,7 @@ import { matchSearchTerms } from '../utils/searchTerms';
 import { countActiveFilters, defaultFilters } from '../utils/filters';
 import type { PostalHit } from '../utils/postalGeocode';
 import { buildDiscoverRows } from '../utils/discover';
+import { SpecialtyLabels } from '../types/provider';
 import type { MapBox, Provider, ProviderFilters, Specialty } from '../types/provider';
 
 /**
@@ -322,9 +323,13 @@ export function SearchPage() {
         patchFilters({ country: hit.country });
     }, [patchFilters]);
 
-    /** Specialties in directory order — the rail should lead with what we have. */
+    /**
+     * Specialties in directory order — the rail should lead with what we have.
+     * Only keys the app knows: a stray value on one listing has no name or
+     * icon, and would show here as a raw translation key.
+     */
     const specialtyOrder = useMemo(
-        () => vocabulary.specialties.map((s) => s.key),
+        () => vocabulary.specialties.map((s) => s.key).filter((k) => Object.hasOwn(SpecialtyLabels, k)),
         [vocabulary],
     );
 

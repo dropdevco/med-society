@@ -450,6 +450,7 @@ export function classifyEnglish(types: string[], name: string): Specialty[] {
   if (/neurolog|neurosurg|\bneuro\b|brain/.test(n)) out.add('neurology');
   if (/\bent\b|ear,? nose|otolaryng|audiolog|hearing/.test(n)) out.add('otolaryngology');
   if (/orthop|sports medicine|joint|spine/.test(n)) out.add('orthopedics');
+  if (/pulmon|thoracic surg|lung/.test(n)) out.add('thoracic_pulmonology');
   // Same rule as the Spanish classifier: a hospital is where the ER is.
   if (t.has('hospital')) out.add('urgent_care');
 

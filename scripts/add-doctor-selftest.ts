@@ -82,7 +82,10 @@ const sql = readFileSync(new URL('../supabase/migrations/0068_admin_add_doctor.s
 const lists = [...sql.matchAll(/where k in \(([^)]*)\)/g)].map((m) => [...m[1].matchAll(/'([a-z_]+)'/g)].map((x) => x[1]));
 const specLists = lists.filter((l) => l.length > 5);
 check('the migration has the specialty whitelists (submit, update)', specLists.length === 2, specLists.length);
-check('every whitelist equals the page’s list', specLists.every((l) => l.join(',') === SPECIALTIES.join(',')), specLists.map((l) => l.length));
+/** Keys later migrations append to the whitelists 0068 wrote. */
+const later = readFileSync(new URL('../supabase/migrations/0070_thoracic_pulmonology.sql', import.meta.url), 'utf8');
+const added = [...later.matchAll(/''gastroenterology'', ''(\w+)''\)/g)].map((m) => m[1]);
+check('every whitelist equals the page’s list', specLists.every((l) => [...l, ...added].join(',') === SPECIALTIES.join(',')), specLists.map((l) => l.length));
 check('every specialty the site knows can be picked', Object.keys(SpecialtyLabels).every((s) => (SPECIALTIES as string[]).includes(s)));
 check('languages whitelist is es, en', lists.some((l) => l.join(',') === 'es,en'));
 const known = Object.values(CITIES).flat().map((c) => c.city.toLowerCase());

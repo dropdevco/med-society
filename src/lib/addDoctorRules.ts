@@ -35,7 +35,7 @@ export const CITIES: Record<RegionKey, { city: string; country: Country }[]> = {
 export const SPECIALTIES: Specialty[] = [
     'dentist', 'orthodontist', 'plastic_surgery', 'aesthetician', 'obgyn', 'physical_therapy', 'massage',
     'optometry', 'general', 'pediatrics', 'cardiology', 'urgent_care', 'mental_health', 'pharmacy',
-    'telehealth', 'neurology', 'otolaryngology', 'orthopedics', 'gastroenterology',
+    'telehealth', 'neurology', 'otolaryngology', 'orthopedics', 'gastroenterology', 'thoracic_pulmonology',
 ];
 export const MAX_SPECIALTIES = 5;
 

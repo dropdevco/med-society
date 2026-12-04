@@ -73,6 +73,7 @@ const TERMS: ReadonlyArray<readonly [id: string, words: readonly string[], speci
     ['cardiology_visit', ['cardiologo', 'cardiologist', 'electrocardiograma', 'ecg'], ['cardiology']],
     ['orthopedic_visit', ['ortopedista', 'orthopedic', 'traumatologo'], ['orthopedics']],
     ['endoscopy', ['endoscopia', 'endoscopy', 'colonoscopia', 'colonoscopy'], ['gastroenterology']],
+    ['pulmonology_visit', ['neumologo', 'pulmonologist', 'broncoscopia', 'bronchoscopy', 'thoracic surgeon', 'cirujano de torax'], ['thoracic_pulmonology']],
     ['english_speaking', ['habla ingles', 'english speaking', 'speaks english'], []],
     ['spanish_speaking', ['habla espanol', 'spanish speaking'], []],
 ];

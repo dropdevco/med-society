@@ -99,6 +99,8 @@ const SYNONYM_GROUPS: readonly (readonly string[])[] = [
         'fracture', 'rodilla', 'knee', 'columna', 'spine', 'cadera'],
     ['gastroenterology', 'gastroenterolog', 'gastro', 'estomago', 'stomach', 'digestivo',
         'digestive', 'reflujo', 'reflux', 'gastritis', 'colitis', 'intestino', 'intestinal'],
+    ['thoracic_pulmonology', 'neumolog', 'pulmonolog', 'pulmon', 'pulmones', 'pulmonary', 'lung', 'lungs',
+        'torax', 'thoracic', 'broncoscopia', 'bronchoscopy', 'asma', 'asthma', 'epoc', 'copd'],
 ];
 
 const SYNONYM_LOOKUP = new Map<string, readonly string[]>();

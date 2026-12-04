@@ -22,6 +22,7 @@ export const SPECIALTY_KEYS: Specialty[] = [
     'optometry', 'mental_health', 'physical_therapy', 'plastic_surgery',
     'aesthetician', 'urgent_care', 'pharmacy', 'massage', 'telehealth',
     'neurology', 'otolaryngology', 'orthopedics', 'gastroenterology',
+    'thoracic_pulmonology',
 ];
 
 /** Free-text keywords, matched against lower-cased, accent-free text. */
@@ -31,6 +32,7 @@ const KEYWORDS: [RegExp, Specialty][] = [
     [/\borto(?!ped)|orthodon/, 'orthodontist'],
     [/neuro/, 'neurology'],
     [/gastro|digestiv/, 'gastroenterology'],
+    [/neumolog|pulmon|\btorax\b|thoracic surg|cirujano toracico/, 'thoracic_pulmonology'],
     [/otorrino|otolaryng|\bent\b|audiol|foniat/, 'otolaryngology'],
     [/dent|odont|endodon|periodon|implant/, 'dentist'],
     [/plastic|plastica|reconstruct/, 'plastic_surgery'],
