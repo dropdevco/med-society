@@ -12,6 +12,8 @@ import { BillingPanel } from '../components/admin/BillingPanel';
 import { FeedbackPanel } from '../components/admin/FeedbackPanel';
 import { VerificationPanel } from '../components/admin/VerificationPanel';
 import { ClaimsPanel } from '../components/admin/ClaimsPanel';
+import { DoctorRequestsPanel } from '../components/admin/DoctorRequestsPanel';
+import { fetchDoctorRequests } from '../lib/addDoctor';
 import { HotelsPanel } from '../components/admin/HotelsPanel';
 import { TripActivitiesPanel, TripRequestsPanel } from '../components/admin/TripsAdminPanel';
 import { SEGMENTS, SEGMENT_LABEL, regionName } from '../components/admin/labels';
@@ -24,6 +26,7 @@ const TABS = [
     ['directory', 'Directory'],
     ['accounts', 'Accounts & leads'],
     ['claims', 'Claims'],
+    ['doctors', 'Added doctors'],
     ['feedback', 'Feedback'],
     ['verification', 'Verification'],
     ['billing', 'Billing'],
@@ -62,6 +65,8 @@ export function AdminPage() {
     const [feedback, setFeedback] = useState<FeedbackOverview | null>(null);
     // Claims waiting for a decision; null until loaded or if migration 0047 is not applied.
     const [claimsPending, setClaimsPending] = useState<number | null>(null);
+    // Doctors added at /add-doctor whose link has not gone out; null until loaded or if 0068 is not applied.
+    const [doctorsToCheck, setDoctorsToCheck] = useState<number | null>(null);
 
     const userId = user?.id ?? null;
     useEffect(() => {
@@ -79,11 +84,12 @@ export function AdminPage() {
     const fetchAll = () => Promise.all([fetchForms(), fetchSite()]);
     const loadFeedback = useCallback(() => { fetchFeedback().then(setFeedback).catch(() => setFeedback(null)); }, []);
     const loadClaims = useCallback(() => { fetchClaimQueue().then((q) => setClaimsPending(q.counts.pending)).catch(() => setClaimsPending(null)); }, []);
-    const refresh = () => { setLoading(true); apply(fetchAll()); loadFeedback(); loadClaims(); };
+    const loadDoctors = useCallback(() => { fetchDoctorRequests().then((d) => setDoctorsToCheck(d.counts.to_check + d.counts.queued)).catch(() => setDoctorsToCheck(null)); }, []);
+    const refresh = () => { setLoading(true); apply(fetchAll()); loadFeedback(); loadClaims(); loadDoctors(); };
 
     useEffect(() => {
-        if (allowed) { apply(Promise.all([fetchForms(), fetchSite()])); loadFeedback(); loadClaims(); }
-    }, [allowed, apply, loadFeedback, loadClaims]);
+        if (allowed) { apply(Promise.all([fetchForms(), fetchSite()])); loadFeedback(); loadClaims(); loadDoctors(); }
+    }, [allowed, apply, loadFeedback, loadClaims, loadDoctors]);
 
     if (sessionLoading) return <main className="adm-gate" id="main-content"><p>Loading…</p></main>;
     if (!user) return <Navigate to="/login?next=/admin" replace />;
@@ -108,20 +114,22 @@ export function AdminPage() {
                         onClick={() => setParams(k === 'overview' ? {} : { tab: k }, { replace: true })}>
                         {l}{k === 'feedback' && feedback && feedback.counts.needs_attention > 0 ? ` (${feedback.counts.needs_attention})` : ''}
                         {k === 'claims' && claimsPending ? ` (${claimsPending})` : ''}
+                        {k === 'doctors' && doctorsToCheck ? ` (${doctorsToCheck})` : ''}
                     </button>
                 ))}
             </nav>
 
             {error && <p className="adm-err" role="alert">Could not load data: {error}</p>}
-            {!error && tab !== 'clinic' && tab !== 'billing' && tab !== 'feedback' && tab !== 'verification' && tab !== 'claims' && tab !== 'hotels' && (!forms || !site) && <p className="adm-empty">Loading data…</p>}
+            {!error && tab !== 'clinic' && tab !== 'billing' && tab !== 'feedback' && tab !== 'verification' && tab !== 'claims' && tab !== 'doctors' && tab !== 'hotels' && (!forms || !site) && <p className="adm-empty">Loading data…</p>}
 
-            {forms && site && tab === 'overview' && <Overview forms={forms} site={site} feedback={feedback} claimsPending={claimsPending} go={(t) => setParams({ tab: t }, { replace: true })} />}
+            {forms && site && tab === 'overview' && <Overview forms={forms} site={site} feedback={feedback} claimsPending={claimsPending} doctorsToCheck={doctorsToCheck} go={(t) => setParams({ tab: t }, { replace: true })} />}
             {forms && tab === 'traffic' && <TrafficPanel data={forms} />}
             {forms && tab === 'responses' && <ResponsesPanel data={forms} />}
             {site && tab === 'directory' && <DirectoryPanel site={site} />}
             {site && tab === 'accounts' && <AccountsPanel site={site} />}
             {tab === 'feedback' && <FeedbackPanel data={feedback} onChanged={loadFeedback} />}
             {tab === 'claims' && <ClaimsPanel onChanged={loadClaims} />}
+            {tab === 'doctors' && <DoctorRequestsPanel onChanged={loadDoctors} />}
             {tab === 'verification' && <VerificationPanel />}
             {tab === 'billing' && <BillingPanel />}
             {tab === 'hotels' && <HotelsPanel />}
@@ -132,7 +140,7 @@ export function AdminPage() {
     );
 }
 
-function Overview({ forms, site, feedback, claimsPending, go }: { forms: FormsOverview; site: SiteOverview; feedback: FeedbackOverview | null; claimsPending: number | null; go: (t: Tab) => void }) {
+function Overview({ forms, site, feedback, claimsPending, doctorsToCheck, go }: { forms: FormsOverview; site: SiteOverview; feedback: FeedbackOverview | null; claimsPending: number | null; doctorsToCheck: number | null; go: (t: Tab) => void }) {
     const live = site.providers.completeness.live ?? 0;
     const liveBy = (r: string) => site.providers.by_region.filter((x) => x.region === r && x.status === 'live').reduce((s, x) => s + x.n, 0);
     const regs = [...new Set(site.providers.by_region.map((r) => r.region))].filter((r) => r !== '(none)').sort();
@@ -151,6 +159,7 @@ function Overview({ forms, site, feedback, claimsPending, go }: { forms: FormsOv
 
     const attention: string[] = [];
     if (claimsPending) attention.push(`${claimsPending} listing claim(s) waiting for verification (Claims tab)`);
+    if (doctorsToCheck) attention.push(`${doctorsToCheck} added doctor(s) have not been sent their profile link (Added doctors tab)`);
     if (site.providers.flags.pending_review > 0) attention.push(`${site.providers.flags.pending_review} listing(s) waiting for review`);
     const sendErrors = forms.summary.reduce((s, r) => s + r.visits_with_send_error, 0);
     if (sendErrors > 0) attention.push(`${sendErrors} form visit(s) hit a send error`);

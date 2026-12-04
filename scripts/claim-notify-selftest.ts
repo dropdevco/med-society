@@ -3,12 +3,15 @@
  * languages, escaping, auth, and the whole drain with `fetch` stubbed, so
  * nothing reaches Supabase or GHL.
  *
- * The queueing itself lives in Postgres (0048_claim_emails.sql) and is not
- * covered here.
+ * Also the profile-link e-mail to a doctor from /add-doctor (0068), which shares
+ * the drain.
+ *
+ * The queueing itself lives in Postgres (0048_claim_emails.sql,
+ * 0068_admin_add_doctor.sql) and is not covered here.
  *
  *   npx tsx scripts/claim-notify-selftest.ts
  */
-import handler, { parseBand, renderEmail, renderReviewDigest, type NearBarItem, type QueuedEmail } from '../api/claim-notify';
+import handler, { parseBand, renderDoctorEmail, renderEmail, renderReviewDigest, type NearBarItem, type QueuedDoctorEmail, type QueuedEmail } from '../api/claim-notify';
 
 process.env.VITE_SUPABASE_URL = 'https://example.supabase.co';
 process.env.SUPABASE_SERVICE_ROLE_KEY = 'service-key';
@@ -76,6 +79,21 @@ check('review: a record a person already confirmed is left out', !decided.html.i
 check('review: band parses, and a bad one falls back to 70-89',
     JSON.stringify(parseBand('75-85')) === '{"low":75,"high":85}' && JSON.stringify(parseBand('90-10')) === '{"low":70,"high":89}' && JSON.stringify(parseBand(undefined)) === '{"low":70,"high":89}');
 
+
+// ── Doctor profile links (/add-doctor) ──────────────────────────────────────
+console.log('doctor profile link');
+const dbase: QueuedDoctorEmail = {
+    id: 'd-1', request_id: 'r-1', attempts: 1, to_email: 'Dr.Cesar@Example.com',
+    doctor_name: 'Dr. César Prueba', country: 'MX', provider_id: 'p-9', claimed: false,
+};
+const dMx = renderDoctorEmail(dbase, 'https://medsociety.one');
+check('profile and claim links', dMx.html.includes('https://medsociety.one/providers/p-9') && dMx.html.includes('https://medsociety.one/claim/p-9'));
+check('MX: Spanish first', dMx.subject.startsWith('Su perfil') && dMx.html.indexOf('Su perfil en MedSociety') < dMx.html.indexOf('Your MedSociety profile'));
+check('US: English first', renderDoctorEmail({ ...dbase, country: 'US' }, 'https://medsociety.one').subject.startsWith('Your MedSociety'));
+check('says how to correct or remove it', dMx.html.includes('rather not be listed') && dMx.html.includes('no desea aparecer'));
+check('a claimed listing gets no claim link', !renderDoctorEmail({ ...dbase, claimed: true }, 'https://medsociety.one').html.includes('/claim/'));
+check('doctor name is escaped', !renderDoctorEmail({ ...dbase, doctor_name: '<img src=x>' }, 'https://medsociety.one').html.includes('<img src=x'));
+
 // ── Stubbed network ─────────────────────────────────────────────────────────
 interface Call { url: string; body: Record<string, unknown> | null; headers: Record<string, string> }
 let calls: Call[] = [];
@@ -83,6 +101,8 @@ let queue: QueuedEmail[] = [];
 let userOk = true;
 let failSendTo: string | null = null;
 let nearBar: NearBarItem[] = [];
+let dqueue: QueuedDoctorEmail[] = [];
+let doctorTableMissing = false;
 
 globalThis.fetch = (async (input: string | URL, init?: RequestInit) => {
     const url = String(input);
@@ -92,6 +112,8 @@ globalThis.fetch = (async (input: string | URL, init?: RequestInit) => {
     if (url.endsWith('/auth/v1/user')) return userOk ? reply(200, { id: 'u-1' }) : reply(401, {});
     if (url.endsWith('/rpc/claim_emails_take')) { const q = queue; queue = []; return reply(200, q); }
     if (url.endsWith('/rpc/claim_emails_done')) return new Response(null, { status: 204 });
+    if (url.endsWith('/rpc/doctor_request_emails_take')) { if (doctorTableMissing) return reply(404, { message: 'function not found' }); const q = dqueue; dqueue = []; return reply(200, q); }
+    if (url.endsWith('/rpc/doctor_request_emails_done')) return new Response(null, { status: 204 });
     if (url.endsWith('/rpc/review_near_bar')) return reply(200, nearBar);
     if (url.endsWith('/contacts/upsert')) return reply(200, { contact: { id: `ct-${String(body?.email)}` } });
     if (url.endsWith('/conversations/messages')) {
@@ -136,7 +158,7 @@ console.log('handler');
         { ...base, id: 'e-3', kind: 'claimant_approved', claimant_email: null },
     ];
     r = await call('POST', { authorization: 'Bearer abc.def' });
-    check('drain reports sent / skipped', r.code === 200 && JSON.stringify(r.body) === JSON.stringify({ sent: 2, failed: 0, skipped: 1 }), r);
+    check('drain reports sent / skipped', r.code === 200 && JSON.stringify(r.body) === JSON.stringify({ sent: 2, failed: 0, skipped: 1, doctors: { sent: 0, failed: 0 } }), r);
     const sends = calls.filter((c) => c.url.endsWith('/conversations/messages'));
     check('one claimant send + two team sends', sends.length === 3, sends.length);
     check('claimant address is lower-cased', calls.some((c) => c.url.endsWith('/contacts/upsert') && c.body?.email === 'doc@example.com'));
@@ -149,6 +171,28 @@ console.log('handler');
     check('both sent rows marked done', d.filter((x) => x?.p_ok === true).length === 2, d);
     check('row without an address recorded as failed', d.some((x) => x?.p_id === 'e-3' && x?.p_ok === false && String(x?.p_error).includes('no e-mail')), d);
     check('service role used for the database', calls.filter((c) => c.url.includes('/rest/v1/rpc/')).every((c) => c.headers.Authorization === 'Bearer service-key'));
+
+
+    // Doctor profile links ride the same drain.
+    calls = [];
+    dqueue = [{ ...dbase, id: 'd-1' }];
+    r = await call('POST', { authorization: 'Bearer abc.def' });
+    check('doctor drain: counts', r.code === 200 && JSON.stringify((r.body as { doctors: unknown }).doctors) === '{"sent":1,"failed":0}', r);
+    const up = calls.find((c) => c.url.endsWith('/contacts/upsert'));
+    check('doctor drain: goes to the doctor only, lower-cased', up?.body?.email === 'dr.cesar@example.com' && calls.filter((c) => c.url.endsWith('/conversations/messages')).length === 1, up);
+    check('doctor drain: contact source says outreach, no tags', up?.body?.source === 'MedSociety doctor outreach' && !('tags' in (up?.body ?? {})), up);
+    check('doctor drain: marked done', calls.some((c) => c.url.endsWith('/rpc/doctor_request_emails_done') && c.body?.p_ok === true));
+    calls = [];
+    failSendTo = 'dr.cesar@example.com';
+    dqueue = [{ ...dbase, id: 'd-2' }];
+    r = await call('POST', { authorization: 'Bearer abc.def' });
+    check('doctor drain: a GHL failure is recorded', calls.some((c) => c.url.endsWith('/rpc/doctor_request_emails_done') && c.body?.p_ok === false && String(c.body?.p_error).includes('422')), r);
+    failSendTo = null;
+    doctorTableMissing = true;
+    queue = [{ ...base, id: 'e-20', kind: 'claimant_received' }];
+    r = await call('POST', { authorization: 'Bearer abc.def' });
+    check('doctor drain failing does not fail the claim drain', r.code === 200 && (r.body as { sent: number }).sent === 1 && JSON.stringify((r.body as { doctors: unknown }).doctors) === '{"error":"doctor_drain_failed"}', r);
+    doctorTableMissing = false;
 
     calls = [];
     failSendTo = 'doc@example.com';
