@@ -17,6 +17,7 @@ import { ProviderPage } from './pages/ProviderPage';
 import { BorderhealthPage } from './pages/BorderhealthPage';
 import { NotFoundPage } from './pages/NotFoundPage';
 const AdminPage = lazy(() => import('./pages/AdminPage').then((m) => ({ default: m.AdminPage })));
+const AddDoctorPage = lazy(() => import('./pages/AddDoctorPage').then((m) => ({ default: m.AddDoctorPage })));
 const GettingHerePage = lazy(() => import('./pages/GettingHerePage').then((m) => ({ default: m.GettingHerePage })));
 const HotelsPage = lazy(() => import('./pages/HotelsPage').then((m) => ({ default: m.HotelsPage })));
 const HotelBookPage = lazy(() => import('./pages/HotelBookPage').then((m) => ({ default: m.HotelBookPage })));
@@ -110,6 +111,9 @@ function AppRoutes() {
         <Route path="/acerbac" element={<AcerbacPage />} />
         {/* Internal analytics. Admin-only, enforced in the database. */}
         <Route path="/admin" element={<Suspense fallback={null}><AdminPage /></Suspense>} />
+        {/* Admins add a doctor, check the profile and send the doctor its link
+            (migration 0068, docs/add-doctor.md). Enforced in the database. */}
+        <Route path="/add-doctor" element={<Suspense fallback={null}><AddDoctorPage /></Suspense>} />
         {/*
           /sales was the clinic-facing page and is now /pricing. The old path
           is in sent emails and in the lead rows, so it redirects rather than
@@ -149,7 +153,7 @@ function SiteFeedback() {
 /** Same hide rules as the nav; admin keeps a clean chrome without site chrome. */
 function SiteFooter() {
   const { pathname } = useLocation();
-  if (pathname.startsWith('/research') || pathname.startsWith('/acerbac') || pathname.startsWith('/admin')) return null;
+  if (pathname.startsWith('/research') || pathname.startsWith('/acerbac') || pathname.startsWith('/admin') || pathname.startsWith('/add-doctor')) return null;
   return <Footer />;
 }
 

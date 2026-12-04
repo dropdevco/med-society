@@ -13,6 +13,7 @@
     "flights:selftest": "tsx scripts/flights-selftest.ts",
     "directory:selftest": "tsx scripts/directory-selftest.ts",
     "claims:selftest": "tsx scripts/claim-notify-selftest.ts",
+    "add-doctor:selftest": "tsx scripts/add-doctor-selftest.ts",
     "badges:manual": "tsx --env-file-if-exists=.env.local scripts/sources/badges-manual.ts",
     "sources": "tsx --env-file-if-exists=.env.local scripts/sources/run.ts",
     "sources:selftest": "tsx scripts/sources/selftest.ts",
