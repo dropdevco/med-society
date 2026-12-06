@@ -19,6 +19,7 @@ const LABELS: Record<string, { en: string; es: string }> = {
     breast_surgery: { en: 'Breast surgery', es: 'Cirugía de busto' },
     tummy_tuck: { en: 'Tummy tuck', es: 'Abdominoplastia' },
     bariatric: { en: 'Bariatric surgery', es: 'Cirugía bariátrica' },
+    general_surgery_visit: { en: 'General surgeon', es: 'Cirujano general' },
     hair_removal: { en: 'Laser hair removal', es: 'Depilación láser' },
     hair_transplant: { en: 'Hair transplant', es: 'Injerto capilar' },
     skin_treatments: { en: 'Facials & skin treatments', es: 'Faciales y cuidado de la piel' },

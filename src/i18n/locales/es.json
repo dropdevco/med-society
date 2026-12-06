@@ -202,7 +202,9 @@
     "otolaryngology": "Otorrinolaringología",
     "orthopedics": "Ortopedia y Traumatología",
     "gastroenterology": "Gastroenterología",
-    "thoracic_pulmonology": "Cirugía de Tórax y Neumología"
+    "thoracic_pulmonology": "Cirugía de Tórax y Neumología",
+    "bariatric_surgery": "Cirugía Bariátrica",
+    "general_surgery": "Cirugía General"
   },
   "sales": {
     "heroEyebrow": "Para clínicas en Tijuana y Ciudad Juárez",

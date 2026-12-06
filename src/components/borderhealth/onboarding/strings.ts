@@ -262,6 +262,8 @@ const es: Strings = {
         orthopedics: 'Ortopedia y traumatología',
         gastroenterology: 'Gastroenterología',
         thoracic_pulmonology: 'Cirugía de tórax y neumología',
+        bariatric_surgery: 'Cirugía bariátrica',
+        general_surgery: 'Cirugía general',
     },
 };
 
@@ -405,6 +407,8 @@ const en: Strings = {
         orthopedics: 'Orthopedics & trauma',
         gastroenterology: 'Gastroenterology',
         thoracic_pulmonology: 'Thoracic surgery & pulmonology',
+        bariatric_surgery: 'Bariatric surgery',
+        general_surgery: 'General surgery',
     },
 };
 
