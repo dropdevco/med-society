@@ -5,6 +5,7 @@ import { Card, Kpi } from './charts';
 import { fmt } from './format';
 import { regionName } from './labels';
 import { DoctorCheck } from './DoctorCheck';
+import { ClaudeConnection } from './ClaudeConnection';
 import '../../pages/addDoctor.css';
 
 type Filter = DoctorStatus | 'all';
@@ -62,6 +63,8 @@ export function DoctorRequestsPanel({ onChanged }: { onChanged?: () => void }) {
                     <Row key={r.id} r={r} open={open === r.id} toggle={() => setOpen(open === r.id ? null : r.id)} onChanged={changed} />
                 ))}
             </Card>
+
+            <ClaudeConnection />
         </div>
     );
 }
