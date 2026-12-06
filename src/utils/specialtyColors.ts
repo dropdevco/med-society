@@ -34,6 +34,8 @@ export const SPECIALTY_COLORS: Record<string, string> = {
     orthopedics: '#8a6a3f',
     gastroenterology: '#9a8330',
     thoracic_pulmonology: '#4f7fa0',
+    bariatric_surgery: '#7d8a2f',
+    general_surgery: '#8f4f5e',
 };
 
 /** The colour for a specialty key, or the house accent for anything unknown. */

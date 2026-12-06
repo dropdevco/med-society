@@ -250,7 +250,7 @@ const SD_CATEGORIES: Category[] = [
 
   // metro-wide only
   { q: 'internal medicine doctor', specialty: ['general'] },
-  { q: 'general surgeon', specialty: ['general'] },
+  { q: 'general surgeon', specialty: ['general_surgery'] },
   { q: 'orthopedic surgeon', specialty: ['orthopedics'] },
   { q: 'sports medicine doctor', specialty: ['orthopedics'] },
   { q: 'nutritionist dietitian', specialty: ['general'] },
@@ -278,7 +278,7 @@ const SD_CATEGORIES: Category[] = [
   { q: 'neurologist', specialty: ['neurology'] },
   { q: 'neurosurgeon', specialty: ['neurology'] },
   { q: 'allergist immunologist', specialty: ['general'] },
-  { q: 'weight loss bariatric surgeon', specialty: ['general'] },
+  { q: 'weight loss bariatric surgeon', specialty: ['bariatric_surgery'] },
   { q: 'oral and maxillofacial surgeon', specialty: ['dentist'] },
   { q: 'endodontist', specialty: ['dentist'] },
   { q: 'periodontist', specialty: ['dentist'] },
@@ -451,6 +451,8 @@ export function classifyEnglish(types: string[], name: string): Specialty[] {
   if (/\bent\b|ear,? nose|otolaryng|audiolog|hearing/.test(n)) out.add('otolaryngology');
   if (/orthop|sports medicine|joint|spine/.test(n)) out.add('orthopedics');
   if (/pulmon|thoracic surg|lung/.test(n)) out.add('thoracic_pulmonology');
+  if (/bariatr|weight loss surg/.test(n)) out.add('bariatric_surgery');
+  if (/general surg/.test(n)) out.add('general_surgery');
   // Same rule as the Spanish classifier: a hospital is where the ER is.
   if (t.has('hospital')) out.add('urgent_care');
 
