@@ -105,3 +105,16 @@ async function geocode(d: DoctorDraft): Promise<{ lat: number; lng: number } | n
     const timeout = new Promise<null>((resolve) => setTimeout(() => resolve(null), 4000));
     return Promise.race([attempt, timeout]);
 }
+
+/**
+ * Keys that let an admin add doctors by telling Claude (migration 0071, api/add-doctor-mcp.ts,
+ * docs/add-doctor-claude.md). The database keeps only a hash of a key; it is shown once.
+ */
+export const CONNECTOR_URL = 'https://www.medsociety.one/mcp/admin';
+export interface ConnectorKey {
+    id: string; admin_email: string; label: string; key_hint: string; created_at: string; expires_at: string;
+    last_used_at: string | null; revoked_at: string | null; state: 'active' | 'expired' | 'revoked'; added_24h: number;
+}
+export const listConnectorKeys = () => rpc<ConnectorKey[]>('admin_connector_keys').then((r) => r ?? []);
+export const createConnectorKey = (label: string) => rpc<{ id: string; key: string; expires_at: string }>('admin_connector_key_create', { p_label: label.trim() });
+export const revokeConnectorKey = (id: string) => rpc<null>('admin_connector_key_revoke', { p_id: id });

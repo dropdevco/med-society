@@ -168,6 +168,8 @@ const ERRORS: Record<string, string> = {
     sending: 'It is being sent right now. Wait a moment and reload.',
     is_hidden: 'This listing is hidden. Put it back first.',
     need_note: 'Write why you are hiding it.',
+    too_many_keys: 'You already have 5 active Claude keys. Revoke one first.',
+    bad_label: 'Give the key a name (up to 60 characters).',
 };
 /** Turns a database error into something a person can act on. */
 export function errorText(message: string | null | undefined): string {

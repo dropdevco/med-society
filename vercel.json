@@ -29,6 +29,10 @@
       "destination": "/api/agent?route=mcp"
     },
     {
+      "source": "/mcp/admin",
+      "destination": "/api/add-doctor-mcp"
+    },
+    {
       "source": "/mcp/account",
       "destination": "/api/agent?route=mcp&account=1"
     },
