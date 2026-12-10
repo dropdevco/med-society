@@ -140,7 +140,9 @@ export function InquiryForm({ provider, onSent, doctors = [] }: {
     // A message written before signing up, restored once; see lib/inquiryDraft.ts.
     const [draft] = useState(() => loadDraft(provider.id));
     const [message, setMessage] = useState(draft?.message ?? '');
-    const [restored, setRestored] = useState(draft !== null);
+    // Only a draft kept across the account round trip says "welcome back";
+    // one kept by the autosave below just comes back in the box.
+    const [restored, setRestored] = useState(draft?.fromAuth === true);
 
     // null = untouched, so the account's own details fill in until the patient
     // types something else (derived, not copied into state by an effect).
@@ -189,6 +191,16 @@ export function InquiryForm({ provider, onSent, doctors = [] }: {
         if (restored && signedIn) formRef.current?.scrollIntoView({ block: 'center', behavior: 'smooth' });
     }, [restored, signedIn]);
 
+    // Keep what is being written, a moment after each change, so a reload or
+    // a dropped connection does not lose it. Not once it is on its way: the
+    // status change also cancels a save still pending from the last keystroke.
+    useEffect(() => {
+        if (status === 'sent' || status === 'sending') return;
+        if (message === (draft?.message ?? '')) return; // nothing new; leave its age alone
+        const timer = window.setTimeout(() => saveDraft(provider.id, { message }), 500);
+        return () => window.clearTimeout(timer);
+    }, [message, status, provider.id, draft]);
+
     const reset = () => {
         setMessage('');
         setNameInput(null);
@@ -226,7 +238,7 @@ export function InquiryForm({ provider, onSent, doctors = [] }: {
             return;
         }
         track('inquiry_login_prompt', { provider_id: provider.id, mode });
-        saveDraft(provider.id, { message });
+        saveDraft(provider.id, { message, fromAuth: true });
         const next = encodeURIComponent(`/providers/${provider.id}`);
         navigate(`/login?${mode === 'up' ? 'mode=signup&' : ''}next=${next}`);
     };

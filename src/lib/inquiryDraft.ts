@@ -9,12 +9,20 @@
  * short enough that an abandoned medical question does not linger on a shared
  * computer.
  *
+ * It is also kept while the patient types (InquiryForm saves it a moment after
+ * each change), so a reload, a dropped connection or a stray tap on a phone
+ * does not throw a written question away. `fromAuth` tells the two apart: only
+ * a draft saved on the way to the account page greets the patient with
+ * "welcome back".
+ *
  * Every read and write is guarded: blocked site data throws on the accessor
  * itself, and a draft that cannot be kept must never break the form.
  */
 
 export interface InquiryDraft {
     message: string;
+    /** Saved on the way to sign up or sign in, not by the autosave. */
+    fromAuth?: boolean;
 }
 
 interface Stored extends InquiryDraft {
@@ -47,7 +55,7 @@ export function loadDraft(providerId: string): InquiryDraft | null {
             localStorage.removeItem(key(providerId));
             return null;
         }
-        return { message: d.message.slice(0, 1000) };
+        return { message: d.message.slice(0, 1000), fromAuth: d.fromAuth === true };
     } catch {
         return null;
     }
