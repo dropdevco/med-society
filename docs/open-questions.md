@@ -76,7 +76,7 @@ Pull request 41 (docs) is still open: merge or close? *Noted 29 Nov.*
 **Answer:** 
 
 ### E8 · Unsent messages on a shared computer
-A message a patient is writing to a clinic is now kept on their device for up to 48 hours until it is sent, so it survives a reload or a dropped connection. Signing out does not clear it. Should signing out remove unsent messages? That is a change to `src/lib/auth.ts` (sign-in code), so it needs someone to approve it.
+A message a signed-in patient is writing to a clinic is now kept on their device for up to 48 hours until it is sent, so it survives a reload or a dropped connection. (A signed-out visitor's message is kept only when they choose "Create an account" or "Sign in", as before.) Signing out does not clear it. Should signing out remove unsent messages? That is a change to `src/lib/auth.ts` (sign-in code), so it needs someone to approve it.
 *Why it matters:* on a shared or clinic computer, the next person could open the same doctor's page and see the question. *Noted 10 Dec.*
 
 **Answer:** 

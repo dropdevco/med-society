@@ -3,7 +3,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import type { Provider } from '../../types/provider';
 import { sendInquiry } from '../../lib/inquiries';
-import { clearDraft, loadDraft, saveDraft } from '../../lib/inquiryDraft';
+import { createDraftAutosave, loadDraft, saveDraft } from '../../lib/inquiryDraft';
 import { useSession } from '../../hooks/useSession';
 import { track } from '../../lib/posthog';
 import { providerProps } from '../../utils/analytics';
@@ -191,15 +191,15 @@ export function InquiryForm({ provider, onSent, doctors = [] }: {
         if (restored && signedIn) formRef.current?.scrollIntoView({ block: 'center', behavior: 'smooth' });
     }, [restored, signedIn]);
 
-    // Keep what is being written, a moment after each change, so a reload or
-    // a dropped connection does not lose it. Not once it is on its way: the
-    // status change also cancels a save still pending from the last keystroke.
+    // A signed-in patient's message is kept a moment after each change, so a
+    // reload or a dropped connection does not lose it; the rules (signed in
+    // only, not while sending, emptying the box removes it) live in
+    // createDraftAutosave, where scripts/inquiry-draft-selftest.ts checks them.
+    const [autosave] = useState(() => createDraftAutosave(provider.id, draft?.message ?? ''));
     useEffect(() => {
-        if (status === 'sent' || status === 'sending') return;
-        if (message === (draft?.message ?? '')) return; // nothing new; leave its age alone
-        const timer = window.setTimeout(() => saveDraft(provider.id, { message }), 500);
-        return () => window.clearTimeout(timer);
-    }, [message, status, provider.id, draft]);
+        autosave.change(message, { signedIn, status });
+        return autosave.cancel;
+    }, [autosave, message, signedIn, status]);
 
     const reset = () => {
         setMessage('');
@@ -267,7 +267,7 @@ export function InquiryForm({ provider, onSent, doctors = [] }: {
 
         if (result.ok) {
             track('inquiry_sent', providerProps(provider, { message_length: message.trim().length }));
-            clearDraft(provider.id);
+            autosave.clear();
             setStatus('sent');
             onSent?.();
         } else {

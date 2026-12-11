@@ -9,8 +9,8 @@
  * short enough that an abandoned medical question does not linger on a shared
  * computer.
  *
- * It is also kept while the patient types (InquiryForm saves it a moment after
- * each change), so a reload, a dropped connection or a stray tap on a phone
+ * A signed-in patient's message is also kept while they type (InquiryForm saves
+ * it a moment after each change, see createDraftAutosave below), so a reload, a dropped connection or a stray tap on a phone
  * does not throw a written question away. `fromAuth` tells the two apart: only
  * a draft saved on the way to the account page greets the patient with
  * "welcome back".
@@ -67,4 +67,48 @@ export function clearDraft(providerId: string): void {
     } catch {
         // nothing to clear
     }
+}
+
+/**
+ * The autosave behind InquiryForm's message box, kept here so the self-test
+ * drives the same code the form runs. The form's effect calls `change` with
+ * the box's text whenever the text, the session or the send status changes,
+ * and `cancel` when that effect is cleaned up.
+ *
+ * - Only for a signed-in patient. A signed-out visitor's message is kept only
+ *   when they choose "Create an account" / "Sign in" (saveDraft with fromAuth),
+ *   so text typed on a public computer and abandoned is not stored.
+ * - Never while sending or after sending; that also drops a save still
+ *   pending from the last keystroke.
+ * - Compared with what was last written to storage, not with what the page
+ *   opened with: emptying the box removes the draft, and going back to the
+ *   opening text stores it again. An unchanged box saves nothing, so a
+ *   revisit does not keep an old draft alive past 48 hours.
+ */
+export function createDraftAutosave(providerId: string, initial: string, delayMs = 500) {
+    let saved = initial;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const cancel = () => {
+        clearTimeout(timer);
+        timer = undefined;
+    };
+    return {
+        change(message: string, { signedIn, status }: { signedIn: boolean; status: string }) {
+            cancel();
+            if (!signedIn || status === 'sent' || status === 'sending') return;
+            if (message === saved) return;
+            timer = setTimeout(() => {
+                timer = undefined;
+                saveDraft(providerId, { message });
+                saved = message;
+            }, delayMs);
+        },
+        cancel,
+        /** Sent: remove the draft and start again from an empty box. */
+        clear() {
+            cancel();
+            clearDraft(providerId);
+            saved = '';
+        },
+    };
 }
