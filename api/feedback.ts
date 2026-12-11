@@ -8,9 +8,12 @@
  *      one would teach the team to ignore the inbox. Each report gets a verdict
  *      (see `Verdict`) from, in order of authority:
  *        - spam filter and honeypot
- *        - evidence: errors the visitor's own browser recorded on that page
- *          (src/lib/clientErrors.ts), other reports on the same page in the
- *          last 24 h, and identical reports in the last 7 days
+ *        - evidence: other reports on the same page in the last 24 h and
+ *          identical reports in the last 7 days, both counted only from other
+ *          senders (IP hashes), plus errors the visitor's own browser recorded
+ *          on that page (src/lib/clientErrors.ts). The browser sends those
+ *          errors itself, so they count only next to a report from someone
+ *          else; on their own they prove nothing.
  *        - a model's read of the text (OpenRouter), told to treat the text as
  *          data and to be sceptical. Without OPENROUTER_API_KEY, or when the
  *          call fails, a keyword heuristic stands in.
@@ -20,8 +23,8 @@
  *      with the verdict, so every report is kept and the admin Feedback tab can
  *      show the ones that were not escalated too.
  *   3. EMAILS the team via Resend, only when the report was escalated (a bug
- *      that passed the evidence rule). Capped per hour so a flood cannot become
- *      an email storm.
+ *      that passed the evidence rule). Capped per hour, overall and per sender,
+ *      so a flood cannot become an email storm or use up the alerts.
  *   4. TELLS PostHog (server-side `feedback_received`): ids, enums and booleans
  *      only — never the text — so it can be charted next to the funnel.
  *
@@ -67,6 +70,8 @@ const SEVERITIES: readonly Severity[] = ['low', 'medium', 'high'];
 
 /** Emails per hour at most; past this the report is still stored and shown in /admin. */
 const MAX_EMAILS_PER_HOUR = 10;
+/** Emails per hour from one IP hash, so one sender cannot use up the overall cap. */
+const MAX_EMAILS_PER_IP_HOUR = 1;
 /** Reports per IP hash per hour. */
 const MAX_PER_IP_HOUR = 8;
 
@@ -203,11 +208,11 @@ export function parseFeedback(body: unknown): Parsed {
 
 /** What the database and the browser can say about a report, apart from its text. */
 export interface Evidence {
-    /** Errors the browser recorded on the page the report is about. */
+    /** Errors the browser recorded on the page the report is about. Sent by the browser, so unproven. */
     errorsOnPage: ClientError[];
-    /** Reports with the same fingerprint in the last 7 days (not counting this one). */
+    /** Reports with the same fingerprint in the last 7 days from other IP hashes (not counting this one). */
     duplicates: number;
-    /** Other bug-ish reports about the same kind of page in the last 24 h. */
+    /** Other bug-ish reports about the same kind of page in the last 24 h, from other IP hashes. */
     pageReports24h: number;
 }
 
@@ -219,8 +224,14 @@ export interface Triage {
     source: 'model' | 'heuristic';
 }
 
+/**
+ * Someone other than the sender backs the report up. Errors the browser sent
+ * are as easy to fake as the text, so they count only next to another
+ * sender's report on the same page or with the same fingerprint.
+ */
 export function corroborated(ev: Evidence): boolean {
-    return ev.errorsOnPage.length > 0 || ev.pageReports24h >= 2;
+    if (ev.pageReports24h >= 2) return true;
+    return ev.errorsOnPage.length > 0 && (ev.pageReports24h >= 1 || ev.duplicates >= 1);
 }
 
 /** Same text, same kind of page, same error → same fingerprint. */
@@ -254,7 +265,7 @@ function hasServerError(ev: Evidence): boolean {
 
 /** Severity from evidence and wording alone; used by the heuristic and as a floor under the model. */
 function severityFor(input: FeedbackInput, ev: Evidence): Severity {
-    if (hasServerError(ev) || ev.pageReports24h >= 3) return 'high';
+    if ((hasServerError(ev) && corroborated(ev)) || ev.pageReports24h >= 3) return 'high';
     if (CRITICAL_WORDS.test(input.message) && (corroborated(ev) || BUG_WORDS.test(input.message))) return 'high';
     if (corroborated(ev) || input.kind === 'bug') return 'medium';
     return 'low';
@@ -584,11 +595,13 @@ export default async function handler(req: Req, res: Res) {
     const userId = await getUserId(req.headers.authorization, cfg);
 
     // ── check ──
+    // Both counts leave out this sender's own reports: sending the same thing twice is not corroboration.
     const fp = fingerprint(input);
+    const others = `ip_hash=neq.${ipHash}`;
     const [duplicates, pageReports24h] = await Promise.all([
-        countRows(cfg, `fingerprint=eq.${fp}&created_at=gte.${since(7 * DAY)}`),
+        countRows(cfg, `fingerprint=eq.${fp}&${others}&created_at=gte.${since(7 * DAY)}`),
         input.pageKey
-            ? countRows(cfg, `page_key=eq.${encodeURIComponent(input.pageKey)}&kind=eq.bug&verdict=neq.spam&created_at=gte.${since(DAY)}`)
+            ? countRows(cfg, `page_key=eq.${encodeURIComponent(input.pageKey)}&kind=eq.bug&verdict=neq.spam&${others}&created_at=gte.${since(DAY)}`)
             : Promise.resolve(0),
     ]);
     const ev: Evidence = {
@@ -649,6 +662,8 @@ export default async function handler(req: Req, res: Res) {
         try {
             if ((await countRows(cfg, `notified_at=gte.${since(HOUR)}`)) >= MAX_EMAILS_PER_HOUR) {
                 console.error('[feedback] email cap reached; stored without notifying:', id);
+            } else if ((await countRows(cfg, `ip_hash=eq.${ipHash}&notified_at=gte.${since(HOUR)}`)) >= MAX_EMAILS_PER_IP_HOUR) {
+                console.error('[feedback] per-sender email cap reached; stored without notifying:', id);
             } else if (await sendAlert(id, input, t, ev, input.email ?? (userId ? `account ${userId}` : null))) {
                 await fetch(`${url}/rest/v1/site_feedback?id=eq.${id}`, {
                     method: 'PATCH',

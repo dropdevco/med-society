@@ -3,8 +3,9 @@
  * can say "and the browser saw this" instead of only "it's broken".
  *
  * That record is the evidence api/feedback.ts uses to tell a real bug from a
- * vague complaint: a report that arrives with an error recorded on the same
- * page is corroborated; one that arrives with nothing is just an opinion.
+ * vague complaint. The browser sends these lines itself, so they can be faked:
+ * they corroborate a report only next to another sender's report on the same
+ * page (see `corroborated` there). On their own they are context for the team.
  *
  * Privacy: nothing leaves the tab unless the visitor sends a report, and then
  * only these short lines. Query strings are stripped (a search URL can describe

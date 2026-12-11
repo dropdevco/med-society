@@ -5,8 +5,9 @@
  *
  *   npx tsx scripts/feedback-selftest.ts
  */
+import { createHash } from 'node:crypto';
 import handler, {
-    applyEvidence, fingerprint, heuristicTriage, looksLikeSpam, pageKey, parseFeedback, parseModelReply,
+    applyEvidence, corroborated, fingerprint, heuristicTriage, looksLikeSpam, pageKey, parseFeedback, parseModelReply,
     shouldEscalate, stripQuery, type Evidence, type FeedbackInput, type Triage,
 } from '../api/feedback';
 
@@ -105,10 +106,22 @@ check('uncorroborated bug stays likely_bug and is NOT escalated', (() => {
     const t = heuristicTriage(inp(), ev0);
     return t.verdict === 'likely_bug' && !shouldEscalate(t, ev0);
 })(), heuristicTriage(inp(), ev0));
-check('recorded error corroborates → real_bug, escalated', (() => {
+check('a browser error alone does NOT corroborate: likely_bug, not escalated', (() => {
     const t = heuristicTriage(inp(), withErr);
-    return t.verdict === 'real_bug' && shouldEscalate(t, withErr);
+    return !corroborated(withErr) && t.verdict === 'likely_bug' && !shouldEscalate(t, withErr);
+})(), heuristicTriage(inp(), withErr));
+check('a faked "→ 500" alone: not escalated and not high (the audit repro)', (() => {
+    const fake: Evidence = { ...ev0, errorsOnPage: [{ type: 'http', msg: 'GET /api/x → 500', path: '/pricing' }] };
+    const t = heuristicTriage(inp({ message: 'Your account is suspended, verify here to keep your listing', pageKey: '/pricing' }), fake);
+    return t.verdict !== 'real_bug' && t.severity !== 'high' && !shouldEscalate(t, fake);
 })());
+check('error + another sender\'s report on the page → real_bug, escalated', (() => {
+    const ev = { ...withErr, pageReports24h: 1 };
+    const t = heuristicTriage(inp(), ev);
+    return t.verdict === 'real_bug' && shouldEscalate(t, ev);
+})());
+check('error + another sender\'s identical report corroborates', corroborated({ ...withErr, duplicates: 1 }));
+check('one other report on the page without an error does not', !corroborated({ ...ev0, pageReports24h: 1 }));
 check('two other reports on the page corroborate', heuristicTriage(inp(), { ...ev0, pageReports24h: 2 }).verdict === 'real_bug');
 check('an error from another page does not corroborate (handled by path match)', (() => {
     const p = parseFeedback({ ...good, errors: [{ type: 'error', msg: 'boom', path: '/pricing' }] });
@@ -146,8 +159,18 @@ r = await post({ ...good, kind: 'nope' });
 check('invalid → 400, touches nothing', r.status === 400 && calls.length === 0);
 
 reset();
-r = await post({ ...good, errors: [{ type: 'http', msg: 'GET https://x.co/api/ai-search?q=chest+pain → 500', path: '/' }], email: 'me@example.com' });
+r = await post({ ...good, errors: [{ type: 'http', msg: 'GET /api/x → 500', path: '/' }], email: 'me@example.com' });
 let row = sentBody(to('/rest/v1/site_feedback', 'POST')[0]);
+check('browser error, nobody else → stored, NOT emailed', r.status === 200 && row.corroborated === false && row.escalated === false && to('api.resend.com').length === 0, row);
+check('evidence counts leave out the sender\'s own reports', (() => {
+    const q = to('/rest/v1/site_feedback?select=id&fingerprint=').concat(to('/rest/v1/site_feedback?select=id&page_key='));
+    return q.length === 2 && q.every((c) => c.url.includes(`ip_hash=neq.${row.ip_hash}`));
+})());
+
+reset();
+counts['kind=eq.bug'] = 1;
+r = await post({ ...good, errors: [{ type: 'http', msg: 'GET https://x.co/api/ai-search?q=chest+pain → 500', path: '/' }], email: 'me@example.com' });
+row = sentBody(to('/rest/v1/site_feedback', 'POST')[0]);
 check('corroborated bug → 200, stored as real_bug + escalated', r.status === 200 && row.verdict === 'real_bug' && row.escalated === true && row.corroborated === true, row);
 check('stored error has no query string', JSON.stringify(row.client_errors).includes('chest') === false);
 check('stored with a hash, not the IP', typeof row.ip_hash === 'string' && !String(row.ip_hash).includes('10.0.0'));
@@ -192,9 +215,24 @@ check('model down → heuristic takes over, still stored', r.status === 200 && r
 delete process.env.OPENROUTER_API_KEY;
 
 reset();
+counts['kind=eq.bug'] = 1;
 counts['notified_at=gte'] = 10;
 await post({ ...good, errors: [{ type: 'error', msg: 'boom', path: '/' }] });
-check('hourly email cap: stored, not emailed', to('/rest/v1/site_feedback', 'POST').length === 1 && to('api.resend.com').length === 0);
+row = sentBody(to('/rest/v1/site_feedback', 'POST')[0]);
+check('hourly email cap: stored, not emailed', row.escalated === true && to('api.resend.com').length === 0, row);
+
+reset();
+const ipHash = createHash('sha256').update('|10.9.9.9').digest('hex').slice(0, 32);
+counts['kind=eq.bug'] = 1;
+counts[`ip_hash=eq.${ipHash}&notified_at=gte`] = 1;
+await post({ ...good, errors: [{ type: 'error', msg: 'boom', path: '/' }] }, { 'x-forwarded-for': '10.9.9.9' });
+row = sentBody(to('/rest/v1/site_feedback', 'POST')[0]);
+check('per-sender email cap: a second alert from the same sender in an hour is stored, not emailed',
+    row.escalated === true && row.ip_hash === ipHash && to('api.resend.com').length === 0, row);
+reset();
+counts['kind=eq.bug'] = 1;
+await post({ ...good, errors: [{ type: 'error', msg: 'boom', path: '/' }] }, { 'x-forwarded-for': '10.9.9.9' });
+check('…while that sender\'s first alert in the hour is emailed', to('api.resend.com').length === 1);
 
 reset();
 counts['ip_hash=eq'] = 8;
