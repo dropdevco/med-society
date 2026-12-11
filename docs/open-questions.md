@@ -77,7 +77,8 @@ Pull request 41 (docs) is still open: merge or close? *Noted 29 Nov.*
 
 ### E8 · Unsent messages on a shared computer
 A message a signed-in patient is writing to a clinic is now kept on their device for up to 48 hours until it is sent, so it survives a reload or a dropped connection. (A signed-out visitor's message is kept only when they choose "Create an account" or "Sign in", as before.) Signing out does not clear it. Should signing out remove unsent messages? That is a change to `src/lib/auth.ts` (sign-in code), so it needs someone to approve it.
-*Why it matters:* on a shared or clinic computer, the next person could open the same doctor's page and see the question. *Noted 10 Dec.*
+*Why it matters:* on a shared or clinic computer, the next person could open the same doctor's page and see the question, signed out or signed in to a different account (where it would sit in their box, ready to send under their name). Whoever sees it can delete it: emptying the box removes it even when signed out. *Noted 10 Dec.*
+*Option that needs no sign-in code:* the autosave could store the patient's account id with the message, and the form would bring back an autosaved message only for that same signed-in account (a message saved on the way to "Create an account" / "Sign in" would still come back, as now). Nobody else on the device would see it, and deleting would still work. Choose: (a) this option, (b) clear on sign-out in `src/lib/auth.ts`, (c) both, or (d) accept up to 48 hours' exposure on shared devices. *Added 11 Dec.*
 
 **Answer:** 
 

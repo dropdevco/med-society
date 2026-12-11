@@ -32,13 +32,22 @@ interface Stored extends InquiryDraft {
 const TTL_MS = 48 * 60 * 60 * 1000;
 const key = (providerId: string) => `ms-inquiry-draft:${providerId}`;
 
+/**
+ * The most a draft keeps, on the way in and on the way back, so a reload
+ * restores exactly what was stored. Well above the form's 1000-character send
+ * limit on purpose: the box lets a patient go over it (the counter turns red
+ * and asks them to shorten), and cutting at 1000 on reload would silently
+ * throw away the end of what they wrote.
+ */
+export const MAX_DRAFT = 10_000;
+
 export function saveDraft(providerId: string, draft: InquiryDraft): void {
     try {
         if (!draft.message.trim()) {
             localStorage.removeItem(key(providerId));
             return;
         }
-        const stored: Stored = { ...draft, savedAt: Date.now() };
+        const stored: Stored = { ...draft, message: draft.message.slice(0, MAX_DRAFT), savedAt: Date.now() };
         localStorage.setItem(key(providerId), JSON.stringify(stored));
     } catch {
         // Only the convenience is lost.
@@ -55,7 +64,7 @@ export function loadDraft(providerId: string): InquiryDraft | null {
             localStorage.removeItem(key(providerId));
             return null;
         }
-        return { message: d.message.slice(0, 1000), fromAuth: d.fromAuth === true };
+        return { message: d.message.slice(0, MAX_DRAFT), fromAuth: d.fromAuth === true };
     } catch {
         return null;
     }
@@ -75,9 +84,13 @@ export function clearDraft(providerId: string): void {
  * the box's text whenever the text, the session or the send status changes,
  * and `cancel` when that effect is cleaned up.
  *
- * - Only for a signed-in patient. A signed-out visitor's message is kept only
- *   when they choose "Create an account" / "Sign in" (saveDraft with fromAuth),
- *   so text typed on a public computer and abandoned is not stored.
+ * - Storing text is only for a signed-in patient. A signed-out visitor's
+ *   message is kept only when they choose "Create an account" / "Sign in"
+ *   (saveDraft with fromAuth), so text typed on a public computer and
+ *   abandoned is not stored.
+ * - Removing is for everyone: emptying the box deletes a kept message even
+ *   when signed out, so whoever sees a message left on a shared computer (often
+ *   the patient after signing out) can get rid of it.
  * - Never while sending or after sending; that also drops a save still
  *   pending from the last keystroke.
  * - Compared with what was last written to storage, not with what the page
@@ -95,8 +108,10 @@ export function createDraftAutosave(providerId: string, initial: string, delayMs
     return {
         change(message: string, { signedIn, status }: { signedIn: boolean; status: string }) {
             cancel();
-            if (!signedIn || status === 'sent' || status === 'sending') return;
+            if (status === 'sent' || status === 'sending') return;
             if (message === saved) return;
+            // Signed out, only an emptied box is acted on (it removes the draft).
+            if (!signedIn && message.trim()) return;
             timer = setTimeout(() => {
                 timer = undefined;
                 saveDraft(providerId, { message });

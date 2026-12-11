@@ -18,7 +18,7 @@ const guard = () => {
     removeItem: (k: string) => (guard(), void store.delete(k)),
 };
 
-const { saveDraft, loadDraft, clearDraft, createDraftAutosave } = await import('../src/lib/inquiryDraft');
+const { saveDraft, loadDraft, clearDraft, createDraftAutosave, MAX_DRAFT } = await import('../src/lib/inquiryDraft');
 
 let failures = 0;
 const check = (label: string, ok: boolean, detail?: unknown) => {
@@ -47,8 +47,14 @@ check('a later autosave replaces it and drops the mark', loadDraft(A)?.fromAuth 
 saveDraft(A, { message: '   ' });
 check('an emptied box removes the draft', loadDraft(A) === null && !store.has('ms-inquiry-draft:provider-a'));
 
-saveDraft(A, { message: 'x'.repeat(1500) });
-check('a draft is capped at 1000 characters on the way back', loadDraft(A)?.message.length === 1000);
+// The form's 1000-character limit is enforced on send (the counter turns red),
+// not by the box, so a longer message must come back whole, not cut on reload.
+const long = 'y'.repeat(999) + ' and the part that matters';
+saveDraft(A, { message: long });
+check('a message over the 1000-character send limit comes back whole', loadDraft(A)?.message === long, loadDraft(A)?.message.length);
+saveDraft(A, { message: 'x'.repeat(MAX_DRAFT + 500) });
+const raw = JSON.parse(store.get('ms-inquiry-draft:provider-a') ?? '{}') as { message?: string };
+check('what is restored is exactly what was stored (one cap for both)', loadDraft(A)?.message === raw.message, loadDraft(A)?.message.length);
 
 store.set('ms-inquiry-draft:provider-a', JSON.stringify({ message: 'old', savedAt: Date.now() - 49 * 60 * 60 * 1000 }));
 check('a draft older than 48 hours is dropped', loadDraft(A) === null && !store.has('ms-inquiry-draft:provider-a'));
@@ -122,6 +128,20 @@ auto = at(B, '');
 auto.change('typed while signed out', { signedIn: false, status: 'idle' });
 await wait(SETTLE);
 check('a signed-out visitor’s typing is not kept', stored(B) === null, stored(B));
+
+// Kept while signed in, then signed out on a shared computer: whoever sees
+// the message in the box must be able to delete it for good.
+const signedOut = { signedIn: false, status: 'idle' };
+auto = at(B, 'private question');
+auto.change('private question', signedOut);
+await wait(SETTLE);
+check('signed out, opening the page leaves a kept message alone', stored(B) === 'private question', stored(B));
+auto.change('', signedOut);
+await wait(SETTLE);
+check('signed out, emptying the box removes the kept message', stored(B) === null, stored(B));
+auto.change('typed again', signedOut);
+await wait(SETTLE);
+check('signed out, typing after emptying still keeps nothing', stored(B) === null, stored(B));
 
 auto = at(B, '');
 auto.change('Hello clinic', typing);

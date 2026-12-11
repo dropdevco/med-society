@@ -192,8 +192,9 @@ export function InquiryForm({ provider, onSent, doctors = [] }: {
     }, [restored, signedIn]);
 
     // A signed-in patient's message is kept a moment after each change, so a
-    // reload or a dropped connection does not lose it; the rules (signed in
-    // only, not while sending, emptying the box removes it) live in
+    // reload or a dropped connection does not lose it; the rules (stored only
+    // when signed in, not while sending, emptying the box removes it even when
+    // signed out) live in
     // createDraftAutosave, where scripts/inquiry-draft-selftest.ts checks them.
     const [autosave] = useState(() => createDraftAutosave(provider.id, draft?.message ?? ''));
     useEffect(() => {
