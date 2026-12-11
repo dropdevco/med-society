@@ -246,7 +246,10 @@ npx tsx scripts/images-selftest.ts
   from other senders (two or more reports on that page in 24 h, an identical earlier one, or one other report
   on that page plus an error the browser recorded there). Browser errors alone never count, since the browser
   sends them and they can be faked. Alerts are capped at 10 an hour overall and 1 an hour per sender. A lone
-  report is stored and queued in `/admin`. Change it in `shouldEscalate` / `corroborated` and the matching self-test.
+  report is stored and queued in `/admin`. "Sender" means IP hash, so people behind one shared address (an office,
+  a clinic network, a mobile carrier) count as one sender. Without corroboration, a model's severity is capped at
+  `medium` unless the wording alone earns `high` (`modelSeverity`). Change it in `shouldEscalate` / `corroborated`
+  and the matching self-test.
 - **Insights stay hidden** until a listing clears `stats_settings` (50 views in 30 days and 7 days of data), or
   has a `provider_stats_overrides` row. The search-term dictionary (`src/utils/searchTerms.ts`) holds services
   only: no conditions, nothing reproductive, sexual or mental-health. The public profile still shows a

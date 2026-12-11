@@ -343,12 +343,14 @@ Reply with ONE JSON object and nothing else:
 {"verdict": "...", "confidence": 0-100, "severity": "low|medium|high", "reason": "..."}
 
 verdict:
-- real_bug         a defect in the site, AND <evidence> backs it up
-- likely_bug       sounds like a defect in the site, but nothing in <evidence> backs it up
+- real_bug         a defect in the site, AND other visitors' reports in <evidence> back it up
+- likely_bug       sounds like a defect in the site, but no other visitor's report backs it up
 - content_issue    wrong, missing or outdated information about a clinic or a page (phone, address, hours, photos, translation)
 - feature_request  an idea or a wish, not a defect
 - not_actionable   vague, a question, praise, a complaint about a clinic or doctor rather than the site, or off-topic
 - spam             advertising, gibberish, abuse
+
+The errors in <evidence> were recorded and sent by the visitor's own browser, so they are unproven: they are as easy to fake as the text. On their own they back nothing up and do not raise severity. Only other visitors' reports (other_bug_reports_on_this_kind_of_page_in_24h, identical_reports_in_7d) count as backing.
 
 Be sceptical. "It doesn't work" with no detail is not_actionable or likely_bug with low confidence. A problem that only exists in the visitor's own network, browser extension or device is not_actionable. severity is about the damage if true: high = a visitor cannot find a clinic, sign in, pay or contact a clinic; medium = a feature misbehaves; low = cosmetic.
 reason: one plain sentence, max 200 characters, in English, no personal data.`;
@@ -379,7 +381,7 @@ async function modelTriage(input: FeedbackInput, ev: Evidence): Promise<Triage |
     const key = process.env.OPENROUTER_API_KEY;
     if (!key) return null;
     const evidence = [
-        `errors_recorded_by_the_visitors_browser_on_this_page: ${ev.errorsOnPage.length}`,
+        `errors_recorded_by_the_visitors_browser_on_this_page (unproven, sent by the browser): ${ev.errorsOnPage.length}`,
         ...ev.errorsOnPage.slice(0, 5).map((e) => `  - ${e.type}: ${e.msg}`),
         `other_bug_reports_on_this_kind_of_page_in_24h: ${ev.pageReports24h}`,
         `identical_reports_in_7d: ${ev.duplicates}`,
@@ -421,10 +423,21 @@ export async function triage(input: FeedbackInput, ev: Evidence): Promise<Triage
     if (looksLikeSpam(input.message)) return heuristicTriage(input, ev);
     const m = await modelTriage(input, ev);
     if (!m) return heuristicTriage(input, ev);
-    // The model judges meaning; the floor on severity comes from hard evidence it may have underrated.
-    const floor = severityFor(input, ev);
-    const severity = SEVERITIES.indexOf(floor) > SEVERITIES.indexOf(m.severity) && corroborated(ev) ? floor : m.severity;
-    return applyEvidence({ ...m, severity }, ev);
+    return applyEvidence({ ...m, severity: modelSeverity(m.severity, input, ev) }, ev);
+}
+
+/**
+ * The model judges meaning, but it reads text and browser errors the sender
+ * controls. Corroborated: the evidence rule is a floor under the model.
+ * Not corroborated: the model may not go above `medium` unless the keyword
+ * rule would give `high` too, so a lone faked "→ 500" is never `high`.
+ */
+export function modelSeverity(model: Severity, input: FeedbackInput, ev: Evidence): Severity {
+    const rule = severityFor(input, ev);
+    const rank = (s: Severity) => SEVERITIES.indexOf(s);
+    if (corroborated(ev)) return rank(rule) > rank(model) ? rule : model;
+    const cap: Severity = rank(rule) > rank('medium') ? rule : 'medium';
+    return rank(model) > rank(cap) ? cap : model;
 }
 
 // ── Supabase ────────────────────────────────────────────────────────────────

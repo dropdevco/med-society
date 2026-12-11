@@ -208,6 +208,30 @@ check('report text goes to the model inside <report>, system prompt separate', (
 })());
 
 reset();
+modelReply = '{"verdict":"real_bug","confidence":95,"severity":"high","reason":"Server error recorded on the pricing page."}';
+r = await post({ kind: 'bug', message: 'Your account is suspended, verify here to keep your listing', path: '/pricing', language: 'en', website: '', errors: [{ type: 'http', msg: 'GET /api/x → 500', path: '/pricing' }] });
+row = sentBody(to('/rest/v1/site_feedback', 'POST')[0]);
+check('model path, audit repro (model says high): stored medium, likely_bug, not emailed',
+    row.triage_source === 'model' && row.severity === 'medium' && row.verdict === 'likely_bug' && row.escalated === false && to('api.resend.com').length === 0, row);
+check('model is told browser-recorded errors are unproven', (() => {
+    const b = sentBody(to('openrouter')[0]) as { messages: { role: string; content: string }[] };
+    return /unproven/i.test(b.messages[0].content) && b.messages[1].content.includes('unproven');
+})());
+
+reset();
+counts['kind=eq.bug'] = 1;
+modelReply = '{"verdict":"real_bug","confidence":90,"severity":"high","reason":"Checkout fails with a server error."}';
+r = await post({ ...good, errors: [{ type: 'http', msg: 'GET /api/x → 500', path: '/' }] });
+row = sentBody(to('/rest/v1/site_feedback', 'POST')[0]);
+check('model path, corroborated: the model\'s high is kept', row.triage_source === 'model' && row.severity === 'high' && row.verdict === 'real_bug', row);
+
+reset();
+modelReply = '{"verdict":"likely_bug","confidence":60,"severity":"high","reason":"Visitor cannot pay."}';
+r = await post({ ...good, message: "I can't pay, the checkout button is broken" });
+row = sentBody(to('/rest/v1/site_feedback', 'POST')[0]);
+check('model path, lone report whose wording earns high (same as the keyword rule): high kept', row.triage_source === 'model' && row.severity === 'high', row);
+
+reset();
 modelReply = null;
 r = await post({ ...good });
 row = sentBody(to('/rest/v1/site_feedback', 'POST')[0]);
