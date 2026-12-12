@@ -1888,7 +1888,6 @@
     "requestSent": "Enviada {{date}}",
     "reqWaiting": "Esperando a la clínica",
     "reqAnswered": "La clínica respondió",
-    "reqClosed": "Cerrada por nuestro equipo",
     "addTo": "Agregar a {{name}}",
     "newForThis": "Nuevo viaje para esta consulta",
     "waitingTitle": "Esperando fecha",
