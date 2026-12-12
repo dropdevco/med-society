@@ -16,11 +16,13 @@ import { DoctorRequestsPanel } from '../components/admin/DoctorRequestsPanel';
 import { fetchDoctorRequests } from '../lib/addDoctor';
 import { HotelsPanel } from '../components/admin/HotelsPanel';
 import { TripActivitiesPanel, TripRequestsPanel } from '../components/admin/TripsAdminPanel';
+import { InquiryQueuePanel } from '../components/admin/InquiryQueuePanel';
 import { SEGMENTS, SEGMENT_LABEL, regionName } from '../components/admin/labels';
 import '../components/admin/admin.css';
 
 const TABS = [
     ['overview', 'Overview'],
+    ['inquiries', 'Patient questions'],
     ['traffic', 'Form traffic'],
     ['responses', 'Survey responses'],
     ['directory', 'Directory'],
@@ -120,7 +122,7 @@ export function AdminPage() {
             </nav>
 
             {error && <p className="adm-err" role="alert">Could not load data: {error}</p>}
-            {!error && tab !== 'clinic' && tab !== 'billing' && tab !== 'feedback' && tab !== 'verification' && tab !== 'claims' && tab !== 'doctors' && tab !== 'hotels' && (!forms || !site) && <p className="adm-empty">Loading data…</p>}
+            {!error && tab !== 'clinic' && tab !== 'billing' && tab !== 'feedback' && tab !== 'verification' && tab !== 'claims' && tab !== 'doctors' && tab !== 'hotels' && tab !== 'inquiries' && (!forms || !site) && <p className="adm-empty">Loading data…</p>}
 
             {forms && site && tab === 'overview' && <Overview forms={forms} site={site} feedback={feedback} claimsPending={claimsPending} doctorsToCheck={doctorsToCheck} go={(t) => setParams({ tab: t }, { replace: true })} />}
             {forms && tab === 'traffic' && <TrafficPanel data={forms} />}
@@ -133,6 +135,7 @@ export function AdminPage() {
             {tab === 'verification' && <VerificationPanel />}
             {tab === 'billing' && <BillingPanel />}
             {tab === 'hotels' && <HotelsPanel />}
+            {tab === 'inquiries' && <InquiryQueuePanel />}
             {tab === 'requests' && <TripRequestsPanel />}
             {tab === 'activities' && <TripActivitiesPanel />}
             {tab === 'clinic' && <ClinicLookup />}
