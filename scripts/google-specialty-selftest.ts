@@ -74,6 +74,10 @@ const PCP = 'primary care physician in San Diego, CA';
 const GI = 'gastroenterologist in San Diego, CA';
 const ENDO = 'endoscopy center in San Diego, CA';
 const PULM = 'pulmonologist in San Diego, CA';
+const CARD = 'cardiologist in San Diego, CA';
+const CTS = 'cardiothoracic surgeon in San Diego, CA';
+const ORTHO = 'orthopedic surgeon in San Diego, CA';
+const PSY = 'psychiatrist in San Diego, CA';
 check('san-diego query order: primary-care searches run before the specialist ones',
     sdOrder.indexOf(IM) < sdOrder.indexOf(GI) && sdOrder.indexOf(GS) < sdOrder.indexOf(PULM), [IM, GI, GS, PULM].map((t) => sdOrder.indexOf(t)));
 const us: [string, string[], string[]][] = [
@@ -83,6 +87,15 @@ const us: [string, string[], string[]][] = [
     ['John Smith, MD', foundVia(PULM, FM, PCP, IM), ['thoracic_pulmonology']],
     ['John Smith, MD', foundVia(GI), ['gastroenterology']],
     ['John Smith, MD', foundVia(ENDO), ['gastroenterology']],
+    // A later search that carries its own specialty wins over an earlier
+    // primary-care one, and gives the same answer as that search alone.
+    ['John Smith, MD', foundVia(CARD), ['cardiology']],
+    ['John Smith, MD', foundVia(CARD, FM), ['cardiology']],
+    ['John Smith, MD', foundVia(CARD, IM), ['cardiology']],
+    ['John Smith, MD', foundVia(ORTHO, FM), ['orthopedics']],
+    ['John Smith, MD', foundVia(PSY, PCP), ['mental_health']],
+    ['John Smith, MD', foundVia(CTS), ['cardiology']],
+    ['John Smith, MD', foundVia(CTS, IM), ['cardiology']],
     // Primary care with no specialist search stays primary care.
     ['John Smith, MD', foundVia(IM, FM), ['general']],
     ['John Smith, MD', [], ['general']],

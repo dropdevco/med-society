@@ -91,11 +91,13 @@ export interface QueryInfo {
  *   3. the first specific (non-generic) query in `foundVia` that has a specialty.
  *
  * In step 3, when that first query gives plain 'general' ('internal medicine
- * doctor', 'family medicine doctor', 'general surgeon'), every text in `foundVia`
- * is checked for a named specialist before settling on 'general'. sweep.ts appends
- * to found_via in query order, and the primary-care searches run before
- * 'gastroenterologist' and 'pulmonologist', so a GI or lung practice that Google
- * also returned for an internal-medicine search would otherwise stay primary care.
+ * doctor', 'family medicine doctor', 'general surgeon'), a later query that
+ * carries its own specialty ('cardiologist' → cardiology) is used instead; failing
+ * that, every text in `foundVia` is checked for a named specialist
+ * ('gastroenterologist' and 'pulmonologist' carry 'general') before settling on
+ * 'general'. sweep.ts appends to found_via in query order, and the primary-care
+ * searches run before the specialist ones, so a specialist that Google also
+ * returned for a primary-care search would otherwise stay primary care.
  * The cost: a primary-care practice that Google also returned for a specialist
  * search moves to that specialty. 'general' is shown to patients as primary care,
  * so hiding a specialist there is the worse error.
@@ -112,9 +114,21 @@ export function classifyUs(
   // 'Digestive Health Center' must not fall through to 'general'.
   const specialist = specialistsIn(name);
   if (specialist.length) return specialist;
-  for (const q of foundVia) {
-    const hit = querySpecialty.get(q);
-    if (hit && !hit.generic && hit.specialty.length) return refineGeneral(hit.specialty, q, ...foundVia);
-  }
-  return ['general'];
+  const specific = foundVia
+    .map((q) => querySpecialty.get(q))
+    .filter((hit): hit is QueryInfo => !!hit && !hit.generic && hit.specialty.length > 0)
+    .map((hit) => hit.specialty);
+  if (!specific.length) return ['general'];
+  if (!isPlainGeneral(specific[0])) return specific[0];
+  // The first search said primary care. A later search that carries its own
+  // specialty ('cardiologist', 'psychiatrist') wins, so the business gets the
+  // same key it would get from that search alone. Only then look for a named
+  // specialist in the search texts ('gastroenterologist' carries 'general').
+  const later = specific.find((s) => !isPlainGeneral(s));
+  if (later) return later;
+  return refineGeneral(['general'], ...foundVia);
+}
+
+function isPlainGeneral(specialty: readonly Specialty[]): boolean {
+  return specialty.length === 1 && specialty[0] === 'general';
 }
