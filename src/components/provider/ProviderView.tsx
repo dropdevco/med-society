@@ -8,7 +8,6 @@ import { useStoredReviews } from '../../hooks/useStoredReviews';
 import { usePortraitPhoto } from '../../hooks/usePortraitPhoto';
 import { useProviderTeam } from '../../hooks/useProviderTeam';
 import { ratingOf, ratingSource } from '../../utils/rating';
-import { profileViews } from '../../utils/profileViews';
 import { ReviewCarousel } from './ReviewCarousel';
 import { ClinicPhotos } from './ClinicPhotos';
 import { InsuranceList } from './InsuranceList';
@@ -23,7 +22,7 @@ import { FORUMS_LISTED } from '../../lib/forumRoutes';
 import { useOwnerPhotos } from '../../hooks/useOwnerPhotos';
 import {
     IconStar, IconLanguage,
-    IconPromoted, IconVerified, IconReviews, IconViews,
+    IconPromoted, IconVerified, IconReviews,
     SpecialtyIcon, CountryIcon,
 } from '../icons/Icons';
 import { placeLabel } from '../../utils/place';
@@ -81,7 +80,6 @@ export function ProviderView({ provider, titleId }: { provider: Provider; titleI
     const specialtyLabel = (s: string) => t(`specialties.${s}`, { defaultValue: s });
     const accent = provider.country === 'MX' ? 'var(--mx)' : 'var(--us)';
     const accentSoft = provider.country === 'MX' ? 'var(--mx-soft)' : 'var(--us-soft)';
-    const views = profileViews(provider);
 
     // A clinic's line under its name: how many doctors, across how many specialties.
     const focus = isClinic ? clinicFocus(provider, team.practitioners) : [];
@@ -191,12 +189,6 @@ export function ProviderView({ provider, titleId }: { provider: Provider; titleI
                         icon={<IconReviews size={19} style={{ color: 'var(--gray-500)' }} />}
                         value={provider.reviewCount.toLocaleString()}
                         label={t(`drawer.reviewsOn.${ratingSource(provider)}`)}
-                    />
-                    <Divider />
-                    <StatBox
-                        icon={<IconViews size={19} style={{ color: 'var(--gray-500)' }} />}
-                        value={views.toLocaleString(i18n.language)}
-                        label={t('drawer.profileViews')}
                     />
                 </div>
 
