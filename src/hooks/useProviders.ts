@@ -7,6 +7,7 @@ import { supabase } from '../lib/supabase';
 import { mockProviders } from '../data/providers';
 import { normalizeProvider } from '../utils/normalizeProvider';
 import { readProviderCache, writeProviderCache } from '../utils/providerCache';
+import { loadRegion } from '../utils/directoryFallback';
 import { readAllByKeyset } from '../utils/keysetPages';
 import { DEFAULT_RADIUS_KM } from '../utils/geo';
 import { buildSearchIndex, tokenize } from '../utils/search';
@@ -307,41 +308,34 @@ export function useProviders() {
         if (loadedRegions.has(region)) return;
 
         let mounted = true;
-        // Flips once the network settles (success or failure), so a slower
-        // cache read can't clobber fresh data, or a mock fallback, that
-        // already landed.
-        let networkSettled = false;
 
-        // Stale-while-revalidate: an IndexedDB cache read races the network.
-        // If it wins and has usable rows, paint immediately; the network
-        // response replaces it for real once it arrives, and never the other
-        // way around.
-        readProviderCache(region).then((cached) => {
-            if (!mounted || networkSettled || !cached || cached.length === 0) return;
-            setLoaded({ region, providers: cached.map(normalizeProvider) });
-        });
-
-        fetchRegionOnce(region)
-            .then((data) => {
-                networkSettled = true;
-                const providers = data.map(normalizeProvider);
-                // An empty region is a real answer (a region with no sweep
-                // yet); mock data only stands in when the directory itself
-                // is unreachable.
+        // Stale-while-revalidate: an IndexedDB cache read races the network;
+        // the network answer always wins. On a failure the cache read is
+        // awaited, so a returning visitor keeps their real rows, and the
+        // made-up sample clinics appear only under `vite dev`. The order is
+        // in loadRegion so scripts/directory-selftest.ts can check it.
+        void loadRegion({
+            readCache: () => readProviderCache(region),
+            fetchRows: () => fetchRegionOnce(region),
+            normalize: normalizeProvider,
+            sample: () => mockFor(region),
+            dev: import.meta.env.DEV,
+            isMounted: () => mounted,
+            paint: (providers) => setLoaded({ region, providers }),
+            onFetched: (data, providers) => {
+                // An empty region is a real answer (a region with no sweep yet).
                 loadedRegions.set(region, providers);
-                // Cache the raw rows (pre-normalize), never mock data.
+                // Cache the raw rows (pre-normalize), never sample data.
                 if (data.length > 0) void writeProviderCache(region, data);
-                if (mounted) setLoaded({ region, providers });
-            })
-            .catch((err) => {
-                networkSettled = true;
+            },
+            onError: (err) => {
                 if (err instanceof NoSupabaseClientError) {
-                    console.warn('[Supabase] client not initialized. Falling back to mock providers.');
+                    console.warn('[Supabase] client not initialized. Sample providers in dev only.');
                 } else {
                     console.error('[Supabase] Error fetching providers:', err);
                 }
-                if (mounted) setLoaded({ region, providers: mockFor(region) });
-            });
+            },
+        });
 
         return () => {
             mounted = false;
