@@ -542,7 +542,7 @@ async function chaseInquiries(dry: boolean) {
     const from = process.env.LEAD_NOTIFY_FROM;
     if (!apiKey || !from) return { waiting: rows.length, emailed: false };
 
-    const body = `${rows.length} patient ${rows.length === 1 ? 'inquiry has' : 'inquiries have'} been waiting over a day with no one marked as contacted:\n\n${list.join('\n')}\n\nSet each to "contacted" in the admin once the clinic has been reached.`;
+    const body = `${rows.length} patient ${rows.length === 1 ? 'inquiry has' : 'inquiries have'} been waiting over a day with no one marked as contacted:\n\n${list.join('\n')}\n\nPress "Clinic contacted" on each in Admin → Inquiries once the clinic has been reached: ${SITE}/admin?tab=inquiries`;
     const r = await fetch('https://api.resend.com/emails', {
         method: 'POST',
         headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },

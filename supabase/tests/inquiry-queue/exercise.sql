@@ -1,0 +1,73 @@
+-- Made-up people and questions. Every select prints t when the rule holds.
+insert into auth.users values
+  ('00000000-0000-0000-0000-00000000000a', 'admin@example.com', now()),
+  ('00000000-0000-0000-0000-00000000000b', 'patient@example.com', now());
+insert into public.app_admins values ('admin@example.com');
+insert into public.patient_inquiries (id, created_at, provider_name, patient_name, contact, contact_kind, message, language, status) values
+  ('10000000-0000-0000-0000-00000000000a', now() - interval '30 hours', 'Clinica Uno', 'Ana', '+1 555 0100', 'phone', 'Do you take walk-ins?', 'en', 'new'),
+  ('10000000-0000-0000-0000-00000000000b', now() - interval '2 hours', 'Clinica Dos', 'Beto', 'beto@example.com', 'email', 'Cuanto cuesta?', 'es', 'new'),
+  ('10000000-0000-0000-0000-00000000000c', now() - interval '3 days', 'Clinica Tres', 'Carla', '+1 555 0102', 'phone', 'Old one', 'en', 'contacted');
+
+select 'old rows keep their status and get no invented times',
+       (select status = 'contacted' and contacted_at is null from public.patient_inquiries where patient_name = 'Carla');
+do $$ begin insert into public.patient_inquiries (patient_name, contact, message, status) values ('X', 'x@x.x', 'x', 'lost'); raise exception 'bad status'; exception when check_violation then raise notice 'ok: status is still checked'; end $$;
+insert into public.patient_inquiries (patient_name, contact, message, status) values ('Dora', 'd@x.x', 'hi', 'replied');
+select 'replied is a status now', exists (select 1 from public.patient_inquiries where status = 'replied');
+delete from public.patient_inquiries where patient_name = 'Dora';
+
+-- A patient (signed in, not an admin) gets nothing.
+set role authenticated;
+set test.uid = '00000000-0000-0000-0000-00000000000b';
+do $$ begin perform * from public.admin_inquiry_queue(10); raise exception 'patient read the queue'; exception when insufficient_privilege then raise notice 'ok: a non-admin cannot read the queue'; end $$;
+do $$ begin perform public.admin_inquiry_mark('10000000-0000-0000-0000-00000000000a', 'contacted'); raise exception 'patient wrote'; exception when insufficient_privilege then raise notice 'ok: a non-admin cannot record a step'; end $$;
+do $$ begin perform * from public.patient_inquiries; raise exception 'read the table'; exception when insufficient_privilege then raise notice 'ok: the table itself stays closed'; end $$;
+reset role;
+
+-- Signed out.
+set role anon;
+do $$ begin perform * from public.admin_inquiry_queue(10); raise exception 'anon read the queue'; exception when insufficient_privilege then raise notice 'ok: signed out cannot call the queue'; end $$;
+reset role;
+
+-- The admin.
+set role authenticated;
+set test.uid = '00000000-0000-0000-0000-00000000000a';
+select 'the admin sees every question, newest first',
+       (select array_agg(patient_name) from public.admin_inquiry_queue(10)) = array['Beto', 'Ana', 'Carla'];
+select 'the queue carries the question', (select message from public.admin_inquiry_queue(10) where patient_name = 'Ana') = 'Do you take walk-ins?';
+
+select public.admin_inquiry_mark('10000000-0000-0000-0000-00000000000a', 'contacted', now() - interval '29 hours');
+select 'contacted records the given time and moves new to contacted',
+       (select status = 'contacted' and contacted_at between now() - interval '29 hours 1 minute' and now() - interval '28 hours 59 minutes' from public.admin_inquiry_queue(10) where patient_name = 'Ana');
+
+do $$ begin perform public.admin_inquiry_mark('10000000-0000-0000-0000-00000000000a', 'replied', null, '   '); raise exception 'blank reply'; exception when invalid_parameter_value then raise notice 'ok: a reply needs the clinic answer'; end $$;
+do $$ begin perform public.admin_inquiry_mark('10000000-0000-0000-0000-00000000000a', 'replied', null, repeat('x', 2001)); raise exception 'long reply'; exception when invalid_parameter_value then raise notice 'ok: a reply is at most 2000 characters'; end $$;
+do $$ begin perform public.admin_inquiry_mark('10000000-0000-0000-0000-00000000000a', 'replied', now() + interval '1 day', 'Yes'); raise exception 'future'; exception when invalid_parameter_value then raise notice 'ok: a time in the future is refused'; end $$;
+do $$ begin perform public.admin_inquiry_mark('10000000-0000-0000-0000-00000000000a', 'contacted', now() - interval '40 hours'); raise exception 'before'; exception when invalid_parameter_value then raise notice 'ok: a time before the question is refused'; end $$;
+do $$ begin perform public.admin_inquiry_mark('10000000-0000-0000-0000-00000000000a', 'answered'); raise exception 'unknown'; exception when invalid_parameter_value then raise notice 'ok: an unknown step is refused'; end $$;
+do $$ begin perform public.admin_inquiry_mark('10000000-0000-0000-0000-0000000000ff', 'contacted'); raise exception 'missing'; exception when no_data_found then raise notice 'ok: an unknown inquiry is refused'; end $$;
+select 'refused calls changed nothing', (select status = 'contacted' and replied_at is null and clinic_reply is null from public.admin_inquiry_queue(10) where patient_name = 'Ana');
+
+select public.admin_inquiry_mark('10000000-0000-0000-0000-00000000000a', 'replied', now() - interval '10 hours', '  Yes, 9 to 5, no appointment needed.  ');
+select 'replied keeps the trimmed answer and its time',
+       (select status = 'replied' and clinic_reply = 'Yes, 9 to 5, no appointment needed.' and replied_at < now() - interval '9 hours' from public.admin_inquiry_queue(10) where patient_name = 'Ana');
+select public.admin_inquiry_mark('10000000-0000-0000-0000-00000000000a', 'replied', null, 'Corrected answer');
+select 'recording again corrects the answer', (select clinic_reply = 'Corrected answer' from public.admin_inquiry_queue(10) where patient_name = 'Ana');
+select public.admin_inquiry_mark('10000000-0000-0000-0000-00000000000a', 'contacted', now() - interval '29 hours');
+select 'marking contacted again does not undo the reply', (select status = 'replied' from public.admin_inquiry_queue(10) where patient_name = 'Ana');
+
+select public.admin_inquiry_mark('10000000-0000-0000-0000-00000000000a', 'closed');
+select 'closed', (select status = 'closed' and closed_at is not null from public.admin_inquiry_queue(10) where patient_name = 'Ana');
+select public.admin_inquiry_mark('10000000-0000-0000-0000-00000000000a', 'reopen');
+select 'reopen goes back to replied', (select status = 'replied' and closed_at is null from public.admin_inquiry_queue(10) where patient_name = 'Ana');
+
+select public.admin_inquiry_mark('10000000-0000-0000-0000-00000000000b', 'closed');
+select public.admin_inquiry_mark('10000000-0000-0000-0000-00000000000b', 'reopen');
+select 'reopening with nothing recorded goes back to new', (select status = 'new' from public.admin_inquiry_queue(10) where patient_name = 'Beto');
+select public.admin_inquiry_mark('10000000-0000-0000-0000-00000000000b', 'closed');
+select public.admin_inquiry_mark('10000000-0000-0000-0000-00000000000b', 'replied', null, 'Late answer');
+select 'a reply on a closed question stays closed', (select status = 'closed' and clinic_reply = 'Late answer' from public.admin_inquiry_queue(10) where patient_name = 'Beto');
+select 'the queue limit holds', (select count(*) from public.admin_inquiry_queue(1)) = 1;
+reset role;
+select 'the queue never returns contact details',
+       not exists (select 1 from information_schema.parameters p join information_schema.routines r on r.specific_name = p.specific_name
+                    where r.routine_name = 'admin_inquiry_queue' and p.parameter_name in ('contact', 'contact_kind', 'user_id'));

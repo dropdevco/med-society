@@ -1,0 +1,70 @@
+/**
+ * Checks for the admin inquiry queue rules (src/utils/inquiryQueue.ts,
+ * migration 0072). No network. The database side is checked by
+ * `bash supabase/tests/inquiry-queue/run.sh`.
+ *
+ *   npx tsx scripts/inquiry-queue-selftest.ts
+ */
+import { awaitingReply, hoursLabel, inView, localToIso, overdue, queueCounts, replyHours, stageLine, type QueueRow } from '../src/utils/inquiryQueue';
+
+let failures = 0;
+const check = (label: string, ok: boolean, detail?: unknown) => {
+    if (!ok) failures++;
+    console.log(`${ok ? '  ok  ' : ' FAIL '} ${label}${ok || detail === undefined ? '' : ` — ${JSON.stringify(detail)}`}`);
+};
+
+const NOW = Date.parse('2026-12-12T12:00:00Z');
+const ago = (h: number) => new Date(NOW - h * 36e5).toISOString();
+const row = (over: Partial<QueueRow>): QueueRow => ({
+    id: 'x', created_at: ago(2), provider_id: null, provider_name: 'Clinica', patient_name: 'Ana', language: 'en', preferred_time: null,
+    message: 'Hi', status: 'new', contacted_at: null, replied_at: null, clinic_reply: null, closed_at: null, appointment_on: null, ...over,
+});
+
+const fresh = row({});
+const late = row({ created_at: ago(30) });
+const contactedLate = row({ created_at: ago(30), status: 'contacted', contacted_at: ago(29) });
+const repliedFast = row({ created_at: ago(30), status: 'replied', contacted_at: ago(29), replied_at: ago(20), clinic_reply: 'Yes' });
+const repliedSlow = row({ created_at: ago(80), status: 'replied', replied_at: ago(10), clinic_reply: 'Late' });
+const closedNoReply = row({ created_at: ago(90), status: 'closed', closed_at: ago(1) });
+const legacyContacted = row({ created_at: ago(72), status: 'contacted' });
+
+check('a new question waits for the clinic', awaitingReply(fresh) && !overdue(fresh, NOW));
+check('over 24 hours without a reply is late', overdue(late, NOW));
+check('contacting the clinic does not stop the 24-hour clock', overdue(contactedLate, NOW));
+check('a recorded reply ends the wait', !awaitingReply(repliedFast) && !overdue(repliedFast, NOW));
+check('a closed question is not waiting', !awaitingReply(closedNoReply) && !overdue(closedNoReply, NOW));
+check('exactly 24 hours is not yet late', !overdue(row({ created_at: ago(24) }), NOW));
+
+check('reply time is measured from the question', replyHours(repliedFast) === 10, replyHours(repliedFast));
+check('no reply recorded gives no reply time', replyHours(late) === null);
+check('a reply time before the question counts as zero, never negative', replyHours(row({ created_at: ago(1), replied_at: ago(2) })) === 0);
+
+const all = [fresh, late, contactedLate, repliedFast, repliedSlow, closedNoReply, legacyContacted];
+const c = queueCounts(all, NOW);
+check('counts: waiting, late, replied, within 24 h', c.waiting === 4 && c.late === 3 && c.replied === 2 && c.within24h === 1, c);
+check('view "waiting" lists only questions without a reply', all.filter((r) => inView(r, 'waiting', NOW)).length === 4);
+check('view "late" lists only questions over 24 h', all.filter((r) => inView(r, 'late', NOW)).length === 3);
+check('view "open" hides closed ones', all.filter((r) => inView(r, 'open', NOW)).length === 6);
+check('view "all" lists everything', all.filter((r) => inView(r, 'all', NOW)).length === 7);
+check('counts of an empty queue are zero', JSON.stringify(queueCounts([], NOW)) === JSON.stringify({ waiting: 0, late: 0, replied: 0, within24h: 0 }));
+
+check('hours: under one', hoursLabel(0.4) === 'under 1 h');
+check('hours: plain', hoursLabel(5.9) === '5 h');
+check('hours: days and hours', hoursLabel(51) === '2 d 3 h', hoursLabel(51));
+check('hours: whole days', hoursLabel(72) === '3 d');
+
+const s1 = stageLine(repliedFast, NOW);
+check('stage line shows contact time and a reply inside 24 h', s1.includes('clinic contacted 2026-12-11 07:00 UTC') && s1.includes('replied after 10 h (within 24 h)'), s1);
+check('stage line flags a reply over 24 h', stageLine(repliedSlow, NOW).includes('(over 24 h)'), stageLine(repliedSlow, NOW));
+check('stage line never invents a contact time for old rows', stageLine(legacyContacted, NOW).includes('time not recorded'), stageLine(legacyContacted, NOW));
+check('stage line says how long a question has waited', stageLine(late, NOW).includes('waiting 30 h for the clinic'), stageLine(late, NOW));
+check('stage line of a new question claims no contact', !stageLine(fresh, NOW).includes('contacted'), stageLine(fresh, NOW));
+check('stage line of a closed one says closed and not waiting', stageLine(closedNoReply, NOW).endsWith('closed') && !stageLine(closedNoReply, NOW).includes('waiting'), stageLine(closedNoReply, NOW));
+check('stage line shows the appointment date', stageLine(row({ status: 'contacted', appointment_on: '2026-12-20' }), NOW).includes('appointment 2026-12-20'));
+
+check('an empty time means now (null)', localToIso('') === null && localToIso('   ') === null);
+check('a typed time becomes an ISO time', typeof localToIso('2026-12-11T09:10') === 'string' && localToIso('2026-12-11T09:10')!.endsWith('Z'));
+check('a broken time is refused', localToIso('not a date') === null);
+
+console.log(failures ? `\n${failures} check(s) failed` : '\nall inquiry queue checks passed');
+process.exit(failures ? 1 : 0);
