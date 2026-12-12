@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { fetchInquiryQueue, markInquiry, type QueueStep } from '../../lib/inquiryQueue';
-import { inView, localToIso, overdue, queueCounts, stageLine, type QueueRow, type QueueView } from '../../utils/inquiryQueue';
+import { inView, overdue, queueCounts, stageLine, stepArgs, type QueueRow, type QueueView } from '../../utils/inquiryQueue';
 import { Card } from './charts';
 import { Select } from '../form/Select';
 
@@ -29,18 +29,20 @@ export function InquiryQueuePanel({ onChanged }: { onChanged?: () => void }) {
                         <option value="waiting">Waiting for the clinic</option>
                         <option value="late">Waiting over 24 hours</option>
                         <option value="open">Not closed</option>
+                        <option value="older">Older, marked contacted with no time</option>
                         <option value="all">All recent questions</option>
                     </Select>
                 </label>
                 <span className="adm-empty">
-                    {rows ? `${c.waiting} waiting for the clinic, ${c.late} of them over 24 h. ${c.replied ? `${c.within24h} of ${c.replied} recorded replies came within 24 h.` : 'No clinic replies recorded yet.'} Counts cover the newest ${rows.length} questions.` : ''}
+                    {rows ? `${c.waiting} waiting for the clinic, ${c.late} of them over 24 h. ${c.replied ? `${c.within24h} of ${c.replied} recorded replies came within 24 h.` : 'No clinic replies recorded yet.'} An appointment date from Trip requests counts as the reply.${c.older ? ` ${c.older} older question(s) were marked contacted before this queue, with no time recorded: they are not counted as waiting; close them or press Clinic contacted to track them.` : ''} Counts cover the newest ${rows.length} questions.` : ''}
                 </span>
             </div>
             <p className="adm-empty">Record each step when it happens, or give the real time if you record it later. This does not message the patient or the clinic.</p>
             {error && <p className="adm-err" role="alert">Could not load the queue: {error}{/admin_inquiry_queue/.test(error) ? ' (is migration 0072 applied?)' : ''}</p>}
             <Card title="Patient questions" wide>
                 {rows === null && !error ? <p className="adm-empty">Loading…</p> : shown.length === 0 ? <p className="adm-empty">Nothing here.</p> : shown.map((r) => (
-                    <QueueItem key={r.id} r={r} late={overdue(r, now)} now={now} onSaved={saved} />
+                    // Keyed on the saved answer too, so the answer box shows another admin's correction after a reload.
+                    <QueueItem key={`${r.id}:${r.clinic_reply ?? ''}`} r={r} late={overdue(r, now)} now={now} onSaved={saved} />
                 ))}
             </Card>
         </div>
@@ -53,13 +55,12 @@ function QueueItem({ r, late, now, onSaved }: { r: QueueRow; late: boolean; now:
     const [busy, setBusy] = useState(false);
     const [problem, setProblem] = useState('');
     const run = async (step: QueueStep) => {
-        const at = localToIso(when);
-        if (when.trim() && !at) { setProblem('That time is not a date.'); return; }
-        if (step === 'replied' && !reply.trim()) { setProblem('Write what the clinic said.'); return; }
+        const args = stepArgs(step, when, reply);
+        if ('problem' in args) { setProblem(args.problem); return; }
         setBusy(true);
         setProblem('');
         try {
-            await markInquiry(r.id, step, step === 'closed' || step === 'reopen' ? null : at, step === 'replied' ? reply.trim() : null);
+            await markInquiry(r.id, step, args.at, args.reply);
             setWhen('');
             onSaved();
         } catch (e) { setProblem((e as Error).message); } finally { setBusy(false); }

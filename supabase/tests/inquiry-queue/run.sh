@@ -14,8 +14,8 @@ psql() { docker exec ms-inquiry-queue-test psql -U postgres -v ON_ERROR_STOP=1 -
 psql -f /sql/stubs.sql
 psql -f /migrations/0009_patient_inquiries.sql
 psql -f /migrations/0026_patient_inquiries_user.sql
-# The appointment column 0065 adds (0065 itself needs the trips tables).
-psql -c "alter table public.patient_inquiries add column if not exists appointment_on date"
+# The appointment columns 0065 adds (0065 itself needs the trips tables).
+psql -c "alter table public.patient_inquiries add column if not exists appointment_on date, add column if not exists appointment_set_at timestamptz"
 psql -f /migrations/0072_inquiry_queue.sql && psql -f /migrations/0072_inquiry_queue.sql && echo "0072 applied (twice, to prove it re-runs)"
 out="$(psql -f /sql/exercise.sql 2>&1)" || { echo "$out"; echo "FAILED: the script stopped on an error"; exit 1; }
 echo "$out"

@@ -1888,6 +1888,7 @@
     "requestSent": "Sent {{date}}",
     "reqWaiting": "Waiting for the clinic",
     "reqAnswered": "The clinic replied",
+    "reqClosed": "Closed by our team",
     "addTo": "Add to {{name}}",
     "newForThis": "New trip for this visit",
     "waitingTitle": "Waiting for a date",

@@ -33,6 +33,8 @@ set role authenticated;
 set test.uid = '00000000-0000-0000-0000-00000000000a';
 select 'the admin sees every question, newest first',
        (select array_agg(patient_name) from public.admin_inquiry_queue(10)) = array['Beto', 'Ana', 'Carla'];
+select 'an older contacted row comes back with no contact time and no answer, for the app to list apart',
+       (select status = 'contacted' and contacted_at is null and replied_at is null and appointment_on is null from public.admin_inquiry_queue(10) where patient_name = 'Carla');
 select 'the queue carries the question', (select message from public.admin_inquiry_queue(10) where patient_name = 'Ana') = 'Do you take walk-ins?';
 
 select public.admin_inquiry_mark('10000000-0000-0000-0000-00000000000a', 'contacted', now() - interval '29 hours');
@@ -66,6 +68,18 @@ select 'reopening with nothing recorded goes back to new', (select status = 'new
 select public.admin_inquiry_mark('10000000-0000-0000-0000-00000000000b', 'closed');
 select public.admin_inquiry_mark('10000000-0000-0000-0000-00000000000b', 'replied', null, 'Late answer');
 select 'a reply on a closed question stays closed', (select status = 'closed' and clinic_reply = 'Late answer' from public.admin_inquiry_queue(10) where patient_name = 'Beto');
+reset role;
+-- An appointment date as admin_request_confirm (0065) records it: date, time recorded, status contacted, no replied_at.
+insert into public.patient_inquiries (id, created_at, provider_name, patient_name, contact, contact_kind, message, language, status, appointment_on, appointment_set_at) values
+  ('10000000-0000-0000-0000-00000000000d', now() - interval '3 days', 'Clinica Cuatro', 'Eva', '+1 555 0103', 'phone', 'Can I come Friday?', 'en', 'contacted', date '2026-12-20', now() - interval '2 days');
+set role authenticated;
+set test.uid = '00000000-0000-0000-0000-00000000000a';
+select 'the queue returns the appointment date and when it was recorded',
+       (select appointment_on = date '2026-12-20' and appointment_set_at < now() - interval '47 hours' and replied_at is null from public.admin_inquiry_queue(10) where patient_name = 'Eva');
+select public.admin_inquiry_mark('10000000-0000-0000-0000-00000000000d', 'closed');
+select public.admin_inquiry_mark('10000000-0000-0000-0000-00000000000d', 'reopen');
+select 'reopening a question with an appointment date goes back to contacted, as 0065 sets it',
+       (select status = 'contacted' and appointment_on is not null from public.admin_inquiry_queue(10) where patient_name = 'Eva');
 select 'the queue limit holds', (select count(*) from public.admin_inquiry_queue(1)) = 1;
 reset role;
 select 'the queue never returns contact details',

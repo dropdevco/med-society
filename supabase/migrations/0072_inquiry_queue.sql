@@ -15,8 +15,15 @@
 -- is_app_admin(), can read or write it. The queue shows the patient's question
 -- (the team has to pass it on) but never their phone or e-mail.
 --
+-- An appointment date recorded in Admin → Trip requests (admin_request_confirm,
+-- 0065: appointment_on, appointment_set_at, status 'contacted') is the clinic's
+-- answer. The queue returns both columns and src/utils/inquiryQueue.ts counts
+-- the date as the reply, timed by appointment_set_at. 0065 is left unchanged.
+--
 -- Re-runnable. Nothing is backfilled: rows marked 'contacted' before this have
--- no contacted_at, and the queue says the time was not recorded.
+-- no contacted_at. When they also have no appointment date, the queue lists them
+-- apart ("older, no time recorded") and leaves them out of the waiting and
+-- late counts, so they do not flood Needs attention.
 
 alter table public.patient_inquiries add column if not exists contacted_at timestamptz;
 alter table public.patient_inquiries add column if not exists replied_at   timestamptz;
@@ -43,7 +50,7 @@ create function public.admin_inquiry_queue(p_limit integer default 200)
 returns table (id uuid, created_at timestamptz, provider_id uuid, provider_name text, patient_name text,
                language text, preferred_time text, message text, status text,
                contacted_at timestamptz, replied_at timestamptz, clinic_reply text, closed_at timestamptz,
-               appointment_on date)
+               appointment_on date, appointment_set_at timestamptz)
 language plpgsql
 stable
 security definer
@@ -57,7 +64,7 @@ begin
     select i.id, i.created_at, i.provider_id, i.provider_name, i.patient_name,
            i.language, i.preferred_time, i.message, i.status,
            i.contacted_at, i.replied_at, i.clinic_reply, i.closed_at,
-           i.appointment_on
+           i.appointment_on, i.appointment_set_at
       from public.patient_inquiries i
      order by i.created_at desc
      limit least(greatest(coalesce(p_limit, 200), 1), 500);

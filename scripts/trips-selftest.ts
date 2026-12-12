@@ -5,6 +5,7 @@
  */
 import { readFileSync } from 'node:fs';
 import { draftForTrip, draftPlan, planWindow, previewTrip, proposalChecks, toRaw, tripForModel, validateProposal, type PlanFacts } from '../src/utils/tripPlan';
+import { REQUEST_WORD, requestStage } from '../src/utils/tripRequests';
 import { bookingRegion, bookingSpan, checkKey, entriesOf, nextUp, placeBookings, sortTrips, timeline, tripChecks, tripDays, tripName, type BookingLike, type Trip, type TripItem } from '../src/utils/itinerary';
 
 let failed = 0;
@@ -283,6 +284,23 @@ console.log('words');
         const missing = keys.filter((k) => !(k in mine) && !(`${k}_one` in mine));
         check(`${lang}: every date-picker label has a My trips word`, missing.length === 0, missing);
     }
+}
+
+console.log('requests');
+{
+    // My trips must not say "The clinic replied" when the team only reached the clinic, or closed it unanswered (0072).
+    check('a new question is waiting', requestStage({ status: 'new' }) === 'waiting');
+    check('clinic contacted is still waiting, not replied', requestStage({ status: 'contacted' }) === 'waiting');
+    check('a recorded reply says the clinic replied', requestStage({ status: 'replied' }) === 'answered');
+    check('closed without a date says closed, not replied', requestStage({ status: 'closed' }) === 'closed');
+    check('an appointment date is confirmed whatever the status', requestStage({ status: 'contacted', appointment_on: '2026-12-20' }) === 'confirmed' && requestStage({ status: 'closed', appointment_on: '2026-12-20' }) === 'confirmed');
+    const en = JSON.parse(readFileSync('src/i18n/locales/en.json', 'utf8'));
+    const es = JSON.parse(readFileSync('src/i18n/locales/es.json', 'utf8'));
+    const word = (o: Record<string, Record<string, string>>, k: string) => o.mytrips[k.split('.')[1]];
+    for (const [stage, key] of Object.entries(REQUEST_WORD)) check(`request stage "${stage}" has words in EN and ES`, !!word(en, key) && !!word(es, key), key);
+    check('contacted does not read as a reply in either language', word(en, REQUEST_WORD[requestStage({ status: 'contacted' })]) === 'Waiting for the clinic' && word(es, REQUEST_WORD[requestStage({ status: 'contacted' })]) === 'Esperando a la clínica');
+    const page = readFileSync('src/pages/MyTripsPage.tsx', 'utf8');
+    check('the My trips request card uses requestStage', /REQUEST_WORD\[requestStage\(q\)\]/.test(page) && !/q\.status === 'new' \?/.test(page));
 }
 
 console.log(failed ? `\n${failed} check(s) FAILED` : '\nall checks passed');
