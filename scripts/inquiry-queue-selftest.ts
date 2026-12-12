@@ -84,6 +84,17 @@ check('an older contacted row with no time is not waiting or late', !awaitingRep
 check('pressing Clinic contacted on it gives it a time, so it waits again', awaitingReply({ ...legacyContacted, contacted_at: ago(1) }) && overdue({ ...legacyContacted, contacted_at: ago(1) }, NOW));
 check('stage line of an older contacted row does not claim it is waiting', !stageLine(legacyContacted, NOW).includes('waiting'), stageLine(legacyContacted, NOW));
 
+// The rows the database now leaves behind (checked there by supabase/tests/inquiry-queue/exercise.sql).
+// A date set then cleared in Trip requests: 0072's admin_request_confirm keeps a contact time.
+const dateCleared = row({ created_at: ago(30), status: 'contacted', contacted_at: ago(20) });
+check('a cleared appointment date waits again and is late after 24 h', awaitingReply(dateCleared) && overdue(dateCleared, NOW) && inView(dateCleared, 'waiting', NOW) && !inView(dateCleared, 'older', NOW));
+const sc = stageLine(dateCleared, NOW);
+check('stage line of a cleared date does not say "before this queue"', !sc.includes('before this queue') && sc.includes('waiting 30 h for the clinic'), sc);
+// An older contacted row closed then reopened: 0072 puts back 'contacted' (status_before_close), not 'new'.
+const legacyReopened = row({ ...legacyContacted });
+check('an older contacted row closed and reopened is still older, not waiting or late', !awaitingReply(legacyReopened) && !overdue(legacyReopened, NOW) && inView(legacyReopened, 'older', NOW));
+check('the same row reopened to new would be late (what 0072 now prevents)', overdue({ ...legacyContacted, status: 'new' }, NOW));
+
 check('an empty time means now (null)', localToIso('') === null && localToIso('   ') === null);
 check('a typed time becomes an ISO time', typeof localToIso('2026-12-11T09:10') === 'string' && localToIso('2026-12-11T09:10')!.endsWith('Z'));
 check('a broken time is refused', localToIso('not a date') === null);

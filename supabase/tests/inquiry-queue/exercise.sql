@@ -81,6 +81,39 @@ select public.admin_inquiry_mark('10000000-0000-0000-0000-00000000000d', 'reopen
 select 'reopening a question with an appointment date goes back to contacted, as 0065 sets it',
        (select status = 'contacted' and appointment_on is not null from public.admin_inquiry_queue(10) where patient_name = 'Eva');
 select 'the queue limit holds', (select count(*) from public.admin_inquiry_queue(1)) = 1;
+
+-- Close then Reopen on an older 'contacted' row (no contact time) keeps it contacted, still with no invented time.
+select public.admin_inquiry_mark('10000000-0000-0000-0000-00000000000c', 'closed');
+select public.admin_inquiry_mark('10000000-0000-0000-0000-00000000000c', 'reopen');
+select 'reopening an older contacted row keeps it contacted, with no invented time',
+       (select status = 'contacted' and contacted_at is null and closed_at is null from public.admin_inquiry_queue(20) where patient_name = 'Carla');
+select public.admin_inquiry_mark('10000000-0000-0000-0000-00000000000c', 'closed');
+select public.admin_inquiry_mark('10000000-0000-0000-0000-00000000000c', 'closed');
+select public.admin_inquiry_mark('10000000-0000-0000-0000-00000000000c', 'reopen');
+select 'closing twice still reopens to contacted', (select status = 'contacted' from public.admin_inquiry_queue(20) where patient_name = 'Carla');
+reset role;
+
+-- An appointment date set, then cleared, in Trip requests (admin_request_confirm).
+insert into public.patient_inquiries (id, created_at, provider_name, patient_name, contact, contact_kind, message, language, status) values
+  ('10000000-0000-0000-0000-00000000000f', now() - interval '30 hours', 'Clinica Cinco', 'Fay', '+1 555 0105', 'phone', 'Monday?', 'en', 'new');
+-- Same, but the date was set before 0072, so the row has no contacted_at.
+insert into public.patient_inquiries (id, created_at, provider_name, patient_name, contact, contact_kind, message, language, status, appointment_on, appointment_set_at) values
+  ('10000000-0000-0000-0000-000000000010', now() - interval '3 days', 'Clinica Seis', 'Gil', '+1 555 0106', 'phone', 'Tuesday?', 'en', 'contacted', date '2026-12-21', now() - interval '50 hours');
+set role authenticated;
+set test.uid = '00000000-0000-0000-0000-00000000000a';
+select public.admin_request_confirm('10000000-0000-0000-0000-00000000000f', date '2026-12-22', null, null);
+select 'setting a date moves new to contacted and records when',
+       (select status = 'contacted' and contacted_at > now() - interval '1 minute' and appointment_on = date '2026-12-22' from public.admin_inquiry_queue(20) where patient_name = 'Fay');
+select public.admin_request_confirm('10000000-0000-0000-0000-00000000000f', null, null, null);
+select 'clearing the date leaves a contact time, so the question waits again instead of looking older than the queue',
+       (select status = 'contacted' and contacted_at is not null and appointment_on is null and appointment_set_at is null from public.admin_inquiry_queue(20) where patient_name = 'Fay');
+select public.admin_request_confirm('10000000-0000-0000-0000-000000000010', null, null, null);
+select 'clearing a date set before 0072 uses when that date was recorded as the contact time',
+       (select status = 'contacted' and contacted_at between now() - interval '50 hours 1 minute' and now() - interval '49 hours 59 minutes' and appointment_on is null from public.admin_inquiry_queue(20) where patient_name = 'Gil');
+select public.admin_inquiry_mark('10000000-0000-0000-0000-00000000000a', 'contacted', now() - interval '29 hours');
+select public.admin_request_confirm('10000000-0000-0000-0000-00000000000a', date '2026-12-23', null, null);
+select 'setting a date keeps a contact time already recorded',
+       (select contacted_at < now() - interval '28 hours' from public.admin_inquiry_queue(20) where patient_name = 'Ana');
 reset role;
 select 'the queue never returns contact details',
        not exists (select 1 from information_schema.parameters p join information_schema.routines r on r.specific_name = p.specific_name

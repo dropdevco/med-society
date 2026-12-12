@@ -18,7 +18,9 @@
 -- An appointment date recorded in Admin → Trip requests (admin_request_confirm,
 -- 0065: appointment_on, appointment_set_at, status 'contacted') is the clinic's
 -- answer. The queue returns both columns and src/utils/inquiryQueue.ts counts
--- the date as the reply, timed by appointment_set_at. 0065 is left unchanged.
+-- the date as the reply, timed by appointment_set_at. 0072 redefines
+-- admin_request_confirm (at the end) only to also stamp contacted_at, so a
+-- question whose date is cleared again waits for the clinic.
 --
 -- Re-runnable. Nothing is backfilled: rows marked 'contacted' before this have
 -- no contacted_at. When they also have no appointment date, the queue lists them
@@ -29,6 +31,9 @@ alter table public.patient_inquiries add column if not exists contacted_at times
 alter table public.patient_inquiries add column if not exists replied_at   timestamptz;
 alter table public.patient_inquiries add column if not exists clinic_reply text;
 alter table public.patient_inquiries add column if not exists closed_at    timestamptz;
+-- The status a question had when it was closed, so Reopen can put back a
+-- 'contacted' that has no contacted_at (rows marked before this migration).
+alter table public.patient_inquiries add column if not exists status_before_close text;
 
 alter table public.patient_inquiries drop constraint if exists patient_inquiries_clinic_reply_len;
 alter table public.patient_inquiries add constraint patient_inquiries_clinic_reply_len
@@ -125,14 +130,19 @@ begin
          where id = p_id;
     elsif p_step = 'closed' then
         update public.patient_inquiries
-           set closed_at = v_at, status = 'closed'
+           set closed_at = v_at,
+               status_before_close = case when status = 'closed' then status_before_close else status end,
+               status = 'closed'
          where id = p_id;
     elsif p_step = 'reopen' then
-        -- Back to the furthest stage that has a record behind it.
+        -- Back to the furthest stage that has a record behind it, or the
+        -- 'contacted' it had before closing (older rows have no contacted_at).
         update public.patient_inquiries
            set closed_at = null,
+               status_before_close = null,
                status = case when replied_at is not null then 'replied'
-                             when contacted_at is not null or appointment_on is not null then 'contacted'
+                             when contacted_at is not null or appointment_on is not null
+                                  or status_before_close = 'contacted' then 'contacted'
                              else 'new' end
          where id = p_id;
     else
@@ -143,7 +153,44 @@ $$;
 revoke all on function public.admin_inquiry_mark(uuid, text, timestamptz, text) from public, anon;
 grant execute on function public.admin_inquiry_mark(uuid, text, timestamptz, text) to authenticated;
 
+/* ─── Trip requests: an appointment date also records the contact ──────── */
+
+-- 0065's admin_request_confirm, plus contacted_at. Setting a date moves 'new' to
+-- 'contacted', so it now also records when (unless a contact time is already
+-- there). Clearing the date keeps the row 'contacted' as 0065 did; if it has no
+-- contact time (date set before 0072) it takes the time the date was recorded.
+-- Either way the question waits for the clinic again, instead of looking like
+-- an older row marked contacted before this queue.
+create or replace function public.admin_request_confirm(p_id uuid, p_day date, p_time time, p_note text)
+returns void
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+    if not public.is_app_admin() then
+        raise exception 'admins only' using errcode = 'insufficient_privilege';
+    end if;
+    update public.patient_inquiries
+       set appointment_on = p_day,
+           appointment_time = case when p_day is null then null else p_time end,
+           appointment_note = case when p_day is null then null else nullif(btrim(left(coalesce(p_note, ''), 300)), '') end,
+           appointment_set_at = case when p_day is null then null else now() end,
+           contacted_at = coalesce(contacted_at, case when p_day is null then appointment_set_at else now() end),
+           status = case when p_day is not null and status = 'new' then 'contacted' else status end
+     where id = p_id;
+    if not found then
+        raise exception 'no such request' using errcode = 'no_data_found';
+    end if;
+    -- Touch the linked items so the trigger copies (or drops) the date.
+    update public.trip_items set updated_at = now() where inquiry_id = p_id;
+end
+$$;
+revoke all on function public.admin_request_confirm(uuid, date, time, text) from public, anon;
+grant execute on function public.admin_request_confirm(uuid, date, time, text) to authenticated;
+
 -- Rollback (by hand, if ever needed):
+--   re-run the admin_request_confirm block of 0065_trip_t4.sql (lines 106-132);
 --   drop function if exists public.admin_inquiry_mark(uuid, text, timestamptz, text);
 --   drop function if exists public.admin_inquiry_queue(integer);
 --   update public.patient_inquiries set status = 'contacted' where status = 'replied';
@@ -151,5 +198,5 @@ grant execute on function public.admin_inquiry_mark(uuid, text, timestamptz, tex
 --   alter table public.patient_inquiries add constraint patient_inquiries_status_check check (status in ('new', 'contacted', 'closed'));
 --   drop index if exists public.patient_inquiries_open_idx;
 --   alter table public.patient_inquiries drop constraint if exists patient_inquiries_clinic_reply_len;
---   alter table public.patient_inquiries drop column if exists closed_at, drop column if exists clinic_reply,
+--   alter table public.patient_inquiries drop column if exists status_before_close, drop column if exists closed_at, drop column if exists clinic_reply,
 --       drop column if exists replied_at, drop column if exists contacted_at;
