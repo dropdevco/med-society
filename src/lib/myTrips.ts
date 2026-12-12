@@ -83,12 +83,8 @@ export async function addRequest(tripId: string, q: MyInquiry) {
     }));
 }
 
-/** Questions sent in the last 120 days that aren't in a trip yet, newest first. */
-export function looseRequests(data: TripsData, now = new Date()): MyInquiry[] {
-    const linked = new Set(data.items.map((i) => i.inquiry_id).filter(Boolean));
-    const since = new Date(now.getTime() - 120 * 86400000).toISOString();
-    return data.inquiries.filter((q) => !linked.has(q.id) && q.status !== 'closed' && q.created_at >= since);
-}
+/** Questions not in a trip yet and not closed (src/utils/tripRequests.ts, checked by trips-selftest). */
+export { looseRequests } from '../utils/tripRequests';
 
 /** Turns the read-only link on or off (0064). Returns its token, or null when off. */
 export async function setShare(tripId: string, on: boolean, medical: boolean): Promise<string | null> {

@@ -5,6 +5,7 @@
  */
 import { readFileSync } from 'node:fs';
 import { draftForTrip, draftPlan, planWindow, previewTrip, proposalChecks, toRaw, tripForModel, validateProposal, type PlanFacts } from '../src/utils/tripPlan';
+import { REQUEST_WORD, looseRequests, requestStage } from '../src/utils/tripRequests';
 import { bookingRegion, bookingSpan, checkKey, entriesOf, nextUp, placeBookings, sortTrips, timeline, tripChecks, tripDays, tripName, type BookingLike, type Trip, type TripItem } from '../src/utils/itinerary';
 
 let failed = 0;
@@ -283,6 +284,41 @@ console.log('words');
         const missing = keys.filter((k) => !(k in mine) && !(`${k}_one` in mine));
         check(`${lang}: every date-picker label has a My trips word`, missing.length === 0, missing);
     }
+}
+
+console.log('requests');
+{
+    // My trips must not say "The clinic replied" when the team only reached the clinic, or closed it unanswered (0072).
+    check('a new question is waiting', requestStage({ status: 'new' }) === 'waiting');
+    check('clinic contacted is still waiting, not replied', requestStage({ status: 'contacted' }) === 'waiting');
+    check('a recorded reply says the clinic replied', requestStage({ status: 'replied' }) === 'answered');
+    check('an appointment date is confirmed whatever the status', requestStage({ status: 'contacted', appointment_on: '2026-12-20' }) === 'confirmed' && requestStage({ status: 'replied', appointment_on: '2026-12-20' }) === 'confirmed');
+
+    // The list the card is drawn from: what a patient can actually see.
+    const now = new Date('2026-12-12T12:00:00Z');
+    const q = (id: string, status: string, extra: Record<string, string | null> = {}) => ({ id, status, created_at: '2026-12-01T10:00:00Z', ...extra });
+    const rows = [
+        q('new', 'new'), q('contacted', 'contacted'), q('replied', 'replied'), q('dated', 'contacted', { appointment_on: '2026-12-20' }),
+        q('closed', 'closed'), q('closed-dated', 'closed', { appointment_on: '2026-12-20' }),
+        q('linked', 'new'), q('old', 'new', { created_at: '2026-07-01T10:00:00Z' }),
+    ];
+    const shown = looseRequests({ items: [{ inquiry_id: 'linked' }, { inquiry_id: null }], inquiries: rows }, now);
+    const ids = shown.map((r) => r.id);
+    check('My trips lists new, contacted, replied and dated questions', ['new', 'contacted', 'replied', 'dated'].every((id) => ids.includes(id)), ids.join(','));
+    check('a question the team closed is not listed, with or without a date', !ids.includes('closed') && !ids.includes('closed-dated'), ids.join(','));
+    check('a question already in a trip, or older than 120 days, is not listed', !ids.includes('linked') && !ids.includes('old'), ids.join(','));
+    check('the list keeps the order it was given', ids.join(',') === 'new,contacted,replied,dated', ids.join(','));
+    // Every word My trips can say must be reachable from a listed question, or the PR claims a word no one sees.
+    const reachable = new Set(shown.map((r) => requestStage(r)));
+    for (const stage of Object.keys(REQUEST_WORD)) check(`request stage "${stage}" is reachable from a listed question`, reachable.has(stage as keyof typeof REQUEST_WORD));
+    const en = JSON.parse(readFileSync('src/i18n/locales/en.json', 'utf8'));
+    const es = JSON.parse(readFileSync('src/i18n/locales/es.json', 'utf8'));
+    const word = (o: Record<string, Record<string, string>>, k: string) => o.mytrips[k.split('.')[1]];
+    for (const [stage, key] of Object.entries(REQUEST_WORD)) check(`request stage "${stage}" has words in EN and ES`, !!word(en, key) && !!word(es, key), key);
+    check('contacted does not read as a reply in either language', word(en, REQUEST_WORD[requestStage({ status: 'contacted' })]) === 'Waiting for the clinic' && word(es, REQUEST_WORD[requestStage({ status: 'contacted' })]) === 'Esperando a la clínica');
+    const page = readFileSync('src/pages/MyTripsPage.tsx', 'utf8');
+    check('the My trips request card uses requestStage', /REQUEST_WORD\[requestStage\(q\)\]/.test(page) && !/q\.status === 'new' \?/.test(page));
+    check('the My trips page draws its request cards from looseRequests', /const requests = data \? looseRequests\(data\)/.test(page) && /export \{ looseRequests \} from '\.\.\/utils\/tripRequests'/.test(readFileSync('src/lib/myTrips.ts', 'utf8')));
 }
 
 console.log(failed ? `\n${failed} check(s) FAILED` : '\nall checks passed');
