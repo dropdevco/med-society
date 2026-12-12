@@ -53,7 +53,7 @@ import { createHash, timingSafeEqual } from 'node:crypto';
 import { lookup as dnsLookup } from 'node:dns/promises';
 import { isIP } from 'node:net';
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { addDays, checkText, daysBetween, draftForTrip, draftPlan, nearestHotels, proposalChecks, toRaw, tripForModel, validateProposal, type PlanAsk, type PlanFacts, type Proposal, type Trip, type TripItem } from './_tripRules';
+import { addDays, checkText, daysBetween, draftForTrip, draftPlan, nearestHotels, proposalChecks, toRaw, tripForModel, validateProposal, type PlanAsk, type PlanFacts, type Proposal, type Trip, type TripItem } from './_tripRules.js';
 
 type Req = IncomingMessage & {
     body?: unknown;
