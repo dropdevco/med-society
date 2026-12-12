@@ -1,4 +1,5 @@
 import type { Specialty } from '../../src/types/provider';
+import { classifyEnglish } from './sweep-targets';
 
 /**
  * Specialty rules for Google-only businesses, used by promote-google.ts.
@@ -24,7 +25,7 @@ export function fold(s: string): string {
  * survey's keyword list in src/components/borderhealth/onboarding/logic.ts.
  */
 const SPECIALIST_RULES: [RegExp, Specialty][] = [
-  [/gastroenterolog|\bgastro\b|digestiv/, 'gastroenterology'],
+  [/gastroenterolog|\bgastro\b|digestiv|endoscop/, 'gastroenterology'],
   [/neumolog|pulmon|\blungs?\b|\btorax\b|toracic|thoracic surg/, 'thoracic_pulmonology'],
   [/neurolog|neurocirug|neurosurg/, 'neurology'],
   [/otorrino|otolaryng|audiolog/, 'otolaryngology'],
@@ -75,4 +76,45 @@ export function classifySpanish(types: string[], name: string): Specialty[] {
 
   if (!out.size) out.add('general');
   return [...out];
+}
+
+/** What a static sweep query says about the businesses it found. */
+export interface QueryInfo {
+  specialty: Specialty[];
+  generic: boolean;
+}
+
+/**
+ * US-side classifier (the san-diego target), in the order the importer applies it:
+ *   1. classifyEnglish on Google types + name;
+ *   2. a specialist named in the business name ('Digestive Health Center');
+ *   3. the first specific (non-generic) query in `foundVia` that has a specialty.
+ *
+ * In step 3, when that first query gives plain 'general' ('internal medicine
+ * doctor', 'family medicine doctor', 'general surgeon'), every text in `foundVia`
+ * is checked for a named specialist before settling on 'general'. sweep.ts appends
+ * to found_via in query order, and the primary-care searches run before
+ * 'gastroenterologist' and 'pulmonologist', so a GI or lung practice that Google
+ * also returned for an internal-medicine search would otherwise stay primary care.
+ * The cost: a primary-care practice that Google also returned for a specialist
+ * search moves to that specialty. 'general' is shown to patients as primary care,
+ * so hiding a specialist there is the worse error.
+ */
+export function classifyUs(
+  types: string[],
+  name: string,
+  foundVia: readonly string[],
+  querySpecialty: ReadonlyMap<string, QueryInfo>,
+): Specialty[] {
+  const byName = classifyEnglish(types, name);
+  if (byName.length) return byName;
+  // classifyEnglish has no gastroenterology rule; a name like
+  // 'Digestive Health Center' must not fall through to 'general'.
+  const specialist = specialistsIn(name);
+  if (specialist.length) return specialist;
+  for (const q of foundVia) {
+    const hit = querySpecialty.get(q);
+    if (hit && !hit.generic && hit.specialty.length) return refineGeneral(hit.specialty, q, ...foundVia);
+  }
+  return ['general'];
 }

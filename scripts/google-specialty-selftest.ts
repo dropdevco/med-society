@@ -4,7 +4,8 @@
  * care. Synthetic names only; no env, no network.
  *   npx tsx scripts/google-specialty-selftest.ts
  */
-import { classifySpanish, refineGeneral, specialistsIn } from './doctoralia/googleSpecialty';
+import { classifySpanish, classifyUs, refineGeneral, specialistsIn, type QueryInfo } from './doctoralia/googleSpecialty';
+import { buildStaticQueries, resolveTarget } from './doctoralia/sweep-targets';
 
 let failures = 0;
 const check = (label: string, ok: boolean, detail?: unknown) => {
@@ -52,6 +53,45 @@ check('specialistsIn: Pulmonary Associates', same(specialistsIn('Pulmonary Assoc
 // No false hits on ordinary names.
 for (const name of ['Family Medicine Clinic', 'Gastronomía Tijuana Café', 'Sharp Rees-Stealy', 'Clínica San José']) {
     check(`specialistsIn: nothing in "${name}"`, specialistsIn(name).length === 0, specialistsIn(name));
+}
+
+// US side end to end: classifyUs is what promote-google.ts runs for --target=san-diego.
+// The query map and the found_via order come from the real static query list, the
+// way promote-google.ts builds the map and sweep.ts appends to found_via.
+const sdQueries = buildStaticQueries(resolveTarget(['--target=san-diego']));
+const sdMap = new Map<string, QueryInfo>(
+    sdQueries.map((q) => [q.text, { specialty: q.specialty ?? [], generic: !!q.generic }]),
+);
+const sdOrder = sdQueries.map((q) => q.text);
+const foundVia = (...texts: string[]) => {
+    for (const t of texts) if (!sdMap.has(t)) throw new Error(`not a san-diego static query: ${t}`);
+    return [...texts].sort((a, b) => sdOrder.indexOf(a) - sdOrder.indexOf(b));
+};
+const IM = 'internal medicine doctor in San Diego, CA';
+const GS = 'general surgeon in San Diego, CA';
+const FM = 'family medicine doctor in San Diego, CA';
+const PCP = 'primary care physician in San Diego, CA';
+const GI = 'gastroenterologist in San Diego, CA';
+const ENDO = 'endoscopy center in San Diego, CA';
+const PULM = 'pulmonologist in San Diego, CA';
+check('san-diego query order: primary-care searches run before the specialist ones',
+    sdOrder.indexOf(IM) < sdOrder.indexOf(GI) && sdOrder.indexOf(GS) < sdOrder.indexOf(PULM), [IM, GI, GS, PULM].map((t) => sdOrder.indexOf(t)));
+const us: [string, string[], string[]][] = [
+    // The reviewer's case: plain name, an internal-medicine hit first.
+    ['John Smith, MD', foundVia(GI, IM), ['gastroenterology']],
+    ['John Smith, MD', foundVia(PULM, GS), ['thoracic_pulmonology']],
+    ['John Smith, MD', foundVia(PULM, FM, PCP, IM), ['thoracic_pulmonology']],
+    ['John Smith, MD', foundVia(GI), ['gastroenterology']],
+    ['John Smith, MD', foundVia(ENDO), ['gastroenterology']],
+    // Primary care with no specialist search stays primary care.
+    ['John Smith, MD', foundVia(IM, FM), ['general']],
+    ['John Smith, MD', [], ['general']],
+    // The name still wins over the searches.
+    ['San Diego Digestive Health', foundVia(PULM, IM), ['gastroenterology']],
+];
+for (const [name, via, want] of us) {
+    const got = classifyUs(['doctor'], name, via, sdMap);
+    check(`classifyUs: ${name} via [${via.map((t) => t.split(' in ')[0]).join(' → ')}] → ${want.join(', ')}`, same(got, want), got);
 }
 
 if (failures) { console.log(`\n${failures} failed`); process.exit(1); }

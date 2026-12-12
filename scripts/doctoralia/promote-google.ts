@@ -39,9 +39,9 @@ import * as crypto from 'crypto';
 import { createClient } from '@supabase/supabase-js';
 import { distanceMeters, nameSimilarity } from './load';
 import type { Specialty } from '../../src/types/provider';
-import { buildStaticQueries, classifyEnglish, isUsAddress, resolveTarget, usSideOfBorder } from './sweep-targets';
+import { buildStaticQueries, isUsAddress, resolveTarget, usSideOfBorder } from './sweep-targets';
 import { RECOVERY_ALLOWLIST, nameNorm, phoneNorm } from './recovery-allowlist';
-import { classifySpanish, refineGeneral, specialistsIn } from './googleSpecialty';
+import { classifySpanish, classifyUs, type QueryInfo } from './googleSpecialty';
 
 const argv = process.argv.slice(2);
 const commit = argv.includes('--commit');
@@ -105,7 +105,7 @@ interface GoogleRow {
 }
 
 /** Query text → specialty, for US rows whose name says nothing classifiable. */
-const querySpecialty = new Map<string, { specialty: Specialty[]; generic: boolean }>(
+const querySpecialty = new Map<string, QueryInfo>(
   target.querySource === 'static'
     ? buildStaticQueries(target).map((q) => [q.text, { specialty: q.specialty ?? [], generic: !!q.generic }])
     : [],
@@ -113,20 +113,7 @@ const querySpecialty = new Map<string, { specialty: Specialty[]; generic: boolea
 
 function classifyRow(g: GoogleRow): Specialty[] {
   if (!isUs) return classifySpanish(g.types ?? [], g.name);
-  const byName = classifyEnglish(g.types ?? [], g.name);
-  if (byName.length) return byName;
-  // classifyEnglish has no gastroenterology rule; a name like
-  // 'Digestive Health Center' must not fall through to 'general'.
-  const specialist = specialistsIn(g.name);
-  if (specialist.length) return specialist;
-  // Fall back to the first specific (non-generic) query that found it. Some
-  // static queries name a specialist but carry 'general' ('gastroenterologist',
-  // 'pulmonologist'); the query text corrects that.
-  for (const q of g.found_via ?? []) {
-    const hit = querySpecialty.get(q);
-    if (hit && !hit.generic && hit.specialty.length) return refineGeneral(hit.specialty, q);
-  }
-  return ['general'];
+  return classifyUs(g.types ?? [], g.name, g.found_via ?? [], querySpecialty);
 }
 
 function cityFor(g: GoogleRow): string {
