@@ -7,6 +7,7 @@ import { supabase } from '../lib/supabase';
 import { mockProviders } from '../data/providers';
 import { normalizeProvider } from '../utils/normalizeProvider';
 import { readProviderCache, writeProviderCache } from '../utils/providerCache';
+import { rowsAfterLoadFailure } from '../utils/directoryFallback';
 import { readAllByKeyset } from '../utils/keysetPages';
 import { DEFAULT_RADIUS_KM } from '../utils/geo';
 import { buildSearchIndex, tokenize } from '../utils/search';
@@ -316,9 +317,12 @@ export function useProviders() {
         // If it wins and has usable rows, paint immediately; the network
         // response replaces it for real once it arrives, and never the other
         // way around.
+        // Real rows the cache painted, kept if the network then fails.
+        let painted: Provider[] | null = null;
         readProviderCache(region).then((cached) => {
             if (!mounted || networkSettled || !cached || cached.length === 0) return;
-            setLoaded({ region, providers: cached.map(normalizeProvider) });
+            painted = cached.map(normalizeProvider);
+            setLoaded({ region, providers: painted });
         });
 
         fetchRegionOnce(region)
@@ -326,8 +330,8 @@ export function useProviders() {
                 networkSettled = true;
                 const providers = data.map(normalizeProvider);
                 // An empty region is a real answer (a region with no sweep
-                // yet); mock data only stands in when the directory itself
-                // is unreachable.
+                // yet); sample data only stands in, in local dev, when the
+                // directory itself is unreachable.
                 loadedRegions.set(region, providers);
                 // Cache the raw rows (pre-normalize), never mock data.
                 if (data.length > 0) void writeProviderCache(region, data);
@@ -336,11 +340,13 @@ export function useProviders() {
             .catch((err) => {
                 networkSettled = true;
                 if (err instanceof NoSupabaseClientError) {
-                    console.warn('[Supabase] client not initialized. Falling back to mock providers.');
+                    console.warn('[Supabase] client not initialized. Sample providers in dev only.');
                 } else {
                     console.error('[Supabase] Error fetching providers:', err);
                 }
-                if (mounted) setLoaded({ region, providers: mockFor(region) });
+                // Never the made-up sample clinics on the live site: the
+                // cached real rows if any were painted, otherwise nothing.
+                if (mounted) setLoaded({ region, providers: rowsAfterLoadFailure(painted, mockFor(region), import.meta.env.DEV) });
             });
 
         return () => {

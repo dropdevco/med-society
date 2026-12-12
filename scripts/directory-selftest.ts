@@ -6,6 +6,7 @@
 import { randomUUID } from 'node:crypto';
 import { readAllByKeyset, sliceBounds, type KeysetPage } from '../src/utils/keysetPages';
 import { insurerSections, isUsPlan } from '../src/utils/insurers';
+import { rowsAfterLoadFailure } from '../src/utils/directoryFallback';
 
 let failures = 0;
 const check = (label: string, ok: boolean, detail?: unknown) => {
@@ -66,6 +67,17 @@ check('a Tijuana-sized region takes about 16 requests, not 9 offset pages readin
     const typed = insurerSections(byCount, 'blue', ['AXA Seguros']);
     check('insurers: typing narrows, keeps a selected insurer visible', typed.length === 1 && JSON.stringify(typed[0].names) === JSON.stringify(['AXA Seguros', 'Blue Cross Blue Shield', 'Anthem Blue Cross']), typed);
     check('insurers: nothing matches, no sections', insurerSections(byCount, 'zzz', []).length === 0);
+}
+
+{
+    // A failed region load: never the made-up sample clinics outside `vite dev`.
+    const sample = [{ id: 'mock-1', phone: '+1 (915) 555-0101' }];
+    const cached = [{ id: 'real-1', phone: '+52 656 000 0000' }];
+    check('load failure, live site, nothing cached: empty, no sample clinics', rowsAfterLoadFailure(null, sample, false).length === 0);
+    check('load failure, live site, empty cache: empty', rowsAfterLoadFailure([], sample, false).length === 0);
+    check('load failure, live site, cache painted: keeps the cached real rows', JSON.stringify(rowsAfterLoadFailure(cached, sample, false)) === JSON.stringify(cached));
+    check('load failure, local dev, nothing cached: sample clinics', JSON.stringify(rowsAfterLoadFailure(null, sample, true)) === JSON.stringify(sample));
+    check('load failure, local dev, cache painted: cached real rows still win', JSON.stringify(rowsAfterLoadFailure(cached, sample, true)) === JSON.stringify(cached));
 }
 
 console.log(failures ? `\n${failures} check(s) FAILED` : '\nall checks passed');
