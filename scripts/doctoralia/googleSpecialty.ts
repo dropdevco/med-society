@@ -82,6 +82,20 @@ export function classifySpanish(types: string[], name: string): Specialty[] {
 export interface QueryInfo {
   specialty: Specialty[];
   generic: boolean;
+  /**
+   * The search runs in every town (pediatrician, OB-GYN, psychologist, urgent
+   * care, …), not only as a specialist search in the main area.
+   */
+  everyArea: boolean;
+}
+
+/** Query text → what it says, built the same way for promote-google.ts and the self-test. */
+export function queryInfoMap(
+  queries: readonly { text: string; specialty?: Specialty[]; generic?: boolean; everyArea?: boolean }[],
+): Map<string, QueryInfo> {
+  return new Map(
+    queries.map((q) => [q.text, { specialty: q.specialty ?? [], generic: !!q.generic, everyArea: !!q.everyArea }]),
+  );
 }
 
 /**
@@ -91,8 +105,10 @@ export interface QueryInfo {
  *   3. the first specific (non-generic) query in `foundVia` that has a specialty.
  *
  * In step 3, when that first query gives plain 'general' ('internal medicine
- * doctor', 'family medicine doctor', 'general surgeon'), a later query that
- * carries its own specialty ('cardiologist' → cardiology) is used instead; failing
+ * doctor', 'family medicine doctor', 'general surgeon'), a later specialist query
+ * that carries its own specialty ('cardiologist' → cardiology) is used instead
+ * (never one of the searches that run in every town, such as 'pediatrician' or
+ * 'urgent care', which family practices turn up in); failing
  * that, every text in `foundVia` is checked for a named specialist
  * ('gastroenterologist' and 'pulmonologist' carry 'general') before settling on
  * 'general'. sweep.ts appends to found_via in query order, and the primary-care
@@ -116,16 +132,19 @@ export function classifyUs(
   if (specialist.length) return specialist;
   const specific = foundVia
     .map((q) => querySpecialty.get(q))
-    .filter((hit): hit is QueryInfo => !!hit && !hit.generic && hit.specialty.length > 0)
-    .map((hit) => hit.specialty);
+    .filter((hit): hit is QueryInfo => !!hit && !hit.generic && hit.specialty.length > 0);
   if (!specific.length) return ['general'];
-  if (!isPlainGeneral(specific[0])) return specific[0];
-  // The first search said primary care. A later search that carries its own
-  // specialty ('cardiologist', 'psychiatrist') wins, so the business gets the
-  // same key it would get from that search alone. Only then look for a named
-  // specialist in the search texts ('gastroenterologist' carries 'general').
-  const later = specific.find((s) => !isPlainGeneral(s));
-  if (later) return later;
+  if (!isPlainGeneral(specific[0].specialty)) return specific[0].specialty;
+  // The first search said primary care. A later specialist search that carries
+  // its own specialty ('cardiologist', 'psychiatrist') wins, so the business gets
+  // the same key it would get from that search alone. The searches that run in
+  // every town ('pediatrician', 'urgent care', 'gynecologist OB-GYN',
+  // 'psychologist') do not: a family practice sees children, women and walk-ins,
+  // so Google returns it for those too, and it must stay primary care. Only then
+  // look for a named specialist in the search texts ('gastroenterologist'
+  // carries 'general').
+  const later = specific.find((hit) => !hit.everyArea && !isPlainGeneral(hit.specialty));
+  if (later) return later.specialty;
   return refineGeneral(['general'], ...foundVia);
 }
 

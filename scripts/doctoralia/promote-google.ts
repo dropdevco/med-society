@@ -41,7 +41,7 @@ import { distanceMeters, nameSimilarity } from './load';
 import type { Specialty } from '../../src/types/provider';
 import { buildStaticQueries, isUsAddress, resolveTarget, usSideOfBorder } from './sweep-targets';
 import { RECOVERY_ALLOWLIST, nameNorm, phoneNorm } from './recovery-allowlist';
-import { classifySpanish, classifyUs, type QueryInfo } from './googleSpecialty';
+import { classifySpanish, classifyUs, queryInfoMap, type QueryInfo } from './googleSpecialty';
 
 const argv = process.argv.slice(2);
 const commit = argv.includes('--commit');
@@ -105,10 +105,8 @@ interface GoogleRow {
 }
 
 /** Query text → specialty, for US rows whose name says nothing classifiable. */
-const querySpecialty = new Map<string, QueryInfo>(
-  target.querySource === 'static'
-    ? buildStaticQueries(target).map((q) => [q.text, { specialty: q.specialty ?? [], generic: !!q.generic }])
-    : [],
+const querySpecialty: Map<string, QueryInfo> = queryInfoMap(
+  target.querySource === 'static' ? buildStaticQueries(target) : [],
 );
 
 function classifyRow(g: GoogleRow): Specialty[] {

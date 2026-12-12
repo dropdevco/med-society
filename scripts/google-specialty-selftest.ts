@@ -4,7 +4,7 @@
  * care. Synthetic names only; no env, no network.
  *   npx tsx scripts/google-specialty-selftest.ts
  */
-import { classifySpanish, classifyUs, refineGeneral, specialistsIn, type QueryInfo } from './doctoralia/googleSpecialty';
+import { classifySpanish, classifyUs, queryInfoMap, refineGeneral, specialistsIn } from './doctoralia/googleSpecialty';
 import { buildStaticQueries, resolveTarget } from './doctoralia/sweep-targets';
 
 let failures = 0;
@@ -57,11 +57,9 @@ for (const name of ['Family Medicine Clinic', 'Gastronomía Tijuana Café', 'Sha
 
 // US side end to end: classifyUs is what promote-google.ts runs for --target=san-diego.
 // The query map and the found_via order come from the real static query list, the
-// way promote-google.ts builds the map and sweep.ts appends to found_via.
+// way promote-google.ts builds the map (queryInfoMap) and sweep.ts appends to found_via.
 const sdQueries = buildStaticQueries(resolveTarget(['--target=san-diego']));
-const sdMap = new Map<string, QueryInfo>(
-    sdQueries.map((q) => [q.text, { specialty: q.specialty ?? [], generic: !!q.generic }]),
-);
+const sdMap = queryInfoMap(sdQueries);
 const sdOrder = sdQueries.map((q) => q.text);
 const foundVia = (...texts: string[]) => {
     for (const t of texts) if (!sdMap.has(t)) throw new Error(`not a san-diego static query: ${t}`);
@@ -96,6 +94,20 @@ const us: [string, string[], string[]][] = [
     ['John Smith, MD', foundVia(PSY, PCP), ['mental_health']],
     ['John Smith, MD', foundVia(CTS), ['cardiology']],
     ['John Smith, MD', foundVia(CTS, IM), ['cardiology']],
+    // The searches that run in every town (pediatrician, OB-GYN, psychologist,
+    // urgent care) are ones a family practice often turns up in. They must not
+    // move a primary-care hit out of primary care; only specialist searches can.
+    ['Maria Lopez, MD', foundVia('family medicine doctor in Chula Vista, CA', 'pediatrician in Chula Vista, CA'), ['general']],
+    ['Maria Lopez, MD', foundVia(PCP, 'urgent care in San Diego, CA'), ['general']],
+    ['Maria Lopez, MD', foundVia('family medicine doctor in National City, CA', 'gynecologist OB-GYN in National City, CA'), ['general']],
+    ['Maria Lopez, MD', foundVia(FM, 'psychologist in San Diego, CA'), ['general']],
+    ['Maria Lopez, MD', foundVia(FM, 'pediatrician in San Diego, CA', 'urgent care in San Diego, CA'), ['general']],
+    // A town-wide search in between does not stop a later specialist search from winning.
+    ['John Smith, MD', foundVia(FM, 'pediatrician in San Diego, CA', CARD), ['cardiology']],
+    ['John Smith, MD', foundVia(FM, 'urgent care in San Diego, CA', GI), ['gastroenterology']],
+    // On their own, or first, the town-wide searches still give their key, as on main.
+    ['Maria Lopez, MD', foundVia('pediatrician in San Diego, CA'), ['pediatrics']],
+    ['Maria Lopez, MD', foundVia('urgent care in San Diego, CA'), ['urgent_care']],
     // Primary care with no specialist search stays primary care.
     ['John Smith, MD', foundVia(IM, FM), ['general']],
     ['John Smith, MD', [], ['general']],
