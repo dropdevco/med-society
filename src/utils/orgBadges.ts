@@ -79,16 +79,20 @@ export const orgName = (slug: string) => ORG_NAMES[slug] ?? slug.split('-').map(
  * cannot show. Null when the date is missing or unreadable, so nothing is
  * claimed without a date behind it.
  *
- * The two sentences live here rather than in src/i18n/locales while open PR #70
- * holds those files; they can move to `badges.verifiedAsOf` once it lands.
+ * The sentence is `badges.verifiedAsOf` in src/i18n/locales; pass the caller's
+ * `t` from useTranslation(). This function only picks and formats the date.
  */
-export function verifiedAsOf(iso: string | null | undefined, language: string): string | null {
+export function verifiedAsOf(
+    iso: string | null | undefined,
+    language: string,
+    t: (key: 'badges.verifiedAsOf', options: { date: string }) => string,
+): string | null {
     if (!iso) return null;
     const when = new Date(iso);
     if (Number.isNaN(when.getTime())) return null;
     const es = language.toLowerCase().startsWith('es');
-    const day = when.toLocaleDateString(es ? 'es-MX' : 'en-US', { dateStyle: 'medium', timeZone: 'UTC' });
-    return es ? `Verificado al ${day}` : `Verified as of ${day}`;
+    const date = when.toLocaleDateString(es ? 'es-MX' : 'en-US', { dateStyle: 'medium', timeZone: 'UTC' });
+    return t('badges.verifiedAsOf', { date });
 }
 
 export const AFFILIATIONS_ON_CARD = 2;

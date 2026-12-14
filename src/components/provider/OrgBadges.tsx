@@ -32,7 +32,7 @@ function Detail({ badge }: { badge: ProviderBadge }) {
         [t('badges.validFrom'), day(badge.valid_from)],
         [t('badges.validTo'), day(badge.valid_to)],
     ];
-    const verified = verifiedAsOf(badge.confirmed_at, i18n.language);
+    const verified = verifiedAsOf(badge.confirmed_at, i18n.language, t);
     return (
         <div className="ms-orgdetail" onClick={(e) => { e.preventDefault(); e.stopPropagation(); }}>
             <strong>{badge.label || badge.name}</strong>
