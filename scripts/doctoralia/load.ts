@@ -18,7 +18,7 @@
 import * as fs from 'fs';
 import * as crypto from 'crypto';
 import { pathToFileURL } from 'url';
-import { createClient } from '@supabase/supabase-js';
+import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { CITY_SLUG, OUT_DIR, PROFILES_FILE } from './config';
 import { priceFromOf, servicesOf } from './backfill-services';
 import type { EmailRecord } from './emails';
@@ -43,14 +43,21 @@ function loadEnv() {
   return out;
 }
 
-const env = loadEnv();
-const SUPABASE_URL = env.VITE_SUPABASE_URL;
-const SERVICE_KEY = env.SUPABASE_SERVICE_ROLE_KEY;
-if (!SUPABASE_URL || !SERVICE_KEY) {
-  console.error('✖ VITE_SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY must be set (.env.local).');
-  process.exit(1);
+// The client is made on first use, not on import: selftest.ts imports the pure
+// helpers below and must run without any keys.
+let client: SupabaseClient | undefined;
+function db() {
+  if (client) return client;
+  const env = loadEnv();
+  const SUPABASE_URL = env.VITE_SUPABASE_URL;
+  const SERVICE_KEY = env.SUPABASE_SERVICE_ROLE_KEY;
+  if (!SUPABASE_URL || !SERVICE_KEY) {
+    console.error('✖ VITE_SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY must be set (.env.local).');
+    process.exit(1);
+  }
+  client = createClient(SUPABASE_URL, SERVICE_KEY);
+  return client;
 }
-const supabase = createClient(SUPABASE_URL, SERVICE_KEY);
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -233,7 +240,7 @@ async function stage() {
   for (let i = 0; i < doctors.length; i += 200) {
     const chunk = doctors.slice(i, i + 200);
     await withRetry('doctoralia_doctors upsert', async () => {
-      const { error } = await supabase.from('doctoralia_doctors').upsert(chunk, { onConflict: 'doctoralia_id' });
+      const { error } = await db().from('doctoralia_doctors').upsert(chunk, { onConflict: 'doctoralia_id' });
       if (error) throw new Error(`doctoralia_doctors upsert failed: ${error.message}`);
     });
     process.stdout.write(`\r  doctors ${Math.min(i + 200, doctors.length)}/${doctors.length}`);
@@ -284,7 +291,7 @@ async function stage() {
     const batch = profiles.slice(i, i + 100);
     const ids = batch.map((p) => p.doctoraliaId);
     await withRetry('clear addresses', async () => {
-      const { error } = await supabase.from('doctoralia_addresses').delete().in('doctoralia_id', ids);
+      const { error } = await db().from('doctoralia_addresses').delete().in('doctoralia_id', ids);
       if (error) throw new Error(error.message);
     });
 
@@ -299,7 +306,7 @@ async function stage() {
     const bulkRows = bulk.flatMap((p) => p.addresses.map((a) => addressRow(p, a)));
     if (bulkRows.length) {
       const inserted = await withRetry('insert addresses', async () => {
-        const { data, error } = await supabase.from('doctoralia_addresses').insert(bulkRows).select('id,doctoralia_id,address_id');
+        const { data, error } = await db().from('doctoralia_addresses').insert(bulkRows).select('id,doctoralia_id,address_id');
         if (error) throw new Error(error.message);
         return data!;
       });
@@ -310,7 +317,7 @@ async function stage() {
     for (const p of single) {
       for (const a of p.addresses) {
         const row = await withRetry(`address ${p.doctoraliaId}`, async () => {
-          const { data, error } = await supabase.from('doctoralia_addresses').insert(addressRow(p, a)).select('id').single();
+          const { data, error } = await db().from('doctoralia_addresses').insert(addressRow(p, a)).select('id').single();
           if (error) throw new Error(error.message);
           return data!;
         });
@@ -320,7 +327,7 @@ async function stage() {
     for (let j = 0; j < services.length; j += 1000) {
       const chunk = services.slice(j, j + 1000);
       await withRetry('insert services', async () => {
-        const { error } = await supabase.from('doctoralia_services').insert(chunk);
+        const { error } = await db().from('doctoralia_services').insert(chunk);
         if (error) throw new Error(error.message);
       });
     }
@@ -334,7 +341,7 @@ async function stage() {
     const uniqueReviews = [...new Map(reviews.map((r) => [`${r.doctoralia_id}|${r.author}|${r.published_at}`, r])).values()];
     if (uniqueReviews.length) {
       await withRetry('upsert reviews', async () => {
-        const { error } = await supabase
+        const { error } = await db()
           .from('doctoralia_reviews')
           .upsert(uniqueReviews, { onConflict: 'doctoralia_id,author,published_at', ignoreDuplicates: true });
         if (error) throw new Error(error.message);
@@ -362,7 +369,7 @@ interface ProviderRow {
 async function fetchProviders(): Promise<ProviderRow[]> {
   const all: ProviderRow[] = [];
   for (let from = 0; ; from += 1000) {
-    const { data, error } = await supabase
+    const { data, error } = await db()
       .from('providers')
       .select('id,name,city,lat,lng,phone,source,"doctoraliaId"')
       .range(from, from + 999);
@@ -473,7 +480,7 @@ async function match() {
 
   for (let i = 0; i < updates.length; i += 200) {
     for (const u of updates.slice(i, i + 200)) {
-      const { error } = await supabase
+      const { error } = await db()
         .from('doctoralia_doctors')
         .update({
           provider_id: u.provider_id,
@@ -505,7 +512,7 @@ async function promote() {
     google_match_type: string | null;
   }[] = [];
   for (let from = 0; ; from += 1000) {
-    const { data: page, error } = await supabase
+    const { data: page, error } = await db()
       .from('doctoralia_doctors')
       .select('doctoralia_id,google_phone,google_website,google_place_id,google_match_type')
       .eq('review_status', 'approved')
@@ -599,19 +606,19 @@ async function promote() {
       continue;
     }
 
-    const { error: insErr } = await supabase.from('providers').insert(providerRow);
+    const { error: insErr } = await db().from('providers').insert(providerRow);
     if (insErr) {
       // A duplicate googlePlaceId means this entity IS an existing provider that
       // the name matcher missed — the unique index caught what we didn't. Link
       // to that row instead of dropping the entity on the floor.
       if (insErr.message.includes('googlePlaceId') && providerRow.googlePlaceId) {
-        const { data: existing } = await supabase
+        const { data: existing } = await db()
           .from('providers')
           .select('id')
           .eq('googlePlaceId', providerRow.googlePlaceId)
           .maybeSingle();
         if (existing) {
-          await supabase
+          await db()
             .from('doctoralia_doctors')
             .update({
               provider_id: existing.id,
@@ -628,11 +635,11 @@ async function promote() {
       console.error(`  ✖ insert failed for ${p.name}: ${insErr.message}`);
       continue;
     }
-    await supabase
+    await db()
       .from('doctoralia_doctors')
       .update({ provider_id: providerRow.id, updated_at: new Date().toISOString() })
       .eq('doctoralia_id', p.doctoraliaId);
-    const { error: dErr } = await supabase
+    const { error: dErr } = await db()
       .from('provider_details')
       .upsert(detailsRow(providerRow.id, p), { onConflict: 'provider_id' });
     if (dErr) console.error(`  ✖ provider_details failed for ${p.name}: ${dErr.message}`);
@@ -728,7 +735,7 @@ async function details() {
 
   const rows: { id: string; doctoraliaId: string; source: string | null; imageUrl: string | null; galleryUrls: string[] | null; socials: Record<string, string> | null; email: string | null; website: string | null }[] = [];
   for (let from = 0; ; from += 1000) {
-    const { data, error } = await supabase
+    const { data, error } = await db()
       .from('providers')
       .select('id,"doctoraliaId",source,"imageUrl","galleryUrls",socials,email,website')
       .not('doctoraliaId', 'is', null)
@@ -763,7 +770,7 @@ async function details() {
   for (let i = 0; i < all.length; i += 200) {
     const chunk = all.slice(i, i + 200);
     await withRetry('provider_details upsert', async () => {
-      const { error } = await supabase.from('provider_details').upsert(chunk, { onConflict: 'provider_id' });
+      const { error } = await db().from('provider_details').upsert(chunk, { onConflict: 'provider_id' });
       if (error) throw new Error(error.message);
     });
     process.stdout.write(`\r  details ${Math.min(i + 200, all.length)}/${all.length}`);
@@ -771,7 +778,7 @@ async function details() {
   console.log();
   for (const [i, { id, patch }] of patches.entries()) {
     await withRetry(`fill ${id}`, async () => {
-      const { error } = await supabase.from('providers').update(patch).eq('id', id);
+      const { error } = await db().from('providers').update(patch).eq('id', id);
       if (error) throw new Error(error.message);
     });
     if ((i + 1) % 100 === 0 || i === patches.length - 1) process.stdout.write(`\r  filled ${i + 1}/${patches.length}`);
@@ -783,6 +790,7 @@ async function details() {
 const isMain = process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href;
 
 if (isMain) {
+  db(); // fail fast on missing keys, as before
   void (async () => {
   if (phase === 'stage') await stage();
   else if (phase === 'match') await match();

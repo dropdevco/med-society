@@ -20,7 +20,7 @@
  */
 import * as fs from 'fs';
 import { pathToFileURL } from 'url';
-import { createClient } from '@supabase/supabase-js';
+import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { PROFILES_FILE } from './config';
 import { parsePrice } from './load';
 import type { DoctoraliaProfile } from './types';
@@ -41,8 +41,16 @@ function loadEnv() {
   return out;
 }
 
-const env = loadEnv();
-const supabase = createClient(env.VITE_SUPABASE_URL!, env.SUPABASE_SERVICE_ROLE_KEY!);
+// Made on first use, not on import, so servicesOf() and priceFromOf() (and
+// load.ts, which imports them) can be tested without keys.
+let client: SupabaseClient | undefined;
+function db() {
+  if (!client) {
+    const env = loadEnv();
+    client = createClient(env.VITE_SUPABASE_URL!, env.SUPABASE_SERVICE_ROLE_KEY!);
+  }
+  return client;
+}
 
 function readJsonl<T>(file: string, key: (row: T) => string): Map<string, T> {
   const out = new Map<string, T>();
@@ -180,7 +188,7 @@ async function run() {
 
   const providers: Row[] = [];
   for (let from = 0; ; from += 1000) {
-    const { data, error } = await supabase
+    const { data, error } = await db()
       .from('providers')
       .select('id,name,"doctoraliaId","priceFromMxn",services')
       .not('doctoraliaId', 'is', null)
@@ -257,7 +265,7 @@ async function run() {
 
   let updated = 0;
   for (const { row, services, priceFrom } of toWrite) {
-    const { error } = await supabase
+    const { error } = await db()
       .from('providers')
       .update({ services, priceFromMxn: priceFrom })
       .eq('id', row.id);

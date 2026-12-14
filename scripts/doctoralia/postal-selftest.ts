@@ -29,3 +29,4 @@ for (const [address, expected] of cases) {
 }
 console.log(failed ? `\n${failed} failing` : '\nall passing');
 process.exit(failed ? 1 : 0);
+process.exit(failed ? 1 : 0);
