@@ -44,6 +44,8 @@ export interface SweepQuery {
   /** Known for the static (English) lists; unknown for the Doctoralia labels. */
   specialty?: Specialty[];
   generic?: boolean;
+  /** Static list only: the category runs in every town, not just the main area. */
+  everyArea?: boolean;
 }
 
 export interface SweepTarget {
@@ -353,6 +355,7 @@ export function buildStaticQueries(target: SweepTarget): SweepQuery[] {
         radiusM: a.radiusM,
         specialty: c.specialty,
         generic: c.generic,
+        everyArea: c.everyArea,
       });
     }
   }

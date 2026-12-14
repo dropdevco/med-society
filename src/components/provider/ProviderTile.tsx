@@ -5,8 +5,7 @@ import { ratingOf } from '../../utils/rating';
 import { hueOf } from '../../utils/images';
 import { usePortraitPhoto } from '../../hooks/usePortraitPhoto';
 import { formatPrice } from '../../utils/currency';
-import { profileViews } from '../../utils/profileViews';
-import { IconStar, IconViews, SpecialtyIcon } from '../icons/Icons';
+import { IconStar, SpecialtyIcon } from '../icons/Icons';
 import { placeLabel } from '../../utils/place';
 import { isPlainClick } from '../../utils/linkClick';
 
@@ -36,8 +35,6 @@ interface ProviderTileProps {
 export function ProviderTile({ provider, onClick, priority = false }: ProviderTileProps) {
     const rating = ratingOf(provider);
     const { t, i18n } = useTranslation();
-    // Placeholder, not measured traffic — see profileViews.ts.
-    const providerViews = profileViews(provider);
     // Falls back to a live Google Places photo when there is no usable
     // `imageUrl` — see usePortraitPhoto. Without it, a tile in the Discover
     // rows showed the specialty monogram for a clinic whose own drawer
@@ -188,19 +185,6 @@ export function ProviderTile({ provider, onClick, priority = false }: ProviderTi
                             background: accent, flexShrink: 0,
                         }} />
                         {side}
-                    </p>
-
-                    {/* Placeholder until real view tracking exists — see profileViews.ts. */}
-                    <p style={{
-                        fontSize: '0.78rem', color: 'var(--gray-500)',
-                        display: 'flex', alignItems: 'center', gap: '0.3rem',
-                    }}>
-                        <IconViews size={12} />
-                        {t('card.profileViews', {
-                            count: providerViews,
-                            formatted: providerViews.toLocaleString(i18n.language),
-                            defaultValue: `${providerViews} profile views`,
-                        })}
                     </p>
 
                     {provider.priceFromMxn != null && (
