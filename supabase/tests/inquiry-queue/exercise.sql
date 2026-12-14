@@ -53,7 +53,11 @@ select public.admin_inquiry_mark('10000000-0000-0000-0000-00000000000a', 'replie
 select 'replied keeps the trimmed answer and its time',
        (select status = 'replied' and clinic_reply = 'Yes, 9 to 5, no appointment needed.' and replied_at < now() - interval '9 hours' from public.admin_inquiry_queue(10) where patient_name = 'Ana');
 select public.admin_inquiry_mark('10000000-0000-0000-0000-00000000000a', 'replied', null, 'Corrected answer');
-select 'recording again corrects the answer', (select clinic_reply = 'Corrected answer' from public.admin_inquiry_queue(10) where patient_name = 'Ana');
+select 'recording again with no time corrects the answer and keeps the reply time',
+       (select clinic_reply = 'Corrected answer' and replied_at between now() - interval '10 hours 1 minute' and now() - interval '9 hours 59 minutes' from public.admin_inquiry_queue(10) where patient_name = 'Ana');
+select public.admin_inquiry_mark('10000000-0000-0000-0000-00000000000a', 'replied', now() - interval '8 hours', 'Corrected answer');
+select 'recording again with a time corrects the reply time',
+       (select replied_at between now() - interval '8 hours 1 minute' and now() - interval '7 hours 59 minutes' from public.admin_inquiry_queue(10) where patient_name = 'Ana');
 select public.admin_inquiry_mark('10000000-0000-0000-0000-00000000000a', 'contacted', now() - interval '29 hours');
 select 'marking contacted again does not undo the reply', (select status = 'replied' from public.admin_inquiry_queue(10) where patient_name = 'Ana');
 

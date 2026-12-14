@@ -83,8 +83,10 @@ grant execute on function public.admin_inquiry_queue(integer) to authenticated;
 -- p_step: 'contacted' | 'replied' | 'closed' | 'reopen' | 'undo-contacted' | 'undo-replied'.
 -- p_at: when it happened (default now). Not in the future, not before the question.
 -- p_reply: what the clinic said; required for 'replied'.
--- Recording a step again overwrites its time (and answer): that corrects a
--- wrong time or wording. A step recorded on the wrong question, or before it
+-- Recording a step again with a time overwrites that time: that corrects a
+-- wrong time. Recording 'replied' again with no time corrects only the
+-- wording and keeps the reply time already on record, so fixing a typo the
+-- next day does not turn a 10 h reply into a 34 h one. A step recorded on the wrong question, or before it
 -- happened, is withdrawn with 'undo-contacted' / 'undo-replied', which clear
 -- its time (and the answer) and put the status back to the furthest stage
 -- still on record. Withdraws are refused on closed rows (reopen first) and
@@ -134,7 +136,7 @@ begin
             raise exception 'the answer is over 2000 characters' using errcode = 'invalid_parameter_value';
         end if;
         update public.patient_inquiries
-           set replied_at = v_at,
+           set replied_at = case when p_at is null and replied_at is not null then replied_at else v_at end,
                clinic_reply = v_reply,
                status = case when status = 'closed' then 'closed' else 'replied' end
          where id = p_id;

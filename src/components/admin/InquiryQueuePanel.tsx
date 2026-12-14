@@ -76,7 +76,7 @@ function QueueItem({ r, late, now, onSaved }: { r: QueueRow; late: boolean; now:
             {r.clinic_reply && <p style={{ whiteSpace: 'pre-wrap', margin: '6px 0' }}><b>Clinic said:</b> {r.clinic_reply}</p>}
             <span className="adm-tools" style={{ margin: '8px 0 0', flexWrap: 'wrap', alignItems: 'flex-end' }}>
                 {!closed && <>
-                    <label className="adm-sel">When (empty = now)<input className="adm-input" type="datetime-local" value={when} onChange={(e) => setWhen(e.target.value)} /></label>
+                    <label className="adm-sel">{r.replied_at ? 'When (empty = now; Update reply keeps the saved reply time)' : 'When (empty = now)'}<input className="adm-input" type="datetime-local" value={when} onChange={(e) => setWhen(e.target.value)} /></label>
                     <label className="adm-sel" style={{ flex: '1 1 18rem' }}>The clinic’s answer
                         <textarea className="adm-input adm-input-lg" rows={2} maxLength={2000} value={reply} onChange={(e) => setReply(e.target.value)} placeholder="What the clinic said, as close to their words as you can" />
                     </label>
