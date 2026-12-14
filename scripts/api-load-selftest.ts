@@ -31,7 +31,6 @@ import { fileURLToPath } from 'node:url';
  * until its entry is removed, so this list cannot go stale.
  */
 const KNOWN_BROKEN: Record<string, string> = {
-    'agent.ts': 'extension-less import of ./_tripRules, dropdevco/med-society#74',
 };
 
 let failures = 0;
