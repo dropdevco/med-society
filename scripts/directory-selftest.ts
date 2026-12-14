@@ -6,6 +6,7 @@
 import { randomUUID } from 'node:crypto';
 import { readAllByKeyset, sliceBounds, type KeysetPage } from '../src/utils/keysetPages';
 import { insurerSections, isUsPlan } from '../src/utils/insurers';
+import { loadProvider, loadRegion, rowsAfterLoadFailure } from '../src/utils/directoryFallback';
 
 let failures = 0;
 const check = (label: string, ok: boolean, detail?: unknown) => {
@@ -68,5 +69,67 @@ check('a Tijuana-sized region takes about 16 requests, not 9 offset pages readin
     check('insurers: nothing matches, no sections', insurerSections(byCount, 'zzz', []).length === 0);
 }
 
-console.log(failures ? `\n${failures} check(s) FAILED` : '\nall checks passed');
+{
+    // A failed region load: never the made-up sample clinics outside `vite dev`.
+    const sample = [{ id: 'mock-1', phone: '+1 (915) 555-0101' }];
+    const cached = [{ id: 'real-1', phone: '+52 656 000 0000' }];
+    check('load failure, live site, nothing cached: empty, no sample clinics', rowsAfterLoadFailure(null, sample, false).length === 0);
+    check('load failure, live site, empty cache: empty', rowsAfterLoadFailure([], sample, false).length === 0);
+    check('load failure, live site, cache painted: keeps the cached real rows', JSON.stringify(rowsAfterLoadFailure(cached, sample, false)) === JSON.stringify(cached));
+    check('load failure, local dev, nothing cached: sample clinics', JSON.stringify(rowsAfterLoadFailure(null, sample, true)) === JSON.stringify(sample));
+    check('load failure, local dev, cache painted: cached real rows still win', JSON.stringify(rowsAfterLoadFailure(cached, sample, true)) === JSON.stringify(cached));
+}
+
+await (async () => {
+    // The hook's load order (src/hooks/useProviders.ts runs loadRegion): when
+    // the network fails before the cache read answers, wait for the cache.
+    type Raw = { id: string };
+    const later = <T>(ms: number, v: T) => new Promise<T>((r) => setTimeout(() => r(v), ms));
+    const failAfter = (ms: number) => new Promise<Raw[]>((_, rej) => setTimeout(() => rej(new Error('offline')), ms));
+    const run = async (o: { cache: () => Promise<Raw[] | null>; fetch: () => Promise<Raw[]>; dev: boolean; mounted?: () => boolean }) => {
+        const painted: string[][] = [];
+        await loadRegion<Raw, Raw>({
+            readCache: o.cache, fetchRows: o.fetch, normalize: (r) => r,
+            sample: () => [{ id: 'ep-001' }], dev: o.dev,
+            isMounted: o.mounted ?? (() => true),
+            paint: (rows) => painted.push(rows.map((r) => r.id)),
+        });
+        await later(30, null); // let any late cache paint land
+        return painted;
+    };
+    const last = (p: string[][]) => JSON.stringify(p.at(-1));
+
+    let p = await run({ cache: () => later(20, [{ id: 'real-1' }]), fetch: () => failAfter(1), dev: false });
+    check('load order, live site, offline, cache slower than the failure: keeps the cached real rows', last(p) === '["real-1"]', p);
+    p = await run({ cache: () => later(1, [{ id: 'real-1' }]), fetch: () => failAfter(10), dev: false });
+    check('load order, live site, cache faster than the failure: cached real rows stay', last(p) === '["real-1"]', p);
+    p = await run({ cache: () => later(20, null), fetch: () => failAfter(1), dev: false });
+    check('load order, live site, nothing cached: empty, no sample clinics', last(p) === '[]', p);
+    p = await run({ cache: () => Promise.reject(new Error('idb')), fetch: () => failAfter(1), dev: false });
+    check('load order, live site, cache read throws: empty, no sample clinics', last(p) === '[]', p);
+    p = await run({ cache: () => later(20, null), fetch: () => failAfter(1), dev: true });
+    check('load order, local dev, nothing cached: sample clinics', last(p) === '["ep-001"]', p);
+    p = await run({ cache: () => later(20, [{ id: 'stale' }]), fetch: () => later(1, [{ id: 'fresh' }]), dev: false });
+    check('load order, network wins: a slower cache never replaces fresh rows', JSON.stringify(p) === '[["fresh"]]', p);
+    p = await run({ cache: () => later(20, [{ id: 'real-1' }]), fetch: () => failAfter(1), dev: false, mounted: () => false });
+    check('load order, unmounted: nothing painted', p.length === 0, p);
+})();
+
+await (async () => {
+    // The provider page (src/hooks/useProvider.ts runs loadProvider): an old
+    // link to a sample id is "not found" on the live site.
+    const sample = [{ id: 'ep-001', name: 'Sample clinic' }];
+    const norm = (r: { id: string; name: string }) => r;
+    const none = async () => null;
+    const fails = async (): Promise<{ id: string; name: string } | null> => { throw new Error('offline'); };
+    const real = async (id: string) => ({ id, name: 'Real clinic' });
+    check('provider page, live site, sample id not in the database: not found', (await loadProvider('ep-001', none, norm, sample, false)) === null);
+    check('provider page, live site, read fails: not found', (await loadProvider('ep-001', fails, norm, sample, false)) === null);
+    check('provider page, live site, no client: not found', (await loadProvider('ep-001', null, norm, sample, false)) === null);
+    check('provider page, live site, real row: shown', (await loadProvider('x-1', real, norm, sample, false))?.name === 'Real clinic');
+    check('provider page, local dev, sample id: sample clinic', (await loadProvider('ep-001', none, norm, sample, true))?.name === 'Sample clinic');
+    check('provider page, local dev, no client: sample clinic', (await loadProvider('ep-001', null, norm, sample, true))?.name === 'Sample clinic');
+})();
+
+console.log(failures ?`\n${failures} check(s) FAILED` : '\nall checks passed');
 process.exit(failures ? 1 : 0);
