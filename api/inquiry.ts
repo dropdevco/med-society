@@ -27,6 +27,10 @@
  *
  * The email is best-effort: if it fails after the row is saved we log it and
  * still return ok, because the inquiry is safely stored either way.
+ *
+ * The patient also gets a receipt (renderReceipt) in the language they wrote
+ * in, at their verified account e-mail: their question, who it went to and
+ * what happens next. Same Resend settings, same best-effort rule.
  */
 import type { IncomingMessage, ServerResponse } from 'node:http';
 
@@ -266,6 +270,66 @@ async function sendEmail(row: InquiryRow, account: AuthUser): Promise<void> {
 }
 
 /**
+ * The patient's copy: what they asked, who it went to, and what happens next,
+ * in the language they wrote in. Exported for the self-test. Wording matches
+ * the form's own success line (inquiry.successReply / inquiry.privacy).
+ */
+export function renderReceipt(row: InquiryRow): { subject: string; html: string; text: string } {
+    const es = row.language === 'es';
+    const clinic = row.provider_name ?? (es ? 'la clínica' : 'the clinic');
+    const link = row.provider_id ? `${SITE}/providers/${row.provider_id}` : null;
+    const subject = es ? `Recibimos tu pregunta para ${clinic}` : `We received your question for ${clinic}`;
+    const hi = es ? `Hola, ${row.patient_name}:` : `Hi ${row.patient_name},`;
+    const got = es ? `Recibimos tu pregunta para ${clinic}. Esto es lo que enviaste:` : `We received your question for ${clinic}. This is what you sent:`;
+    const next = es
+        ? `Qué sigue: contactaremos a ${clinic} por ti y te responderemos a ${row.contact} en cuanto tengamos su respuesta.`
+        : `What happens next: we'll contact ${clinic} for you and get back to you at ${row.contact} as soon as we have their answer.`;
+    const help = es
+        ? '¿Quieres agregar algo o no has sabido de nosotros? Responde a este correo.'
+        : 'Want to add something, or haven’t heard from us? Reply to this e-mail.';
+    const privacy = es
+        ? 'Solo MedSociety ve tus datos. Los compartimos con la clínica únicamente para responder tu pregunta.'
+        : 'Only MedSociety sees your details. We share them with the clinic only to answer your question.';
+    const linkLabel = es ? `Ver el perfil de ${clinic}` : `See ${clinic}'s profile`;
+
+    const p = (s: string, extra = '') => `<p style="margin:0 0 14px;font:15px/1.5 system-ui,sans-serif${extra}">${esc(s)}</p>`;
+    const html =
+        `<div lang="${row.language}" style="max-width:560px;margin:0 auto;padding:24px 20px;color:#1a1a1a">` +
+        p(hi) +
+        p(got) +
+        `<blockquote style="margin:0 0 14px;padding:10px 14px;border-left:3px solid #ccc;background:#f6f6f6;font:15px/1.5 system-ui,sans-serif;white-space:pre-wrap">${esc(row.message)}</blockquote>` +
+        p(next) +
+        (link ? `<p style="margin:0 0 14px;font:15px/1.5 system-ui,sans-serif"><a href="${esc(link)}">${esc(linkLabel)}</a></p>` : '') +
+        p(help) +
+        p(privacy, ';color:#666;font-size:13px') +
+        '</div>';
+    const text = [hi, '', got, '', row.message, '', next, ...(link ? ['', `${linkLabel}: ${link}`] : []), '', help, '', privacy].join('\n');
+    return { subject, html, text };
+}
+
+/**
+ * Sends the receipt to the account's verified e-mail, never to the typed
+ * contact: that one is unconfirmed, and this must not mail strangers.
+ * Replies go to the team inbox. Best-effort, like the team alert.
+ */
+async function sendReceipt(row: InquiryRow, account: AuthUser): Promise<void> {
+    const apiKey = process.env.RESEND_API_KEY;
+    const from = process.env.LEAD_NOTIFY_FROM;
+    const team = (process.env.LEAD_NOTIFY_TO ?? '').split(',').map((a) => a.trim()).filter(Boolean);
+    if (!apiKey || !from) {
+        console.error('[inquiry] receipt not sent: email not configured (RESEND_API_KEY / LEAD_NOTIFY_FROM)');
+        return;
+    }
+    const { subject, html, text } = renderReceipt(row);
+    const r = await fetch('https://api.resend.com/emails', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ from, to: [account.email], subject, html, text, ...(team.length ? { reply_to: team } : {}) }),
+    });
+    if (!r.ok) console.error('[inquiry] receipt failed:', r.status, (await r.text().catch(() => '')).slice(0, 300));
+}
+
+/**
  * Server-side PostHog event, so revenue and leads are counted even when the
  * browser blocked or never sent its own. Fire-and-forget with a short timeout:
  * analytics must never delay or fail a webhook. No-op without the key.
@@ -358,6 +422,11 @@ export default async function handler(req: Req, res: Res) {
         await sendEmail(parsed.row, user);
     } catch (e) {
         console.error('[inquiry] email threw:', String(e).slice(0, 200));
+    }
+    try {
+        await sendReceipt(parsed.row, user);
+    } catch (e) {
+        console.error('[inquiry] receipt threw:', String(e).slice(0, 200));
     }
 
     return res.status(200).json({ ok: true });

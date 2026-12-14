@@ -25,6 +25,7 @@ interface Call { url: string; init?: RequestInit }
 let calls: Call[] = [];
 let authReply: { status: number; body: unknown } = { status: 200, body: {} };
 let authThrows = false;
+let resendStatus = 200;
 
 const USER_ID = '3f2b8c1e-5a47-4d0b-9c63-1e2d4f6a8b90';
 const goodUser = { id: USER_ID, email: 'patient@example.com', email_confirmed_at: '2026-10-01T00:00:00Z', is_anonymous: false };
@@ -37,7 +38,7 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
         return new Response(JSON.stringify(authReply.body), { status: authReply.status });
     }
     if (url.includes('/rest/v1/patient_inquiries')) return new Response('', { status: 201 });
-    if (url.includes('api.resend.com')) return new Response('{}', { status: 200 });
+    if (url.includes('api.resend.com')) return new Response('{}', { status: resendStatus });
     throw new Error(`unexpected fetch ${url}`);
 }) as typeof fetch;
 
@@ -45,6 +46,7 @@ const reset = (reply = { status: 200, body: goodUser as unknown }) => {
     calls = [];
     authReply = reply;
     authThrows = false;
+    resendStatus = 200;
 };
 const called = (needle: string) => calls.filter((c) => c.url.includes(needle));
 
@@ -178,6 +180,48 @@ async function main() {
     reset();
     r = await post({ method: 'GET' });
     check('GET → 405', r.code === 405, r);
+
+    console.log('\nhandler: the patient gets a receipt');
+    // Own accounts: each one has its own allowance of 5, and USER_ID has used some above.
+    const patient = (n: number) => ({ status: 200, body: { ...goodUser, id: `00000000-0000-4000-8000-00000000000${n}`, email: `p${n}@example.com` } as unknown });
+    const mails = () => called('resend').map((c) => JSON.parse(String(c.init?.body)) as { to: string[]; subject: string; html: string; text: string; reply_to?: unknown });
+
+    reset(patient(1));
+    r = await post();
+    const [team, receipt] = mails();
+    check('two e-mails: the team alert first, then the receipt', r.code === 200 && mails().length === 2 && team?.subject.startsWith('Patient question'), mails().map((m) => m.subject));
+    check('receipt goes to the verified account', JSON.stringify(receipt?.to) === '["p1@example.com"]', receipt?.to);
+    check('English question → English subject', receipt?.subject === 'We received your question for Grupo IMAGINEM', receipt?.subject);
+    check('receipt quotes the question and where we will answer', receipt?.text.includes('How much does a first visit cost?') && receipt?.text.includes('get back to you at ana@example.com'), receipt?.text);
+    check('receipt links the profile', receipt?.html.includes('https://medsociety.one/providers/4ab36f31-0e06-4bf7-9ea5-9c2564c4270b'));
+    check('replies to the receipt reach the team', JSON.stringify(receipt?.reply_to) === '["team@example.com"]', receipt?.reply_to);
+
+    reset(patient(2));
+    await post({ body: validBody({ language: 'es', contact: '(664) 555-0123' }) });
+    const es = mails()[1];
+    check('Spanish question → Spanish receipt', es?.subject === 'Recibimos tu pregunta para Grupo IMAGINEM' && es?.html.includes('lang="es"') && es?.text.includes('te responderemos a (664) 555-0123'), es);
+    check('Spanish and English say the same parts', ['Hola, Ana López:', 'Esto es lo que enviaste:', 'Qué sigue:', 'Responde a este correo.', 'Solo MedSociety ve tus datos.'].every((s) => es?.text.includes(s)) &&
+        ['Hi Ana López,', 'This is what you sent:', 'What happens next:', 'Reply to this e-mail.', 'Only MedSociety sees your details.'].every((s) => receipt?.text.includes(s)));
+
+    reset(patient(3));
+    await post({ body: validBody({ contact: 'someone-else@example.com' }) });
+    check('a typed e-mail that is not the account gets no receipt', JSON.stringify(mails()[1]?.to) === '["p3@example.com"]' && !called('resend').some((c) => String(c.init?.body).includes('"to":["someone-else@example.com"]')), mails().map((m) => m.to));
+
+    reset(patient(4));
+    await post({ body: validBody({ message: 'Is <b>this</b> & that ok?', providerName: '<img src=x>' }) });
+    check('question and clinic name are escaped in the receipt', mails()[1]?.html.includes('Is &lt;b&gt;this&lt;/b&gt; &amp; that ok?') && !mails()[1]?.html.includes('<img'), mails()[1]?.html);
+
+    reset(patient(5));
+    resendStatus = 500;
+    r = await post();
+    check('Resend down → still 200, the question is stored', r.code === 200 && called('/rest/v1/patient_inquiries').length === 1, r);
+
+    const savedKey = process.env.RESEND_API_KEY;
+    delete process.env.RESEND_API_KEY;
+    reset(patient(6));
+    r = await post();
+    check('e-mail not configured → still 200, nothing sent', r.code === 200 && called('resend').length === 0, r);
+    process.env.RESEND_API_KEY = savedKey;
 
     console.log('\nhandler: one account, one allowance');
     // A fresh account: the allowance is shared state, and USER_ID has already sent a few above.
