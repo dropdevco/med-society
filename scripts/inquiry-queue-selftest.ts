@@ -72,7 +72,21 @@ check('an appointment date ends the wait', !awaitingReply(dated) && !inView(date
 check('an appointment date is never late', !overdue(dated, NOW) && !overdue(datedLate, NOW) && !overdue(datedNoTime, NOW) && !inView(dated, 'late', NOW));
 check('an appointment date is not an older untracked row', !inView(dated, 'older', NOW) && !inView(datedNoTime, 'older', NOW));
 check('the answer time of an appointment is when the date was recorded', replyHours(dated) === 10, replyHours(dated));
-check('a written reply wins over the appointment time', replyHours({ ...dated, replied_at: ago(70) }) === 2, replyHours({ ...dated, replied_at: ago(70) }));
+check('a written reply before the date is the answer time', replyHours({ ...dated, replied_at: ago(70) }) === 2, replyHours({ ...dated, replied_at: ago(70) }));
+// The clinic gave a date 5 h after the question; the team types up its written message the next day
+// (Clinic replied, When empty, so replied_at = now). The answer still came after 5 h.
+const datedFast = row({ created_at: ago(30), status: 'contacted', contacted_at: ago(25), appointment_on: '2026-12-20', appointment_set_at: ago(25) });
+const datedThenWritten = { ...datedFast, status: 'replied', replied_at: ago(0), clinic_reply: 'See you Friday' };
+check('a written reply typed up after the date does not make the answer later', replyHours(datedThenWritten) === 5, replyHours(datedThenWritten));
+const sw = stageLine(datedThenWritten, NOW);
+check('stage line of a date then a later written reply says the date came within 24 h', sw.includes('clinic gave a date after 5 h (within 24 h)') && !sw.includes('over 24 h'), sw);
+const cw = queueCounts([datedThenWritten], NOW);
+check('a later written reply keeps the question within 24 h in the counts', cw.replied === 1 && cw.within24h === 1, cw);
+check('withdrawing that later reply leaves the date as the answer', replyHours({ ...datedThenWritten, replied_at: null, clinic_reply: null, status: 'contacted' }) === 5);
+// Rescheduled in Trip requests: 0072's admin_request_confirm keeps appointment_set_at (checked in exercise.sql),
+// so the row has a new date and the first answer time.
+const rescheduled = { ...datedFast, appointment_on: '2026-12-27' };
+check('a rescheduled appointment keeps its first answer time', replyHours(rescheduled) === 5 && stageLine(rescheduled, NOW).includes('(within 24 h)'), stageLine(rescheduled, NOW));
 const cd = queueCounts([dated, datedLate, datedNoTime], NOW);
 check('appointment dates count in the 24-hour measure', cd.waiting === 0 && cd.late === 0 && cd.replied === 2 && cd.within24h === 1 && cd.older === 0, cd);
 const sd = stageLine(dated, NOW);

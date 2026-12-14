@@ -29,9 +29,22 @@ export function clinicAnswered(r: Answer): boolean {
     return !!r.replied_at || !!r.appointment_on;
 }
 
-/** When the clinic's answer was recorded: the written reply, else when the appointment date was recorded. */
+/**
+ * Which answer came first, and when: the written reply or the appointment date
+ * (timed by when the date was first recorded, appointment_set_at, which 0072
+ * keeps when the date is moved). The earliest one is the clinic's answer, so
+ * typing up the clinic's message after the date was set, or rescheduling, never
+ * makes the 24-hour measure later. Null when no answer time is recorded.
+ */
+export function firstAnswer(r: Answer): { kind: 'reply' | 'date'; at: string } | null {
+    const date = r.appointment_on && r.appointment_set_at ? r.appointment_set_at : null;
+    if (r.replied_at && (!date || Date.parse(r.replied_at) <= Date.parse(date))) return { kind: 'reply', at: r.replied_at };
+    return date ? { kind: 'date', at: date } : null;
+}
+
+/** When the clinic first answered: the earlier of the written reply and the appointment date. */
 export function answeredAt(r: Answer): string | null {
-    return r.replied_at ?? (r.appointment_on ? r.appointment_set_at : null);
+    return firstAnswer(r)?.at ?? null;
 }
 
 /**
@@ -88,8 +101,9 @@ export function stageLine(r: QueueRow, now = Date.now()): string {
     else if (untracked(r)) parts.push('marked contacted before this queue (time not recorded) · no reply recorded');
     else if (r.status !== 'new' && r.status !== 'closed' && !clinicAnswered(r)) parts.push('clinic contacted (time not recorded)');
     const h = replyHours(r);
-    if (r.replied_at && h !== null) parts.push(`clinic replied after ${hoursLabel(h)}${within(h)}`);
-    else if (r.appointment_on) parts.push(h !== null ? `clinic gave a date after ${hoursLabel(h)}${within(h)}` : 'clinic gave a date (time not recorded)');
+    const first = firstAnswer(r);
+    if (first && h !== null) parts.push(`clinic ${first.kind === 'reply' ? 'replied' : 'gave a date'} after ${hoursLabel(h)}${within(h)}`);
+    else if (r.appointment_on) parts.push('clinic gave a date (time not recorded)');
     else if (awaitingReply(r)) parts.push(`waiting ${hoursLabel((now - Date.parse(r.created_at)) / HOUR)} for the clinic`);
     if (r.appointment_on) parts.push(`appointment ${r.appointment_on}`);
     if (r.status === 'closed') parts.push('closed');

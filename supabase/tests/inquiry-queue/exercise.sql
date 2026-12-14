@@ -119,6 +119,19 @@ select public.admin_request_confirm('10000000-0000-0000-0000-00000000000a', date
 select 'setting a date keeps a contact time already recorded',
        (select contacted_at < now() - interval '28 hours' from public.admin_inquiry_queue(20) where patient_name = 'Ana');
 reset role;
+-- A reschedule: the date was first recorded 25 hours ago, then moved. The first answer time stays.
+insert into public.patient_inquiries (id, created_at, provider_name, patient_name, contact, contact_kind, message, language, status, contacted_at, appointment_on, appointment_set_at) values
+  ('10000000-0000-0000-0000-000000000013', now() - interval '30 hours', 'Clinica Nueve', 'Juan', '+1 555 0109', 'phone', 'Thursday?', 'en', 'contacted', now() - interval '25 hours', date '2026-12-20', now() - interval '25 hours');
+set role authenticated;
+set test.uid = '00000000-0000-0000-0000-00000000000a';
+select public.admin_request_confirm('10000000-0000-0000-0000-000000000013', date '2026-12-27', time '10:00', 'moved by the patient');
+select 'moving an appointment to a new date keeps when the first date was recorded',
+       (select appointment_on = date '2026-12-27' and appointment_set_at between now() - interval '25 hours 1 minute' and now() - interval '24 hours 59 minutes' from public.admin_inquiry_queue(30) where patient_name = 'Juan');
+select public.admin_request_confirm('10000000-0000-0000-0000-000000000013', null, null, null);
+select public.admin_request_confirm('10000000-0000-0000-0000-000000000013', date '2026-12-28', null, null);
+select 'a date cleared and set again is a new answer, timed now',
+       (select appointment_set_at > now() - interval '1 minute' from public.admin_inquiry_queue(30) where patient_name = 'Juan');
+reset role;
 
 -- Withdrawing a step recorded by mistake.
 insert into public.patient_inquiries (id, created_at, provider_name, patient_name, contact, contact_kind, message, language, status) values

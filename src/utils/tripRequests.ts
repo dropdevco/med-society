@@ -15,7 +15,8 @@ export const REQUEST_WORD = {
 
 export function requestStage(q: { status: string; appointment_on?: string | null }): RequestStage {
     if (q.appointment_on) return 'confirmed';
-    if (q.status === 'replied') return 'answered';    return 'waiting';
+    if (q.status === 'replied') return 'answered';
+    return 'waiting';
 }
 
 /**

@@ -18,9 +18,10 @@
 -- An appointment date recorded in Admin → Trip requests (admin_request_confirm,
 -- 0065: appointment_on, appointment_set_at, status 'contacted') is the clinic's
 -- answer. The queue returns both columns and src/utils/inquiryQueue.ts counts
--- the date as the reply, timed by appointment_set_at. 0072 redefines
--- admin_request_confirm (at the end) only to also stamp contacted_at, so a
--- question whose date is cleared again waits for the clinic.
+-- the earlier of the written reply and the date (timed by appointment_set_at)
+-- as the clinic's answer. 0072 redefines admin_request_confirm (at the end) to
+-- also stamp contacted_at, so a question whose date is cleared again waits for
+-- the clinic, and to keep appointment_set_at when the date is moved.
 --
 -- Re-runnable. Nothing is backfilled: rows marked 'contacted' before this have
 -- no contacted_at. When they also have no appointment date, the queue lists them
@@ -197,7 +198,10 @@ grant execute on function public.admin_inquiry_mark(uuid, text, timestamptz, tex
 
 /* ─── Trip requests: an appointment date also records the contact ──────── */
 
--- 0065's admin_request_confirm, plus contacted_at. Setting a date moves 'new' to
+-- 0065's admin_request_confirm, plus contacted_at, and appointment_set_at now
+-- keeps the time the first date was recorded: moving the appointment to a new
+-- date is not a new answer, so a reschedule never turns a 5 h answer into a
+-- 53 h one. Only the queue reads appointment_set_at. Setting a date moves 'new' to
 -- 'contacted', so it now also records when (unless a contact time is already
 -- there). Clearing the date keeps the row 'contacted' as 0065 did; if it has no
 -- contact time (date set before 0072) it takes the time the date was recorded.
@@ -217,7 +221,7 @@ begin
        set appointment_on = p_day,
            appointment_time = case when p_day is null then null else p_time end,
            appointment_note = case when p_day is null then null else nullif(btrim(left(coalesce(p_note, ''), 300)), '') end,
-           appointment_set_at = case when p_day is null then null else now() end,
+           appointment_set_at = case when p_day is null then null else coalesce(appointment_set_at, now()) end,
            contacted_at = coalesce(contacted_at, case when p_day is null then appointment_set_at else now() end),
            status = case when p_day is not null and status = 'new' then 'contacted' else status end
      where id = p_id;
