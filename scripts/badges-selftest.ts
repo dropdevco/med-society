@@ -13,7 +13,7 @@ import en from '../src/i18n/locales/en.json';
 import es from '../src/i18n/locales/es.json';
 import type { Provider, ProviderBadge } from '../src/types/provider';
 import { normalizeProvider } from '../src/utils/normalizeProvider';
-import { badgeLink, cardRow, currentBadges, GROUPS, groupOf, idOf, isWebLink, monogram, orgName } from '../src/utils/orgBadges';
+import { badgeLink, cardRow, currentBadges, GROUPS, groupOf, idOf, isWebLink, monogram, orgName, verifiedAsOf } from '../src/utils/orgBadges';
 import { buildFacets } from '../src/utils/facets';
 import { countActiveFilters, defaultFilters, matchesFilters } from '../src/utils/filters';
 import { providerJsonLd } from '../src/utils/structuredData';
@@ -215,6 +215,24 @@ check('logos ship with the site', !read('.gitignore').includes('public/logos/org
     check('expired: the API copy drops it the same way', __test.organizationsOf(raw, '2026-11-12').length === 2 && __test.organizationsOf(raw, '2026-11-13').length === 1);
     check('expired: a provider row with an expired badge shows none of it', normalizeProvider({ id: 'x', name: 'x', badges: [b('2000-01-01')] }).badges?.length === 0);
     check('expired: anything that is not a badge is dropped', currentBadges([null, 'x', b(null)]).length === 1 && currentBadges('nope').length === 0);
+}
+
+// ── "Verified as of" and the accreditors (goal: JCI and GHA badges in production) ──
+{
+    check('as of: English names the date', verifiedAsOf('2026-12-09T03:00:00Z', 'en') === 'Verified as of Dec 9, 2026', verifiedAsOf('2026-12-09T03:00:00Z', 'en'));
+    check('as of: Spanish says the same', /^Verificado al 9 dic\.? 2026$/.test(verifiedAsOf('2026-12-09T03:00:00Z', 'es') ?? ''), verifiedAsOf('2026-12-09T03:00:00Z', 'es'));
+    check('as of: es-MX and en-GB follow their language', verifiedAsOf('2026-12-09', 'es-MX')?.startsWith('Verificado al') === true && verifiedAsOf('2026-12-09', 'en-GB')?.startsWith('Verified as of') === true);
+    check('as of: the day is the UTC day the database stored', verifiedAsOf('2026-12-09T23:30:00Z', 'en') === 'Verified as of Dec 9, 2026');
+    check('as of: no date, no claim', verifiedAsOf(null, 'en') === null && verifiedAsOf(undefined, 'es') === null && verifiedAsOf('', 'en') === null);
+    check('as of: an unreadable date claims nothing', verifiedAsOf('not a date', 'en') === null);
+    const component = readFileSync(new URL('../src/components/provider/OrgBadges.tsx', import.meta.url), 'utf-8');
+    check('as of: the details no longer promise a weekly re-check', !component.includes('badges.rechecked') && component.includes('verifiedAsOf(badge.confirmed_at'));
+    check('accreditors: chips read the organization, not "Jci" and "Gha"',
+        orgName('jci') === 'Joint Commission International' && orgName('gha') === 'Global Healthcare Accreditation');
+    const seeded = readFileSync(new URL('../supabase/migrations/0058_accreditors_and_watch.sql', import.meta.url), 'utf-8');
+    check('accreditors: chip names match the seeded organization names', seeded.includes(`'${orgName('jci')}'`) && seeded.includes(`'${orgName('gha')}'`));
+    const jci = badge('jci', 'Joint Commission International', 'accreditor', 'Hospital Prueba', null, 'https://www.jointcommission.org');
+    check('accreditors: a JCI badge sits with the verified tiles on a card', groupOf(jci) === 'facility' && cardRow([angeles, jci]).verified.map(idOf).join() === idOf(jci));
 }
 
 // ── Badges changed by hand (scripts/sources/badges-manual.ts) ─────────────

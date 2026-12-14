@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { ProviderBadge } from '../../types/provider';
-import { badgeLink, cardRow, GROUPS, groupOf, idOf, monogram } from '../../utils/orgBadges';
+import { badgeLink, cardRow, GROUPS, groupOf, idOf, monogram, verifiedAsOf } from '../../utils/orgBadges';
 import './orgBadges.css';
 
 function Tile({ badge, on, onToggle }: { badge: ProviderBadge; on: boolean; onToggle: () => void }) {
@@ -29,14 +29,15 @@ function Detail({ badge }: { badge: ProviderBadge }) {
         [t('badges.consejo'), badge.facts?.consejo],
         [t('badges.certificate'), badge.facts?.certificate],
         [t('badges.register'), badge.facts?.register],
-        [t('badges.verifiedOn'), day(badge.confirmed_at)],
         [t('badges.validFrom'), day(badge.valid_from)],
-        [t('badges.validTo'), badge.valid_to ? day(badge.valid_to) : t('badges.rechecked')],
+        [t('badges.validTo'), day(badge.valid_to)],
     ];
+    const verified = verifiedAsOf(badge.confirmed_at, i18n.language);
     return (
         <div className="ms-orgdetail" onClick={(e) => { e.preventDefault(); e.stopPropagation(); }}>
             <strong>{badge.label || badge.name}</strong>
             {badge.label && badge.label !== badge.name && <span className="ms-orgdetail-org">{badge.name}</span>}
+            {verified && <span className="ms-orgdetail-asof">{verified}</span>}
             <dl>
                 {rows.filter(([, v]) => v).map(([k, v]) => (
                     <div key={k}><dt>{k}</dt><dd>{v}</dd></div>
