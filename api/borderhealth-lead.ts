@@ -33,7 +33,19 @@
  * /locations/{id}/customFields?model=contact). They are not secrets.
  *
  * GHL API versions are per-endpoint and not interchangeable:
- *   contacts/upsert, contacts/{id}/notes -> 2021-07-28
+ *   contacts/search/duplicate, contacts/upsert, contacts/{id}/notes,
+ *   contacts/{id}/tags -> 2021-07-28
+ *
+ * ── Who can change what ──────────────────────────────────────────────────────
+ * Anyone can call this endpoint and type any e-mail or phone, so it never
+ * changes a contact that already exists. It first asks GHL whether the e-mail
+ * or the phone is already a contact. Only a new person is created with the
+ * name, phone, company, study tags and custom fields. For an existing contact
+ * (a paying doctor, a lead from another form) nothing on the contact is
+ * written: it gets one note with what the form said and one tag,
+ * `borderhealth-existing-contact`, added on its own so no other tag is touched.
+ * The team reads the note and decides. If the lookup fails, nothing is pushed.
+ * The reply never says whether a contact existed.
  */
 import type { IncomingMessage, ServerResponse } from 'node:http';
 
@@ -244,16 +256,20 @@ function buildCustomFields(opts: {
     return out;
 }
 
-async function ghl(path: string, pit: string, payload: GhlContactPayload | { body: string }): Promise<GhlResult> {
+/** Tag added on its own to an existing contact the form named. New tag: no workflow listens to it. */
+export const EXISTING_TAG = 'borderhealth-existing-contact';
+
+/** POST when there is a payload, GET when there is none. */
+async function ghl(path: string, pit: string, payload?: GhlContactPayload | { body: string } | { tags: string[] }): Promise<GhlResult> {
     const r = await fetch(`${GHL_BASE}${path}`, {
-        method: 'POST',
+        method: payload ? 'POST' : 'GET',
         headers: {
             Authorization: `Bearer ${pit}`,
             Version: '2021-07-28',
-            'content-type': 'application/json',
             Accept: 'application/json',
+            ...(payload ? { 'content-type': 'application/json' } : {}),
         },
-        body: JSON.stringify(payload),
+        ...(payload ? { body: JSON.stringify(payload) } : {}),
     });
     const text = await r.text().catch(() => '');
     let json: Record<string, unknown> | null = null;
@@ -263,6 +279,25 @@ async function ghl(path: string, pit: string, payload: GhlContactPayload | { bod
         json = null;
     }
     return { ok: r.ok, status: r.status, json, text };
+}
+
+/**
+ * The id of the contact GHL already holds for this e-mail or this phone, null
+ * when neither is known. Throws when GHL cannot answer: the caller then pushes
+ * nothing, because an upsert on an unknown answer could overwrite a contact.
+ */
+async function existingContact(pit: string, locationId: string, email: string, phone: string): Promise<string | null> {
+    const lookups: Array<[string, string]> = [];
+    if (email) lookups.push(['email', email]);
+    if (phone) lookups.push(['number', phone]);
+    for (const [key, value] of lookups) {
+        const q = new URLSearchParams({ locationId, [key]: value });
+        const r = await ghl(`/contacts/search/duplicate?${q.toString()}`, pit);
+        if (!r.ok) throw new Error(`duplicate lookup (${key}) ${r.status}: ${r.text.slice(0, 200)}`);
+        const id = (r.json?.contact as { id?: unknown } | null | undefined)?.id;
+        if (typeof id === 'string' && id) return id;
+    }
+    return null;
 }
 
 async function readBody(req: Req): Promise<Record<string, unknown>> {
@@ -365,6 +400,34 @@ export default async function handler(req: Req, res: Res) {
     };
 
     try {
+        let existing: string | null;
+        try {
+            existing = await existingContact(pit, locationId, email, phone);
+        } catch (e) {
+            console.error('borderhealth-lead: lookup failed, nothing pushed', String(e).slice(0, 300));
+            return res.status(502).json({ ok: false, error: 'lookup_failed' });
+        }
+
+        if (existing) {
+            /* Somebody typed the e-mail or phone of a contact we already hold. It may
+             * be them, it may not: write nothing on the contact, leave a note. */
+            const lines = [
+                `Border health ${segment} form (${lang}) sent with this contact's e-mail or phone${session === 'test' ? ', TEST' : ''}. Not verified: nothing on the contact was changed.`,
+                `The form said: name ${name || '(none)'}, e-mail ${email || '(none)'}, phone ${phone || '(none)'}, organization ${org || '(none)'}.`,
+                `Follow-up asked: ${followKey === 'info_first' ? 'yes, but send information first' : followUp ? 'yes, 15 minute conversation' : 'no'}.`,
+                submissionKey
+                    ? `Full answers: Supabase bh_responses, submission_key ${submissionKey}.`
+                    : 'Full answers: Supabase bh_responses, match on email or phone.',
+            ];
+            const note = await ghl(`/contacts/${existing}/notes`, pit, { body: lines.join('\n') });
+            if (!note.ok) console.error('borderhealth-lead: note non-2xx', note.status, note.text.slice(0, 200));
+            const tag = await ghl(`/contacts/${existing}/tags`, pit, {
+                tags: [session === 'test' ? 'borderhealth-test' : EXISTING_TAG],
+            });
+            if (!tag.ok) console.error('borderhealth-lead: tag non-2xx', tag.status, tag.text.slice(0, 200));
+            return res.status(200).json({ ok: true });
+        }
+
         const up = await ghl('/contacts/upsert', pit, contact);
         if (!up.ok) {
             console.error('borderhealth-lead: upsert non-2xx', up.status, up.text.slice(0, 300));
@@ -387,7 +450,9 @@ export default async function handler(req: Req, res: Res) {
             if (!note.ok) console.error('borderhealth-lead: note non-2xx', note.status, note.text.slice(0, 200));
         }
 
-        return res.status(200).json({ ok: true, id });
+        /* Same reply for a new and an existing contact, and no CRM id: the
+         * caller is anonymous and must not learn who is already a contact. */
+        return res.status(200).json({ ok: true });
     } catch (e) {
         console.error('borderhealth-lead: threw', String(e).slice(0, 200));
         return res.status(502).json({ ok: false, error: 'push_failed' });

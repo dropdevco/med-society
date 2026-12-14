@@ -219,6 +219,7 @@ The connection to GHL is managed in [`api/borderhealth-lead.ts`](api/borderhealt
 - Empty / missing values are omitted.
 - Each contact gets **universal** fields plus **one** segment block (`employer` | `employee` | `provider`).
 - Upsert uses GHL custom field **`id`** (below). `fieldKey` is the stable GHL key for reference.
+- **New contacts only.** The endpoint is public, so it first looks the e-mail and the phone up in GHL. When either is already a contact, nothing on that contact is changed: no name, phone, company, custom fields or study tags. It gets a note with what the form said and the tag `borderhealth-existing-contact` (added on its own, other tags untouched). The team reads the note and decides. If the lookup fails, nothing is pushed.
 
 ### 6.1 Native GHL contact fields
 
