@@ -17,7 +17,7 @@
  */
 import * as fs from 'fs';
 import { pathToFileURL } from 'url';
-import { createClient } from '@supabase/supabase-js';
+import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 
 const commit = process.argv.includes('--commit');
 
@@ -35,8 +35,15 @@ function loadEnv() {
   return out;
 }
 
-const env = loadEnv();
-const supabase = createClient(env.VITE_SUPABASE_URL!, env.SUPABASE_SERVICE_ROLE_KEY!);
+// Made on first use, not on import, so postal-selftest.ts runs without keys.
+let client: SupabaseClient | undefined;
+function db() {
+  if (!client) {
+    const env = loadEnv();
+    client = createClient(env.VITE_SUPABASE_URL!, env.SUPABASE_SERVICE_ROLE_KEY!);
+  }
+  return client;
+}
 
 /**
  * The code always sits in a comma-delimited field, either alone or adjacent to
@@ -95,7 +102,7 @@ interface Row {
 async function run() {
   const rows: Row[] = [];
   for (let from = 0; ; from += 1000) {
-    const { data, error } = await supabase
+    const { data, error } = await db()
       .from('providers')
       .select('id,name,address,"postalCode"')
       .range(from, from + 999);
@@ -138,7 +145,7 @@ async function run() {
 
   let updated = 0;
   for (const { row, code } of toWrite) {
-    const { error } = await supabase.from('providers').update({ postalCode: code }).eq('id', row.id);
+    const { error } = await db().from('providers').update({ postalCode: code }).eq('id', row.id);
     if (error) {
       console.error(`  ✖ ${row.name}: ${error.message}`);
       continue;

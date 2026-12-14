@@ -8,12 +8,13 @@
  */
 import { existsSync, readFileSync, statSync } from 'fs';
 import { readdirSync } from 'fs';
+import i18next from 'i18next';
 import { __test } from '../api/agent';
 import en from '../src/i18n/locales/en.json';
 import es from '../src/i18n/locales/es.json';
 import type { Provider, ProviderBadge } from '../src/types/provider';
 import { normalizeProvider } from '../src/utils/normalizeProvider';
-import { badgeLink, cardRow, currentBadges, GROUPS, groupOf, idOf, isWebLink, monogram, orgName } from '../src/utils/orgBadges';
+import { badgeLink, cardRow, currentBadges, GROUPS, groupOf, idOf, isWebLink, monogram, orgName, verifiedAsOf } from '../src/utils/orgBadges';
 import { buildFacets } from '../src/utils/facets';
 import { countActiveFilters, defaultFilters, matchesFilters } from '../src/utils/filters';
 import { providerJsonLd } from '../src/utils/structuredData';
@@ -98,7 +99,7 @@ check('agent: a register keeps its expiry and page', out[3].valid_until === '202
 check('agent: bad data becomes an empty list', __test.organizationsOf(null).length === 0);
 
 // ── Both languages ───────────────────────────────────────────────────────────
-for (const key of ['title', 'type', 'consejo', 'certificate', 'register', 'verifiedOn', 'validFrom', 'validTo', 'rechecked', 'source', 'about']) {
+for (const key of ['title', 'type', 'consejo', 'certificate', 'register', 'verifiedAsOf', 'validFrom', 'validTo', 'source', 'about']) {
     check(`text "${key}" in English and Spanish`, !!(en.badges as Record<string, unknown>)[key] && !!(es.badges as Record<string, unknown>)[key]);
 }
 for (const g of ['credential', 'affiliation', 'facility'] as const) {
@@ -215,6 +216,34 @@ check('logos ship with the site', !read('.gitignore').includes('public/logos/org
     check('expired: the API copy drops it the same way', __test.organizationsOf(raw, '2026-11-12').length === 2 && __test.organizationsOf(raw, '2026-11-13').length === 1);
     check('expired: a provider row with an expired badge shows none of it', normalizeProvider({ id: 'x', name: 'x', badges: [b('2000-01-01')] }).badges?.length === 0);
     check('expired: anything that is not a badge is dropped', currentBadges([null, 'x', b(null)]).length === 1 && currentBadges('nope').length === 0);
+}
+
+// ── "Verified as of" and the accreditors (goal: JCI and GHA badges in production) ──
+{
+    // The app's own locale files through a real i18next, the way `Detail` gets `t` from useTranslation().
+    const i18n = i18next.createInstance();
+    void i18n.init({ resources: { en: { translation: en }, es: { translation: es } }, fallbackLng: 'en', initAsync: false, interpolation: { escapeValue: false } });
+    const asOf = (iso: string | null | undefined, lng: string) => verifiedAsOf(iso, lng, i18n.getFixedT(lng));
+    check('as of: English names the date', asOf('2026-12-09T03:00:00Z', 'en') === 'Verified as of Dec 9, 2026', asOf('2026-12-09T03:00:00Z', 'en'));
+    check('as of: Spanish says the same', /^Verificado al 9 dic\.? 2026$/.test(asOf('2026-12-09T03:00:00Z', 'es') ?? ''), asOf('2026-12-09T03:00:00Z', 'es'));
+    check('as of: es-MX and en-GB follow their language', asOf('2026-12-09', 'es-MX')?.startsWith('Verificado al') === true && asOf('2026-12-09', 'en-GB')?.startsWith('Verified as of') === true);
+    check('as of: the day is the UTC day the database stored', asOf('2026-12-09T23:30:00Z', 'en') === 'Verified as of Dec 9, 2026');
+    check('as of: no date, no claim', asOf(null, 'en') === null && asOf(undefined, 'es') === null && asOf('', 'en') === null);
+    check('as of: an unreadable date claims nothing', asOf('not a date', 'en') === null);
+    // The sentence comes from the locale files, not from the code: a different translation shows through.
+    const stub = (key: string, opts: { date: string }) => `${key}|${opts.date}`;
+    check('as of: the sentence is the badges.verifiedAsOf text', verifiedAsOf('2026-12-09', 'en', stub) === 'badges.verifiedAsOf|Dec 9, 2026', verifiedAsOf('2026-12-09', 'en', stub));
+    check('as of: both locale files carry it with the date', en.badges.verifiedAsOf === 'Verified as of {{date}}' && es.badges.verifiedAsOf === 'Verificado al {{date}}');
+    check('as of: the weekly re-check text and the old "Verified on" row are gone from both languages',
+        ![en.badges, es.badges].some((b) => 'rechecked' in b || 'verifiedOn' in b));
+    const component = readFileSync(new URL('../src/components/provider/OrgBadges.tsx', import.meta.url), 'utf-8');
+    check('as of: the details pass their own t to verifiedAsOf', component.includes('verifiedAsOf(badge.confirmed_at, i18n.language, t)'));
+    check('accreditors: chips read the organization, not "Jci" and "Gha"',
+        orgName('jci') === 'Joint Commission International' && orgName('gha') === 'Global Healthcare Accreditation');
+    const seeded = readFileSync(new URL('../supabase/migrations/0058_accreditors_and_watch.sql', import.meta.url), 'utf-8');
+    check('accreditors: chip names match the seeded organization names', seeded.includes(`'${orgName('jci')}'`) && seeded.includes(`'${orgName('gha')}'`));
+    const jci = badge('jci', 'Joint Commission International', 'accreditor', 'Hospital Prueba', null, 'https://www.jointcommission.org');
+    check('accreditors: a JCI badge sits with the verified tiles on a card', groupOf(jci) === 'facility' && cardRow([angeles, jci]).verified.map(idOf).join() === idOf(jci));
 }
 
 // ── Badges changed by hand (scripts/sources/badges-manual.ts) ─────────────
