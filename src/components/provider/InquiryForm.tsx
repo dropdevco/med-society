@@ -137,12 +137,33 @@ export function InquiryForm({ provider, onSent, doctors = [] }: {
     const uid = useId();
     const { user, loading: checkingSession } = useSession();
 
-    // A message written before signing up, restored once; see lib/inquiryDraft.ts.
-    const [draft] = useState(() => loadDraft(provider.id));
-    const [message, setMessage] = useState(draft?.message ?? '');
+    // A kept message is only ever shown to a signed-in account (see
+    // lib/inquiryDraft.ts), so it is looked for once the session says which
+    // account that is, not when the page opens.
+    const userId = user?.id ?? null;
+    const [autosave] = useState(() => createDraftAutosave(provider.id, ''));
+    const [message, setMessage] = useState('');
     // Only a draft kept across the account round trip says "welcome back";
     // one kept by the autosave below just comes back in the box.
-    const [restored, setRestored] = useState(draft?.fromAuth === true);
+    const [restored, setRestored] = useState(false);
+    const [seenUser, setSeenUser] = useState<string | null>(null);
+    if (userId !== seenUser) {
+        setSeenUser(userId);
+        if (seenUser) {
+            // Signed out, or a different account signed in on this page: what is
+            // in the box was the previous account's, so it does not carry over.
+            setMessage('');
+            setRestored(false);
+            autosave.restored('');
+        }
+        const draft = userId ? loadDraft(provider.id, userId) : null;
+        // Whatever was typed since the page opened wins over what was kept.
+        if (draft && (seenUser || !message.trim())) {
+            setMessage(draft.message);
+            autosave.restored(draft.message);
+            setRestored(draft.fromAuth === true);
+        }
+    }
 
     // null = untouched, so the account's own details fill in until the patient
     // types something else (derived, not copied into state by an effect).
@@ -196,11 +217,10 @@ export function InquiryForm({ provider, onSent, doctors = [] }: {
     // when signed in, not while sending, emptying the box removes it even when
     // signed out) live in
     // createDraftAutosave, where scripts/inquiry-draft-selftest.ts checks them.
-    const [autosave] = useState(() => createDraftAutosave(provider.id, draft?.message ?? ''));
     useEffect(() => {
-        autosave.change(message, { signedIn, status });
+        autosave.change(message, { userId, status });
         return autosave.cancel;
-    }, [autosave, message, signedIn, status]);
+    }, [autosave, message, userId, status]);
 
     const reset = () => {
         setMessage('');
@@ -239,7 +259,7 @@ export function InquiryForm({ provider, onSent, doctors = [] }: {
             return;
         }
         track('inquiry_login_prompt', { provider_id: provider.id, mode });
-        saveDraft(provider.id, { message, fromAuth: true });
+        saveDraft(provider.id, { message, fromAuth: true }, null);
         const next = encodeURIComponent(`/providers/${provider.id}`);
         navigate(`/login?${mode === 'up' ? 'mode=signup&' : ''}next=${next}`);
     };
@@ -268,7 +288,7 @@ export function InquiryForm({ provider, onSent, doctors = [] }: {
 
         if (result.ok) {
             track('inquiry_sent', providerProps(provider, { message_length: message.trim().length }));
-            autosave.clear();
+            autosave.clear(user.id);
             setStatus('sent');
             onSent?.();
         } else {
