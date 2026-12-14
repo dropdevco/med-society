@@ -33,7 +33,7 @@
  * /locations/{id}/customFields?model=contact). They are not secrets.
  *
  * GHL API versions are per-endpoint and not interchangeable:
- *   contacts/search/duplicate, contacts/upsert, contacts/{id}/notes,
+ *   contacts/search/duplicate, contacts/ (create), contacts/{id}/notes,
  *   contacts/{id}/tags -> 2021-07-28
  *
  * ── Who can change what ──────────────────────────────────────────────────────
@@ -43,7 +43,12 @@
  * name, phone, company, study tags and custom fields. For an existing contact
  * (a paying doctor, a lead from another form) nothing on the contact is
  * written: it gets one note with what the form said and one tag,
- * `borderhealth-existing-contact`, added on its own so no other tag is touched.
+ * `borderhealth-existing-contact`, added on its own so no other tag is touched
+ * (also in a test session: the note says TEST, the contact never gets
+ * `borderhealth-test`, the tag for contacts the team deletes).
+ * New people are created with the create-only `POST /contacts/`, never upsert,
+ * so a contact the lookup misses (a phone typed in another format) is refused
+ * by GHL as a duplicate rather than updated; it then gets the same note + tag.
  * The team reads the note and decides. If the lookup fails, nothing is pushed.
  * The reply never says whether a contact existed.
  */
@@ -284,7 +289,7 @@ async function ghl(path: string, pit: string, payload?: GhlContactPayload | { bo
 /**
  * The id of the contact GHL already holds for this e-mail or this phone, null
  * when neither is known. Throws when GHL cannot answer: the caller then pushes
- * nothing, because an upsert on an unknown answer could overwrite a contact.
+ * nothing, rather than guess on an unknown answer.
  */
 async function existingContact(pit: string, locationId: string, email: string, phone: string): Promise<string | null> {
     const lookups: Array<[string, string]> = [];
@@ -298,6 +303,20 @@ async function existingContact(pit: string, locationId: string, email: string, p
         if (typeof id === 'string' && id) return id;
     }
     return null;
+}
+
+/** GHL refuses a create for a contact it already holds (400, "does not allow duplicated contacts"). */
+function isDuplicateRefusal(r: GhlResult): boolean {
+    if (r.ok || r.status < 400 || r.status >= 500) return false;
+    const meta = r.json?.meta as { contactId?: unknown } | undefined;
+    return typeof meta?.contactId === 'string' || /duplicat/i.test(String(r.json?.message ?? r.text));
+}
+
+/** The id of the existing contact a refused create names, null when it names none. */
+function duplicateOf(r: GhlResult): string | null {
+    if (!isDuplicateRefusal(r)) return null;
+    const id = (r.json?.meta as { contactId?: unknown } | undefined)?.contactId;
+    return typeof id === 'string' && id ? id : null;
 }
 
 async function readBody(req: Req): Promise<Record<string, unknown>> {
@@ -408,9 +427,12 @@ export default async function handler(req: Req, res: Res) {
             return res.status(502).json({ ok: false, error: 'lookup_failed' });
         }
 
-        if (existing) {
-            /* Somebody typed the e-mail or phone of a contact we already hold. It may
-             * be them, it may not: write nothing on the contact, leave a note. */
+        /* Somebody typed the e-mail or phone of a contact we already hold. It may
+         * be them, it may not: write nothing on the contact, leave a note and the
+         * review tag. Never `borderhealth-test`, even in a test session: that tag
+         * marks contacts the team deletes, and the session comes from the caller.
+         * The note says TEST instead. */
+        const flagExisting = async (contactId: string) => {
             const lines = [
                 `Border health ${segment} form (${lang}) sent with this contact's e-mail or phone${session === 'test' ? ', TEST' : ''}. Not verified: nothing on the contact was changed.`,
                 `The form said: name ${name || '(none)'}, e-mail ${email || '(none)'}, phone ${phone || '(none)'}, organization ${org || '(none)'}.`,
@@ -419,22 +441,39 @@ export default async function handler(req: Req, res: Res) {
                     ? `Full answers: Supabase bh_responses, submission_key ${submissionKey}.`
                     : 'Full answers: Supabase bh_responses, match on email or phone.',
             ];
-            const note = await ghl(`/contacts/${existing}/notes`, pit, { body: lines.join('\n') });
+            const note = await ghl(`/contacts/${contactId}/notes`, pit, { body: lines.join('\n') });
             if (!note.ok) console.error('borderhealth-lead: note non-2xx', note.status, note.text.slice(0, 200));
-            const tag = await ghl(`/contacts/${existing}/tags`, pit, {
-                tags: [session === 'test' ? 'borderhealth-test' : EXISTING_TAG],
-            });
+            const tag = await ghl(`/contacts/${contactId}/tags`, pit, { tags: [EXISTING_TAG] });
             if (!tag.ok) console.error('borderhealth-lead: tag non-2xx', tag.status, tag.text.slice(0, 200));
+        };
+
+        if (existing) {
+            await flagExisting(existing);
             return res.status(200).json({ ok: true });
         }
 
-        const up = await ghl('/contacts/upsert', pit, contact);
-        if (!up.ok) {
-            console.error('borderhealth-lead: upsert non-2xx', up.status, up.text.slice(0, 300));
-            return res.status(502).json({ ok: false, error: 'upsert_failed' });
+        /* Create-only, never upsert. The lookup can miss a contact whose phone GHL
+         * stores in another format ("664 000 0000" vs "+526640000000"); upsert
+         * would then match it and overwrite it. POST /contacts/ refuses a
+         * duplicate instead and names the contact it matched. */
+        const created = await ghl('/contacts/', pit, contact);
+        if (!created.ok) {
+            const dupId = duplicateOf(created);
+            if (dupId) {
+                await flagExisting(dupId);
+                return res.status(200).json({ ok: true });
+            }
+            if (isDuplicateRefusal(created)) {
+                /* Refused as a duplicate but no id to note on: nothing written. The
+                 * answers are in Supabase; same reply so the caller learns nothing. */
+                console.error('borderhealth-lead: create refused as duplicate, no id, nothing pushed', created.status, created.text.slice(0, 300));
+                return res.status(200).json({ ok: true });
+            }
+            console.error('borderhealth-lead: create non-2xx', created.status, created.text.slice(0, 300));
+            return res.status(502).json({ ok: false, error: 'create_failed' });
         }
-        const upContact = up.json?.contact as { id?: string } | undefined;
-        const id = upContact?.id || null;
+        const createdContact = created.json?.contact as { id?: string } | undefined;
+        const id = createdContact?.id || null;
 
         /* The note is what a human reads in the CRM. Answers live in Supabase. */
         if (id) {

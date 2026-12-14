@@ -24,6 +24,11 @@ interface Call { url: string; method: string; body: Record<string, unknown> | nu
 let calls: Call[] = [];
 let known: { email?: string; number?: string } = {};
 let lookupStatus = 200;
+/* What GHL's create endpoint does with a contact it already holds under a
+ * format the lookup missed: refuse it (the location does not allow
+ * duplicates) and name the contact. Upsert would update it instead. */
+let createRefuses: { contactId?: string } | null = null;
+let createFailsWith = 0;
 
 globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
@@ -35,12 +40,23 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
         const hit = (q.get('email') && q.get('email') === known.email) || (q.get('number') && q.get('number') === known.number);
         return new Response(JSON.stringify({ contact: hit ? { id: 'existing-1' } : null }), { status: 200 });
     }
-    if (url.endsWith('/contacts/upsert')) return new Response(JSON.stringify({ contact: { id: 'new-1' } }), { status: 200 });
+    if (url.endsWith('/contacts/upsert')) return new Response(JSON.stringify({ contact: { id: 'upserted-1' } }), { status: 200 });
+    if (url.endsWith('/contacts/') && method === 'POST') {
+        if (createFailsWith) return new Response('{"message":"unavailable"}', { status: createFailsWith });
+        if (createRefuses) {
+            return new Response(JSON.stringify({ statusCode: 400, message: 'This location does not allow duplicated contacts.',
+                meta: { ...createRefuses, matchingField: 'phone' } }), { status: 400 });
+        }
+        return new Response(JSON.stringify({ contact: { id: 'new-1' } }), { status: 201 });
+    }
     if (/\/contacts\/[^/]+\/(notes|tags)$/.test(url)) return new Response('{}', { status: 201 });
     throw new Error(`unexpected fetch ${method} ${url}`);
 }) as typeof fetch;
 
-const reset = (k: typeof known = {}, status = 200) => { calls = []; known = k; lookupStatus = status; };
+const reset = (k: typeof known = {}, status = 200, refuse: typeof createRefuses = null) => {
+    calls = []; known = k; lookupStatus = status; createRefuses = refuse;
+};
+const creates = () => calls.filter((c) => c.method === 'POST' && c.url.endsWith('/contacts/'));
 const hits = (needle: string) => calls.filter((c) => c.url.includes(needle));
 
 // ── fake request / response ─────────────────────────────────────────────────
@@ -77,8 +93,8 @@ async function main() {
     check('200 ok', r.status === 200 && r.json?.ok === true, r);
     check('looks up e-mail and phone first', hits('/contacts/search/duplicate').length === 2 && calls[0].url.includes('/contacts/search/duplicate'));
     check('lookup is a GET with the location', calls[0].method === 'GET' && calls[0].url.includes('locationId=loc-test'));
-    const up = hits('/contacts/upsert');
-    check('creates the contact once', up.length === 1);
+    const up = creates();
+    check('creates the contact once, with the create-only endpoint', up.length === 1 && hits('/contacts/upsert').length === 0, calls.map((c) => c.url));
     check('with name, phone, company and study tags', up[0]?.body?.name === 'Ana Pérez' && up[0]?.body?.phone === '+526640000000'
         && up[0]?.body?.companyName === 'Clínica Ejemplo' && (up[0]?.body?.tags as string[]).includes('borderhealth-followup'), up[0]?.body);
     check('adds the study note', hits('/contacts/new-1/notes').length === 1);
@@ -114,7 +130,33 @@ async function main() {
     reset({ email: 'doctor@example.com' });
     await post(form({ session: 'test' }));
     const testTag = hits('/contacts/existing-1/tags');
-    check('tagged borderhealth-test, not the review tag', JSON.stringify(testTag[0]?.body) === JSON.stringify({ tags: ['borderhealth-test'] }), testTag[0]?.body);
+    check('gets only the review tag, never borderhealth-test (the test-cleanup tag)',
+        testTag.length === 1 && JSON.stringify(testTag[0]?.body) === JSON.stringify({ tags: [EXISTING_TAG] }), testTag[0]?.body);
+    check('the note still says TEST', String(hits('/contacts/existing-1/notes')[0]?.body?.body).includes('TEST'));
+
+    console.log('\nphone typed in another format: the lookup misses, GHL refuses the create');
+    reset({ number: '+526640000000' }, 200, { contactId: 'existing-1' });
+    r = await post(form({ email: 'new@example.com', phone: '664 000 0000', name: 'Somebody Else' }));
+    check('200 ok, same reply', r.status === 200 && JSON.stringify(r.json) === '{"ok":true}', r.json);
+    check('never upserts', hits('/contacts/upsert').length === 0, calls.map((c) => c.url));
+    check('only the create was tried on the contact data', creates().length === 1, calls.map((c) => c.url));
+    check('falls back to note + review tag on the contact GHL named',
+        hits('/contacts/existing-1/notes').length === 1
+        && JSON.stringify(hits('/contacts/existing-1/tags')[0]?.body) === JSON.stringify({ tags: [EXISTING_TAG] }), calls.map((c) => c.url));
+    check('no study note on a new id', hits('/contacts/new-1/').length === 0);
+
+    console.log('\nGHL refuses the create without naming the contact');
+    reset({}, 200, {});
+    r = await post(form({ phone: '664 000 0000' }));
+    check('200 ok, same reply', r.status === 200 && JSON.stringify(r.json) === '{"ok":true}', r.json);
+    check('nothing else written', calls.filter((c) => c.method === 'POST').length === 1, calls.map((c) => c.url));
+
+    console.log('\nGHL create fails for another reason');
+    reset();
+    createFailsWith = 503;
+    r = await post(form());
+    createFailsWith = 0;
+    check('502 create_failed, no note', r.status === 502 && r.json?.error === 'create_failed' && hits('/notes').length === 0, r);
 
     console.log('\nGHL lookup fails');
     reset({}, 500);

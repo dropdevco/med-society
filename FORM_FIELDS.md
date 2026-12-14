@@ -219,7 +219,7 @@ The connection to GHL is managed in [`api/borderhealth-lead.ts`](api/borderhealt
 - Empty / missing values are omitted.
 - Each contact gets **universal** fields plus **one** segment block (`employer` | `employee` | `provider`).
 - Upsert uses GHL custom field **`id`** (below). `fieldKey` is the stable GHL key for reference.
-- **New contacts only.** The endpoint is public, so it first looks the e-mail and the phone up in GHL. When either is already a contact, nothing on that contact is changed: no name, phone, company, custom fields or study tags. It gets a note with what the form said and the tag `borderhealth-existing-contact` (added on its own, other tags untouched). The team reads the note and decides. If the lookup fails, nothing is pushed.
+- **New contacts only.** The endpoint is public, so it first looks the e-mail and the phone up in GHL. When either is already a contact, nothing on that contact is changed: no name, phone, company, custom fields or study tags. It gets a note with what the form said and the tag `borderhealth-existing-contact` (added on its own, other tags untouched), also in a test session: the note says TEST, but an existing contact never gets `borderhealth-test`, the tag for contacts the team deletes. New people are created with GHL's create-only `POST /contacts/`, never upsert, so a contact the lookup misses (for example a phone typed as `664 000 0000` when GHL holds `+526640000000`) is refused by GHL as a duplicate rather than updated, and gets the same note and tag. The team reads the note and decides. If the lookup fails, nothing is pushed.
 
 ### 6.1 Native GHL contact fields
 
