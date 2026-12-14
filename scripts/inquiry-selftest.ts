@@ -26,6 +26,9 @@ let calls: Call[] = [];
 let authReply: { status: number; body: unknown } = { status: 200, body: {} };
 let authThrows = false;
 let resendStatus = 200;
+let resendDelayMs = 0;
+let resendInFlight = 0;
+let resendMaxInFlight = 0;
 
 const USER_ID = '3f2b8c1e-5a47-4d0b-9c63-1e2d4f6a8b90';
 const goodUser = { id: USER_ID, email: 'patient@example.com', email_confirmed_at: '2026-10-01T00:00:00Z', is_anonymous: false };
@@ -38,7 +41,16 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
         return new Response(JSON.stringify(authReply.body), { status: authReply.status });
     }
     if (url.includes('/rest/v1/patient_inquiries')) return new Response('', { status: 201 });
-    if (url.includes('api.resend.com')) return new Response('{}', { status: resendStatus });
+    if (url.includes('api.resend.com')) {
+        resendInFlight++;
+        resendMaxInFlight = Math.max(resendMaxInFlight, resendInFlight);
+        try {
+            if (resendDelayMs) await new Promise((ok) => setTimeout(ok, resendDelayMs));
+            return new Response('{}', { status: resendStatus });
+        } finally {
+            resendInFlight--;
+        }
+    }
     throw new Error(`unexpected fetch ${url}`);
 }) as typeof fetch;
 
@@ -47,6 +59,8 @@ const reset = (reply = { status: 200, body: goodUser as unknown }) => {
     authReply = reply;
     authThrows = false;
     resendStatus = 200;
+    resendDelayMs = 0;
+    resendMaxInFlight = 0;
 };
 const called = (needle: string) => calls.filter((c) => c.url.includes(needle));
 
@@ -222,6 +236,26 @@ async function main() {
     r = await post();
     check('e-mail not configured → still 200, nothing sent', r.code === 200 && called('resend').length === 0, r);
     process.env.RESEND_API_KEY = savedKey;
+
+    // No team inbox: the receipt says "reply to this e-mail", so it must not go
+    // out when no one would read the reply (same guard as the team alert).
+    const savedTo = process.env.LEAD_NOTIFY_TO;
+    delete process.env.LEAD_NOTIFY_TO;
+    reset(patient(7));
+    r = await post();
+    check('team inbox not set → still 200, no receipt and no alert', r.code === 200 && called('resend').length === 0, mails().map((m) => m.to));
+    process.env.LEAD_NOTIFY_TO = ' , ';
+    reset(patient(8));
+    r = await post();
+    check('team inbox blank → still 200, no receipt and no alert', r.code === 200 && called('resend').length === 0, mails().map((m) => m.to));
+    process.env.LEAD_NOTIFY_TO = savedTo;
+
+    // A slow Resend must not stack two waits before the patient sees "sent".
+    reset(patient(9));
+    resendDelayMs = 50;
+    r = await post();
+    check('team alert and receipt are sent at the same time', r.code === 200 && called('resend').length === 2 && resendMaxInFlight === 2, { resendMaxInFlight });
+    check('every Resend call has a timeout', called('resend').length === 2 && called('resend').every((c) => c.init?.signal instanceof AbortSignal));
 
     console.log('\nhandler: one account, one allowance');
     // A fresh account: the allowance is shared state, and USER_ID has already sent a few above.

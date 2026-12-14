@@ -214,14 +214,29 @@ async function insertRow(row: StoredRow, url: string, key: string): Promise<bool
     return r.ok;
 }
 
-async function sendEmail(row: InquiryRow, account: AuthUser): Promise<void> {
+/** Resend is best-effort: a slow call must not hold the patient's "sent" past this. */
+const RESEND_TIMEOUT_MS = 4000;
+
+/**
+ * One guard for both e-mails. The receipt tells the patient to reply, so it
+ * needs the team inbox just as much as the team alert does: without
+ * LEAD_NOTIFY_TO, neither goes out.
+ */
+function mailConfig(): { apiKey: string; from: string; team: string[] } | null {
     const apiKey = process.env.RESEND_API_KEY;
     const from = process.env.LEAD_NOTIFY_FROM;
-    const to = (process.env.LEAD_NOTIFY_TO ?? '').split(',').map((a) => a.trim()).filter(Boolean);
-    if (!apiKey || !from || to.length === 0) {
+    const team = (process.env.LEAD_NOTIFY_TO ?? '').split(',').map((a) => a.trim()).filter(Boolean);
+    if (!apiKey || !from || team.length === 0) return null;
+    return { apiKey, from, team };
+}
+
+async function sendEmail(row: InquiryRow, account: AuthUser): Promise<void> {
+    const cfg = mailConfig();
+    if (!cfg) {
         console.error('[inquiry] email not configured (RESEND_API_KEY / LEAD_NOTIFY_FROM / LEAD_NOTIFY_TO)');
         return;
     }
+    const { apiKey, from, team: to } = cfg;
     const link = row.provider_id ? `${SITE}/providers/${row.provider_id}` : null;
     const clinic = row.provider_name ?? 'unknown provider';
     const subject = `Patient question for ${clinic}`;
@@ -265,6 +280,7 @@ async function sendEmail(row: InquiryRow, account: AuthUser): Promise<void> {
             text,
             reply_to: row.contact_kind === 'email' ? row.contact : account.email,
         }),
+        signal: AbortSignal.timeout(RESEND_TIMEOUT_MS),
     });
     if (!r.ok) console.error('[inquiry] resend failed:', r.status, (await r.text().catch(() => '')).slice(0, 300));
 }
@@ -310,21 +326,22 @@ export function renderReceipt(row: InquiryRow): { subject: string; html: string;
 /**
  * Sends the receipt to the account's verified e-mail, never to the typed
  * contact: that one is unconfirmed, and this must not mail strangers.
- * Replies go to the team inbox. Best-effort, like the team alert.
+ * Replies go to the team inbox, so with no team inbox there is no receipt.
+ * Best-effort, like the team alert.
  */
 async function sendReceipt(row: InquiryRow, account: AuthUser): Promise<void> {
-    const apiKey = process.env.RESEND_API_KEY;
-    const from = process.env.LEAD_NOTIFY_FROM;
-    const team = (process.env.LEAD_NOTIFY_TO ?? '').split(',').map((a) => a.trim()).filter(Boolean);
-    if (!apiKey || !from) {
-        console.error('[inquiry] receipt not sent: email not configured (RESEND_API_KEY / LEAD_NOTIFY_FROM)');
+    const cfg = mailConfig();
+    if (!cfg) {
+        console.error('[inquiry] receipt not sent: email not configured (RESEND_API_KEY / LEAD_NOTIFY_FROM / LEAD_NOTIFY_TO)');
         return;
     }
+    const { apiKey, from, team } = cfg;
     const { subject, html, text } = renderReceipt(row);
     const r = await fetch('https://api.resend.com/emails', {
         method: 'POST',
         headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ from, to: [account.email], subject, html, text, ...(team.length ? { reply_to: team } : {}) }),
+        body: JSON.stringify({ from, to: [account.email], subject, html, text, reply_to: team }),
+        signal: AbortSignal.timeout(RESEND_TIMEOUT_MS),
     });
     if (!r.ok) console.error('[inquiry] receipt failed:', r.status, (await r.text().catch(() => '')).slice(0, 300));
 }
@@ -418,16 +435,10 @@ export default async function handler(req: Req, res: Res) {
     // journey. Ids only: nothing the patient wrote leaves this function.
     await capture('inquiry_received', user.id, { provider_id: parsed.row.provider_id });
 
-    try {
-        await sendEmail(parsed.row, user);
-    } catch (e) {
-        console.error('[inquiry] email threw:', String(e).slice(0, 200));
-    }
-    try {
-        await sendReceipt(parsed.row, user);
-    } catch (e) {
-        console.error('[inquiry] receipt threw:', String(e).slice(0, 200));
-    }
+    // Side by side, each with its own timeout, so a slow Resend costs one wait, not two.
+    const [alert, receipt] = await Promise.allSettled([sendEmail(parsed.row, user), sendReceipt(parsed.row, user)]);
+    if (alert.status === 'rejected') console.error('[inquiry] email threw:', String(alert.reason).slice(0, 200));
+    if (receipt.status === 'rejected') console.error('[inquiry] receipt threw:', String(receipt.reason).slice(0, 200));
 
     return res.status(200).json({ ok: true });
 }
