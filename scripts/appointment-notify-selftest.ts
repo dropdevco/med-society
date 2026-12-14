@@ -34,6 +34,8 @@ let admin = true;
 let row: Record<string, unknown> | null = null;
 let account: Record<string, unknown> = { email: 'account@example.com', email_confirmed_at: '2026-10-01T00:00:00Z' };
 let resendStatus = 200;
+const tijuanaClinic = () => ({ address: 'Blvd. Agua Caliente 123, Tijuana, B.C.', region: 'sandiego-tijuana' as string | null });
+let provider = tijuanaClinic();
 
 const baseRow = () => ({
     patient_name: 'Ana <b>López</b>', contact: 'ana@example.com', contact_kind: 'email', language: 'es', user_id: USER,
@@ -47,12 +49,12 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     if (url.endsWith('/rest/v1/rpc/is_app_admin')) return new Response(JSON.stringify(admin), { status: 200 });
     if (url.includes('/rest/v1/patient_inquiries')) return new Response(JSON.stringify(row ? [row] : []), { status: 200 });
     if (url.includes('/auth/v1/admin/users/')) return new Response(JSON.stringify(account), { status: 200 });
-    if (url.includes('/rest/v1/providers')) return new Response(JSON.stringify([{ address: 'Blvd. Agua Caliente 123, Tijuana, B.C.' }]), { status: 200 });
+    if (url.includes('/rest/v1/providers')) return new Response(JSON.stringify([provider]), { status: 200 });
     if (url.includes('api.resend.com')) return new Response('{}', { status: resendStatus });
     throw new Error(`unexpected fetch ${url}`);
 }) as typeof fetch;
 
-const reset = () => { calls = []; admin = true; row = baseRow(); account = { email: 'account@example.com', email_confirmed_at: '2026-10-01T00:00:00Z' }; resendStatus = 200; };
+const reset = () => { calls = []; admin = true; row = baseRow(); account = { email: 'account@example.com', email_confirmed_at: '2026-10-01T00:00:00Z' }; resendStatus = 200; provider = tijuanaClinic(); };
 const called = (needle: string) => calls.filter((c) => c.url.includes(needle));
 const sentMail = () => {
     const c = called('api.resend.com')[0];
@@ -123,6 +125,29 @@ async function main() {
     check('patient name and note are escaped in HTML', Boolean(m && m.html.includes('Ana &lt;b&gt;López&lt;/b&gt;') && !m.html.includes('<b>López') && m.html.includes('&amp; radiografías')));
     check('no English in the Spanish e-mail', Boolean(m && !/appointment|Clinic|Address/.test(m.text)), m?.text);
     check('account e-mail not looked up when they gave one', called('/auth/v1/admin/users/').length === 0);
+
+    check('Tijuana clinic: the time is named as Tijuana / San Diego time', Boolean(m && /\(hora de Tijuana \/ San Diego\)/.test(m.text) && /hora de Tijuana \/ San Diego/.test(m.html)), m?.text);
+    check('provider region is read from the database', called('/rest/v1/providers?select=address,region&').length === 1, called('/rest/v1/providers').map((c) => c.url));
+
+    reset(); row = { ...baseRow(), provider_name: 'Clínica Juárez' }; provider = { address: 'Av. Tecnológico 1770, Cd. Juárez, Chih.', region: 'elpaso-juarez' };
+    r = await post();
+    m = sentMail();
+    check('Juárez clinic (es): time is named as Ciudad Juárez / El Paso time, never Tijuana', r.code === 200 && Boolean(m && /\(hora de Ciudad Juárez \/ El Paso\)/.test(m.text) && !/Tijuana/.test(m.text) && !/Tijuana/.test(m.html)), m?.text);
+
+    reset(); row = { ...baseRow(), language: 'en' }; provider = { address: '1700 N Stanton St, El Paso, TX', region: 'elpaso-juarez' };
+    r = await post();
+    m = sentMail();
+    check('El Paso clinic (en): time is named as Ciudad Juárez / El Paso time', r.code === 200 && Boolean(m && /local time \(Ciudad Juárez \/ El Paso\)/.test(m.text) && !/Tijuana/.test(m.text)), m?.text);
+
+    reset(); provider = { address: 'Calle 5 #12', region: null };
+    r = await post();
+    m = sentMail();
+    check('unknown region: "the clinic\'s time" with no city', r.code === 200 && Boolean(m && /La hora es la de la clínica\./.test(m.text) && !/Tijuana|Juárez|El Paso/.test(m.text)), m?.text);
+
+    reset(); row = { ...baseRow(), provider_id: null };
+    r = await post();
+    m = sentMail();
+    check('no provider: no city named, providers not read', r.code === 200 && called('/rest/v1/providers').length === 0 && Boolean(m && /La hora es la de la clínica\./.test(m.text) && !/Tijuana/.test(m.text)), m?.text);
 
     reset(); row = { ...baseRow(), language: 'en', contact: '+52 664 123 4567', contact_kind: 'phone' };
     r = await post();

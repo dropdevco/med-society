@@ -41,6 +41,25 @@ export interface Appointment {
     time: string | null; // HH:MM[:SS]
     note: string | null;
     language: 'en' | 'es';
+    /** `providers.region` (migration 0021). Names the clinic's time zone; null or unknown → no city. */
+    region?: string | null;
+}
+
+/**
+ * The cities whose clock a region's clinics keep. Each pair shares one time zone
+ * (Tijuana/San Diego: Pacific; Ciudad Juárez/El Paso: Mountain, an hour ahead),
+ * and a region holds clinics on both sides, so both cities are named.
+ */
+const TIME_CITY: Record<string, string> = {
+    'sandiego-tijuana': 'Tijuana / San Diego',
+    'elpaso-juarez': 'Ciudad Juárez / El Paso',
+};
+
+/** "The time is the clinic's local time (Ciudad Juárez / El Paso)." — no city when the region is unknown. */
+export function timeZoneLine(region: string | null | undefined, lang: 'en' | 'es'): string {
+    const city = region && Object.hasOwn(TIME_CITY, region) ? TIME_CITY[region] : null;
+    if (lang === 'es') return city ? `La hora es la de la clínica (hora de ${city}).` : 'La hora es la de la clínica.';
+    return city ? `The time is the clinic's local time (${city}).` : "The time is the clinic's local time.";
 }
 
 function esc(value: unknown): string {
@@ -51,7 +70,7 @@ function esc(value: unknown): string {
         .replace(/"/g, '&quot;');
 }
 
-/** "Tuesday, January 6, 2027" / "martes, 6 de enero de 2027". The date is a calendar day, so UTC keeps it from shifting. */
+/** "Wednesday, January 6, 2027" / "miércoles, 6 de enero de 2027". The date is a calendar day, so UTC keeps it from shifting. */
 export function formatDay(day: string, lang: 'en' | 'es'): string {
     const d = new Date(`${day}T12:00:00Z`);
     if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || Number.isNaN(d.getTime())) return day;
@@ -90,9 +109,7 @@ export function renderAppointmentEmail(a: Appointment, site = SITE): { subject: 
     const intro = es
         ? `La clínica confirmó tu cita. Estos son los datos:`
         : `The clinic confirmed your appointment. Here are the details:`;
-    const tz = es
-        ? 'La hora es la de la clínica (hora de Tijuana).'
-        : "The time is the clinic's local time (Tijuana).";
+    const tz = timeZoneLine(a.region, a.language);
     const outro = es
         ? 'Si algo no está bien o necesitas cambiar la cita, responde a este correo y lo arreglamos con la clínica.'
         : "If anything looks wrong or you need to change it, reply to this e-mail and we'll sort it out with the clinic.";
@@ -203,9 +220,11 @@ export default async function handler(req: Req, res: Res) {
     if (!to) return res.status(422).json({ ok: false, error: 'no_email' });
 
     let address: string | null = null;
+    let region: string | null = null;
     if (row.provider_id && UUID.test(row.provider_id)) {
-        const p = await serviceGet<{ address: string | null }[]>(c, `/rest/v1/providers?select=address&id=eq.${row.provider_id}&limit=1`);
+        const p = await serviceGet<{ address: string | null; region: string | null }[]>(c, `/rest/v1/providers?select=address,region&id=eq.${row.provider_id}&limit=1`);
         address = p?.[0]?.address?.trim() || null;
+        region = p?.[0]?.region ?? null;
     }
 
     const mail = renderAppointmentEmail({
@@ -217,6 +236,7 @@ export default async function handler(req: Req, res: Res) {
         time: row.appointment_time,
         note: row.appointment_note,
         language: row.language === 'en' ? 'en' : 'es',
+        region,
     });
     const team = (process.env.LEAD_NOTIFY_TO ?? '').split(',').map((a) => a.trim()).filter(Boolean);
     try {
