@@ -115,6 +115,57 @@ select public.admin_request_confirm('10000000-0000-0000-0000-00000000000a', date
 select 'setting a date keeps a contact time already recorded',
        (select contacted_at < now() - interval '28 hours' from public.admin_inquiry_queue(20) where patient_name = 'Ana');
 reset role;
+
+-- Withdrawing a step recorded by mistake.
+insert into public.patient_inquiries (id, created_at, provider_name, patient_name, contact, contact_kind, message, language, status) values
+  ('10000000-0000-0000-0000-000000000011', now() - interval '30 hours', 'Clinica Siete', 'Hugo', '+1 555 0107', 'phone', 'Wrong row', 'en', 'new'),
+  ('10000000-0000-0000-0000-000000000012', now() - interval '30 hours', 'Clinica Ocho', 'Ines', '+1 555 0108', 'phone', 'Voicemail', 'en', 'new');
+set role authenticated;
+set test.uid = '00000000-0000-0000-0000-00000000000b';
+do $$ begin perform public.admin_inquiry_mark('10000000-0000-0000-0000-000000000011', 'undo-contacted'); raise exception 'patient undid'; exception when insufficient_privilege then raise notice 'ok: a non-admin cannot withdraw a step'; end $$;
+set test.uid = '00000000-0000-0000-0000-00000000000a';
+
+-- Clinic contacted pressed on the wrong row, then withdrawn: back to new, no time, so the daily chase (status=new) lists it again.
+select public.admin_inquiry_mark('10000000-0000-0000-0000-000000000011', 'contacted');
+select public.admin_inquiry_mark('10000000-0000-0000-0000-000000000011', 'undo-contacted');
+select 'withdrawing a mistaken contact puts the question back to new with no contact time',
+       (select status = 'new' and contacted_at is null from public.admin_inquiry_queue(30) where patient_name = 'Hugo');
+select public.admin_inquiry_mark('10000000-0000-0000-0000-000000000011', 'closed');
+select public.admin_inquiry_mark('10000000-0000-0000-0000-000000000011', 'reopen');
+select 'close and reopen after the withdraw stays new', (select status = 'new' from public.admin_inquiry_queue(30) where patient_name = 'Hugo');
+do $$ begin perform public.admin_inquiry_mark('10000000-0000-0000-0000-000000000011', 'undo-contacted'); raise exception 'nothing to undo'; exception when invalid_parameter_value then raise notice 'ok: withdrawing a contact that is not recorded is refused'; end $$;
+do $$ begin perform public.admin_inquiry_mark('10000000-0000-0000-0000-000000000011', 'undo-replied'); raise exception 'nothing to undo'; exception when invalid_parameter_value then raise notice 'ok: withdrawing a reply that is not recorded is refused'; end $$;
+
+-- Clinic replied pressed with a note that was not an answer, then withdrawn: back to the furthest stage still on record.
+select public.admin_inquiry_mark('10000000-0000-0000-0000-000000000012', 'contacted', now() - interval '29 hours');
+select public.admin_inquiry_mark('10000000-0000-0000-0000-000000000012', 'replied', null, 'no answer, left voicemail');
+select public.admin_inquiry_mark('10000000-0000-0000-0000-000000000012', 'undo-replied');
+select 'withdrawing a mistaken reply clears its time and text and goes back to contacted',
+       (select status = 'contacted' and replied_at is null and clinic_reply is null and contacted_at is not null from public.admin_inquiry_queue(30) where patient_name = 'Ines');
+select public.admin_inquiry_mark('10000000-0000-0000-0000-000000000012', 'closed');
+select public.admin_inquiry_mark('10000000-0000-0000-0000-000000000012', 'reopen');
+select 'close and reopen after a withdrawn reply comes back contacted, not replied', (select status = 'contacted' from public.admin_inquiry_queue(30) where patient_name = 'Ines');
+select public.admin_inquiry_mark('10000000-0000-0000-0000-000000000012', 'undo-contacted');
+select 'withdrawing the contact too goes back to new', (select status = 'new' and contacted_at is null from public.admin_inquiry_queue(30) where patient_name = 'Ines');
+select public.admin_inquiry_mark('10000000-0000-0000-0000-000000000012', 'replied', null, 'Yes, Monday');
+select public.admin_inquiry_mark('10000000-0000-0000-0000-000000000012', 'undo-replied');
+select 'a reply with no contact behind it withdraws to new', (select status = 'new' and replied_at is null from public.admin_inquiry_queue(30) where patient_name = 'Ines');
+select public.admin_inquiry_mark('10000000-0000-0000-0000-000000000012', 'contacted');
+select public.admin_inquiry_mark('10000000-0000-0000-0000-000000000012', 'replied', null, 'Yes, Monday');
+select public.admin_inquiry_mark('10000000-0000-0000-0000-000000000012', 'undo-contacted');
+select 'withdrawing the contact keeps a real reply', (select status = 'replied' and contacted_at is null and clinic_reply = 'Yes, Monday' from public.admin_inquiry_queue(30) where patient_name = 'Ines');
+
+-- Closed rows and appointment dates are refused, so nothing is withdrawn behind the team's back.
+select public.admin_inquiry_mark('10000000-0000-0000-0000-000000000012', 'closed');
+do $$ begin perform public.admin_inquiry_mark('10000000-0000-0000-0000-000000000012', 'undo-replied'); raise exception 'closed undo'; exception when invalid_parameter_value then raise notice 'ok: a closed question must be reopened before a withdraw'; end $$;
+select 'a refused withdraw on a closed row changed nothing', (select status = 'closed' and replied_at is not null from public.admin_inquiry_queue(30) where patient_name = 'Ines');
+do $$ begin perform public.admin_inquiry_mark('10000000-0000-0000-0000-00000000000d', 'undo-contacted'); raise exception 'date undo'; exception when invalid_parameter_value then raise notice 'ok: a contact recorded by an appointment date is withdrawn in Trip requests'; end $$;
+select 'the appointment row is unchanged', (select status = 'contacted' and appointment_on is not null from public.admin_inquiry_queue(30) where patient_name = 'Eva');
+
+-- An older contacted row (no time) pressed by mistake: withdrawing it lets the chase list it again.
+select public.admin_inquiry_mark('10000000-0000-0000-0000-00000000000c', 'undo-contacted');
+select 'an older contacted row can be withdrawn to new', (select status = 'new' and contacted_at is null from public.admin_inquiry_queue(30) where patient_name = 'Carla');
+reset role;
 select 'the queue never returns contact details',
        not exists (select 1 from information_schema.parameters p join information_schema.routines r on r.specific_name = p.specific_name
                     where r.routine_name = 'admin_inquiry_queue' and p.parameter_name in ('contact', 'contact_kind', 'user_id'));

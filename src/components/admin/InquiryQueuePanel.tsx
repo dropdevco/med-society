@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useState } from 'react';
 import { fetchInquiryQueue, markInquiry, type QueueStep } from '../../lib/inquiryQueue';
-import { inView, overdue, queueCounts, stageLine, stepArgs, type QueueRow, type QueueView } from '../../utils/inquiryQueue';
+import { inView, overdue, queueCounts, stageLine, stepArgs, undoSteps, type QueueRow, type QueueView } from '../../utils/inquiryQueue';
 import { Card } from './charts';
 import { Select } from '../form/Select';
+import { confirmDialog } from '../form/confirm';
 
 /**
  * Patient questions and what happened next (migration 0072). The team records
@@ -81,6 +82,10 @@ function QueueItem({ r, late, now, onSaved }: { r: QueueRow; late: boolean; now:
                     </label>
                     <button type="button" className="adm-btn ghost" disabled={busy} onClick={() => void run('contacted')}>{r.contacted_at ? 'Update contact time' : 'Clinic contacted'}</button>
                     <button type="button" className="adm-btn" disabled={busy || !reply.trim()} onClick={() => void run('replied')}>{r.replied_at ? 'Update reply' : 'Clinic replied'}</button>
+                    {undoSteps(r).map((u) => (
+                        <button key={u.step} type="button" className="adm-link" disabled={busy}
+                            onClick={() => void confirmDialog(u.confirm, { confirm: u.label, danger: true }).then((ok) => { if (ok) void run(u.step); })}>{u.label}</button>
+                    ))}
                 </>}
                 <button type="button" className="adm-link" disabled={busy} onClick={() => void run(closed ? 'reopen' : 'closed')}>{closed ? 'Reopen' : 'Close'}</button>
             </span>

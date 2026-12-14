@@ -5,7 +5,7 @@
  *
  *   npx tsx scripts/inquiry-queue-selftest.ts
  */
-import { awaitingReply, hoursLabel, inView, localToIso, overdue, queueCounts, replyHours, stageLine, stepArgs, type QueueRow } from '../src/utils/inquiryQueue';
+import { awaitingReply, hoursLabel, inView, localToIso, overdue, queueCounts, replyHours, stageLine, stepArgs, undoSteps, type QueueRow } from '../src/utils/inquiryQueue';
 
 let failures = 0;
 const check = (label: string, ok: boolean, detail?: unknown) => {
@@ -111,6 +111,25 @@ check('Clinic replied without an answer is stopped', 'problem' in stepArgs('repl
 check('a broken When is stopped before any call', 'problem' in stepArgs('closed', 'nope', ''));
 const reopenArgs = stepArgs('reopen', '', '');
 check('Reopen sends no time', 'at' in reopenArgs && reopenArgs.at === null, reopenArgs);
+
+// Withdrawing a step recorded by mistake (admin_inquiry_mark 'undo-contacted' / 'undo-replied').
+const undoNames = (r: QueueRow) => undoSteps(r).map((u) => u.step).join(',');
+check('a new question offers nothing to withdraw', undoNames(fresh) === '', undoNames(fresh));
+check('a contacted question offers to withdraw the contact', undoNames(contactedLate) === 'undo-contacted', undoNames(contactedLate));
+check('an older contacted row (no time) can be withdrawn too, so the chase lists it again', undoNames(legacyContacted) === 'undo-contacted', undoNames(legacyContacted));
+check('a replied question offers to withdraw the reply and the contact', undoNames(repliedFast) === 'undo-contacted,undo-replied', undoNames(repliedFast));
+check('a reply recorded without a contact offers only the reply', undoNames(repliedSlow) === 'undo-replied', undoNames(repliedSlow));
+check('a contact that comes from an appointment date is withdrawn in Trip requests, not here', undoNames(dated) === '' && undoNames({ ...dated, contacted_at: ago(62) }) === '', undoNames(dated));
+check('a closed question offers no withdraw (reopen it first)', undoNames({ ...repliedFast, status: 'closed', closed_at: ago(1) }) === '');
+check('every withdraw asks before it runs', undoSteps(repliedFast).every((u) => u.label.length > 0 && u.confirm.length > 0));
+const undoArgs = stepArgs('undo-replied', typed, 'ignored');
+check('a withdraw sends no time and no answer', 'at' in undoArgs && undoArgs.at === null && undoArgs.reply === null, undoArgs);
+check('a withdraw is not stopped by an empty answer box', 'at' in stepArgs('undo-contacted', '', ''));
+// What the rows look like once the database has withdrawn the step (checked there by exercise.sql).
+const unContacted = { ...contactedLate, status: 'new', contacted_at: null };
+check('a withdrawn contact waits again and is late after 24 h', awaitingReply(unContacted) && overdue(unContacted, NOW) && !stageLine(unContacted, NOW).includes('contacted'), stageLine(unContacted, NOW));
+const unReplied = { ...repliedFast, status: 'contacted', replied_at: null, clinic_reply: null };
+check('a withdrawn reply waits again and leaves the 24-hour measure', awaitingReply(unReplied) && replyHours(unReplied) === null && queueCounts([unReplied], NOW).replied === 0);
 
 console.log(failures ? `\n${failures} check(s) failed` : '\nall inquiry queue checks passed');
 process.exit(failures ? 1 : 0);

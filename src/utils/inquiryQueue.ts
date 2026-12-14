@@ -111,18 +111,45 @@ export function queueCounts(rows: QueueRow[], now = Date.now()): QueueCounts {
     return { waiting, late, replied, within24h, older };
 }
 
+/** The steps admin_inquiry_mark (0072) accepts. */
+export type UndoStep = 'undo-contacted' | 'undo-replied';
+export type QueueStep = 'contacted' | 'replied' | 'closed' | 'reopen' | UndoStep;
+
 /**
  * What the panel sends for a step, from the "When" and answer boxes, or the
- * problem to show. Every step but Reopen takes the typed time (the database
- * keeps it as contacted_at, replied_at or closed_at); Reopen has no time and
- * the box is hidden on closed rows.
+ * problem to show. Contacted, replied and closed take the typed time (the
+ * database keeps it as contacted_at, replied_at or closed_at). Reopen and the
+ * withdraws send no time and no answer.
  */
-export function stepArgs(step: 'contacted' | 'replied' | 'closed' | 'reopen', when: string, reply: string):
+export function stepArgs(step: QueueStep, when: string, reply: string):
     { at: string | null; reply: string | null } | { problem: string } {
+    if (step === 'reopen' || step === 'undo-contacted' || step === 'undo-replied') return { at: null, reply: null };
     const at = localToIso(when);
     if (when.trim() && !at) return { problem: 'That time is not a date.' };
     if (step === 'replied' && !reply.trim()) return { problem: 'Write what the clinic said.' };
-    return { at: step === 'reopen' ? null : at, reply: step === 'replied' ? reply.trim() : null };
+    return { at, reply: step === 'replied' ? reply.trim() : null };
+}
+
+/**
+ * The steps on a row that can be withdrawn when they were recorded by mistake
+ * (wrong question, or before it happened). The database puts the status back
+ * to the furthest stage still on record. Not on closed rows (reopen first),
+ * and not a contact that an appointment date records: that is cleared in Trip
+ * requests, which the database also insists on.
+ */
+export function undoSteps(r: Pick<QueueRow, 'status' | 'contacted_at' | 'replied_at' | 'appointment_on'>):
+    { step: UndoStep; label: string; confirm: string }[] {
+    if (r.status === 'closed') return [];
+    const out: { step: UndoStep; label: string; confirm: string }[] = [];
+    if ((r.contacted_at || r.status === 'contacted') && !r.appointment_on) out.push({
+        step: 'undo-contacted', label: 'Not contacted',
+        confirm: 'Withdraw “clinic contacted” on this question? Its contact time is cleared and, unless a reply is recorded, it goes back to new and the daily chase lists it again.',
+    });
+    if (r.replied_at) out.push({
+        step: 'undo-replied', label: 'Not a reply',
+        confirm: 'Withdraw the clinic’s reply on this question? The answer and its time are deleted, it waits for the clinic again and leaves the 24-hour measure.',
+    });
+    return out;
 }
 
 /**

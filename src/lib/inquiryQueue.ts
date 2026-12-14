@@ -3,9 +3,9 @@
  * to anyone who is not in app_admins, whatever the page renders.
  */
 import { supabase } from './supabase';
-import type { QueueRow } from '../utils/inquiryQueue';
+import type { QueueRow, QueueStep } from '../utils/inquiryQueue';
 
-export type QueueStep = 'contacted' | 'replied' | 'closed' | 'reopen';
+export type { QueueStep };
 
 function db() {
     if (!supabase) throw new Error('not configured');

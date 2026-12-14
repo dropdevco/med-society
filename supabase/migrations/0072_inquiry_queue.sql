@@ -80,11 +80,17 @@ grant execute on function public.admin_inquiry_queue(integer) to authenticated;
 
 /* ─── Write: record a step ────────────────────────────────────────────── */
 
--- p_step: 'contacted' | 'replied' | 'closed' | 'reopen'.
+-- p_step: 'contacted' | 'replied' | 'closed' | 'reopen' | 'undo-contacted' | 'undo-replied'.
 -- p_at: when it happened (default now). Not in the future, not before the question.
 -- p_reply: what the clinic said; required for 'replied'.
--- Recording a step again overwrites its time (and answer), which is how a
--- mistake is corrected.
+-- Recording a step again overwrites its time (and answer): that corrects a
+-- wrong time or wording. A step recorded on the wrong question, or before it
+-- happened, is withdrawn with 'undo-contacted' / 'undo-replied', which clear
+-- its time (and the answer) and put the status back to the furthest stage
+-- still on record. Withdraws are refused on closed rows (reopen first) and
+-- for a contact that an appointment date records (clear it in Trip requests).
+-- An older row marked contacted before 0072 whose reply is withdrawn goes back
+-- to 'new' (nothing says it was contacted), so the daily chase lists it again.
 drop function if exists public.admin_inquiry_mark(uuid, text, timestamptz, text);
 create function public.admin_inquiry_mark(p_id uuid, p_step text, p_at timestamptz default null, p_reply text default null)
 returns void
@@ -96,6 +102,10 @@ declare
     v_created timestamptz;
     v_at timestamptz := coalesce(p_at, now());
     v_reply text := nullif(btrim(coalesce(p_reply, '')), '');
+    v_status text;
+    v_contacted timestamptz;
+    v_replied timestamptz;
+    v_appt date;
 begin
     if not public.is_app_admin() then
         raise exception 'admins only' using errcode = 'insufficient_privilege';
@@ -145,6 +155,36 @@ begin
                                   or status_before_close = 'contacted' then 'contacted'
                              else 'new' end
          where id = p_id;
+    elsif p_step in ('undo-contacted', 'undo-replied') then
+        select i.status, i.contacted_at, i.replied_at, i.appointment_on
+          into v_status, v_contacted, v_replied, v_appt
+          from public.patient_inquiries i where i.id = p_id;
+        if v_status = 'closed' then
+            raise exception 'reopen the question before withdrawing a step' using errcode = 'invalid_parameter_value';
+        end if;
+        if p_step = 'undo-contacted' then
+            if v_contacted is null and v_status <> 'contacted' then
+                raise exception 'no contact is recorded on this question' using errcode = 'invalid_parameter_value';
+            end if;
+            if v_appt is not null then
+                raise exception 'an appointment date records this contact; clear the date in Trip requests' using errcode = 'invalid_parameter_value';
+            end if;
+            update public.patient_inquiries
+               set contacted_at = null,
+                   status = case when status = 'contacted' then 'new' else status end
+             where id = p_id;
+        else
+            if v_replied is null then
+                raise exception 'no reply is recorded on this question' using errcode = 'invalid_parameter_value';
+            end if;
+            update public.patient_inquiries
+               set replied_at = null,
+                   clinic_reply = null,
+                   status = case when status <> 'replied' then status
+                                 when contacted_at is not null or appointment_on is not null then 'contacted'
+                                 else 'new' end
+             where id = p_id;
+        end if;
     else
         raise exception 'unknown step %', p_step using errcode = 'invalid_parameter_value';
     end if;
