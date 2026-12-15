@@ -195,6 +195,7 @@ const REGION_FRESH_MS = 5 * 60_000;
 const REGION_STALE_MS = 15 * 60_000;
 /** A request may ask for a newer copy, but not more often than this. */
 const REGION_RECHECK_MS = 15_000;
+const REGION_PART_TIMEOUT_MS = 20_000;
 const SITEMAP_CHUNK = 5000;
 
 // ── Small helpers ────────────────────────────────────────────────────────────
@@ -354,11 +355,11 @@ function supabaseConfig(): { url: string; key: string } {
 
 async function sb(
     path: string,
-    opts: { method?: 'GET' | 'POST'; body?: unknown; count?: boolean } = {},
+    opts: { method?: 'GET' | 'POST'; body?: unknown; count?: boolean; timeoutMs?: number } = {},
 ): Promise<{ data: unknown; total: number | null }> {
     const { url, key } = supabaseConfig();
     const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 12_000);
+    const timer = setTimeout(() => ctrl.abort(), opts.timeoutMs ?? 12_000);
     try {
         const res = await fetch(`${url}/rest/v1/${path}`, {
             method: opts.method ?? 'GET',
@@ -629,7 +630,13 @@ async function readRegionSnapshot(region: RegionId, known: string | null): Promi
         if (!Number.isFinite(version)) return null;
         if (String(version) === known) return { version: known, rows: null };
 
-        const parts = await Promise.all(Array.from({ length: DIRECTORY_PARTS }, (_, part) => readDirectorySnapshot(region, part)));
+        const parts = await Promise.all(Array.from({ length: DIRECTORY_PARTS }, async (_, part) => {
+            // After a quiet spell the database's API can take over 12 s for the first
+            // big read. Wait, and ask again only for what failed: paging provider_list
+            // is several times the work, on a server that is already behind.
+            const read = () => readDirectorySnapshot(region, part, Date.now(), REGION_PART_TIMEOUT_MS);
+            return await read() ?? await read();
+        }));
         if (!parts.every((p) => p !== null)) return null;
         // A rebuild between the two reads is dated by what was actually read.
         const read = latest(parts.map((p) => p.builtAt));
@@ -755,9 +762,9 @@ const SNAPSHOT_MAX_AGE_MS = 20 * 60_000;
  * applied), the part has no row, or the refresh job has stopped: the caller then
  * pages provider_list as before, so the directory never depends on the job.
  */
-async function readDirectorySnapshot(region: RegionId, part: number, now = Date.now()): Promise<{ rows: unknown[]; checkedAt: string; builtAt?: string } | null> {
+async function readDirectorySnapshot(region: RegionId, part: number, now = Date.now(), timeoutMs?: number): Promise<{ rows: unknown[]; checkedAt: string; builtAt?: string } | null> {
     try {
-        const { data } = await sb(`directory_snapshot?select=rows,row_count,built_at,checked_at&region=eq.${region}&part=eq.${part}`);
+        const { data } = await sb(`directory_snapshot?select=rows,row_count,built_at,checked_at&region=eq.${region}&part=eq.${part}`, { timeoutMs });
         const row = (data as { rows?: unknown; row_count?: number; built_at?: string; checked_at?: string }[])[0];
         if (!row || !Array.isArray(row.rows) || typeof row.checked_at !== 'string') return null;
         if (row.rows.length !== row.row_count) return null;
@@ -765,7 +772,7 @@ async function readDirectorySnapshot(region: RegionId, part: number, now = Date.
         if (!(age < SNAPSHOT_MAX_AGE_MS)) return null;
         return { rows: row.rows, checkedAt: row.checked_at, builtAt: row.built_at };
     } catch (err) {
-        console.warn('[agent] directory snapshot unavailable, paging provider_list:', err instanceof Error ? err.message : err);
+        console.warn(`[agent] directory snapshot ${region}/${part} unavailable:`, err instanceof Error ? err.message : err);
         return null;
     }
 }

@@ -85,6 +85,8 @@ const SHELL = '<!doctype html><html lang="en"><head><title>Old</title>\n<meta na
 let planStub: ((url: string, init?: RequestInit) => Response | null) | null = null;
 let failList = false;
 let calls: string[] = [];
+/** A snapshot part whose next read times out. */
+let failPartOnce: number | null = null;
 /** What /rest/v1/directory_snapshot returns; null = the table does not exist. */
 let snapshot: { part?: number; rows: unknown; row_count: number; built_at?: string; checked_at: string }[] | null = null;
 globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -99,6 +101,7 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     });
     if (url.endsWith('/index.html')) return new Response(SHELL, { status: 200 });
     if (url.includes('/rest/v1/directory_snapshot')) {
+        if (failPartOnce !== null && url.includes(`part=eq.${failPartOnce}`)) { failPartOnce = null; throw new Error('This operation was aborted'); }
         // null = migration 0057 not applied: PostgREST answers 404 for an unknown table.
         if (snapshot === null) return new Response('{"code":"42P01"}', { status: 404 });
         const part = /part=eq\.(\d)/.exec(url)?.[1];
@@ -392,6 +395,11 @@ check('directory loads by id (keyset), never by offset', calls.some((c) => c.inc
     snapshot = job(LIST, t3);
     f = await find('results', `offset=1&limit=2&v=${t3}`);
     check('find: an instance behind the version the visitor holds catches up first', f.b.v === String(t3) && f.b.changed === false && f.b.total === LIST.length, f.b.v);
+
+    __test.forgetRegions();
+    failPartOnce = 3;
+    f = await find('results');
+    check('find: a snapshot part that times out is asked for again, not replaced by paging', f.b.total === LIST.length && f.read.length === 10 && !f.read.some((c) => c.includes('provider_list')), f.read);
 
     __test.forgetRegions();
     snapshot = null;
