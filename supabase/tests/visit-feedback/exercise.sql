@@ -51,6 +51,13 @@ select 'sending again overwrites (one row per question), blank comment is empty,
        (select went = 'no' and rating is null and not would_recommend and comment is null and language = 'en' and updated_at > created_at
           from public.my_visit_feedback('10000000-0000-0000-0000-00000000000a'))
        and (select count(*) = 1 from public.my_visit_feedback('10000000-0000-0000-0000-00000000000a'));
+-- Pressing Enter in an empty textarea sends line breaks; tabs and carriage returns are blank too.
+select public.submit_visit_feedback('10000000-0000-0000-0000-00000000000a', 'no', null, false, E'\n\t \r\n\n', 'en');
+select 'a comment of only line breaks, tabs and spaces is empty',
+       (select comment is null from public.my_visit_feedback('10000000-0000-0000-0000-00000000000a'));
+select public.submit_visit_feedback('10000000-0000-0000-0000-00000000000a', 'no', null, false, E'\n\t Line one\nline two \t\r\n', 'en');
+select 'outer line breaks and tabs are trimmed, inner line breaks are kept',
+       (select comment = E'Line one\nline two' from public.my_visit_feedback('10000000-0000-0000-0000-00000000000a'));
 select public.submit_visit_feedback('10000000-0000-0000-0000-00000000000b', 'rescheduled');
 select 'rescheduled is allowed before the appointment date',
        (select went = 'rescheduled' from public.my_visit_feedback('10000000-0000-0000-0000-00000000000b'));

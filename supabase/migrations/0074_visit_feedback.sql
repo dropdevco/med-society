@@ -58,7 +58,9 @@ declare
     v_uid uuid := (select auth.uid());
     v_lang text;
     v_appt date;
-    v_comment text := nullif(btrim(coalesce(p_comment, '')), '');
+    -- Trim every kind of whitespace (an empty textarea can send line breaks),
+    -- not only spaces as btrim() does; a blank comment is stored as null.
+    v_comment text := nullif(regexp_replace(coalesce(p_comment, ''), '^\s+|\s+$', '', 'g'), '');
 begin
     if v_uid is null then
         raise exception 'sign in first' using errcode = 'insufficient_privilege';
@@ -149,8 +151,9 @@ grant execute on function public.delete_my_visit_feedback(uuid) to authenticated
 
 /* ─── Admin: every answer, newest first ──────────────────────────────── */
 
--- Carries the clinic and the patient's first name, as the inquiry queue does,
--- never their phone or e-mail.
+-- Carries the clinic and the patient's name as they typed it on the question
+-- (patient_inquiries.patient_name, often the full name), as the inquiry queue
+-- does; never their phone or e-mail.
 drop function if exists public.admin_visit_feedback(integer);
 create function public.admin_visit_feedback(p_limit integer default 200)
 returns table (inquiry_id uuid, provider_id uuid, provider_name text, patient_name text, appointment_on date,
