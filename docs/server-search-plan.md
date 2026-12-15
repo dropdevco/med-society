@@ -378,7 +378,7 @@ Things the baseline shows about today's search, recorded here and **not** change
   every search, not every page. `--candidate=https://…` does the same against a deployment; the
   pull request's preview also agreed on all 272. Run one region at a time there: the visitor limit applies.
 
-### To settle before phase 2: the cold start
+### The cold start (settled 15 Dec 2026)
 
 Measured on the pull request's previews, 15 Dec 2026. A warm instance answers an uncached search in 0.3–0.5 s and a
 cached one in 0.35 s, with about 30 KB for the first page. **An instance with nothing in memory took 14 s for Tijuana
@@ -390,7 +390,15 @@ the next three.
 A first version gave up on the snapshot after 12 s and paged `provider_list` as well, 38 s in all. It now waits up to
 20 s and asks again only for the parts that failed.
 
-Recommended for phase 2: when an instance starts, read the eight `/api/directory` slices from Vercel's edge cache first
-and confirm them against `directory_snapshot` in the background. The slices are copies of the same table, and the edge
-answers without waiting for the database. Whatever is chosen, the page must keep today's whole-region loading as its
-fallback when the first answer is slow.
+Starting from the edge slices, as first recommended, is not enough: a deploy empties that cache too. Instead each
+region's eight parts are also kept in **Vercel's Runtime Cache**, which keeps its entries across deployments (one set for
+previews, one for production; about 0.25 MB a part, 24 hours).
+
+- A new instance starts from that copy. If it was confirmed in the last 5 minutes it answers at once; up to 15, at once
+  while it is checked in the background; older, after giving the database 1 second to send newer rows.
+- `/api/directory` gives the live read 1 second, then answers with the stored part, which the edge keeps for 30 seconds
+  instead of 5 minutes.
+- A check reads the eight dates and then only the parts that changed.
+- With no stored copy, or a damaged one, requests wait for the database as before.
+
+The page must still keep today's whole-region loading as its fallback when the server's first answer is slow.
