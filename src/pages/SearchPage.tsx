@@ -19,6 +19,7 @@ import { Discover } from '../components/discover/Discover';
 import { VerticalTabs, type Vertical } from '../components/search/VerticalTabs';
 import { HotelSearchBox } from '../components/hotels/HotelSearchBox';
 import { HotelRow } from '../components/hotels/HotelRow';
+import { TRAVEL_SHOWN } from '../utils/travelVisibility';
 import { FlightSearchBox } from '../components/flights/FlightSearchBox';
 import { LogoMark } from '../components/brand/Logo';
 import { IconSearch, IconMapPin, IconList, IconSliders } from '../components/icons/Icons';
@@ -823,7 +824,9 @@ export function SearchPage() {
                 <>
                     {/* ── Discover ── */}
                     <section className="ms-hero-section">
-                        <VerticalTabs value={vertical} onChange={switchVertical} panelId="home-search-panel" showFlights={flightsVisible} />
+                        {/* Hotels and flights are hidden (utils/travelVisibility.ts): with them go the
+                            tabs, and Doctors & clinics, the only one left, needs none. */}
+                        {TRAVEL_SHOWN && <VerticalTabs value={vertical} onChange={switchVertical} panelId="home-search-panel" showFlights={flightsVisible} />}
                         <div className="ms-hero-copy">
                             <h1 className="display ms-hero-title">
                                 {t('discover.heroTitle')}{' '}
@@ -881,7 +884,7 @@ export function SearchPage() {
                             loading={loading}
                             onSelect={handleSelect}
                             onSeeAll={runSearch}
-                            afterFirst={<><HotelRow region={filters.region} /><HotelRow region={filters.region} side="us" /></>}
+                            afterFirst={TRAVEL_SHOWN ? <><HotelRow region={filters.region} /><HotelRow region={filters.region} side="us" /></> : undefined}
                         />
                     </div>
                         </>

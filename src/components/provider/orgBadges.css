@@ -43,7 +43,7 @@
 }
 .ms-orgdetail strong { font-size: 0.86rem; color: var(--white); }
 .ms-orgdetail-org { color: var(--gray-400); }
-.ms-orgdetail-asof { color: var(--gray-200); font-weight: 600; }
+.ms-orgdetail-until { color: var(--gray-200); font-weight: 600; }
 .ms-orgdetail dl { margin: 0.3rem 0 0.2rem; display: grid; gap: 0.1rem; }
 .ms-orgdetail dl > div { display: grid; grid-template-columns: 7.5rem minmax(0, 1fr); gap: 0.5rem; }
 .ms-orgdetail dt { color: var(--gray-500); }

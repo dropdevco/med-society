@@ -48,13 +48,17 @@ function confidence(p: Provider): number {
 }
 
 /**
- * Portraits first. A row of eight photos and six monograms reads as broken;
- * a row that front-loads the photos reads as curated, and the monograms that
- * follow look deliberate.
+ * Portraits first, doctors before clinics. A row of eight photos and six
+ * monograms reads as broken; a row that front-loads the photos reads as
+ * curated, and the monograms that follow look deliberate. Rows that matter
+ * most also pin hand-picked doctors ahead of all this (`pinnedIds`).
  */
 function browseOrder(a: Provider, b: Provider): number {
-    const pa = portraitUrl(a.imageUrl) ? 1 : 0;
-    const pb = portraitUrl(b.imageUrl) ? 1 : 0;
+    // A doctor's face leads, then a clinic's picture (often a logo or a flyer),
+    // then the monograms.
+    const photo = (p: Provider) => (portraitUrl(p.imageUrl) ? (p.kind === 'clinic' ? 1 : 2) : 0);
+    const pa = photo(a);
+    const pb = photo(b);
     if (pa !== pb) return pb - pa;
     if (a.promoted !== b.promoted) return a.promoted ? -1 : 1;
     return confidence(b) - confidence(a);
@@ -158,18 +162,61 @@ const CANDIDATES: Candidate[] = [
         titleKey: 'discover.mentalHealth',
         filters: { specialty: ['mental_health'] },
         match: (p) => isFocusedOn(p, 'mental_health'),
+        // Picked by hand: individual psychologists and psychiatrists with a clear, professional portrait (Juárez, then Tijuana; ids outside the loaded region never match).
+        pinnedIds: [
+            '8ae20d77-f950-46d3-bc75-6e4484bde3c6', // Dr. Axel Rangel Lara
+            'c5d3d245-2567-43af-9d8a-a253aaed997c', // Mtra. Brenda Acosta
+            'f7e98a95-d63e-4d95-80eb-766c7d1917dd', // Dr. Ricardo Escudero Monteverde
+            'f196aa97-ef3d-4aab-86e9-f60ee81a5f67', // Lic. Yara Isabel Pastrana Payan
+            'a499737d-f256-4afa-a65d-4784755cf4ac', // Dr. Eduardo Mendoza Ortega
+            'cdf0b3b7-4229-4561-90aa-917b4ecf592e', // Lic. Andrea Paz Mendoza
+            'ec699a81-5a48-492a-a8e0-b7fc7e1d6165', // Lic. Eliseo Carmona Velasco
+            '0218b394-2ad8-4426-8e92-d92f134ac760', // Mtra. Eva Gabriela Trejo Becerra
+            '5239450b-8c25-4b47-8f77-78ae654ab84c', // Dr. Hugo Eduardo Arvilla Arce
+            '0d35ee42-e337-42a6-9b66-a82b726e19f1', // Lic. Brenda Lizeth Ramos Domínguez
+            'c1cb62d1-9c4d-4f71-94cd-7501ad7fb84b', // Dra. Perla A. Medina Nahle
+            '5636b191-1c81-499f-92b4-4bada9e8d4ec', // Dr. Sergio Padrón Nieblas
+            '102f296a-ed31-46e4-bbb0-a0c6c9823a82', // Dr. Rafael Lemus Suárez
+            'f37373e7-f194-4d40-a659-ae74cb53d5c9', // Mtra. Gabriela Gutiérrez
+            'bdc06232-5439-42dc-b3b7-b0fb491625ae', // Dr. Javier Nain Torres Barahona
+            '9540e7d8-d560-48d6-b381-8f9af7f732d5', // Lic. Alicia López Cabrera
+        ],
     },
     {
         id: 'pediatrics',
         titleKey: 'discover.pediatrics',
         filters: { specialty: ['pediatrics'] },
         match: (p) => isFocusedOn(p, 'pediatrics'),
+        // Picked by hand: doctors with a clear, professional portrait (Juárez, then Tijuana).
+        pinnedIds: [
+            'b348577e-7c43-4c8b-b134-0313f2ad8da8', // Dr. Gilberto Melendez Flores
+            '3da50b06-f265-4366-8587-308e17358523', // Dra. Karen Suárez Ramírez
+            '6d140f46-3e16-4bb2-be59-94b2aa34806c', // Dr. Adrián Santa Cruz Guillén
+            '4d1345f7-7c32-443a-b2a3-915744a21a41', // Dra. Laura Olivia Fernández Serrano
+            'a35fdadb-6636-4ac5-b059-1bc098d57ba6', // Dr. Daniel Chávez Cuevas
+            '295f17e8-1878-471d-ae7a-d361fb343bda', // Dra. Elvia Del Carmen León Olivares
+            'd7b44eb9-026b-4fad-8a37-4567141e4271', // Dr. Juan Carlos Martínez Ruíz
+            '2ac41cd8-7a19-470d-adee-cb203843a16f', // Dra. Estefania Cameselle
+            'e2a22f6f-2f06-4bfa-a35e-262d8c46b406', // Dr. Juan Angel De León Garza
+            '65c3b97d-b2d9-4c60-8394-3e3baed9940a', // Dra. Diana Aguilar Méndez
+            '38234bbf-52ee-4f0c-bdd1-402684bb7e0c', // Dr. Jose Luis Padilla Zuñiga
+            'a3187020-20b2-44d7-9890-edc4d133ecb5', // Dr. Jenny Angelica Paniagua Padilla
+        ],
     },
     {
         id: 'aesthetic-mx',
         titleKey: 'regions.rows.{region}.aesthetic',
         filters: { specialty: ['plastic_surgery'], country: 'MX' },
         match: (p) => p.country === 'MX' && isFocusedOn(p, 'plastic_surgery'),
+        // Picked by hand: surgeons with a clear, professional portrait (Tijuana).
+        pinnedIds: [
+            'fd9f656c-675a-438e-82c4-202d425ac00f', // Dr. Rodrigo Otero Rodríguez
+            '35267f10-302b-4960-ad2f-7b9a9b1679f9', // Dr. Marco Antonio Soto Ledesma
+            '1f34e244-46c6-4e23-967d-bc064a826b91', // Dr. Luis Eduardo Guerrero
+            'b2313a19-1f50-4f83-9409-7469fbacb399', // Dr. Mario Arturo Moran Romero
+            '73fcca02-71a7-441c-a201-51dab357dc9a', // Dr. Alejandro López Gaxiola
+            '75a0610c-738d-4fb0-a1f6-2d35c34ee4d3', // Dr. Rafael Camberos Solís
+        ],
     },
 ];
 

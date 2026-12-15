@@ -7,6 +7,9 @@ import { hotelsNear } from '../../lib/hotelRead';
 import { track } from '../../lib/posthog';
 import { regionOf, REGIONS } from '../../utils/region';
 import { formatCrossingDistance, nearestCrossing } from '../../utils/borderCrossings';
+import { TRAVEL_SHOWN } from '../../utils/travelVisibility';
+import { useRail } from '../../hooks/useRail';
+import { RowArrows } from '../ui/RowArrows';
 import { HotelCard } from './HotelCard';
 
 /** How far from a clinic a hotel still counts as "nearby". */
@@ -83,57 +86,77 @@ export function StayNearby({ provider }: { provider: Provider }) {
         });
     }, [usHotels, provider.id, region]);
 
-    if (!eligible || !region || (hotels.length === 0 && usHotels.length === 0)) return null;
+    if (!TRAVEL_SHOWN || !eligible || !region || (hotels.length === 0 && usHotels.length === 0)) return null;
     const city = REGIONS[region].mx.city;
     const usCity = REGIONS[region].us.city;
 
     return (
         <section className="ms-stay" aria-labelledby="stay-title">
             {hotels.length > 0 && (
-                <>
-                    <div className="ms-stay-head">
-                        <h2 id="stay-title">{t('hotels.stayNearby')}</h2>
-                        <Link to={`/hotels?region=${region}&near=${provider.id}`} className="ms-stay-all">
-                            {t('hotels.seeAll', { city })}
-                        </Link>
-                    </div>
-                    <div className="ms-stay-list">
-                        {hotels.map((h) => (
-                            <HotelCard
-                                key={h.id}
-                                hotel={h}
-                                surface="provider_page"
-                                distanceKm={h.distanceKm}
-                                fromName={provider.name}
-                                providerId={provider.id}
-                                compact
-                            />
-                        ))}
-                    </div>
-                </>
+                <StayGroup
+                    titleId="stay-title"
+                    title={t('hotels.stayNearby')}
+                    to={`/hotels?region=${region}&near=${provider.id}`}
+                    toLabel={t('hotels.seeAll', { city })}
+                >
+                    {hotels.map((h) => (
+                        <HotelCard
+                            key={h.id}
+                            hotel={h}
+                            surface="provider_page"
+                            distanceKm={h.distanceKm}
+                            fromName={provider.name}
+                            providerId={provider.id}
+                            compact
+                        />
+                    ))}
+                </StayGroup>
             )}
             {usHotels.length > 0 && nearest && (
-                <>
-                    <div className="ms-stay-head">
-                        <h2 id={hotels.length === 0 ? 'stay-title' : undefined}>{t('hotels.stayUs', { city: usCity })}</h2>
-                        <Link to={`/hotels?region=${region}&side=us&near=${provider.id}`} className="ms-stay-all">
-                            {t('hotels.seeAllUs', { city: usCity })}
-                        </Link>
-                    </div>
-                    <p className="ms-stay-note">
-                        {t('hotels.crossingFromClinic', {
-                            crossing: nearest.crossing.label[lang],
-                            distance: formatCrossingDistance(nearest.km, lang),
-                        })}
-                    </p>
-                    <div className="ms-stay-list">
-                        {usHotels.map((h) => (
-                            <HotelCard key={h.id} hotel={h} surface="provider_page" providerId={provider.id} compact />
-                        ))}
-                    </div>
-                </>
+                <StayGroup
+                    titleId={hotels.length === 0 ? 'stay-title' : undefined}
+                    title={t('hotels.stayUs', { city: usCity })}
+                    to={`/hotels?region=${region}&side=us&near=${provider.id}`}
+                    toLabel={t('hotels.seeAllUs', { city: usCity })}
+                    note={t('hotels.crossingFromClinic', {
+                        crossing: nearest.crossing.label[lang],
+                        distance: formatCrossingDistance(nearest.km, lang),
+                    })}
+                >
+                    {usHotels.map((h) => (
+                        <HotelCard key={h.id} hotel={h} surface="provider_page" providerId={provider.id} compact />
+                    ))}
+                </StayGroup>
             )}
             <p className="ms-hotel-disclosure">{t('hotels.disclosure')}</p>
         </section>
+    );
+}
+
+/** One heading and its hotels in a single line that scrolls sideways (arrows on desktop, a swipe on a phone). */
+function StayGroup({ titleId, title, to, toLabel, note, children }: {
+    titleId?: string; title: string; to: string; toLabel: string; note?: string; children: React.ReactNode;
+}) {
+    const { ref, edges, measure, page } = useRail<HTMLDivElement>(children);
+    return (
+        <div className="ms-stay-group">
+            <div className="ms-stay-head">
+                <h2 id={titleId}>{title}</h2>
+                <div className="ms-stay-tools">
+                    <Link to={to} className="ms-stay-all">{toLabel}</Link>
+                    <RowArrows start={edges.start} end={edges.end} onPage={page} />
+                </div>
+            </div>
+            {note && <p className="ms-stay-note">{note}</p>}
+            <div
+                ref={ref}
+                onScroll={measure}
+                className="ms-stay-list"
+                data-start={edges.start || undefined}
+                data-end={edges.end || undefined}
+            >
+                {children}
+            </div>
+        </div>
     );
 }
