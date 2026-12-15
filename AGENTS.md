@@ -11,7 +11,8 @@ MedSociety (medsociety.one): a bilingual (EN/ES) directory and lead marketplace 
 | Path | What |
 |---|---|
 | `src/` | The app: pages, components, hooks, `lib/` (Supabase, auth, billing), `utils/` (search, filters, region) |
-| `api/` | Vercel functions. **Self-contained**: they cannot import from `src/`; shared logic is copied and checked by self-tests |
+| `shared/` | Search, filters, facets, ratings, distances, regions and the provider types: one copy, used by the site and by `api/`. `src/utils/*` and `src/types/provider.ts` re-export it |
+| `api/` | Vercel functions. They cannot import from `src/`, only from `shared/`; other shared logic is copied and checked by self-tests |
 | `supabase/migrations/` | Applied by hand to production. Check production's `schema_migrations` and open PRs before choosing a number |
 | `scripts/doctoralia/` | One-off listing importer (Doctoralia, Google Places) |
 | `scripts/sources/` | Recurring organization-source pipeline for badges and verification. See its [README](scripts/sources/README.md) |
@@ -38,7 +39,7 @@ MedSociety (medsociety.one): a bilingual (EN/ES) directory and lead marketplace 
 - **`doctors.id` is internal.** No form, page or message ever asks a doctor for it; doctors are found by cédula or name. Page URLs stay on `providers.id`, which must never change.
 - **Doctor data from sources never lands in git.** Run output lives in `scripts/sources/.data/` (ignored). Self-test fixtures are synthetic.
 - **LiteAPI calls follow the usage rules** in [`docs/travel-booking.md`](docs/travel-booking.md#liteapi-usage-rules): one search per city side and stay, canonical queries, edge-cached answers, no calls without dates. Flights follow the same rules. `npx tsx scripts/hotels-selftest.ts` and `npx tsx scripts/flights-selftest.ts` check them.
-- **Change one copy, change the other.** Search, rating and filter logic exists in both `src/utils/` and `api/agent.ts`; run `npx tsx scripts/agent-selftest.ts` after touching either.
+- **Search, rating and filter rules live in `shared/`.** Change them there, then run `npx tsx scripts/agent-selftest.ts`. Files in `shared/` use no browser or Node API and import only each other, and every import in or of `shared/` from `api/` ends in `.js` (without it the function crashes on Vercel). What `api/agent.ts` still copies (specialty names, languages, badges, JSON-LD): change one copy, change the other.
 - **Use our own controls, not the browser's:** `Select`, `BirthDateField` and `confirmDialog` in `src/components/form/` instead of `<select>`, date-of-birth pickers and `window.confirm`; `FormNotices` replaces the browser's validation bubbles. Show US-dollar prices with `usd()` from `src/utils/money.ts`, so the currency is named.
 - **Every specialty icon is a 3D render, never a line drawing.** Wherever a specialty is pictured (category rail, filter chips, search suggestions, cards, covers), use `SpecialtyIcon` or `SPECIALTY_ART` in `src/components/icons/categoryArt.ts`; there is no green or line-art fallback. `SPECIALTY_ART` is a complete `Record<Specialty, string>`, so a new `Specialty` without a render fails the build. Make missing renders with `scripts/icons3d/render.py` (clay style, 256px WebP, same look as `src/assets/icons3d/`); never draw an SVG for one.
 - **Stage named paths only** (never `git add -A`); `docs/proposals/` holds third-party logos and screenshots and must not be committed.

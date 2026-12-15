@@ -22,7 +22,7 @@ import { providerJsonLd as siteJsonLd } from '../src/utils/structuredData';
 import { normalizeProvider } from '../src/utils/normalizeProvider';
 import type { Provider, Specialty } from '../src/types/provider';
 import es from '../src/i18n/locales/es.json';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import * as siteRules from '../src/utils/tripPlan';
 import * as serverRules from '../api/_tripRules';
 
@@ -222,6 +222,15 @@ check('tokenize / synonym expansion / scoring match src/utils/search.ts', parity
     check('clinics never take the badge tier, even holding the badge', !siteBadgeMatches(index.get(U(43))!, ['angeles']));
     const pairs = ['hospital angeles', 'angeles', 'hospital', 'angeles tijuana', 'cardio'].flatMap((q) => ps.map((p) => [siteBadgeMatches(index.get(p.id)!, siteTokenize(q)), __test.badgeMatches(docs.get(p.id)!, __test.tokenize(q)), siteScoreDoc(index.get(p.id)!, siteTokenize(q)), __test.scoreDoc(docs.get(p.id)!, __test.tokenize(q))]));
     check('badge matching and badge-name scoring match src/utils/search.ts', pairs.every(([a, b, c, d]) => a === b && Math.abs((c as number) - (d as number)) < 1e-9));
+}
+
+// shared/ runs on Vercel as native ESM: an import without .js type-checks and builds, then crashes there.
+{
+    const importsOf = (file: string) => [...readFileSync(new URL(`../${file}`, import.meta.url), 'utf-8').matchAll(/^(?:import|export)\b[^;]*?\bfrom '([^']+)'/gm)].map((m) => m[1]);
+    const files = readdirSync(new URL('../shared/', import.meta.url)).filter((f) => f.endsWith('.ts'));
+    const bad = files.flatMap((f) => importsOf(`shared/${f}`).filter((i) => !/^\.\/[\w-]+\.js$/.test(i)).map((i) => `shared/${f}: ${i}`));
+    bad.push(...importsOf('api/agent.ts').filter((i) => i.startsWith('.') && !i.endsWith('.js')).map((i) => `api/agent.ts: ${i}`));
+    check('shared/ imports only its own files, and every import ends in .js', files.length > 0 && importsOf('shared/filters.ts').length > 0 && bad.length === 0, bad);
 }
 
 // Specialty matching: the site folds orthodontist into dentist; the API must too.

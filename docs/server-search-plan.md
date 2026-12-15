@@ -1,6 +1,7 @@
 # Server-side directory search: plan
 
-Status: **approved 17 Nov 2026; phase 0 done** (section 14). Phases 1–5 are not built yet.
+Status: **approved 17 Nov 2026; phase 0 done** (section 14). The search logic moved to `shared/` on 15 Dec 2026, ahead
+of phase 1. Phases 1–5 are not built yet.
 Depends on PR 28 (`perf/directory-snapshot`, the cached `/api/directory/:region/:part` slices).
 
 ## 1. Goal
@@ -309,8 +310,10 @@ Production rows, 17 Nov 2026. Times are from a laptop running `tsx`, today's `sr
 1. ~~Approve the approach~~: approved 17 Nov 2026.
 2. **Open — the public REST/MCP API:** keep its current rules (insurance substring match, confirmed languages only),
    or switch it to the website's rules so both always agree?
-3. **Open — shared module:** the spike worked (section 14). Move the search logic to `shared/` and drop the
-   copy-and-compare rule for these files?
+3. ~~Shared module~~: yes, 15 Dec 2026. Search, filters, facets, ratings, distances, regions, postal centres and the
+   provider types are in `shared/`, used by the site and `api/agent.ts`. The API keeps its own filter loop, specialty
+   names and row reader until decision 2 and phase 1. `discover.ts`, `images.ts` and `normalizeProvider.ts` move with
+   phase 1, when the server first needs them.
 
 ## 14. Phase 0 results (17 Nov 2026)
 
