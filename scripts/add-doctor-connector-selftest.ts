@@ -145,6 +145,38 @@ console.log('already listed');
     await tool(dup.rpc, 'add_doctor', { ...full, confirm_code: dchk.out.confirm_code, create_anyway: true });
     const last = dup.calls.filter((c) => c.fn === 'connector_doctor_submit').pop()!;
     check('create_anyway is what lets it through', (last.args.p as { allow_duplicate: boolean }).allow_duplicate === true);
+
+    // The same doctor under another spelling scores below "close": it must still be shown, and not be created behind the person's back.
+    const variant = fakeDb({ connector_doctor_lookup: [listed[1]] });
+    const vchk = await tool(variant.rpc, 'check_doctor', full);
+    check('a weak match is not called the same doctor, but the person is still asked', !vchk.out.matches![0].likely_same_doctor && (vchk.out.next ?? '').includes('may already be listed'), vchk.out.next);
+    const vadd = await tool(variant.rpc, 'add_doctor', { ...full, confirm_code: vchk.out.confirm_code });
+    check('add looks again and stops at a match the person has not ruled out', vadd.out.ok === false && vadd.isError && vadd.out.matches!.length === 1 && !variant.calls.some((c) => c.fn === 'connector_doctor_submit'), vadd.out);
+    await tool(variant.rpc, 'add_doctor', { ...full, confirm_code: vchk.out.confirm_code, create_anyway: true });
+    check('“a different doctor” (create_anyway) lets it through', variant.calls.some((c) => c.fn === 'connector_doctor_submit'));
+    const nobody = fakeDb();
+    const nchk = await tool(nobody.rpc, 'check_doctor', full);
+    await tool(nobody.rpc, 'add_doctor', { ...full, confirm_code: nchk.out.confirm_code });
+    check('with no match, add does not need create_anyway', nobody.calls.some((c) => c.fn === 'connector_doctor_submit'));
+
+    // A taken-down listing is put back by an admin; not even "create anyway" makes it again.
+    const gone = await tool(taken.rpc, 'add_doctor', { ...full, confirm_code: tchk.out.confirm_code ?? __test.codeFor(KEY, __test.toDraft(full).draft, Math.floor(T0 / 3_600_000)), create_anyway: true });
+    check('a taken-down listing is not created again, even with create_anyway', gone.isError && gone.out.error?.code === 'taken_down' && !taken.calls.some((c) => c.fn === 'connector_doctor_submit'), gone.out);
+    check('and no code is given for it', tchk.out.confirm_code === undefined);
+
+    // Opening a listing that exists needs its id and the doctor's e-mail, not a specialty or a city.
+    const lean = { name: 'Dra. Prueba Uno', email: 'uno@example.test' };
+    const echk = await tool(db.rpc, 'check_doctor', lean);
+    check('a doctor who is listed can be opened with just a name and an e-mail', echk.out.ready === false && /^[0-9a-f]{16}$/.test(echk.out.confirm_code ?? '') && (echk.out.next ?? '').includes('existing_provider_id'), echk.out);
+    const eadd = await tool(db.rpc, 'add_doctor', { ...lean, confirm_code: echk.out.confirm_code, existing_provider_id: listed[0].id });
+    const esub = db.calls.filter((c) => c.fn === 'connector_doctor_submit').pop()!;
+    check('it opens that listing', eadd.out.ok === true && eadd.out.created === false && (esub.args.p as { kind: string }).kind === 'existing', eadd.out);
+    const anyway = await tool(db.rpc, 'add_doctor', { ...lean, confirm_code: echk.out.confirm_code, create_anyway: true });
+    check('but creating a new one with those details still asks for the rest', anyway.isError && anyway.out.error?.code === 'missing', anyway.out);
+    const bare = await tool(db.rpc, 'check_doctor', { name: 'Dra. Prueba Uno' });
+    check('without the e-mail there is no code, even for a listed doctor', bare.out.confirm_code === undefined);
+    const lone = await tool(fakeDb().rpc, 'check_doctor', lean);
+    check('and nothing listed, nothing to open: no code until the rest is given', lone.out.confirm_code === undefined && lone.out.ready === false);
 }
 
 console.log('keys and failures');

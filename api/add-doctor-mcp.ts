@@ -47,6 +47,7 @@ const SPECIALTIES = [
     'dentist', 'orthodontist', 'plastic_surgery', 'aesthetician', 'obgyn', 'physical_therapy', 'massage',
     'optometry', 'general', 'pediatrics', 'cardiology', 'urgent_care', 'mental_health', 'pharmacy',
     'telehealth', 'neurology', 'otolaryngology', 'orthopedics', 'gastroenterology', 'thoracic_pulmonology',
+    'bariatric_surgery', 'general_surgery',
 ];
 const MAX_SPECIALTIES = 5;
 
@@ -77,6 +78,19 @@ function missingFor(d: Draft): { blocking: string[]; ask: string[] } {
     if (!d.address.trim()) ask.push('street address (for the map pin)');
     if (!d.languages.includes('en')) ask.push('whether they speak English (most patients come from the US)');
     return { blocking, ask };
+}
+
+/**
+ * What opening a listing that already exists needs: the doctor's e-mail (their link goes there) and, if
+ * given, a well-formed Doctoralia link and phone. Not a specialty or a city: the listing has them.
+ */
+function existingProblems(d: Draft): string[] {
+    const out: string[] = [];
+    if (!d.email.trim()) out.push('the doctor’s e-mail (their link goes there)');
+    else if (!isEmail(d.email)) out.push('a valid e-mail (this one looks mistyped)');
+    if (d.phone.trim() && phoneDigits(d.phone).length < 7) out.push('a full phone number (this one is too short)');
+    if (d.doctoraliaUrl.trim() && !isDoctoraliaUrl(d.doctoraliaUrl)) out.push('a Doctoralia link that starts with https://www.doctoralia…');
+    return out;
 }
 
 /** The JSON admin_doctor_submit takes for a new doctor. The connector never sends a map pin. */
@@ -286,46 +300,72 @@ export function createServer(rpc: Rpc, now: () => number = Date.now) {
         throw new ToolError('upstream_failed', 'The database is temporarily unavailable. Try again shortly.', 503);
     });
 
+    /** Listings that could be this doctor, as the database sees them (hidden ones only when the Doctoralia link is the same). */
+    async function lookupRows(key: string, draft: Draft): Promise<MatchRow[]> {
+        const canLookup = draft.name.length >= 3 || phoneDigits(draft.phone).length >= 7 || isEmail(draft.email) || isDoctoraliaUrl(draft.doctoraliaUrl);
+        if (!canLookup) return [];
+        return ((await call('connector_doctor_lookup', {
+            p_key: key, p_name: draft.name || null, p_phone: draft.phone || null, p_email: draft.email || null, p_doctoralia: draft.doctoraliaUrl || null,
+        })) as MatchRow[] | null) ?? [];
+    }
+
+    const matchesOf = (rows: MatchRow[]) => rows.map((m) => ({
+        id: m.id, name: m.name, city: m.city, country: m.country, specialty: m.specialty, status: m.status, claimed: m.claimed,
+        same_doctoralia_link: m.by_link, likely_same_doctor: m.by_link || m.score >= 1,
+        profile_url: m.status === 'live' ? profileUrl(m.id) : null,
+        ...(m.status === 'hidden' ? { note: 'Taken down earlier. Do not create it again: an admin can put it back on /admin.' } : {}),
+        ...(m.claimed ? { note: 'Already claimed by the doctor.' } : {}),
+    }));
+
     async function checkDoctor(key: string, args: Record<string, unknown>) {
         const { draft, problems } = toDraft(args);
         const { blocking, ask } = missingFor(draft);
         blocking.push(...problems);
-        const canLookup = draft.name.length >= 3 || phoneDigits(draft.phone).length >= 7 || isEmail(draft.email) || isDoctoraliaUrl(draft.doctoraliaUrl);
-        const rows = canLookup
-            ? ((await call('connector_doctor_lookup', {
-                p_key: key, p_name: draft.name || null, p_phone: draft.phone || null, p_email: draft.email || null, p_doctoralia: draft.doctoraliaUrl || null,
-            })) as MatchRow[] | null) ?? []
-            : [];
-        const matches = rows.map((m) => ({
-            id: m.id, name: m.name, city: m.city, country: m.country, specialty: m.specialty, status: m.status, claimed: m.claimed,
-            same_doctoralia_link: m.by_link, likely_same_doctor: m.by_link || m.score >= 1,
-            profile_url: m.status === 'live' ? profileUrl(m.id) : null,
-            ...(m.status === 'hidden' ? { note: 'Taken down earlier. Do not create it again: an admin can put it back on /admin.' } : {}),
-            ...(m.claimed ? { note: 'Already claimed by the doctor.' } : {}),
-        }));
+        const matches = matchesOf(await lookupRows(key, draft));
         const ready = blocking.length === 0;
-        const likely = matches.filter((m) => m.likely_same_doctor && m.status !== 'hidden');
-        const hiddenByLink = matches.find((m) => m.same_doctoralia_link && m.status === 'hidden');
+        // Every listing the database returned is worth a look, not only the close ones: the same doctor under another
+        // spelling of the name scores below "close", and was being added a second time.
+        const listed = matches.filter((m) => m.status !== 'hidden');
+        const taken = matches.find((m) => m.status === 'hidden');
+        // To open a listing that exists, the person does not need to know its specialty or city.
+        const existingBlocking = existingProblems(draft);
+        const canOpenExisting = listed.length > 0 && !taken && existingBlocking.length === 0;
         let next: string;
-        if (!ready) next = `Still needed: ${blocking.join('; ')}. Ask the person; do not guess. Then call check_doctor again with everything.`;
-        else if (hiddenByLink) next = 'This Doctoralia link belongs to a listing that was taken down. Do not add it; tell the person an admin can put it back.';
-        else if (likely.length) next = 'This doctor may already be listed. Show the matches. If the person says one is the same doctor, call add_doctor with its id as existing_provider_id. If they say it is a different doctor, call add_doctor with create_anyway true.';
+        if (taken) next = 'This Doctoralia link belongs to a listing that was taken down. Do not add it; tell the person an admin can put it back.';
+        else if (listed.length && (ready || canOpenExisting)) next = 'This doctor may already be listed. Show the matches, even the ones that look different: the same doctor can be spelled another way. If the person says one is the same doctor, call add_doctor with its id as existing_provider_id and this confirm_code. If they say it is a different doctor, call add_doctor with create_anyway true' + (ready ? '.' : ` (that also needs: ${blocking.join('; ')}).`);
+        else if (!ready) next = `Still needed: ${blocking.join('; ')}. Ask the person; do not guess. Then call check_doctor again with everything.`;
         else next = 'Read the summary back exactly and ask whether to add this doctor. Only on a clear yes, call add_doctor with the same details and this confirm_code.';
+        const withCode = !taken && (ready || canOpenExisting);
         return {
             ok: true, ready, missing: { blocking, worth_asking: ask }, matches, next,
-            ...(ready ? { summary: summaryOf(draft), confirm_code: codeFor(key, draft, Math.floor(now() / HOUR)) } : {}),
+            ...(withCode ? { summary: summaryOf(draft), confirm_code: codeFor(key, draft, Math.floor(now() / HOUR)) } : {}),
         };
     }
 
     async function addDoctor(key: string, args: Record<string, unknown>) {
         const { draft, problems } = toDraft(args);
-        const blocking = [...missingFor(draft).blocking, ...problems];
+        const existing = typeof args.existing_provider_id === 'string' ? args.existing_provider_id.trim() : '';
+        // Opening a listing that exists needs its id and the doctor's e-mail, not a specialty or a city.
+        const blocking = existing ? existingProblems(draft) : [...missingFor(draft).blocking, ...problems];
         if (blocking.length) throw new ToolError('missing', `Still needed: ${blocking.join('; ')}. Ask the person, then run check_doctor again.`);
         if (!validCode(key, draft, args.confirm_code, now())) {
             throw new ToolError('check_first', 'Run check_doctor on exactly these details, read the summary back, and get a yes first. A changed detail or a code older than an hour needs a new check.');
         }
-        const existing = typeof args.existing_provider_id === 'string' ? args.existing_provider_id.trim() : '';
         if (existing && !UUID.test(existing)) throw new ToolError('bad_provider', 'existing_provider_id is not an id from check_doctor.');
+        if (!existing) {
+            // Look again, so a listing that appeared or was missed since the check cannot be created a second time.
+            const rows = matchesOf(await lookupRows(key, draft));
+            if (rows.some((m) => m.status === 'hidden')) {
+                // Not even create_anyway: a taken-down listing is put back by an admin, not made again.
+                throw new ToolError('taken_down', 'This doctor’s listing was taken down earlier (same Doctoralia link). Do not create it again: an admin can put it back on /admin.');
+            }
+            if (rows.length && args.create_anyway !== true) {
+                return {
+                    ok: false, matches: rows,
+                    next: 'A listing that could be this doctor already exists. Show the matches. If the person says one is the same doctor, call add_doctor again with its id as existing_provider_id. If they say it is a different doctor, call add_doctor again with create_anyway true.',
+                };
+            }
+        }
         const payload = existing
             ? { kind: 'existing', provider_id: existing, email: draft.email.toLowerCase(), doctoralia_url: draft.doctoraliaUrl || null, notes: draft.notes || null }
             : submitPayload(draft, args.create_anyway === true);

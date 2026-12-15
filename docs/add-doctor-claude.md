@@ -51,6 +51,8 @@ member would add doctors under one admin's name.
 | `check_doctor` | no | takes what is known; returns what is missing (the same rules as `missingFor`), likely existing listings, the summary to read back, and a confirmation code |
 | `add_doctor` | yes | needs that code and the same details; creates the listing, or opens an existing one; returns the profile link |
 
+Duplicates: every listing the lookup returns is shown, including a weak name match, and `add_doctor` looks again before it creates anything. A match the person has not ruled out (`existing_provider_id` for the same doctor, `create_anyway` for a different one) stops it. A listing that was taken down (same Doctoralia link) is never created again, even with `create_anyway`; an admin puts it back. Opening a listing that exists needs only its id and the doctor's e-mail, not a specialty or a city.
+
 - Changing any detail changes the code, so Claude has to check and read back
   again. The server **cannot prove a person said yes**: the real gates are
   Claude's approval prompt for `add_doctor` (leave it on "needs approval") and
