@@ -273,8 +273,8 @@ const SD_CATEGORIES: Category[] = [
   { q: 'pediatric surgeon', specialty: ['pediatrics'] },
   { q: 'pediatric dentist', specialty: ['dentist', 'pediatrics'] },
   { q: 'neonatologist', specialty: ['pediatrics'] },
-  { q: 'gastroenterologist', specialty: ['general'] },
-  { q: 'endoscopy center', specialty: ['general'] },
+  { q: 'gastroenterologist', specialty: ['gastroenterology'] },
+  { q: 'endoscopy center', specialty: ['gastroenterology'] },
   { q: 'colorectal surgeon proctologist', specialty: ['general'] },
   { q: 'nephrologist', specialty: ['general'] },
   { q: 'neurologist', specialty: ['neurology'] },
@@ -285,7 +285,7 @@ const SD_CATEGORIES: Category[] = [
   { q: 'endodontist', specialty: ['dentist'] },
   { q: 'periodontist', specialty: ['dentist'] },
   { q: 'dental implants', specialty: ['dentist'] },
-  { q: 'pulmonologist', specialty: ['general'] },
+  { q: 'pulmonologist', specialty: ['thoracic_pulmonology'] },
   { q: 'vascular surgeon', specialty: ['general'] },
   { q: 'oncologist', specialty: ['general'] },
   { q: 'radiation oncology', specialty: ['general'] },
@@ -454,6 +454,7 @@ export function classifyEnglish(types: string[], name: string): Specialty[] {
   if (/\bent\b|ear,? nose|otolaryng|audiolog|hearing/.test(n)) out.add('otolaryngology');
   if (/orthop|sports medicine|joint|spine/.test(n)) out.add('orthopedics');
   if (/pulmon|thoracic surg|lung/.test(n)) out.add('thoracic_pulmonology');
+  if (/gastroenterolog|\bgastro\b|digestiv|endoscop|colonoscop/.test(n)) out.add('gastroenterology');
   if (/bariatr|weight loss surg/.test(n)) out.add('bariatric_surgery');
   if (/general surg/.test(n)) out.add('general_surgery');
   // Same rule as the Spanish classifier: a hospital is where the ER is.
