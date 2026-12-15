@@ -19,6 +19,8 @@ const spanish: [string, string[], string[]][] = [
     ['Gastroenterología Integral', ['doctor'], ['gastroenterology']],
     ['Dr. Pérez Gastroenterólogo', ['doctor'], ['gastroenterology']],
     ['Centro de Enfermedades Digestivas', ['doctor'], ['gastroenterology']],
+    // Same stem list as classifyEnglish and the 0076 migration.
+    ['Colonoscopía Juárez', ['doctor'], ['gastroenterology']],
     ['Neumología y Cirugía de Tórax', ['doctor'], ['thoracic_pulmonology']],
     ['Clínica del Pulmón', ['doctor'], ['thoracic_pulmonology']],
     ['Consultorio de Neurología', ['doctor'], ['neurology']],

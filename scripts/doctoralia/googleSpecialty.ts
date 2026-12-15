@@ -25,7 +25,7 @@ export function fold(s: string): string {
  * survey's keyword list in src/components/borderhealth/onboarding/logic.ts.
  */
 const SPECIALIST_RULES: [RegExp, Specialty][] = [
-  [/gastroenterolog|\bgastro\b|digestiv|endoscop/, 'gastroenterology'],
+  [/gastroenterolog|\bgastro\b|digestiv|endoscop|colonoscop/, 'gastroenterology'],
   [/neumolog|pulmon|\blungs?\b|\btorax\b|toracic|thoracic surg/, 'thoracic_pulmonology'],
   [/neurolog|neurocirug|neurosurg/, 'neurology'],
   [/otorrino|otolaryng|audiolog/, 'otolaryngology'],
@@ -109,9 +109,9 @@ export function queryInfoMap(
  * that carries its own specialty ('cardiologist' → cardiology) is used instead
  * (never one of the searches that run in every town, such as 'pediatrician' or
  * 'urgent care', which family practices turn up in); failing
- * that, every text in `foundVia` is checked for a named specialist
- * ('gastroenterologist' and 'pulmonologist' carry 'general') before settling on
- * 'general'. sweep.ts appends to found_via in query order, and the primary-care
+ * that, every text in `foundVia` is checked for a named specialist (a search
+ * whose own table entry still says 'general', or one not in the table) before
+ * settling on 'general'. sweep.ts appends to found_via in query order, and the primary-care
  * searches run before the specialist ones, so a specialist that Google also
  * returned for a primary-care search would otherwise stay primary care.
  * The cost: a primary-care practice that Google also returned for a specialist
@@ -126,8 +126,9 @@ export function classifyUs(
 ): Specialty[] {
   const byName = classifyEnglish(types, name);
   if (byName.length) return byName;
-  // classifyEnglish has no gastroenterology rule; a name like
-  // 'Digestive Health Center' must not fall through to 'general'.
+  // Safety net for specialist stems classifyEnglish does not have (Spanish
+  // ones such as 'neumología' in a San Diego name), so they never fall
+  // through to 'general'.
   const specialist = specialistsIn(name);
   if (specialist.length) return specialist;
   const specific = foundVia
@@ -141,8 +142,8 @@ export function classifyUs(
   // every town ('pediatrician', 'urgent care', 'gynecologist OB-GYN',
   // 'psychologist') do not: a family practice sees children, women and walk-ins,
   // so Google returns it for those too, and it must stay primary care. Only then
-  // look for a named specialist in the search texts ('gastroenterologist'
-  // carries 'general').
+  // look for a named specialist in the search texts, for any search whose
+  // table entry still says 'general'.
   const later = specific.find((hit) => !hit.everyArea && !isPlainGeneral(hit.specialty));
   if (later) return later.specialty;
   return refineGeneral(['general'], ...foundVia);
