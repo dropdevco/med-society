@@ -81,7 +81,8 @@ check('san-diego query order: primary-care searches run before the specialist on
 const us: [string, string[], string[]][] = [
     // The reviewer's case: plain name, an internal-medicine hit first.
     ['John Smith, MD', foundVia(GI, IM), ['gastroenterology']],
-    ['John Smith, MD', foundVia(PULM, GS), ['thoracic_pulmonology']],
+    // 'general surgeon' is a specialty of its own now, so as the first specific search it wins (it used to be primary care, which a pulmonologist search beat).
+    ['John Smith, MD', foundVia(PULM, GS), ['general_surgery']],
     ['John Smith, MD', foundVia(PULM, FM, PCP, IM), ['thoracic_pulmonology']],
     ['John Smith, MD', foundVia(GI), ['gastroenterology']],
     ['John Smith, MD', foundVia(ENDO), ['gastroenterology']],
