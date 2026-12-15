@@ -1,6 +1,7 @@
 import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
+import { TRAVEL_SHOWN } from '../utils/travelVisibility';
 
 /**
  * Any address the app has no page for. It used to redirect to the directory,
@@ -41,9 +42,11 @@ export function NotFoundPage() {
                     <Link to="/" style={{ ...link, background: 'var(--brand)', color: 'var(--on-brand)' }}>
                         {t('pageNotFound.directory')}
                     </Link>
-                    <Link to="/hotels" style={{ ...link, border: '1px solid var(--border)', color: 'inherit' }}>
-                        {t('pageNotFound.hotels')}
-                    </Link>
+                    {TRAVEL_SHOWN && (
+                        <Link to="/hotels" style={{ ...link, border: '1px solid var(--border)', color: 'inherit' }}>
+                            {t('pageNotFound.hotels')}
+                        </Link>
+                    )}
                 </div>
             </section>
         </main>

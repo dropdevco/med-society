@@ -267,7 +267,7 @@ export function ProviderCard({
                             flexWrap: 'nowrap', overflow: 'hidden',
                         }}>
                             {provider.priceFromMxn != null && (
-                                <Badge bg="var(--gold-dim)" fg="var(--gold)">
+                                <Badge bg="var(--accent-dim)" fg="var(--accent)">
                                     <data value={provider.priceFromMxn} data-currency="MXN" data-price-from="true">
                                         {t('card.priceFrom', {
                                             price: formatPrice(provider.priceFromMxn, i18n.language),

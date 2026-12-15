@@ -9,6 +9,7 @@ import { RECORDS_ON, TRIPS_ON } from '../../utils/trips';
 import { useIsClinician } from '../../hooks/useIsClinician';
 import { FORUMS_LISTED, FORUM_PATH } from '../../lib/forumRoutes';
 import { nextMenuFocus } from '../../utils/menuFocus';
+import { TRAVEL_SHOWN } from '../../utils/travelVisibility';
 
 /**
  * Light is the product default. A previously stored preference still wins,
@@ -87,7 +88,7 @@ export function Navbar() {
     /** Every browsing destination. */
     const menuLinks: { to: string; label: string; active: boolean }[] = [
         { to: '/', label: t('nav.findProviders'), active: pathname === '/' },
-        { to: '/hotels', label: t('nav.hotels'), active: pathname === '/hotels' },
+        ...(TRAVEL_SHOWN ? [{ to: '/hotels', label: t('nav.hotels'), active: pathname === '/hotels' }] : []),
         ...(FORUMS_LISTED
             ? [{ to: FORUM_PATH.patients, label: t('nav.askDoctor'), active: pathname.startsWith(FORUM_PATH.patients) }]
             : []),

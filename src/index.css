@@ -587,7 +587,7 @@ select option {
 .ms-map-card-rating { display: inline-flex; align-items: center; gap: 0.2rem; flex-shrink: 0; font-size: 0.78rem; }
 .ms-map-card-rating svg { color: var(--star); }
 .ms-map-card-line { color: var(--gray-400); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.ms-map-card-price { margin-top: 0.3rem; font-weight: 700; }
+.ms-map-card-price { margin-top: 0.3rem; font-weight: 700; color: var(--accent); }
 
 /* ─── Reduced motion ─────────────────────────────────── */
 @media (prefers-reduced-motion: reduce) {
@@ -1946,7 +1946,23 @@ select option {
 .ms-stay-head { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; flex-wrap: wrap; }
 .ms-stay-head h2 { font-size: 1.15rem; font-weight: 800; margin: 0; }
 .ms-stay-all { font-size: 0.84rem; font-weight: 650; color: var(--gray-400); }
-.ms-stay-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 0.8rem; }
+.ms-stay-group { display: flex; flex-direction: column; gap: 0.8rem; min-width: 0; }
+.ms-stay-tools { display: flex; align-items: center; gap: 0.9rem; }
+/* One line of cards that scrolls sideways, each the same size, snapping to the start of a card. */
+.ms-stay-list {
+  display: flex; gap: 0.9rem; overflow-x: auto; overscroll-behavior-x: contain;
+  scroll-snap-type: x proximity; scrollbar-width: none; -webkit-overflow-scrolling: touch;
+  /* A soft fade on the side that has more, so it reads as scrollable. */
+  --fade-l: 0px; --fade-r: 2.2rem;
+  -webkit-mask-image: linear-gradient(to right, transparent 0, #000 var(--fade-l), #000 calc(100% - var(--fade-r)), transparent 100%);
+  mask-image: linear-gradient(to right, transparent 0, #000 var(--fade-l), #000 calc(100% - var(--fade-r)), transparent 100%);
+}
+.ms-stay-list::-webkit-scrollbar { display: none; }
+.ms-stay-list[data-start] { --fade-l: 0px; }
+.ms-stay-list:not([data-start]) { --fade-l: 2.2rem; }
+.ms-stay-list[data-end] { --fade-r: 0px; }
+.ms-stay-list > * { flex: 0 0 17rem; min-width: 0; scroll-snap-align: start; }
+@media (max-width: 640px) { .ms-stay-list > * { flex-basis: 76%; } }
 .ms-hotel {
   position: relative; display: block; overflow: hidden; min-width: 0; aspect-ratio: 4 / 5;
   border-radius: var(--radius); background: var(--navy-800); box-shadow: var(--shadow-sm);

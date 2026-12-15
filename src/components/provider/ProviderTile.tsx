@@ -193,7 +193,7 @@ export function ProviderTile({ provider, onClick, priority = false }: ProviderTi
                             display: 'flex', alignItems: 'center', gap: '0.45rem',
                         }}>
                             {provider.priceFromMxn != null && (
-                                <span style={{ fontWeight: 700 }}>
+                                <span style={{ fontWeight: 700, color: 'var(--accent)' }}>
                                     <data value={provider.priceFromMxn} data-currency="MXN" data-price-from="true">
                                         {t('card.priceFrom', {
                                             price: formatPrice(provider.priceFromMxn, i18n.language),

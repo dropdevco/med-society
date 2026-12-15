@@ -237,7 +237,8 @@ check('logos ship with the site', !read('.gitignore').includes('public/logos/org
     check('as of: the weekly re-check text and the old "Verified on" row are gone from both languages',
         ![en.badges, es.badges].some((b) => 'rechecked' in b || 'verifiedOn' in b));
     const component = readFileSync(new URL('../src/components/provider/OrgBadges.tsx', import.meta.url), 'utf-8');
-    check('as of: the details pass their own t to verifiedAsOf', component.includes('verifiedAsOf(badge.confirmed_at, i18n.language, t)'));
+    check('details: a tapped badge says only its specialty, who certified it and until when',
+        component.includes('badge.label || badge.name') && component.includes('badge.valid_to') && !component.includes('verifiedAsOf') && !component.includes('badge.facts'));
     check('accreditors: chips read the organization, not "Jci" and "Gha"',
         orgName('jci') === 'Joint Commission International' && orgName('gha') === 'Global Healthcare Accreditation');
     const seeded = readFileSync(new URL('../supabase/migrations/0058_accreditors_and_watch.sql', import.meta.url), 'utf-8');
