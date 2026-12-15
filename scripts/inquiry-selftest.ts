@@ -1,7 +1,7 @@
 /**
  * Checks for api/inquiry.ts: a patient needs an account to message a clinic.
  * Runs the real handler with `fetch` stubbed, so nothing reaches Supabase,
- * Resend or the network.
+ * Resend, GoHighLevel or the network.
  *
  *   npx tsx scripts/inquiry-selftest.ts
  */
@@ -13,6 +13,8 @@ process.env.VITE_SUPABASE_ANON_KEY = 'anon-key';
 process.env.RESEND_API_KEY = 'resend-key';
 process.env.LEAD_NOTIFY_FROM = 'MedSociety <hi@example.com>';
 process.env.LEAD_NOTIFY_TO = 'team@example.com';
+process.env.GHL_PIT_MEDSOCIETY = 'ghl-pit-token';
+process.env.PATIENT_EMAIL_FROM = 'MedSociety Care <care@example.com>';
 
 let failures = 0;
 const check = (label: string, ok: boolean, detail?: unknown) => {
@@ -26,6 +28,7 @@ let calls: Call[] = [];
 let authReply: { status: number; body: unknown } = { status: 200, body: {} };
 let authThrows = false;
 let resendStatus = 200;
+let ghlStatus = 200;
 let resendDelayMs = 0;
 let resendInFlight = 0;
 let resendMaxInFlight = 0;
@@ -51,6 +54,18 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
             resendInFlight--;
         }
     }
+    if (url.includes('leadconnectorhq.com')) {
+        resendInFlight++;
+        resendMaxInFlight = Math.max(resendMaxInFlight, resendInFlight);
+        try {
+            if (resendDelayMs) await new Promise((ok) => setTimeout(ok, resendDelayMs));
+            return url.endsWith('/contacts/upsert')
+                ? new Response(JSON.stringify({ contact: { id: 'contact-1' } }), { status: ghlStatus })
+                : new Response(JSON.stringify({ messageId: 'msg-1' }), { status: ghlStatus });
+        } finally {
+            resendInFlight--;
+        }
+    }
     throw new Error(`unexpected fetch ${url}`);
 }) as typeof fetch;
 
@@ -59,6 +74,7 @@ const reset = (reply = { status: 200, body: goodUser as unknown }) => {
     authReply = reply;
     authThrows = false;
     resendStatus = 200;
+    ghlStatus = 200;
     resendDelayMs = 0;
     resendMaxInFlight = 0;
 };
@@ -198,64 +214,90 @@ async function main() {
     console.log('\nhandler: the patient gets a receipt');
     // Own accounts: each one has its own allowance of 5, and USER_ID has used some above.
     const patient = (n: number) => ({ status: 200, body: { ...goodUser, id: `00000000-0000-4000-8000-00000000000${n}`, email: `p${n}@example.com` } as unknown });
-    const mails = () => called('resend').map((c) => JSON.parse(String(c.init?.body)) as { to: string[]; subject: string; html: string; text: string; reply_to?: unknown });
+    const alerts = () => called('api.resend.com').map((c) => JSON.parse(String(c.init?.body)) as { to: string[]; subject: string });
+    const decode = (h: string) => h.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&amp;/g, '&');
+    /** What the patient was sent through GoHighLevel: the contact, and the message in their conversation. */
+    const receipt = () => {
+        const up = called('/contacts/upsert')[0];
+        const msg = called('/conversations/messages')[0];
+        if (!up || !msg) return null;
+        const contact = JSON.parse(String(up.init?.body)) as { email: string; name?: string; tags?: unknown };
+        const body = JSON.parse(String(msg.init?.body)) as { type: string; contactId: string; subject: string; html: string; emailFrom?: string };
+        return { contact, ...body, text: decode(body.html), auth: (msg.init?.headers as Record<string, string>).Authorization };
+    };
 
     reset(patient(1));
     r = await post();
-    const [team, receipt] = mails();
-    check('two e-mails: the team alert first, then the receipt', r.code === 200 && mails().length === 2 && team?.subject.startsWith('Patient question'), mails().map((m) => m.subject));
-    check('receipt goes to the verified account', JSON.stringify(receipt?.to) === '["p1@example.com"]', receipt?.to);
-    check('English question → English subject', receipt?.subject === 'We received your question for Grupo IMAGINEM', receipt?.subject);
-    check('receipt quotes the question and where we will answer', receipt?.text.includes('How much does a first visit cost?') && receipt?.text.includes('get back to you at ana@example.com'), receipt?.text);
-    check('receipt links the profile', receipt?.html.includes('https://medsociety.one/providers/4ab36f31-0e06-4bf7-9ea5-9c2564c4270b'));
-    check('replies to the receipt reach the team', JSON.stringify(receipt?.reply_to) === '["team@example.com"]', receipt?.reply_to);
+    const en = receipt();
+    check('the team alert goes through Resend, the receipt through GoHighLevel', r.code === 200 && alerts().length === 1 && alerts()[0].subject.startsWith('Patient question') && en?.type === 'Email', alerts().map((m) => m.subject));
+    check('receipt goes to the verified account', en?.contact.email === 'p1@example.com' && en.contact.name === 'Ana López', en?.contact);
+    check('the GHL token is used and the contact carries no tags', en?.auth === 'Bearer ghl-pit-token' && en.contact.tags === undefined);
+    check('from the patient-facing address', en?.emailFrom === 'MedSociety Care <care@example.com>', en?.emailFrom);
+    check('English question → English subject', en?.subject === 'We received your question for Grupo IMAGINEM', en?.subject);
+    check('receipt says where we will answer, and does not quote the question', Boolean(en?.text.includes('get back to you at ana@example.com') && !en.text.includes('How much does a first visit cost?') && !en.html.includes('blockquote')), en?.text);
+    check('receipt links the profile', Boolean(en?.html.includes('https://medsociety.one/providers/4ab36f31-0e06-4bf7-9ea5-9c2564c4270b')));
+    check('nothing from the receipt goes through Resend', alerts().every((m) => m.to[0] === 'team@example.com'), alerts().map((m) => m.to));
 
     reset(patient(2));
     await post({ body: validBody({ language: 'es', contact: '(664) 555-0123' }) });
-    const es = mails()[1];
-    check('Spanish question → Spanish receipt', es?.subject === 'Recibimos tu pregunta para Grupo IMAGINEM' && es?.html.includes('lang="es"') && es?.text.includes('te responderemos a (664) 555-0123'), es);
-    check('Spanish and English say the same parts', ['Hola, Ana López:', 'Esto es lo que enviaste:', 'Qué sigue:', 'Responde a este correo.', 'Solo MedSociety ve tus datos.'].every((s) => es?.text.includes(s)) &&
-        ['Hi Ana López,', 'This is what you sent:', 'What happens next:', 'Reply to this e-mail.', 'Only MedSociety sees your details.'].every((s) => receipt?.text.includes(s)));
+    const es = receipt();
+    check('Spanish question → Spanish receipt', es?.subject === 'Recibimos tu pregunta para Grupo IMAGINEM' && Boolean(es.html.includes('lang="es"') && es.text.includes('te responderemos a (664) 555-0123')), es?.subject);
+    check('Spanish and English say the same parts', ['Hola, Ana López:', 'Recibimos tu pregunta', 'Qué sigue:', 'Responde a este correo.', 'Solo MedSociety ve tus datos.'].every((s) => es?.text.includes(s)) &&
+        ['Hi Ana López,', 'We received your question', 'What happens next:', 'Reply to this e-mail.', 'Only MedSociety sees your details.'].every((s) => en?.text.includes(s)));
 
     reset(patient(3));
     await post({ body: validBody({ contact: 'someone-else@example.com' }) });
-    check('a typed e-mail that is not the account gets no receipt', JSON.stringify(mails()[1]?.to) === '["p3@example.com"]' && !called('resend').some((c) => String(c.init?.body).includes('"to":["someone-else@example.com"]')), mails().map((m) => m.to));
+    check('a typed e-mail that is not the account gets no receipt', receipt()?.contact.email === 'p3@example.com' && !calls.some((c) => c.url.includes('leadconnectorhq.com') && String(c.init?.body).includes('"someone-else@example.com"') && !String(c.init?.body).includes('p3@example.com') && String(c.init?.body).includes('"email":"someone')), receipt()?.contact);
 
     reset(patient(4));
-    await post({ body: validBody({ message: 'Is <b>this</b> & that ok?', providerName: '<img src=x>' }) });
-    check('question and clinic name are escaped in the receipt', mails()[1]?.html.includes('Is &lt;b&gt;this&lt;/b&gt; &amp; that ok?') && !mails()[1]?.html.includes('<img'), mails()[1]?.html);
+    await post({ body: validBody({ message: 'My private question zqx about <b>surgery</b>', providerName: '<img src=x>' }) });
+    check('the question is not in the receipt; the clinic name is escaped', Boolean(receipt() && !receipt()!.html.includes('zqx') && !receipt()!.html.includes('surgery') && !receipt()!.html.includes('<img')), receipt()?.html);
 
     reset(patient(5));
-    resendStatus = 500;
+    ghlStatus = 500;
     r = await post();
-    check('Resend down → still 200, the question is stored', r.code === 200 && called('/rest/v1/patient_inquiries').length === 1, r);
+    check('GoHighLevel down → still 200, the question is stored', r.code === 200 && called('/rest/v1/patient_inquiries').length === 1, r);
 
-    const savedKey = process.env.RESEND_API_KEY;
-    delete process.env.RESEND_API_KEY;
     reset(patient(6));
+    ghlStatus = 401;
     r = await post();
-    check('e-mail not configured → still 200, nothing sent', r.code === 200 && called('resend').length === 0, r);
-    process.env.RESEND_API_KEY = savedKey;
+    check('GoHighLevel refuses the token → still 200, no message attempted, token not logged or returned', r.code === 200 && called('/conversations/messages').length === 0 && !JSON.stringify(r).includes('ghl-pit-token'), r);
 
-    // No team inbox: the receipt says "reply to this e-mail", so it must not go
-    // out when no one would read the reply (same guard as the team alert).
-    const savedTo = process.env.LEAD_NOTIFY_TO;
-    delete process.env.LEAD_NOTIFY_TO;
+    const savedPit = process.env.GHL_PIT_MEDSOCIETY;
+    delete process.env.GHL_PIT_MEDSOCIETY;
     reset(patient(7));
     r = await post();
-    check('team inbox not set → still 200, no receipt and no alert', r.code === 200 && called('resend').length === 0, mails().map((m) => m.to));
-    process.env.LEAD_NOTIFY_TO = ' , ';
+    check('no GHL token → still 200, no receipt, the team alert still goes', r.code === 200 && called('leadconnectorhq.com').length === 0 && alerts().length === 1, r);
+    process.env.GHL_PIT_MEDSOCIETY = savedPit;
+
+    // Resend (the team alert) and GoHighLevel (the receipt) do not depend on each other.
+    const savedKey = process.env.RESEND_API_KEY;
+    delete process.env.RESEND_API_KEY;
     reset(patient(8));
     r = await post();
-    check('team inbox blank → still 200, no receipt and no alert', r.code === 200 && called('resend').length === 0, mails().map((m) => m.to));
+    check('Resend not configured → still 200, no alert, but the receipt goes', r.code === 200 && alerts().length === 0 && receipt() !== null, r);
+    process.env.RESEND_API_KEY = savedKey;
+
+    const savedTo = process.env.LEAD_NOTIFY_TO;
+    delete process.env.LEAD_NOTIFY_TO;
+    reset(patient(9));
+    r = await post();
+    check('team inbox not set → still 200, no team alert, the receipt still goes', r.code === 200 && alerts().length === 0 && receipt() !== null, r);
     process.env.LEAD_NOTIFY_TO = savedTo;
 
-    // A slow Resend must not stack two waits before the patient sees "sent".
-    reset(patient(9));
+    const savedFrom = process.env.PATIENT_EMAIL_FROM;
+    delete process.env.PATIENT_EMAIL_FROM;
+    reset({ status: 200, body: { ...goodUser, id: '00000000-0000-4000-8000-0000000000aa', email: 'pa@example.com' } });
+    await post();
+    check('no PATIENT_EMAIL_FROM: GHL’s default sender', receipt() !== null && receipt()!.emailFrom === undefined);
+    process.env.PATIENT_EMAIL_FROM = savedFrom;
+
+    // A slow mail service must not stack waits before the patient sees "sent".
+    reset({ status: 200, body: { ...goodUser, id: '00000000-0000-4000-8000-0000000000bb', email: 'pb@example.com' } });
     resendDelayMs = 50;
     r = await post();
-    check('team alert and receipt are sent at the same time', r.code === 200 && called('resend').length === 2 && resendMaxInFlight === 2, { resendMaxInFlight });
-    check('every Resend call has a timeout', called('resend').length === 2 && called('resend').every((c) => c.init?.signal instanceof AbortSignal));
+    check('team alert and receipt are sent at the same time', r.code === 200 && alerts().length === 1 && receipt() !== null && resendMaxInFlight === 2, { resendMaxInFlight });
+    check('every mail call has a timeout', called('api.resend.com').concat(called('leadconnectorhq.com')).length === 3 && called('api.resend.com').concat(called('leadconnectorhq.com')).every((c) => c.init?.signal instanceof AbortSignal));
 
     console.log('\nhandler: one account, one allowance');
     // A fresh account: the allowance is shared state, and USER_ID has already sent a few above.
