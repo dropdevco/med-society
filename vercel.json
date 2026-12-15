@@ -21,6 +21,10 @@
       "destination": "/api/agent?route=directory&region=:region&part=:part"
     },
     {
+      "source": "/api/find/:region/:what",
+      "destination": "/api/agent?route=find&region=:region&what=:what"
+    },
+    {
       "source": "/mcp",
       "destination": "/api/agent?route=mcp"
     },

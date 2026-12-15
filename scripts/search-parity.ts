@@ -17,6 +17,10 @@
  *       The page's answers over the downloaded rows; saves them as the baseline.
  *   npx tsx scripts/search-parity.ts --candidate=baseline
  *       Compare against the saved baseline (did a code change move any result?).
+ *   npx tsx scripts/search-parity.ts --candidate=server
+ *       Ask this checkout's server search (api/agent.ts, /api/find) over the same rows.
+ *   npx tsx scripts/search-parity.ts --candidate=https://<deployment>
+ *       Ask a deployment. Its rows must be the downloaded ones: --fetch right before.
  *   npx tsx scripts/search-parity.ts --selftest
  *       Synthetic rows, no network: the reference is deterministic and the
  *       comparison catches a moved result, a changed count and a lost suggestion.
@@ -31,6 +35,7 @@ import { REGION_IDS, isRegionId, type RegionId } from '../src/utils/region';
 import { answer, prepare, regionAnswer, type Prepared } from './search-parity/reference';
 import { casesFor } from './search-parity/cases';
 import { compareAnswers, compareRegions, type Difference } from './search-parity/compare';
+import { deploymentGet, inProcessGet, serverEngine } from './search-parity/server';
 import type { Answer, Case, Engine, Lang, RegionAnswer } from './search-parity/types';
 
 const DATA_DIR = path.resolve('scripts/.cache/search-parity');
@@ -248,6 +253,10 @@ async function selftest(): Promise<number> {
     const tally = await runCompare(a, b, [region], LANGS);
     check(`two runs over the same rows agree (${tally.cases} checks)`, tally.failed === 0);
 
+    const server = serverEngine('server', await inProcessGet(() => rows));
+    const served = await runCompare(a, server, [region], LANGS);
+    check(`the server's search answers as the page does (${served.cases} checks)`, served.failed === 0);
+
     const prep = a.prepared(region, 'es');
     const cases = casesFor(region, prep);
     const byName = (n: string) => cases.find((c) => c.name === n) as Case;
@@ -313,14 +322,16 @@ async function main(): Promise<number> {
         return 0;
     }
 
-    const candidates: Record<string, () => Engine> = {
+    const candidates: Record<string, () => Engine | Promise<Engine>> = {
         baseline: () => baselineEngine(datasetOf),
-        // Phase 1 adds 'server' (api/agent.ts in-process) and a live deployment URL.
+        server: async () => serverEngine('server (this checkout)', await inProcessGet(rowsOf)),
     };
-    const make = candidates[candidateName];
+    const make = /^https?:\/\//.test(candidateName)
+        ? () => serverEngine(candidateName, deploymentGet(candidateName))
+        : candidates[candidateName];
     if (!make) throw new Error(`Unknown candidate ${candidateName}; use one of ${Object.keys(candidates).join(', ')}`);
 
-    const tally = await runCompare(reference, make(), regions, langs);
+    const tally = await runCompare(reference, await make(), regions, langs);
     console.log(`\n${tally.cases - tally.failed} of ${tally.cases} checks agree.`);
     return tally.failed ? 1 : 0;
 }

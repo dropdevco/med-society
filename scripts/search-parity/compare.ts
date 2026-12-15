@@ -4,6 +4,9 @@
  */
 import type { Answer, RegionAnswer } from './types';
 
+/** Results per page when an engine answers in pages (the server's maximum). */
+export const PAGE_SIZE = 50;
+
 export interface Difference {
     field: string;
     detail: string;
@@ -45,7 +48,11 @@ function same(field: string, a: unknown, b: unknown, out: Difference[]) {
 export function compareAnswers(expected: Answer, actual: Answer): Difference[] {
     const out: Difference[] = [];
     same('total', expected.total, actual.total, out);
-    list('ids', expected.ids, actual.ids, out);
+    if (actual.pages) {
+        for (const p of actual.pages) list(`page at ${p.offset}`, expected.ids.slice(p.offset, p.offset + PAGE_SIZE), p.ids, out);
+    } else {
+        list('ids', expected.ids, actual.ids, out);
+    }
     same('sortApplied', expected.sortApplied, actual.sortApplied, out);
     same('centre', expected.centre, actual.centre, out);
     same('frame', expected.frame, actual.frame, out);
@@ -53,6 +60,7 @@ export function compareAnswers(expected: Answer, actual: Answer): Difference[] {
     same('facets.specialty', expected.facets.specialty, actual.facets.specialty, out);
     same('facets.insurance', expected.facets.insurance, actual.facets.insurance, out);
     same('facets.language', expected.facets.language, actual.facets.language, out);
+    same('facets.org', expected.facets.org, actual.facets.org, out);
     same('facets.verified', expected.facets.verified, actual.facets.verified, out);
     same('facets.withPricing', expected.facets.withPricing, actual.facets.withPricing, out);
     return out;

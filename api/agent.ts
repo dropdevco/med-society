@@ -54,8 +54,12 @@ import { lookup as dnsLookup } from 'node:dns/promises';
 import { isIP } from 'node:net';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { addDays, checkText, daysBetween, draftForTrip, draftPlan, nearestHotels, proposalChecks, toRaw, tripForModel, validateProposal, type PlanAsk, type PlanFacts, type Proposal, type Trip, type TripItem } from './_tripRules.js';
+import { parseArea, parseFilters } from '../shared/filterParams.js';
+import { BOX_PINS, RESULT_PINS, createFindEngine, type FindEngine, type FindQuery, type RawRow, type UiLang } from '../shared/findEngine.js';
 import { generalistPenalty, hasSpecialty, isFocusedOn } from '../shared/filters.js';
 import { distanceKm } from '../shared/geo.js';
+import { postalCentroidsOf } from '../shared/postalCentroids.js';
+import type { Specialty } from '../shared/provider.js';
 import { FALLBACK_PRIOR, priorMean, ratingOf, shrunkScore } from '../shared/rating.js';
 import { REGION_IDS, REGIONS as SITE_REGIONS, isRegionId, regionOf, type RegionId } from '../shared/region.js';
 import { badgeMatches, expandTerm, fold, qualityOf, scoreDoc, tokenize, type SearchDoc } from '../shared/search.js';
@@ -101,14 +105,13 @@ type SpecialtyId = keyof typeof SPECIALTY_NAMES;
 const SPECIALTY_IDS = Object.keys(SPECIALTY_NAMES) as SpecialtyId[];
 const isSpecialtyId = (v: string): v is SpecialtyId => Object.prototype.hasOwnProperty.call(SPECIALTY_NAMES, v);
 
-/** shared/region.ts in the API's words: both cities in the name, places in English, both sides' postal codes in one list. */
+/** shared/region.ts in the API's words: both cities in the name, places in English. */
 const apiRegion = (id: RegionId, name: string) => {
-    const { us, mx, center, postalPrefixes } = SITE_REGIONS[id];
+    const { us, mx, center } = SITE_REGIONS[id];
     return {
         name, center,
         us: { city: us.city, place: us.hint.en },
         mx: { city: mx.city, place: mx.hint.en },
-        postalPrefixes: [...postalPrefixes.US, ...postalPrefixes.MX],
     };
 };
 const REGIONS = {
@@ -188,7 +191,11 @@ const ACCESS_SUMMARY =
 
 const MAX_LIMIT = 50;
 const DEFAULT_LIMIT = 20;
-const SNAPSHOT_TTL_MS = 10 * 60 * 1000;
+const REGION_FRESH_MS = 5 * 60_000;
+const REGION_STALE_MS = 15 * 60_000;
+/** A request may ask for a newer copy, but not more often than this. */
+const REGION_RECHECK_MS = 15_000;
+const REGION_PART_TIMEOUT_MS = 20_000;
 const SITEMAP_CHUNK = 5000;
 
 // ── Small helpers ────────────────────────────────────────────────────────────
@@ -283,6 +290,8 @@ const HITS = new Map<string, number[]>();
 const WINDOW_MS = 10 * 60 * 1000;
 /** Pages, documents and sitemaps are what crawlers read; they get a roomier limit than the API. */
 const MAX_PAGES_PER_WINDOW = 300;
+/** The website's search: typing and panning the map ask often, so it has its own, larger budget. */
+const MAX_FINDS_PER_WINDOW = 900;
 
 function rateLimited(bucket: string, max: number): boolean {
     const now = Date.now();
@@ -346,11 +355,11 @@ function supabaseConfig(): { url: string; key: string } {
 
 async function sb(
     path: string,
-    opts: { method?: 'GET' | 'POST'; body?: unknown; count?: boolean } = {},
+    opts: { method?: 'GET' | 'POST'; body?: unknown; count?: boolean; timeoutMs?: number } = {},
 ): Promise<{ data: unknown; total: number | null }> {
     const { url, key } = supabaseConfig();
     const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 12_000);
+    const timer = setTimeout(() => ctrl.abort(), opts.timeoutMs ?? 12_000);
     try {
         const res = await fetch(`${url}/rest/v1/${path}`, {
             method: opts.method ?? 'GET',
@@ -541,13 +550,12 @@ function buildDoc(p: Row): SearchDoc {
 // ── Region snapshots ─────────────────────────────────────────────────────────
 
 interface Snapshot {
-    at: number;
     region: RegionId;
     rows: Row[];
     byId: Map<string, Row>;
     docs: Map<string, SearchDoc>;
     prior: number;
-    /** Average position of every provider carrying a given postal code (in this region's ranges). */
+    /** Centre of each postal code, by the website's rule (shared/postalCentroids.ts). */
     postal: Map<string, { lat: number; lng: number }>;
 }
 
@@ -566,7 +574,7 @@ const SLICES: Array<[string | null, string | null]> = [
     ['7fffffff-ffff-ffff-ffff-ffffffffffff', 'c0000000-0000-0000-0000-000000000000'],
     ['bfffffff-ffff-ffff-ffff-ffffffffffff', null],
 ];
-async function loadRegion(region: RegionId): Promise<Snapshot> {
+async function pageRegionRows(region: RegionId): Promise<RawRow[]> {
     const page = async (after: string | null, before: string | null): Promise<Array<{ id?: unknown }>> => {
         const path = `provider_list?select=*&region=eq.${region}${after ? `&id=gt.${after}` : ''}${before ? `&id=lt.${before}` : ''}&order=id&limit=${PAGE_SIZE}`;
         for (let attempt = 0; ; attempt++) {
@@ -590,48 +598,125 @@ async function loadRegion(region: RegionId): Promise<Snapshot> {
     }));
     // In id order, each row once.
     const seen = new Set<string>();
-    const raw = slices.flat().filter((r) => { const id = String(r.id); if (seen.has(id)) return false; seen.add(id); return true; });
+    return slices.flat().filter((r) => { const id = String(r.id); if (seen.has(id)) return false; seen.add(id); return true; }) as RawRow[];
+}
 
+/** The public API's view of a region's rows. */
+function buildSnapshot(region: RegionId, raw: readonly RawRow[]): Snapshot {
     const rows = raw.map(toRow).filter((r): r is Row => r !== null);
     const docs = new Map<string, SearchDoc>();
     const byId = new Map<string, Row>();
-    const sums = new Map<string, { lat: number; lng: number; n: number }>();
-    const prefixes = REGIONS[region].postalPrefixes as readonly string[];
     for (const r of rows) {
         byId.set(r.id, r);
         docs.set(r.id, buildDoc(r));
-        // A few rows carry another state's postal code; only codes that belong
-        // to this region may place a centre (shared/region.ts explains why).
-        if (r.postalCode && /^\d{5}$/.test(r.postalCode) && prefixes.some((p) => r.postalCode!.startsWith(p))) {
-            const s = sums.get(r.postalCode) ?? { lat: 0, lng: 0, n: 0 };
-            s.lat += r.lat; s.lng += r.lng; s.n += 1;
-            sums.set(r.postalCode, s);
-        }
     }
-    const postal = new Map<string, { lat: number; lng: number }>();
-    for (const [code, s] of sums) postal.set(code, { lat: s.lat / s.n, lng: s.lng / s.n });
-    return { at: Date.now(), region, rows, byId, docs, prior: priorMean(rows), postal };
+    return { region, rows, byId, docs, prior: priorMean(rows), postal: postalCentroidsOf(rows, region) };
 }
 
-const SNAPSHOTS = new Map<RegionId, { snap?: Snapshot; pending?: Promise<Snapshot> }>();
+/**
+ * A region's rows from directory_snapshot (migration 0057), the copy pg_cron
+ * checks every 5 minutes, or null when it cannot be trusted. `known` is the
+ * version already held: when nothing changed, only the small columns are read.
+ */
+async function readRegionSnapshot(region: RegionId, known: string | null): Promise<{ version: string; rows: RawRow[] | null } | null> {
+    try {
+        const { data } = await sb(`directory_snapshot?select=part,built_at,checked_at&region=eq.${region}`);
+        const heads = data as { part?: number; built_at?: string; checked_at?: string }[];
+        if (new Set(heads.map((h) => h.part)).size !== DIRECTORY_PARTS) return null;
+        const latest = (builtAt: (string | undefined)[]) => Math.max(...builtAt.map((t) => Date.parse(t ?? '')));
+        const now = Date.now();
+        if (!heads.every((h) => now - Date.parse(h.checked_at ?? '') < SNAPSHOT_MAX_AGE_MS)) return null;
+        const version = latest(heads.map((h) => h.built_at));
+        if (!Number.isFinite(version)) return null;
+        if (String(version) === known) return { version: known, rows: null };
 
-/** Memoised per region; a failed refresh serves the previous copy rather than an error. */
-async function snapshot(region: RegionId): Promise<Snapshot> {
-    const entry = SNAPSHOTS.get(region) ?? {};
-    SNAPSHOTS.set(region, entry);
-    if (entry.snap && Date.now() - entry.snap.at < SNAPSHOT_TTL_MS) return entry.snap;
-    if (!entry.pending) {
-        entry.pending = loadRegion(region)
-            .then((s) => { entry.snap = s; return s; })
-            .finally(() => { entry.pending = undefined; });
+        const parts = await Promise.all(Array.from({ length: DIRECTORY_PARTS }, async (_, part) => {
+            // After a quiet spell the database's API can take over 12 s for the first
+            // big read. Wait, and ask again only for what failed: paging provider_list
+            // is several times the work, on a server that is already behind.
+            const read = () => readDirectorySnapshot(region, part, Date.now(), REGION_PART_TIMEOUT_MS);
+            return await read() ?? await read();
+        }));
+        if (!parts.every((p) => p !== null)) return null;
+        // A rebuild between the two reads is dated by what was actually read.
+        const read = latest(parts.map((p) => p.builtAt));
+        return { version: String(Number.isFinite(read) ? read : version), rows: parts.flatMap((p) => p.rows as RawRow[]) };
+    } catch (err) {
+        console.warn('[agent] region snapshot unavailable, paging provider_list:', err instanceof Error ? err.message : err);
+        return null;
+    }
+}
+
+/**
+ * One region in this instance's memory. The public API and the website's search
+ * each build their own index from the same rows, the first time they are asked.
+ */
+interface HeldRegion {
+    /** When the rows were last confirmed. */
+    at: number;
+    /** UTC day the engines were built: an expired certification stops showing the next day. */
+    day: string;
+    /** When the rows last changed (ms), so every instance names the same rows the same way. */
+    version: string;
+    api: () => Snapshot;
+    engine: () => FindEngine;
+}
+
+const lazy = <T>(make: () => T) => { let held: { value: T } | null = null; return () => (held ??= { value: make() }).value; };
+const utcDay = () => new Date().toISOString().slice(0, 10);
+
+async function loadHeldRegion(region: RegionId, previous: HeldRegion | undefined): Promise<HeldRegion> {
+    const day = utcDay();
+    const known = previous?.day === day ? previous.version : null;
+    const snap = await readRegionSnapshot(region, known);
+    if (snap && snap.rows === null && previous) return { ...previous, at: Date.now() };
+
+    const rows = snap?.rows ?? await pageRegionRows(region);
+    const version = snap?.version ?? `p${createHash('sha256').update(JSON.stringify(rows)).digest('hex').slice(0, 12)}`;
+    if (previous && version === known) return { ...previous, at: Date.now() };
+    return {
+        at: Date.now(), day, version,
+        api: lazy(() => buildSnapshot(region, rows)),
+        engine: lazy(() => createFindEngine(rows, region, (ui, s) => SPECIALTY_NAMES[s as SpecialtyId]?.[ui] ?? s)),
+    };
+}
+
+const HELD = new Map<RegionId, { held?: HeldRegion; pending?: Promise<HeldRegion> }>();
+
+/**
+ * Fresh for 5 minutes; then the old copy keeps answering while a new one loads,
+ * for up to 10 more; after that a request waits for the new one. A failed load
+ * serves the previous copy rather than an error.
+ *
+ * `atLeast` is a version another instance answered with: when it is newer than
+ * ours, ours is refreshed first, so a list does not step back in time.
+ */
+async function heldRegion(region: RegionId, atLeast: string | null = null): Promise<HeldRegion> {
+    const entry = HELD.get(region) ?? {};
+    HELD.set(region, entry);
+    const refresh = () => (entry.pending ??= loadHeldRegion(region, entry.held)
+        .then((h) => { entry.held = h; return h; })
+        .finally(() => { entry.pending = undefined; }));
+
+    const { held } = entry;
+    if (held) {
+        const age = Date.now() - held.at;
+        const behind = atLeast !== null && /^\d{13}$/.test(atLeast) && /^\d+$/.test(held.version)
+            && Number(atLeast) > Number(held.version) && age > REGION_RECHECK_MS;
+        if (!behind && held.day === utcDay()) {
+            if (age < REGION_FRESH_MS) return held;
+            if (age < REGION_STALE_MS) { refresh().catch(() => { /* the next request tries again */ }); return held; }
+        }
     }
     try {
-        return await entry.pending;
+        return await refresh();
     } catch (err) {
-        if (entry.snap) return entry.snap;
+        if (held) return held;
         throw err;
     }
 }
+
+const snapshot = async (region: RegionId): Promise<Snapshot> => (await heldRegion(region)).api();
 
 // ── Directory parts: the app's region list, served from Vercel's cache ───────
 //
@@ -677,17 +762,17 @@ const SNAPSHOT_MAX_AGE_MS = 20 * 60_000;
  * applied), the part has no row, or the refresh job has stopped: the caller then
  * pages provider_list as before, so the directory never depends on the job.
  */
-async function readDirectorySnapshot(region: RegionId, part: number, now = Date.now()): Promise<{ rows: unknown[]; checkedAt: string } | null> {
+async function readDirectorySnapshot(region: RegionId, part: number, now = Date.now(), timeoutMs?: number): Promise<{ rows: unknown[]; checkedAt: string; builtAt?: string } | null> {
     try {
-        const { data } = await sb(`directory_snapshot?select=rows,row_count,checked_at&region=eq.${region}&part=eq.${part}`);
-        const row = (data as { rows?: unknown; row_count?: number; checked_at?: string }[])[0];
+        const { data } = await sb(`directory_snapshot?select=rows,row_count,built_at,checked_at&region=eq.${region}&part=eq.${part}`, { timeoutMs });
+        const row = (data as { rows?: unknown; row_count?: number; built_at?: string; checked_at?: string }[])[0];
         if (!row || !Array.isArray(row.rows) || typeof row.checked_at !== 'string') return null;
         if (row.rows.length !== row.row_count) return null;
         const age = now - Date.parse(row.checked_at);
         if (!(age < SNAPSHOT_MAX_AGE_MS)) return null;
-        return { rows: row.rows, checkedAt: row.checked_at };
+        return { rows: row.rows, checkedAt: row.checked_at, builtAt: row.built_at };
     } catch (err) {
-        console.warn('[agent] directory snapshot unavailable, paging provider_list:', err instanceof Error ? err.message : err);
+        console.warn(`[agent] directory snapshot ${region}/${part} unavailable:`, err instanceof Error ? err.message : err);
         return null;
     }
 }
@@ -723,6 +808,89 @@ async function directoryRoute(res: Res, params: URLSearchParams) {
     }
 
     return sendJson(res, 200, { region, part, parts: DIRECTORY_PARTS, generatedAt: new Date().toISOString(), rows }, CACHE_DIRECTORY);
+}
+
+// ── The website's own search (docs/server-search-plan.md, section 4) ─────────
+//
+// GET /api/find/:region/(results|facets|names|pins|meta|home)
+//
+// Not the public API: these answer the directory page with exactly what it would
+// compute itself (shared/findEngine.ts), and may change with it. The search is
+// given in the page's own URL parameters (shared/filterParams.ts), plus:
+//   ui=en|es             interface language (`lang` is already the languages filter)
+//   near_lat, near_lng   the geocoder's answer, for a postal code no listing carries
+//   smart_spec           specialties the AI answer named (with smart=1)
+//   offset, limit, v     paging; `v` is the version the first page was answered from
+//   box                  for pins: the map's camera, south,west,north,east
+//
+// Nothing uses them yet: the page switches over in phase 2.
+
+const FIND_PAGE = 30;
+const FIND_PAGE_MAX = 50;
+const CACHE_FIND = 'public, s-maxage=60, stale-while-revalidate=600';
+const CACHE_FIND_REGION = 'public, s-maxage=300, stale-while-revalidate=86400';
+
+function findNumber(params: URLSearchParams, name: string, min: number, max: number): number | null {
+    const raw = params.get(name);
+    if (raw === null || raw === '') return null;
+    const n = Number(raw);
+    if (!Number.isFinite(n) || n < min || n > max) {
+        throw new ApiError(400, 'invalid_parameter', `${name}: a number from ${min} to ${max}.`, { param: name });
+    }
+    return n;
+}
+
+function findQuery(params: URLSearchParams, region: RegionId): FindQuery {
+    const filters = { ...parseFilters(params, () => region), region };
+    if (filters.search.length > 300) throw new ApiError(400, 'invalid_parameter', 'q: up to 300 characters.', { param: 'q' });
+    const lat = findNumber(params, 'near_lat', -90, 90);
+    const lng = findNumber(params, 'near_lng', -180, 180);
+    return {
+        filters,
+        ui: findUi(params),
+        geocoded: lat !== null && lng !== null ? { lat, lng } : null,
+        smartSpecialties: toList(params.getAll('smart_spec')).filter(isSpecialtyId) as Specialty[],
+    };
+}
+
+const findUi = (params: URLSearchParams): UiLang => (params.get('ui') === 'es' ? 'es' : 'en');
+
+async function findRoute(res: Res, params: URLSearchParams) {
+    const region = params.get('region');
+    if (!isRegionId(region)) throw new ApiError(400, 'invalid_parameter', 'region: not a known region.', { param: 'region', allowed: REGION_IDS });
+    const what = params.get('what');
+    const asked = params.get('v');
+    const { version: v, engine: engineOf } = await heldRegion(region, asked);
+    const engine = engineOf();
+
+    switch (what) {
+        case 'results': {
+            const q = findQuery(params, region);
+            const limit = Math.max(1, Math.trunc(findNumber(params, 'limit', 1, FIND_PAGE_MAX) ?? FIND_PAGE));
+            let offset = Math.trunc(findNumber(params, 'offset', 0, 100_000) ?? 0);
+            // The rows changed since the first page: start over rather than join two versions.
+            const changed = offset > 0 && asked !== null && asked !== v;
+            if (changed) offset = 0;
+            const { matches, sort, centre } = engine.search(q);
+            return sendJson(res, 200, {
+                v, changed, total: matches.length, offset, sort, centre,
+                rows: engine.rawOf(matches.slice(offset, offset + limit)),
+                // Later pages change neither the frame nor the pins.
+                ...(offset === 0 ? { frame: engine.frameOf(q, matches), pins: engine.pins(matches, RESULT_PINS) } : {}),
+            }, CACHE_FIND);
+        }
+        case 'pins': {
+            const q = findQuery(params, region);
+            const box = parseArea(params.get('box'));
+            if (!box) throw new ApiError(400, 'invalid_parameter', 'box: south,west,north,east in degrees.', { param: 'box' });
+            return sendJson(res, 200, { v, pins: engine.pins(engine.search(q).matches, BOX_PINS, box) }, CACHE_FIND);
+        }
+        case 'facets': return sendJson(res, 200, { v, ...engine.facets(findQuery(params, region)) }, CACHE_FIND);
+        case 'names': return sendJson(res, 200, { v, names: engine.names((params.get('q') ?? '').slice(0, 100)) }, CACHE_FIND);
+        case 'meta': return sendJson(res, 200, { v, region, ...engine.meta(findUi(params)) }, CACHE_FIND_REGION);
+        case 'home': return sendJson(res, 200, { v, rows: engine.home() }, CACHE_FIND_REGION);
+        default: throw new ApiError(404, 'not_found', 'Unknown route.');
+    }
 }
 
 // ── Search parameters: one table drives validation, OpenAPI, MCP and the docs ─
@@ -4274,6 +4442,7 @@ export default async function handler(req: Req, res: Res) {
         const isApi = route === 'v1' || route === 'mcp' || route === 'trip-plan';
         const limited = access.keyed
             ? rateLimited(`key:${access.keyId}`, access.perWindow)
+            : route === 'find' ? rateLimited(`find:${ip}`, MAX_FINDS_PER_WINDOW)
             : rateLimited(`${isApi ? 'api' : 'page'}:${ip}`, isApi ? access.perWindow : MAX_PAGES_PER_WINDOW);
         if (limited) {
             res.setHeader('Retry-After', '60');
@@ -4293,6 +4462,7 @@ export default async function handler(req: Req, res: Res) {
             case 'site-copy': return await siteCopyRoute(req, res);
             case 'site-grab': return await siteGrabRoute(req, res);
             case 'directory': return await directoryRoute(res, params);
+            case 'find': return await findRoute(res, params);
             default: throw new ApiError(404, 'not_found', 'Unknown route.');
         }
     } catch (err) {
@@ -4480,5 +4650,7 @@ export const __test = {
     tokenize, scoreDoc, badgeMatches, buildDoc, shrunkScore, ratingOf, parseSearch, negotiate, toRow, blocksToMarkdown, organizationsOf,
     openApiSpec, languageCodes, expandTerm, fold, SEARCH_PARAMS, MCP_TOOLS, providerJsonLd, rpcHandle,
     parseCopy, copyWarnings, parseSiteHtml, isPublicIp, fetchPublicHtml, BORDER_CROSSINGS,
-    planFacts, askPlanner, PLAN_SYSTEM, hasSpecialty, isFocusedOn,
+    planFacts, askPlanner, PLAN_SYSTEM, hasSpecialty, isFocusedOn, SPECIALTY_NAMES,
+    /** Forget the regions in memory, as a new instance would. */
+    forgetRegions: () => HELD.clear(),
 };

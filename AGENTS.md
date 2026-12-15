@@ -11,7 +11,7 @@ MedSociety (medsociety.one): a bilingual (EN/ES) directory and lead marketplace 
 | Path | What |
 |---|---|
 | `src/` | The app: pages, components, hooks, `lib/` (Supabase, auth, billing), `utils/` (search, filters, region) |
-| `shared/` | Search, filters, facets, ratings, distances, regions and the provider types: one copy, used by the site and by `api/`. `src/utils/*` and `src/types/provider.ts` re-export it |
+| `shared/` | Search, filters and their URL parameters, facets, ratings, distances, regions, home rows, row reading and the provider types: one copy, used by the site and by `api/`. `src/utils/*` and `src/types/provider.ts` re-export it. `findEngine.ts` is the server side of the directory search ([plan](docs/server-search-plan.md)) |
 | `api/` | Vercel functions. They cannot import from `src/`, only from `shared/`; other shared logic is copied and checked by self-tests |
 | `supabase/migrations/` | Applied by hand to production. Check production's `schema_migrations` and open PRs before choosing a number |
 | `scripts/doctoralia/` | One-off listing importer (Doctoralia, Google Places) |
@@ -58,7 +58,7 @@ bash supabase/tests/add-doctor-connector/run.sh  # its migration in a throwaway 
 npx tsx scripts/bookings-selftest.ts   # reservations: record rules, e-mail, calendar file, no network
 npx tsx scripts/trips-selftest.ts      # My trips: placing bookings in trips, the timeline, no network
 bash supabase/tests/trips/run.sh       # trips migration (0062) in a throwaway Postgres
-npx tsx scripts/search-parity.ts --selftest   # search parity harness (docs/server-search-plan.md), no network
+npx tsx scripts/search-parity.ts --selftest   # server search answers as the page does (docs/server-search-plan.md), no network
 bash supabase/tests/doctors-and-badges/run.sh  # doctor and badge migrations in a throwaway Postgres
 npm run sources -- --source=hospital-angeles   # one source, dry run
 docker compose up -d scheduler dashboard       # weekly timer + health page on http://localhost:5180
