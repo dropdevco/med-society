@@ -1,9 +1,10 @@
 /**
  * Checks for src/lib/inquiryDraft.ts: the message a patient is writing to a
- * clinic is kept on this device until it is sent, and only a draft saved on
- * the way to the account page is marked as such. The autosave checks drive
- * createDraftAutosave, the code InquiryForm's effect runs, with a short delay.
- * localStorage is stubbed.
+ * clinic is kept on this device until it is sent, shown only to the signed-in
+ * account it belongs to, and a draft saved on the way to the account page is
+ * marked as such and claimed by the first account that signs in. The autosave
+ * checks drive createDraftAutosave, the code InquiryForm's effect runs, with a
+ * short delay. localStorage is stubbed.
  *
  *   npx tsx scripts/inquiry-draft-selftest.ts
  */
@@ -16,9 +17,16 @@ const guard = () => {
     getItem: (k: string) => (guard(), store.get(k) ?? null),
     setItem: (k: string, v: string) => (guard(), void store.set(k, String(v))),
     removeItem: (k: string) => (guard(), void store.delete(k)),
+    key: (i: number) => (guard(), [...store.keys()][i] ?? null),
+    get length() {
+        guard();
+        return store.size;
+    },
 };
 
-const { saveDraft, loadDraft, clearDraft, createDraftAutosave, MAX_DRAFT } = await import('../src/lib/inquiryDraft');
+const { saveDraft, loadDraft, clearDraft, clearUnclaimedDrafts, createDraftAutosave, MAX_DRAFT, UNCLAIMED_TTL_MS } = await import(
+    '../src/lib/inquiryDraft'
+);
 
 let failures = 0;
 const check = (label: string, ok: boolean, detail?: unknown) => {
@@ -28,55 +36,89 @@ const check = (label: string, ok: boolean, detail?: unknown) => {
 
 const A = 'provider-a';
 const B = 'provider-b';
+const ANA = 'user-ana';
+const BEN = 'user-ben';
+const ownKey = (u: string, p: string) => `ms-inquiry-draft:user:${u}:${p}`;
+const anonKey = (p: string) => `ms-inquiry-draft:anon:${p}`;
 
-check('nothing saved, nothing loaded', loadDraft(A) === null);
+check('nothing saved, nothing loaded', loadDraft(A, ANA) === null);
 
-saveDraft(A, { message: '¿Cuánto cuesta una limpieza?' });
-let d = loadDraft(A);
-check('an autosaved draft comes back', d?.message === '¿Cuánto cuesta una limpieza?', d);
+saveDraft(A, { message: '¿Cuánto cuesta una limpieza?' }, ANA);
+let d = loadDraft(A, ANA);
+check('an autosaved draft comes back to its account', d?.message === '¿Cuánto cuesta una limpieza?', d);
 check('an autosaved draft is not marked as from the account round trip', d?.fromAuth === false, d);
-check('drafts are kept per provider', loadDraft(B) === null);
+check('drafts are kept per provider', loadDraft(B, ANA) === null);
 
-saveDraft(A, { message: 'Hello, do you speak English?', fromAuth: true });
-d = loadDraft(A);
-check('a draft saved on the way to sign up is marked fromAuth', d?.fromAuth === true && d.message === 'Hello, do you speak English?', d);
+// Whose draft it is.
+check('another account on the same browser does not see it', loadDraft(A, BEN) === null);
+check('a signed-out visitor does not see it', loadDraft(A, null) === null);
 
-saveDraft(A, { message: 'Hello, do you speak English? And prices?' });
-check('a later autosave replaces it and drops the mark', loadDraft(A)?.fromAuth === false);
+saveDraft(A, { message: 'Hello, do you speak English?', fromAuth: true }, null);
+check('a draft saved on the way to sign up is not shown to a signed-out visitor', loadDraft(A, null) === null);
+check('it is kept in the unclaimed slot, not under an account', store.has(anonKey(A)) && !store.has(ownKey(BEN, A)));
+d = loadDraft(A, BEN);
+check('the first account to sign in claims it, marked fromAuth', d?.fromAuth === true && d.message === 'Hello, do you speak English?', d);
+check('claiming empties the unclaimed slot', !store.has(anonKey(A)));
+check('claiming moves it into that account', loadDraft(A, BEN)?.message === 'Hello, do you speak English?');
+check('claiming does not take over another account’s own draft', loadDraft(A, ANA)?.message === '¿Cuánto cuesta una limpieza?');
+check('a second account does not get the claimed draft', loadDraft(A, 'user-cleo') === null);
 
-saveDraft(A, { message: '   ' });
-check('an emptied box removes the draft', loadDraft(A) === null && !store.has('ms-inquiry-draft:provider-a'));
+saveDraft(A, { message: 'Hello, do you speak English? And prices?' }, BEN);
+check('a later autosave replaces it and drops the mark', loadDraft(A, BEN)?.fromAuth === false);
+
+saveDraft(A, { message: '   ' }, BEN);
+check('an emptied box removes the draft', loadDraft(A, BEN) === null && !store.has(ownKey(BEN, A)));
+
+// The unclaimed slot has a short life.
+store.set(anonKey(A), JSON.stringify({ message: 'old', savedAt: Date.now() - UNCLAIMED_TTL_MS - 60_000, fromAuth: true }));
+check('an unclaimed draft past its short life is dropped, not claimed', loadDraft(A, BEN) === null && !store.has(anonKey(A)));
+
+// Signing out empties what is unclaimed (and the old single-slot drafts) and leaves accounts’ own.
+saveDraft(A, { message: 'left on the way to sign up', fromAuth: true }, null);
+store.set('ms-inquiry-draft:provider-a', JSON.stringify({ message: 'old single slot', savedAt: Date.now() }));
+saveDraft(B, { message: 'ana is mid-sentence' }, ANA);
+clearUnclaimedDrafts();
+check('sign-out empties the unclaimed draft', !store.has(anonKey(A)) && loadDraft(A, BEN) === null);
+check('sign-out empties old single-slot drafts', !store.has('ms-inquiry-draft:provider-a'));
+check('sign-out leaves an account’s own draft', loadDraft(B, ANA)?.message === 'ana is mid-sentence');
+clearDraft(B, ANA);
 
 // The form's 1000-character limit is enforced on send (the counter turns red),
 // not by the box, so a longer message must come back whole, not cut on reload.
 const long = 'y'.repeat(999) + ' and the part that matters';
-saveDraft(A, { message: long });
-check('a message over the 1000-character send limit comes back whole', loadDraft(A)?.message === long, loadDraft(A)?.message.length);
-saveDraft(A, { message: 'x'.repeat(MAX_DRAFT + 500) });
-const raw = JSON.parse(store.get('ms-inquiry-draft:provider-a') ?? '{}') as { message?: string };
-check('what is restored is exactly what was stored (one cap for both)', loadDraft(A)?.message === raw.message, loadDraft(A)?.message.length);
+saveDraft(A, { message: long }, ANA);
+check('a message over the 1000-character send limit comes back whole', loadDraft(A, ANA)?.message === long, loadDraft(A, ANA)?.message.length);
+saveDraft(A, { message: 'x'.repeat(MAX_DRAFT + 500) }, ANA);
+const raw = JSON.parse(store.get(ownKey(ANA, A)) ?? '{}') as { message?: string };
+check('what is restored is exactly what was stored (one cap for both)', loadDraft(A, ANA)?.message === raw.message, loadDraft(A, ANA)?.message.length);
 
-store.set('ms-inquiry-draft:provider-a', JSON.stringify({ message: 'old', savedAt: Date.now() - 49 * 60 * 60 * 1000 }));
-check('a draft older than 48 hours is dropped', loadDraft(A) === null && !store.has('ms-inquiry-draft:provider-a'));
+store.set(ownKey(ANA, A), JSON.stringify({ message: 'old', savedAt: Date.now() - 49 * 60 * 60 * 1000 }));
+check('a draft older than 48 hours is dropped', loadDraft(A, ANA) === null && !store.has(ownKey(ANA, A)));
 
-store.set('ms-inquiry-draft:provider-a', JSON.stringify({ message: 'no date' }));
-check('a draft without a date is dropped', loadDraft(A) === null);
+store.set(ownKey(ANA, A), JSON.stringify({ message: 'no date' }));
+check('a draft without a date is dropped', loadDraft(A, ANA) === null);
 
-store.set('ms-inquiry-draft:provider-a', '{not json');
-check('a corrupt draft is ignored', loadDraft(A) === null);
+store.set(ownKey(ANA, A), '{not json');
+check('a corrupt draft is ignored', loadDraft(A, ANA) === null);
 
-store.set('ms-inquiry-draft:provider-a', JSON.stringify({ message: 'kept', savedAt: Date.now(), fromAuth: 'yes' }));
-check('only a literal true counts as fromAuth', loadDraft(A)?.fromAuth === false);
+store.set(ownKey(ANA, A), JSON.stringify({ message: 'kept', savedAt: Date.now(), fromAuth: 'yes' }));
+check('only a literal true counts as fromAuth', loadDraft(A, ANA)?.fromAuth === false);
 
-clearDraft(A);
-check('clearDraft removes it', loadDraft(A) === null);
+clearDraft(A, ANA);
+check('clearDraft removes it', loadDraft(A, ANA) === null);
+
+saveDraft(A, { message: 'both slots' }, null);
+saveDraft(A, { message: 'both slots' }, ANA);
+clearDraft(A, ANA);
+check('clearDraft (sent) removes the unclaimed slot too', !store.has(anonKey(A)) && !store.has(ownKey(ANA, A)));
 
 blocked = true;
 let threw = false;
 try {
-    saveDraft(A, { message: 'blocked' });
-    loadDraft(A);
-    clearDraft(A);
+    saveDraft(A, { message: 'blocked' }, ANA);
+    loadDraft(A, ANA);
+    clearDraft(A, ANA);
+    clearUnclaimedDrafts();
 } catch {
     threw = true;
 }
@@ -84,22 +126,22 @@ check('blocked site data never throws', !threw);
 blocked = false;
 
 // The autosave the form runs (createDraftAutosave), driven the way the form's
-// effect drives it: `change` on each new message, session or status.
+// effect drives it: `change` on each new message, account or status.
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const DELAY = 10;
 const SETTLE = 40;
-const typing = { signedIn: true, status: 'idle' };
-const stored = (id: string) => loadDraft(id)?.message ?? null;
+const typing = { userId: ANA as string | null, status: 'idle' };
+const stored = (id: string, u: string | null = ANA) => loadDraft(id, u)?.message ?? null;
 const at = (id: string, initial: string) => {
-    clearDraft(id);
-    if (initial) saveDraft(id, { message: initial });
+    clearDraft(id, ANA);
+    if (initial) saveDraft(id, { message: initial }, ANA);
     return createDraftAutosave(id, initial, DELAY);
 };
 
 let auto = at(A, '');
 auto.change('My question about implants', typing);
 await wait(SETTLE);
-check('autosave keeps what is typed', stored(A) === 'My question about implants', stored(A));
+check('autosave keeps what is typed, under the account', stored(A) === 'My question about implants' && stored(A, BEN) === null, stored(A));
 auto.change('', typing);
 await wait(SETTLE);
 check('emptying the box removes the kept message', stored(A) === null, stored(A));
@@ -115,37 +157,41 @@ auto = at(A, 'A');
 auto.change('AB', typing);
 auto.change('A', typing); // back before the pause ends
 await wait(SETTLE);
-check('a change undone within the pause leaves the draft (and its age) alone', stored(A) === 'A' && loadDraft(A) !== null, stored(A));
+check('a change undone within the pause leaves the draft (and its age) alone', stored(A) === 'A' && loadDraft(A, ANA) !== null, stored(A));
 
 auto = at(A, 'A');
-const before = store.get('ms-inquiry-draft:provider-a');
+const before = store.get(ownKey(ANA, A));
 await wait(5);
 auto.change('A', typing);
 await wait(SETTLE);
-check('opening the page does not save anything (the draft keeps its age)', store.get('ms-inquiry-draft:provider-a') === before);
+check('opening the page does not save anything (the draft keeps its age)', store.get(ownKey(ANA, A)) === before);
+
+// The account is only known once the session loads: the form tells the autosave
+// what it put in the box, so that is not written back (and aged) again.
+auto = at(A, '');
+saveDraft(A, { message: 'found after the session loaded' }, ANA);
+const beforeRestore = store.get(ownKey(ANA, A));
+auto.restored('found after the session loaded');
+await wait(5);
+auto.change('found after the session loaded', typing);
+await wait(SETTLE);
+check('a restored draft is not saved again', store.get(ownKey(ANA, A)) === beforeRestore);
 
 auto = at(B, '');
-auto.change('typed while signed out', { signedIn: false, status: 'idle' });
+auto.change('typed while signed out', { userId: null, status: 'idle' });
 await wait(SETTLE);
-check('a signed-out visitor’s typing is not kept', stored(B) === null, stored(B));
+check('a signed-out visitor’s typing is not kept', stored(B) === null && stored(B, null) === null && !store.has(anonKey(B)), stored(B));
 
-// Kept while signed in, then signed out on a shared computer: whoever sees
-// the message in the box must be able to delete it for good.
-const signedOut = { signedIn: false, status: 'idle' };
-auto = at(B, 'private question');
-auto.change('private question', signedOut);
+// Signed out, emptying the box still removes what is in the unclaimed slot.
+auto = createDraftAutosave(B, 'left on the way to sign up', DELAY);
+saveDraft(B, { message: 'left on the way to sign up', fromAuth: true }, null);
+auto.change('', { userId: null, status: 'idle' });
 await wait(SETTLE);
-check('signed out, opening the page leaves a kept message alone', stored(B) === 'private question', stored(B));
-auto.change('', signedOut);
-await wait(SETTLE);
-check('signed out, emptying the box removes the kept message', stored(B) === null, stored(B));
-auto.change('typed again', signedOut);
-await wait(SETTLE);
-check('signed out, typing after emptying still keeps nothing', stored(B) === null, stored(B));
+check('signed out, emptying the box removes the unclaimed message', !store.has(anonKey(B)));
 
 auto = at(B, '');
 auto.change('Hello clinic', typing);
-auto.change('Hello clinic', { signedIn: true, status: 'sending' });
+auto.change('Hello clinic', { userId: ANA, status: 'sending' });
 await wait(SETTLE);
 check('a save pending when Send is pressed is dropped', stored(B) === null, stored(B));
 
@@ -158,14 +204,14 @@ check('cancel stops a pending save', stored(B) === null, stored(B));
 auto = at(B, '');
 auto.change('Hello clinic', typing);
 await wait(SETTLE);
-auto.clear(); // sent
+auto.clear(ANA); // sent
 check('clear removes the draft once sent', stored(B) === null, stored(B));
 auto.change('', typing); // "Send another"
 auto.change('Hello clinic', typing); // the same words again
 await wait(SETTLE);
 check('after sending, the same words typed again are kept', stored(B) === 'Hello clinic', stored(B));
-clearDraft(A);
-clearDraft(B);
+clearDraft(A, ANA);
+clearDraft(B, ANA);
 
 console.log(failures ? `\n${failures} check(s) failed` : '\nall inquiry draft checks passed');
 process.exit(failures ? 1 : 0);

@@ -1,5 +1,6 @@
 import { supabase } from './supabase';
 import { track } from './posthog';
+import { clearUnclaimedDrafts } from './inquiryDraft';
 
 /**
  * Sign-in, sign-up and sign-out, as functions that never throw.
@@ -129,6 +130,8 @@ export async function hasPasskey(): Promise<boolean> {
 
 export async function signOut(): Promise<void> {
     track('sign_out');
+    // A half-written clinic message must not wait for whoever signs in next.
+    clearUnclaimedDrafts();
     await supabase?.auth.signOut();
 }
 
