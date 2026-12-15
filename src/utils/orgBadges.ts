@@ -66,8 +66,34 @@ const ORG_NAMES: Record<string, string> = {
     'padron-salud-bc': 'Padrón Estatal de Salud',
     'baja-health-cluster': 'Baja Health Cluster',
     'juarez-med-travel': 'Juárez Med Travel',
+    // The two worldwide accreditors (migration 0058). Without these the chip read "Gha" and "Jci".
+    gha: 'Global Healthcare Accreditation',
+    jci: 'Joint Commission International',
 };
 export const orgName = (slug: string) => ORG_NAMES[slug] ?? slug.split('-').map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(' ');
+
+/**
+ * "Verified as of Dec 9, 2026": the last time a source run (or a person)
+ * confirmed the badge, `last_confirmed_at` in the database (migration 0044).
+ * Replaces the old "Re-checked weekly" line, which promised a cadence the page
+ * cannot show. Null when the date is missing or unreadable, so nothing is
+ * claimed without a date behind it.
+ *
+ * The sentence is `badges.verifiedAsOf` in src/i18n/locales; pass the caller's
+ * `t` from useTranslation(). This function only picks and formats the date.
+ */
+export function verifiedAsOf(
+    iso: string | null | undefined,
+    language: string,
+    t: (key: 'badges.verifiedAsOf', options: { date: string }) => string,
+): string | null {
+    if (!iso) return null;
+    const when = new Date(iso);
+    if (Number.isNaN(when.getTime())) return null;
+    const es = language.toLowerCase().startsWith('es');
+    const date = when.toLocaleDateString(es ? 'es-MX' : 'en-US', { dateStyle: 'medium', timeZone: 'UTC' });
+    return t('badges.verifiedAsOf', { date });
+}
 
 export const AFFILIATIONS_ON_CARD = 2;
 

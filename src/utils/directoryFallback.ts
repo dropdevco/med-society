@@ -1,0 +1,98 @@
+/**
+ * What the directory shows when loading from Supabase fails.
+ *
+ * The sample clinics in `src/data/providers.ts` are made up (555 phone
+ * numbers, "verified" flags) and exist for local development without a
+ * Supabase project. They must never reach a patient: on the live site a
+ * failed load used to swap the real directory for them in El Paso–Juárez,
+ * and a failed provider-page load showed a sample clinic for its id.
+ *
+ * Kept apart from the hooks so scripts/directory-selftest.ts can check them.
+ */
+
+/**
+ * @param painted rows from the browser's cache (real rows from an earlier
+ *                visit), or null when there were none
+ * @param sample  the made-up sample rows for this region
+ * @param dev     true only under `vite dev` (import.meta.env.DEV)
+ */
+export function rowsAfterLoadFailure<T>(painted: readonly T[] | null, sample: readonly T[], dev: boolean): T[] {
+    // Real rows from an earlier visit beat anything else: keep them on screen.
+    if (painted && painted.length > 0) return [...painted];
+    return dev ? [...sample] : [];
+}
+
+export interface RegionLoad<Raw, Row> {
+    /** The browser cache read (IndexedDB). Resolves null when there is nothing usable. */
+    readCache: () => Promise<Raw[] | null>;
+    /** The network read of the whole region. */
+    fetchRows: () => Promise<Raw[]>;
+    normalize: (raw: Raw) => Row;
+    /** The made-up sample rows for this region (local dev only). */
+    sample: () => Row[];
+    dev: boolean;
+    /** False once the component is gone; nothing is painted after that. */
+    isMounted: () => boolean;
+    /** Paint rows: cached rows, fresh rows, or what a failure leaves on screen. */
+    paint: (rows: Row[]) => void;
+    /** The network answered: store and cache `raw` (called before `paint`). */
+    onFetched?: (raw: Raw[], rows: Row[]) => void;
+    onError?: (err: unknown) => void;
+}
+
+/**
+ * One region's load: the cache read races the network (stale-while-
+ * revalidate). A cache hit paints at once; the network answer replaces it,
+ * never the other way around. If the network fails, the cache read is
+ * awaited first, so a returning visitor keeps their real rows even when the
+ * network gives up before IndexedDB answers (offline, the requests fail in
+ * milliseconds, and a 3–6 MB cache read takes longer).
+ */
+export function loadRegion<Raw, Row>(o: RegionLoad<Raw, Row>): Promise<void> {
+    let networkSettled = false;
+
+    const cachedRows: Promise<Row[] | null> = o.readCache()
+        .then((cached) => (cached && cached.length > 0 ? cached.map(o.normalize) : null))
+        .catch(() => null);
+
+    void cachedRows.then((rows) => {
+        if (!rows || networkSettled || !o.isMounted()) return;
+        o.paint(rows);
+    });
+
+    return o.fetchRows()
+        .then((raw) => {
+            networkSettled = true;
+            const rows = raw.map(o.normalize);
+            o.onFetched?.(raw, rows);
+            if (o.isMounted()) o.paint(rows);
+        })
+        .catch(async (err) => {
+            networkSettled = true;
+            o.onError?.(err);
+            const cached = await cachedRows;
+            if (o.isMounted()) o.paint(rowsAfterLoadFailure(cached, o.sample(), o.dev));
+        });
+}
+
+/**
+ * One provider for its own page. The sample clinic with that id stands in
+ * only under `vite dev`; on the live site a missing row or a failed read is
+ * "not found" (null). Old links to sample ids (`ep-001`…) must not open a
+ * made-up clinic.
+ *
+ * @param fetchRow the row read, or null when no Supabase client is configured
+ */
+export function loadProvider<Raw, Row extends { id: string }>(
+    id: string,
+    fetchRow: ((id: string) => Promise<Raw | null>) | null,
+    normalize: (raw: Raw) => Row,
+    sample: readonly Row[],
+    dev: boolean,
+): Promise<Row | null> {
+    const fallback = (): Row | null => (dev ? sample.find((p) => p.id === id) ?? null : null);
+    if (!fetchRow) return Promise.resolve().then(fallback);
+    return fetchRow(id)
+        .then((row) => (row ? normalize(row) : fallback()))
+        .catch(fallback);
+}

@@ -3,7 +3,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import type { Provider } from '../../types/provider';
 import { sendInquiry } from '../../lib/inquiries';
-import { clearDraft, loadDraft, saveDraft } from '../../lib/inquiryDraft';
+import { createDraftAutosave, loadDraft, saveDraft } from '../../lib/inquiryDraft';
 import { useSession } from '../../hooks/useSession';
 import { track } from '../../lib/posthog';
 import { providerProps } from '../../utils/analytics';
@@ -140,7 +140,9 @@ export function InquiryForm({ provider, onSent, doctors = [] }: {
     // A message written before signing up, restored once; see lib/inquiryDraft.ts.
     const [draft] = useState(() => loadDraft(provider.id));
     const [message, setMessage] = useState(draft?.message ?? '');
-    const [restored, setRestored] = useState(draft !== null);
+    // Only a draft kept across the account round trip says "welcome back";
+    // one kept by the autosave below just comes back in the box.
+    const [restored, setRestored] = useState(draft?.fromAuth === true);
 
     // null = untouched, so the account's own details fill in until the patient
     // types something else (derived, not copied into state by an effect).
@@ -189,6 +191,17 @@ export function InquiryForm({ provider, onSent, doctors = [] }: {
         if (restored && signedIn) formRef.current?.scrollIntoView({ block: 'center', behavior: 'smooth' });
     }, [restored, signedIn]);
 
+    // A signed-in patient's message is kept a moment after each change, so a
+    // reload or a dropped connection does not lose it; the rules (stored only
+    // when signed in, not while sending, emptying the box removes it even when
+    // signed out) live in
+    // createDraftAutosave, where scripts/inquiry-draft-selftest.ts checks them.
+    const [autosave] = useState(() => createDraftAutosave(provider.id, draft?.message ?? ''));
+    useEffect(() => {
+        autosave.change(message, { signedIn, status });
+        return autosave.cancel;
+    }, [autosave, message, signedIn, status]);
+
     const reset = () => {
         setMessage('');
         setNameInput(null);
@@ -226,7 +239,7 @@ export function InquiryForm({ provider, onSent, doctors = [] }: {
             return;
         }
         track('inquiry_login_prompt', { provider_id: provider.id, mode });
-        saveDraft(provider.id, { message });
+        saveDraft(provider.id, { message, fromAuth: true });
         const next = encodeURIComponent(`/providers/${provider.id}`);
         navigate(`/login?${mode === 'up' ? 'mode=signup&' : ''}next=${next}`);
     };
@@ -255,7 +268,7 @@ export function InquiryForm({ provider, onSent, doctors = [] }: {
 
         if (result.ok) {
             track('inquiry_sent', providerProps(provider, { message_length: message.trim().length }));
-            clearDraft(provider.id);
+            autosave.clear();
             setStatus('sent');
             onSent?.();
         } else {

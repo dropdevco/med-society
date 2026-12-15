@@ -8,7 +8,7 @@ When work raises a new question that isn't answered right away, it's added here 
 
 This repository is public: no keys, personal data or security details here.
 
-Last updated 29 November 2026.
+Last updated 10 December 2026.
 
 ## Hotel and flight booking
 
@@ -46,6 +46,18 @@ Is a link out to southwest.com and vivaaerobus.com (or an affiliate link) OK for
 
 ## Hotel amenities
 
+## Adding doctors
+
+### A1 · Who may add doctors by telling Claude?
+The teammate who asked for this is not an admin, so the connector refuses them. Adding them to `app_admins` lets them do it, and also opens all of /admin to them: claim ID documents, billing, analytics, feedback. Leaving them out means only current admins use it, and the teammate sends the details to an admin. Never lend an admin's key: what they did would be recorded as that admin. See [add-doctor-claude.md](add-doctor-claude.md). *Since 4 Dec.*
+
+**Answer:** 
+
+### A2 · Is the team on a shared Claude plan?
+A Claude Team or Enterprise plan gives every member the same connector credential, so every member would add doctors as one admin. If the team is on one, each admin needs a personal Claude account for this, or the connector needs its own sign-in instead of a key. *Since 5 Dec.*
+
+**Answer:** 
+
 ## Elsewhere
 
 These come from earlier notes and may be out of date: check before acting.
@@ -72,6 +84,13 @@ Did the directory's occasional server errors stop after the search fix? *Noted 9
 
 ### E7 · Pull request 41
 Pull request 41 (docs) is still open: merge or close? *Noted 29 Nov.*
+
+**Answer:** 
+
+### E8 · Unsent messages on a shared computer
+A message a signed-in patient is writing to a clinic is now kept on their device for up to 48 hours until it is sent, so it survives a reload or a dropped connection. (A signed-out visitor's message is kept only when they choose "Create an account" or "Sign in", as before.) Signing out does not clear it. Should signing out remove unsent messages? That is a change to `src/lib/auth.ts` (sign-in code), so it needs someone to approve it.
+*Why it matters:* on a shared or clinic computer, the next person could open the same doctor's page and see the question, signed out or signed in to a different account (where it would sit in their box, ready to send under their name). Whoever sees it can delete it: emptying the box removes it even when signed out. *Noted 10 Dec.*
+*Option that needs no sign-in code:* the autosave could store the patient's account id with the message, and the form would bring back an autosaved message only for that same signed-in account (a message saved on the way to "Create an account" / "Sign in" would still come back, as now). Nobody else on the device would see it, and deleting would still work. Choose: (a) this option, (b) clear on sign-out in `src/lib/auth.ts`, (c) both, or (d) accept up to 48 hours' exposure on shared devices. *Added 11 Dec.*
 
 **Answer:** 
 

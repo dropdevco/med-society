@@ -646,6 +646,35 @@ export function IconThoracic(p: IconProps) {
     );
 }
 
+/** Bariatric surgery: a sleeve stomach, the removed part dotted. */
+export function IconBariatric(p: IconProps) {
+    return (
+        <Svg {...p}>
+            <path d="M9.4 2.6v2.6c-1.7 1.7-1.9 3.8-1.5 6.2.4 2.6 1.7 4.4 3 6.2 1.1 1.5 2.7 2.7 4.6 2.7 1.9 0 3.2-1.2 3-3-.2-1.7-1.7-2.5-3-3.8-1.4-1.4-1.9-3.1-1.9-5.4V2.6" />
+            <Soft>
+                <path d="M6.6 8c-1.6 2.8-1.2 6.4.6 9.2 1 1.6 2.3 2.6 3.8 3.1" strokeDasharray="1.6 2.4" />
+                <path d="M9.4 5.2h4.6" />
+            </Soft>
+        </Svg>
+    );
+}
+
+/** General surgery: a scalpel over a stitched incision. */
+export function IconGeneralSurgery(p: IconProps) {
+    return (
+        <Svg {...p}>
+            <g transform="rotate(-32 12 9.6)">
+                <path d="M3.2 8.4h8.2v2.4H3.2a1.2 1.2 0 010-2.4z" />
+                <path d="M11.4 8.4c3.4-.2 6.4.3 9.6 1.4-3 1.5-6.2 2-9.6 1" />
+            </g>
+            <Soft>
+                <path d="M3.4 20h17.2" />
+                <path d="M7 18.2v3.6M10.6 18.2v3.6M14.2 18.2v3.6M17.8 18.2v3.6" />
+            </Soft>
+        </Svg>
+    );
+}
+
 /** Orthopedics: a long bone. */
 /** Orthopedics & trauma: a long bone, bandaged where it would break. */
 export function IconOrthopedics(p: IconProps) {
@@ -763,6 +792,8 @@ const SPECIALTY_ICONS: Record<string, IconComponent> = {
     orthopedics: IconOrthopedics,
     gastroenterology: IconGastroenterology,
     thoracic_pulmonology: IconThoracic,
+    bariatric_surgery: IconBariatric,
+    general_surgery: IconGeneralSurgery,
 };
 
 /** Renders the icon for a specialty key, falling back to the clinic mark. */
