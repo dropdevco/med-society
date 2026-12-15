@@ -1,7 +1,8 @@
 # Server-side directory search: plan
 
 Status: **approved 17 Nov 2026; phase 0 done** (section 14). The search logic moved to `shared/` on 15 Dec 2026, ahead
-of phase 1. **Phase 1 built 15 Dec 2026** (section 15): deployed but unused. Phases 2–5 are not built yet.
+of phase 1. **Phase 1 built 15 Dec 2026** (section 15). **Phase 2 built 15 Dec 2026** (section 16), off unless
+`?engine=server`. Phases 3–5 are not built yet.
 Depends on PR 28 (`perf/directory-snapshot`, the cached `/api/directory/:region/:part` slices).
 
 ## 1. Goal
@@ -402,3 +403,21 @@ previews, one for production; about 0.25 MB a part, 24 hours).
 - With no stored copy, or a damaged one, requests wait for the database as before.
 
 The page must still keep today's whole-region loading as its fallback when the server's first answer is slow.
+
+## 16. Phase 2 as built (15 Dec 2026)
+
+- **`src/hooks/useDirectory.ts`** gives the page one shape (`Directory`) from either engine. `useClientDirectory` is the
+  former `useProviders`, unchanged; with the server searching it downloads nothing.
+- **`useServerDirectory.ts`** holds the pages of results in view (30 rows each), up to 400 pins, the region summary,
+  filter counts and home rows. While a new search is on its way the previous list stays, and counts, empty states,
+  the AI panel and analytics wait for the new answer (`settled`).
+- **The switch** is `src/lib/searchEngine.ts`: `VITE_SEARCH_ENGINE`, overridden by `?engine=client|server|compare` for the
+  browser tab. The page rewrites its URL without it, so shared links do not carry it.
+- **Fallback:** one failed request, or none answered in 4 s, and the page searches in the browser until it is
+  reloaded (`search_server_fallback` in PostHog, with the reason). Missing name suggestions do not count as a failure.
+- **`compare`** shows the browser's results and logs `[search compare] same` or `DIFFERENT` for each search.
+- Pins also carry their place in the results, the photo id, plan and source, which the map card and click tracking
+  read. `/api/find/:region/rows?ids=` returns providers the AI answer or a name suggestion points to.
+
+Not built: keeping the region summary in IndexedDB (section 7). The edge answers it in about 0.3 s; revisit if phase 3
+shows the search box waiting for it.

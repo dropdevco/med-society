@@ -909,7 +909,7 @@ async function directoryRoute(res: Res, params: URLSearchParams) {
 
 // ── The website's own search (docs/server-search-plan.md, section 4) ─────────
 //
-// GET /api/find/:region/(results|facets|names|pins|meta|home)
+// GET /api/find/:region/(results|facets|names|pins|rows|meta|home)
 //
 // Not the public API: these answer the directory page with exactly what it would
 // compute itself (shared/findEngine.ts), and may change with it. The search is
@@ -919,8 +919,9 @@ async function directoryRoute(res: Res, params: URLSearchParams) {
 //   smart_spec           specialties the AI answer named (with smart=1)
 //   offset, limit, v     paging; `v` is the version the first page was answered from
 //   box                  for pins: the map's camera, south,west,north,east
+//   ids                  for rows: up to 20 provider ids, comma-separated
 //
-// Nothing uses them yet: the page switches over in phase 2.
+// The page uses them with VITE_SEARCH_ENGINE=server or ?engine=server (src/hooks/useDirectory.ts).
 
 const FIND_PAGE = 30;
 const FIND_PAGE_MAX = 50;
@@ -984,6 +985,10 @@ async function findRoute(res: Res, params: URLSearchParams) {
         }
         case 'facets': return sendJson(res, 200, { v, ...engine.facets(findQuery(params, region)) }, CACHE_FIND);
         case 'names': return sendJson(res, 200, { v, names: engine.names((params.get('q') ?? '').slice(0, 100)) }, CACHE_FIND);
+        case 'rows': {
+            const ids = toList(params.getAll('ids')).slice(0, 20);
+            return sendJson(res, 200, { v, rows: engine.byId(ids) }, CACHE_FIND);
+        }
         case 'meta': return sendJson(res, 200, { v, region, ...engine.meta(findUi(params)) }, CACHE_FIND_REGION);
         case 'home': return sendJson(res, 200, { v, rows: engine.home() }, CACHE_FIND_REGION);
         default: throw new ApiError(404, 'not_found', 'Unknown route.');

@@ -2,7 +2,8 @@ import { useState, useCallback, useMemo, useRef, lazy, Suspense, useEffect } fro
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useWindowVirtualizer } from '@tanstack/react-virtual';
 import { useTranslation } from 'react-i18next';
-import { useProviders } from '../hooks/useProviders';
+import { useSearchFilters } from '../hooks/useProviders';
+import { useDirectory } from '../hooks/useDirectory';
 import { useAiSearch, specialtiesOf } from '../hooks/useAiSearch';
 import { useOtherRegionMatches, type OtherRegionMatches } from '../hooks/useOtherRegionMatches';
 import { REGIONS } from '../utils/region';
@@ -30,7 +31,6 @@ import { tokenize } from '../utils/search';
 import { matchSearchTerms } from '../utils/searchTerms';
 import { countActiveFilters, defaultFilters } from '../utils/filters';
 import type { PostalHit } from '../utils/postalGeocode';
-import { buildDiscoverRows } from '../utils/discover';
 import { SpecialtyLabels } from '../types/provider';
 import type { MapBox, Provider, ProviderFilters, Specialty } from '../types/provider';
 
@@ -83,11 +83,27 @@ export function SearchPage() {
     const { t, i18n } = useTranslation();
     const navigate = useNavigate();
     const location = useLocation();
+    const { region, filters, updateFilter, patchFilters, resetFilters } = useSearchFilters();
+    const lang = i18n.language?.slice(0, 2) === 'es' ? 'es' : 'en';
+
+    const activeCount = countActiveFilters(filters);
+    // `browse` is the Filters dialog saying "show me the list" with nothing
+    // else narrowing it (see ProviderFilters.browse).
+    const searching = filters.search !== '' || activeCount > 0 || filters.browse;
+
+    // Answers are drawn from the selected region's reviews, so the matches it
+    // returns are providers of the region on screen.
+    const smartText = filters.smart && filters.search.trim().length >= 3 ? filters.search.trim() : null;
+    const smartAi = useAiSearch(smartText, lang, region);
+    const smartSpecialties = useMemo(() => specialtiesOf(smartAi.result), [smartAi.result]);
+
+    const directory = useDirectory(filters, searching, smartSpecialties);
     const {
-        providers: matched, allProviders, region, filters, updateFilter, patchFilters, resetFilters,
-        facets, vocabulary, loading,
-        knownPostalCodes, centre, postalPending, postalChoices,
-    } = useProviders();
+        total, top, rowAt, needRows, positionOf, findProvider, fetchRows,
+        facets, vocabulary, loading, settled, centre, postalPending, postalChoices,
+    } = directory;
+    /** Nothing on screen is worth counting yet. */
+    const waiting = loading || (!settled && total === 0);
 
     /**
      * Symptom search runs beside the keyword search, not instead of it.
@@ -100,40 +116,26 @@ export function SearchPage() {
      */
     const termCount = tokenize(filters.search).length;
     // A name typed while browsing the other city finds nothing here; ask that city.
-    const otherRegion = useOtherRegionMatches(filters.search, region, !loading && !filters.smart && matched.length === 0);
+    const otherRegion = useOtherRegionMatches(filters.search, region, settled && !filters.smart && total === 0);
     const switchToOtherRegion = useCallback((to: OtherRegionMatches['region']) => patchFilters({
         region: to, country: defaultFilters.country, postalCode: defaultFilters.postalCode, mapArea: null,
     }), [patchFilters]);
-    const aiQuery = filters.smart
-        ? (filters.search.trim().length >= 3 ? filters.search.trim() : null)
-        : !loading && (termCount >= 3 || (termCount >= 1 && matched.length === 0))
-            ? filters.search.trim()
-            : null;
-    // Answers are drawn from the selected region's reviews, so the matches it
-    // returns are providers this page actually holds.
-    const ai = useAiSearch(aiQuery, i18n.language?.slice(0, 2) === 'es' ? 'es' : 'en', region);
+    const keywordText = !filters.smart && settled && (termCount >= 3 || (termCount >= 1 && total === 0))
+        ? filters.search.trim()
+        : null;
+    const keywordAi = useAiSearch(keywordText, lang, region);
+    const ai = filters.smart ? smartAi : keywordAi;
     const aiHasAnswer = ai.loading || !!ai.result?.isConcern;
     const aiSpecialties = useMemo(() => specialtiesOf(ai.result), [ai.result]);
 
-    /**
-     * What the list and the map show. A smart search ignores the text (see
-     * useProviders), so on its own it would list the whole directory; it lists
-     * the specialties the answer pointed to instead (any of them), and nothing
-     * until it has some.
-     */
-    const providers = useMemo(() => {
-        if (!filters.smart) return matched;
-        return aiSpecialties.length
-            ? matched.filter((p) => p.specialty.some((s) => aiSpecialties.includes(s)))
-            : [];
-    }, [filters.smart, matched, aiSpecialties]);
-
-    const providerById = useMemo(() => new Map(allProviders.map((p) => [p.id, p])), [allProviders]);
-
-    const activeCount = countActiveFilters(filters);
-    // `browse` is the Filters dialog saying "show me the list" with nothing
-    // else narrowing it (see ProviderFilters.browse).
-    const searching = filters.search !== '' || activeCount > 0 || filters.browse;
+    // The doctors the answer quotes may not be among the rows held here.
+    useEffect(() => {
+        const missing = (ai.result?.doctors ?? []).map((d) => d.providerId).filter((id) => !findProvider(id));
+        // Without them the panel still shows its guidance.
+        if (missing.length) fetchRows(missing).catch(() => {});
+        // Once per answer: a doctor no longer listed stays missing.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [ai.result, fetchRows]);
 
     /**
      * One `search_performed` per settled search, never per keystroke. The text
@@ -142,16 +144,16 @@ export function SearchPage() {
      * where demand has no supply.
      */
     const resultCount = useRef(0);
-    useEffect(() => { resultCount.current = providers.length; }, [providers.length]);
+    useEffect(() => { resultCount.current = total; }, [total]);
     // The latest of these, readable from the debounced callbacks below without
     // making them re-arm every time the results change.
     const aiSpecialtiesRef = useRef<Specialty[]>([]);
     useEffect(() => { aiSpecialtiesRef.current = aiSpecialties; }, [aiSpecialties]);
-    const providersRef = useRef<Provider[]>([]);
-    useEffect(() => { providersRef.current = providers; }, [providers]);
+    const positionOfRef = useRef(positionOf);
+    useEffect(() => { positionOfRef.current = positionOf; }, [positionOf]);
     const lastSearchSig = useRef('');
     useEffect(() => {
-        if (!searching || loading) return;
+        if (!searching || !settled) return;
         const sig = JSON.stringify([filters.search.trim().toLowerCase(), filters.smart, filters.specialty, activeCount, region]);
         if (sig === lastSearchSig.current) return;
         const timer = window.setTimeout(() => {
@@ -184,7 +186,7 @@ export function SearchPage() {
             });
         }, 1500);
         return () => window.clearTimeout(timer);
-    }, [searching, loading, filters.search, filters.smart, filters.specialty, filters.insurances.length, filters.languages, filters.verifiedOnly, activeCount, region]);
+    }, [searching, settled, filters.search, filters.smart, filters.specialty, filters.insurances.length, filters.languages, filters.verifiedOnly, activeCount, region]);
 
     const [view, setView] = useState<'list' | 'map'>('list');
 
@@ -196,12 +198,12 @@ export function SearchPage() {
      */
     const lastImpressionSig = useRef('');
     useEffect(() => {
-        if (!searching || loading || providers.length === 0) return;
-        const sig = providers.slice(0, 20).map((p) => p.id).join(',');
+        if (!searching || !settled || top.length === 0) return;
+        const sig = top.slice(0, 20).map((p) => p.id).join(',');
         if (sig === lastImpressionSig.current) return;
         const timer = window.setTimeout(() => {
             lastImpressionSig.current = sig;
-            trackImpressions(providers, {
+            trackImpressions(top, {
                 surface: view,
                 region,
                 specialties: filters.specialty,
@@ -209,7 +211,7 @@ export function SearchPage() {
             });
         }, 1500);
         return () => window.clearTimeout(timer);
-    }, [searching, loading, providers, view, region, filters.specialty, filters.smart]);
+    }, [searching, settled, top, view, region, filters.specialty, filters.smart]);
     /**
      * Whether the results follow the map on their own.
      *
@@ -314,7 +316,7 @@ export function SearchPage() {
      * made a valid El Paso ZIP read as a typo.
      */
     const postalStatus: 'ok' | 'pending' | 'unknown' | 'ambiguous' =
-        !filters.postalCode || knownPostalCodes.has(filters.postalCode) ? 'ok'
+        !filters.postalCode || directory.postalCentroids?.has(filters.postalCode) ? 'ok'
             : postalPending ? 'pending'
                 : postalChoices.length > 1 ? 'ambiguous'
                     : centre ? 'ok' : 'unknown';
@@ -340,11 +342,6 @@ export function SearchPage() {
         [vocabulary],
     );
 
-    const discoverRows = useMemo(
-        () => (searching ? [] : buildDiscoverRows(allProviders, region)),
-        [searching, allProviders, region],
-    );
-
     /**
      * Distance from the top of the document to the first result — the window
      * virtualizer converts its offsets into page coordinates with it. A ref
@@ -363,7 +360,7 @@ export function SearchPage() {
     }, []);
 
     const rowVirtualizer = useWindowVirtualizer({
-        count: providers.length,
+        count: total,
         estimateSize: () => ROW_HEIGHT + ROW_GAP,
         overscan: 6,
         scrollMargin: listTop,
@@ -371,6 +368,12 @@ export function SearchPage() {
         // nav and the sticky toolbar, which is the one place you cannot read it.
         scrollPaddingStart: NAV_HEIGHT + bandHeight,
     });
+
+    // Rows arrive in pages; ask a little ahead of the scroll.
+    const onScreen = rowVirtualizer.getVirtualItems();
+    const firstSeen = onScreen[0]?.index ?? 0;
+    const lastSeen = onScreen[onScreen.length - 1]?.index ?? 0;
+    useEffect(() => { needRows(firstSeen, lastSeen + 10); }, [needRows, firstSeen, lastSeen]);
 
     /**
      * Every filter EXCEPT the map viewport, as a comparable string.
@@ -410,8 +413,7 @@ export function SearchPage() {
     const openProvider = useCallback((p: Provider, from: 'search' | 'map') => {
         // Where it sat in the list when clicked: how far down a clinic is still
         // getting opened is what a doctor's "average position" is read against.
-        const at = providersRef.current.findIndex((x) => x.id === p.id);
-        trackProviderClick(p, from, at >= 0 ? at + 1 : undefined);
+        trackProviderClick(p, from, positionOfRef.current(p.id));
         // `backgroundLocation` opens the profile as a modal over this page
         // (which stays mounted) instead of replacing it; see App.tsx.
         navigate(`/providers/${p.id}`, { state: { backgroundLocation: location } });
@@ -477,9 +479,15 @@ export function SearchPage() {
     }, []);
 
     const handleProviderSuggestion = useCallback((id: string) => {
-        const p = allProviders.find((x) => x.id === id);
-        if (p) handleSelect(p);
-    }, [allProviders, handleSelect]);
+        const p = findProvider(id);
+        if (p) { handleSelect(p); return; }
+        // A name the server suggested: its row is read for the click tracking,
+        // and the profile opens either way.
+        fetchRows([id]).catch(() => []).then(([row]) => {
+            if (row) handleSelect(row);
+            else navigate(`/providers/${id}`, { state: { backgroundLocation: location } });
+        });
+    }, [findProvider, fetchRows, handleSelect, navigate, location]);
 
     const toggleSpecialty = useCallback((s: Specialty) => {
         updateFilter(
@@ -570,6 +578,7 @@ export function SearchPage() {
         <SearchHero
             filters={heroFilters}
             vocabulary={vocabulary}
+            namesFrom={directory.namesFrom}
             insurers={insurers}
             // The segmented box always means keywords, even when it is
             // refining a search that started in the smart bar.
@@ -656,16 +665,16 @@ export function SearchPage() {
                             className="ms-results-list"
                             role="region"
                             aria-label={t('nav.resultsRegion')}
-                            aria-busy={loading}
+                            aria-busy={!settled}
                         >
                             <FilterSummary
                                 filters={filters}
                                 updateFilter={updateFilter}
                                 patchFilters={patchFilters}
                                 resetFilters={resetFilters}
-                                count={providers.length}
+                                count={total}
                                 // Not "0 providers": nothing has been counted yet.
-                                countLabel={loading ? `${t('map.loading')}…` : (filters.smart || providers.length === 0) && aiHasAnswer
+                                countLabel={waiting ? `${t('map.loading')}…` : (filters.smart || total === 0) && aiHasAnswer
                                     ? (ai.loading ? t('ai.countLoading') : t('ai.countLabel'))
                                     : undefined}
                                 activeCount={activeCount}
@@ -678,25 +687,25 @@ export function SearchPage() {
                             <AiMatches
                                 result={ai.result}
                                 loading={ai.loading}
-                                providerById={providerById}
+                                findProvider={findProvider}
                                 region={region}
                                 onSelect={handleSelect}
                                 onSpecialty={handleAiSpecialty}
                                 distanceOf={distanceOf}
                             />
 
-                            {filters.smart && aiSpecialties.length > 0 && providers.length > 0 && (
+                            {filters.smart && aiSpecialties.length > 0 && total > 0 && (
                                 <p style={{ margin: '1.25rem 0 0', fontSize: '0.95rem', fontWeight: 700, color: 'var(--white)' }}>
                                     {t('ai.moreIn', {
                                         specialty: aiSpecialties
                                             .map((s) => t(`specialties.${s}`, { defaultValue: s }))
                                             .join(' · '),
-                                        formatted: providers.length.toLocaleString(),
+                                        formatted: total.toLocaleString(),
                                     })}
                                 </p>
                             )}
 
-                            {loading ? (
+                            {waiting ? (
                                 <div style={{
                                     display: 'flex', flexDirection: 'column',
                                     gap: `${ROW_GAP}px`, marginTop: '0.9rem',
@@ -713,21 +722,21 @@ export function SearchPage() {
                                         />
                                     ))}
                                 </div>
-                            ) : providers.length === 0 ? (
+                            ) : total === 0 ? (
                                 // The AI panel above is the answer; a "no clinics" box under it reads as a contradiction.
                                 aiHasAnswer ? null : <EmptyState onClear={resetFilters} other={otherRegion} onSwitch={switchToOtherRegion} />
                             ) : (
                                 <div ref={attachList} style={{ marginTop: '0.9rem' }}>
                                     <div role="list" style={{ height: rowVirtualizer.getTotalSize(), position: 'relative' }}>
-                                        {rowVirtualizer.getVirtualItems().map((virtualRow) => {
-                                            const p = providers[virtualRow.index];
+                                        {onScreen.map((virtualRow) => {
+                                            const p = rowAt(virtualRow.index);
                                             return (
                                                 <div
-                                                    key={p.id}
+                                                    key={p?.id ?? `row-${virtualRow.index}`}
                                                     data-index={virtualRow.index}
                                                     role="listitem"
                                                     aria-posinset={virtualRow.index + 1}
-                                                    aria-setsize={providers.length}
+                                                    aria-setsize={total}
                                                     ref={rowVirtualizer.measureElement}
                                                     style={{
                                                         position: 'absolute', top: 0, left: 0, width: '100%',
@@ -735,7 +744,7 @@ export function SearchPage() {
                                                         paddingBottom: ROW_GAP,
                                                     }}
                                                 >
-                                                    <ProviderCard
+                                                    {p ? <ProviderCard
                                                         provider={p}
                                                         selected={false}
                                                         onClick={handleSelect}
@@ -747,7 +756,7 @@ export function SearchPage() {
                                                         // this component past that so index alone is a
                                                         // safe, cheap check (no scroll-position tracking).
                                                         priority={virtualRow.index < 4}
-                                                    />
+                                                    /> : <div className="skeleton" aria-hidden="true" style={{ height: ROW_HEIGHT, borderRadius: 'var(--radius)', border: '1px solid var(--border)' }} />}
                                                 </div>
                                             );
                                         })}
@@ -774,8 +783,12 @@ export function SearchPage() {
                                 overlap — we just hand down the text. */}
                             <Suspense fallback={<MapPlaceholder label={t('map.loading')} />}>
                                 <MapView
-                                    providers={providers}
-                                    allProviders={allProviders}
+                                    providers={directory.mapProviders}
+                                    total={total}
+                                    resultsFrame={directory.frame}
+                                    regionBounds={directory.regionBounds}
+                                    findProvider={findProvider}
+                                    onCamera={directory.onCamera}
                                     region={region}
                                     onProviderSelect={handleProviderFromMap}
                                     hoveredId={hoveredId}
@@ -881,7 +894,7 @@ export function SearchPage() {
 
                     <div className="ms-discover">
                         <Discover
-                            rows={discoverRows}
+                            rows={directory.homeRows}
                             loading={loading}
                             onSelect={handleSelect}
                             onSeeAll={runSearch}
@@ -900,7 +913,7 @@ export function SearchPage() {
                     patchFilters={patchFiltersFromDialog}
                     resetFilters={resetFiltersFromDialog}
                     facets={facets}
-                    count={loading ? null : providers.length}
+                    count={waiting ? null : total}
                     onClose={() => setFiltersOpen(false)}
                 />
             )}

@@ -114,7 +114,9 @@ src/
   components/forum/          forum UI and clinician gate
   components/admin/          admin tabs (Billing, Feedback, Directory, Forms, Clinic lookup)
   components/feedback/       the Feedback widget
-  hooks/useProviders.ts      loads one region, owns filters as URL params, search index and facets
+  hooks/useDirectory.ts      the search results, from the browser's engine or the server's (VITE_SEARCH_ENGINE)
+  hooks/useProviders.ts      filters as URL params; the browser's engine: loads one region, search index and facets
+  hooks/useServerDirectory.ts  the server's engine: pages of results from /api/find
   lib/                       supabase, auth, billing (Stripe checkout/portal), inquiries, forum, providerRead,
                              adminApi, posthog, clientErrors, webmcp
   utils/                     region, search, filters, facets, rating, images, searchTerms (analytics
@@ -128,7 +130,7 @@ docs/                        agent-integration, doctor-analytics, ghl-billing-wo
 
 ### Search and the region model
 
-`useProviders` loads **one region** from the lean view `provider_list` and keeps `?region=` in the URL.
+By default `useClientDirectory` (hooks/useProviders.ts) loads **one region** from the lean view `provider_list` and keeps `?region=` in the URL.
 Picking a place in the other region switches immediately. The rows arrive in 8 parts from `/api/directory/:region/:part`
 (Vercel's CDN cache, 5 minutes). On a cache miss the function reads `directory_snapshot`, a ready-made copy of each part
 that pg_cron rebuilds every 5 minutes (migration 0057), and pages `provider_list` only when that copy is missing or has
