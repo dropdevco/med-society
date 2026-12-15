@@ -83,6 +83,7 @@
     "orgGroup": "Hospitals and organizations",
     "availabilityGroup": "Availability",
     "verified": "Verified credentials",
+    "clinicsOnly": "Clinics only",
     "priceGroup": "Price",
     "withPricing": "Publishes prices",
     "priceAny": "Any",

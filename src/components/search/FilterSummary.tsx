@@ -209,6 +209,13 @@ export function FilterSummary({
                         />
                     )}
 
+                    {filters.clinicsOnly && (
+                        <FilterChip
+                            label={t('filters.clinicsOnly')}
+                            onRemove={drop('clinicsOnly', false)}
+                        />
+                    )}
+
                     {filters.withPricing && (
                         <FilterChip
                             label={filters.maxPriceMxn != null

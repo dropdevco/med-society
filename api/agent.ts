@@ -977,6 +977,10 @@ const SEARCH_PARAMS: readonly ParamDef[] = [
         description: 'Only providers whose professional licence (cédula profesional) is published on their source profile. This is the "Verified credentials" filter on the site (URL parameter verified=1).',
     },
     {
+        name: 'clinics_only', type: 'boolean',
+        description: 'Only clinics (a practice with several doctors), not one doctor\'s own listing. This is the "Clinics only" filter on the site (URL parameter clinic=1).',
+    },
+    {
         name: 'priced_only', type: 'boolean',
         description: 'Only providers that publish at least one price. Roughly a third of the directory does.',
     },
@@ -1041,6 +1045,7 @@ interface Query {
     organization: string[];
     language: string[];
     licensedOnly: boolean;
+    clinicsOnly: boolean;
     pricedOnly: boolean;
     maxPriceMxn: number | null;
     sort: SortMode;
@@ -1156,6 +1161,7 @@ function parseSearch(input: Input): Query {
         organization: [...new Set(get<string[]>('organization', []))],
         language: [...new Set(get<string[]>('language', []))],
         licensedOnly: get<boolean>('licensed_only', false),
+        clinicsOnly: get<boolean>('clinics_only', false),
         pricedOnly: get<boolean>('priced_only', false) || maxPrice !== undefined,
         maxPriceMxn: maxPrice ?? null,
         sort: get<SortMode>('sort', 'relevance'),
@@ -1232,6 +1238,7 @@ async function runSearch(q: Query): Promise<SearchResult> {
                 if (!p.languagesConfirmed || !q.language.some((l) => p.languages.includes(l))) continue;
             }
             if (q.licensedOnly && !p.licensed) continue;
+            if (q.clinicsOnly && p.kind !== 'clinic') continue;
             if (q.pricedOnly) {
                 if (p.priceFromMxn == null) continue;
                 if (q.maxPriceMxn != null && p.priceFromMxn > q.maxPriceMxn) continue;
@@ -1398,6 +1405,7 @@ function querySummary(q: Query) {
         organization: q.organization,
         language: q.language,
         licensed_only: q.licensedOnly,
+        clinics_only: q.clinicsOnly,
         priced_only: q.pricedOnly,
         max_price_mxn: q.maxPriceMxn,
         paid_placement: q.paidPlacement,
@@ -2277,6 +2285,7 @@ function spaParamsToInput(sp: URLSearchParams): Input {
         // `org=` is the site's "Hospitals and organizations" filter (docs/groupings.md); same slug check as parseFilters.
         organization: sp.getAll('org').filter((o) => /^[a-z0-9-]+$/.test(o)),
         licensed_only: sp.get('verified') === '1' ? true : undefined,
+        clinics_only: sp.get('clinic') === '1' ? true : undefined,
         priced_only: sp.get('priced') === '1' ? true : undefined,
         max_price_mxn: sp.get('max'),
         sort: sp.get('sort'),
@@ -2299,7 +2308,7 @@ const agentLinks = (): Inline[] => [
 async function homePage(sp: URLSearchParams): Promise<PageDoc> {
     const canonical = `${SITE}/`;
     const smart = sp.get('smart') === '1';
-    const searching = [...sp.keys()].some((k) => ['q', 'spec', 'country', 'rating', 'ins', 'lang', 'org', 'verified', 'priced', 'near', 'list'].includes(k));
+    const searching = [...sp.keys()].some((k) => ['q', 'spec', 'country', 'rating', 'ins', 'lang', 'org', 'verified', 'clinic', 'priced', 'near', 'list'].includes(k));
 
     let query: Query | null = null;
     let problem = '';

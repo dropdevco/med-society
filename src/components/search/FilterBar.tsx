@@ -233,6 +233,16 @@ export function FilterBar({ filters, updateFilter, patchFilters, facets }: Filte
                         checked={filters.verifiedOnly}
                         onChange={() => updateFilter('verifiedOnly', !filters.verifiedOnly)}
                     />
+                    {/* Hidden while no clinic would match, unless it is on: a
+                        filter that is on must stay visible to switch off. */}
+                    {(facets.clinics > 0 || filters.clinicsOnly) && (
+                        <CheckRow
+                            label={t('filters.clinicsOnly')}
+                            count={facets.clinics}
+                            checked={filters.clinicsOnly}
+                            onChange={() => updateFilter('clinicsOnly', !filters.clinicsOnly)}
+                        />
+                    )}
                 </div>
             </Section>
 
