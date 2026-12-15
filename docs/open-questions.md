@@ -46,6 +46,18 @@ Is a link out to southwest.com and vivaaerobus.com (or an affiliate link) OK for
 
 ## Hotel amenities
 
+## Adding doctors
+
+### A1 · Who may add doctors by telling Claude?
+The teammate who asked for this is not an admin, so the connector refuses them. Adding them to `app_admins` lets them do it, and also opens all of /admin to them: claim ID documents, billing, analytics, feedback. Leaving them out means only current admins use it, and the teammate sends the details to an admin. Never lend an admin's key: what they did would be recorded as that admin. See [add-doctor-claude.md](add-doctor-claude.md). *Since 4 Dec.*
+
+**Answer:** 
+
+### A2 · Is the team on a shared Claude plan?
+A Claude Team or Enterprise plan gives every member the same connector credential, so every member would add doctors as one admin. If the team is on one, each admin needs a personal Claude account for this, or the connector needs its own sign-in instead of a key. *Since 5 Dec.*
+
+**Answer:** 
+
 ## Elsewhere
 
 These come from earlier notes and may be out of date: check before acting.
