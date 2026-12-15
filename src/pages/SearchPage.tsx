@@ -126,6 +126,8 @@ export function SearchPage() {
     const keywordAi = useAiSearch(keywordText, lang, region);
     const ai = filters.smart ? smartAi : keywordAi;
     const aiHasAnswer = ai.loading || !!ai.result?.isConcern;
+    // Only the smart bar depends on the answer; a plain search still has its own results.
+    const smartFailed = filters.smart && ai.failed;
     const aiSpecialties = useMemo(() => specialtiesOf(ai.result), [ai.result]);
 
     // The doctors the answer quotes may not be among the rows held here.
@@ -685,7 +687,7 @@ export function SearchPage() {
                                 // Not "0 providers": nothing has been counted yet.
                                 countLabel={waiting ? `${t('map.loading')}…` : (filters.smart || total === 0) && aiHasAnswer
                                     ? (ai.loading ? t('ai.countLoading') : t('ai.countLabel'))
-                                    : undefined}
+                                    : smartFailed && total === 0 ? t('ai.countFailed') : undefined}
                                 activeCount={activeCount}
                                 postalStatus={postalStatus}
                                 postalChoices={postalChoices}
@@ -696,6 +698,8 @@ export function SearchPage() {
                             <AiMatches
                                 result={ai.result}
                                 loading={ai.loading}
+                                failed={smartFailed}
+                                onRetry={ai.retry}
                                 findProvider={findProvider}
                                 region={region}
                                 onSelect={handleSelect}
@@ -733,7 +737,7 @@ export function SearchPage() {
                                 </div>
                             ) : total === 0 ? (
                                 // The AI panel above is the answer; a "no clinics" box under it reads as a contradiction.
-                                aiHasAnswer ? null : <EmptyState onClear={resetFilters} other={otherRegion} onSwitch={switchToOtherRegion} />
+                                aiHasAnswer || smartFailed ? null : <EmptyState onClear={resetFilters} other={otherRegion} onSwitch={switchToOtherRegion} />
                             ) : (
                                 <div ref={attachList} style={{ marginTop: '0.9rem' }}>
                                     <div role="list" style={{ height: rowVirtualizer.getTotalSize(), position: 'relative' }}>

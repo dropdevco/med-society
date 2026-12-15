@@ -979,6 +979,10 @@
     "call911": "Call 911",
     "countLabel": "Matches from patient reviews",
     "countLoading": "Searching patient reviews…",
+    "countFailed": "Search not finished",
+    "failedTitle": "Smart search didn't work this time",
+    "failedBody": "Something went wrong on our side, so we couldn't look for doctors. Please try again. If it feels urgent, call 911.",
+    "retry": "Try again",
     "translatedFrom": {
       "es": "Translated from Spanish",
       "en": "Translated from English"

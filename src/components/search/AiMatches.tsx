@@ -8,6 +8,9 @@ import { IconPhone, IconReviews, IconArrowRight } from '../icons/Icons';
 interface AiMatchesProps {
     result: AiSearchResult | null;
     loading: boolean;
+    /** The search broke and there is nothing else to show: say so and offer another try. */
+    failed: boolean;
+    onRetry: () => void;
     /** A provider of the current region, undefined while unknown (the directory loads one region at a time). */
     findProvider: (id: string) => Provider | undefined;
     /** The region the search ran in; doctors outside it are never shown. */
@@ -26,7 +29,7 @@ const QUOTE_MAX = 240;
  * by id; nothing here is model-written except the one-line guidance, which is
  * labelled as such. Renders nothing for a query that is not a health concern.
  */
-export function AiMatches({ result, loading, findProvider, region, onSelect, onSpecialty, distanceOf }: AiMatchesProps) {
+export function AiMatches({ result, loading, failed, onRetry, findProvider, region, onSelect, onSpecialty, distanceOf }: AiMatchesProps) {
     const { t } = useTranslation();
 
     if (loading) {
@@ -37,6 +40,17 @@ export function AiMatches({ result, loading, findProvider, region, onSelect, onS
                 </p>
                 <p role="status" aria-live="polite" style={{ color: 'var(--gray-400)', fontSize: '0.9rem' }}>{t('ai.loading')}</p>
                 <div className="skeleton" style={{ height: 14, width: '70%', borderRadius: 6, marginTop: '0.75rem' }} />
+            </section>
+        );
+    }
+    if (failed) {
+        return (
+            <section className="ms-ai" role="alert" style={panel}>
+                <p style={{ color: 'var(--white)', fontWeight: 700, fontSize: '1rem', marginBottom: '0.4rem' }}>
+                    {t('ai.failedTitle')}
+                </p>
+                <p style={{ color: 'var(--white)', fontSize: '0.92rem', lineHeight: 1.5, marginBottom: '0.9rem' }}>{t('ai.failedBody')}</p>
+                <button type="button" className="press" style={button} onClick={onRetry}>{t('ai.retry')}</button>
             </section>
         );
     }

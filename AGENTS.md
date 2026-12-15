@@ -58,6 +58,7 @@ bash supabase/tests/add-doctor-connector/run.sh  # its migration in a throwaway 
 npx tsx scripts/bookings-selftest.ts   # reservations: record rules, e-mail, calendar file, no network
 npx tsx scripts/trips-selftest.ts      # My trips: placing bookings in trips, the timeline, no network
 bash supabase/tests/trips/run.sh       # trips migration (0062) in a throwaway Postgres
+bash supabase/tests/review-search/run.sh   # smart search's review lookup (0077) in a throwaway Postgres
 npx tsx scripts/search-parity.ts --selftest   # server search answers as the page does (docs/server-search-plan.md), no network
 bash supabase/tests/doctors-and-badges/run.sh  # doctor and badge migrations in a throwaway Postgres
 npm run sources -- --source=hospital-angeles   # one source, dry run
