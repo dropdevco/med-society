@@ -30,11 +30,11 @@
  *   • Read-only, public data only. It talks to Supabase with the ANON key and
  *     therefore can never return more than the browser could already read; it
  *     never touches the service-role key. Emails are deliberately not exposed.
- *   • The same answers as the site. Search scoring, filters, the paid-placement
- *     tiers and the confidence-weighted rating sort are ports of
- *     src/utils/{search,filters,rating}.ts (scripts/agent-selftest.ts checks
- *     they still agree). Keep them in step: this file is self-contained on
- *     purpose, like every other file in api/ (see forum-notify.ts).
+ *   • The same answers as the site. Search scoring, specialty matching, ratings,
+ *     distances and regions are the site's own code, imported from shared/. The
+ *     API's own choices stay here: insurers match as a substring, and only
+ *     confirmed languages count. api/ files may import from shared/ (with a .js
+ *     extension) but never from src/.
  *   • Honest about what a field means. A rating of 0 is "unrated", `verified`
  *     is a paid badge, `languages` may be unknown, prices are "from" prices in
  *     MXN. The response says so instead of leaving an agent to guess.
@@ -54,6 +54,11 @@ import { lookup as dnsLookup } from 'node:dns/promises';
 import { isIP } from 'node:net';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { addDays, checkText, daysBetween, draftForTrip, draftPlan, nearestHotels, proposalChecks, toRaw, tripForModel, validateProposal, type PlanAsk, type PlanFacts, type Proposal, type Trip, type TripItem } from './_tripRules.js';
+import { generalistPenalty, hasSpecialty, isFocusedOn } from '../shared/filters.js';
+import { distanceKm } from '../shared/geo.js';
+import { FALLBACK_PRIOR, priorMean, ratingOf, shrunkScore } from '../shared/rating.js';
+import { REGION_IDS, REGIONS as SITE_REGIONS, isRegionId, regionOf, type RegionId } from '../shared/region.js';
+import { badgeMatches, expandTerm, fold, qualityOf, scoreDoc, tokenize, type SearchDoc } from '../shared/search.js';
 
 type Req = IncomingMessage & {
     body?: unknown;
@@ -96,24 +101,20 @@ type SpecialtyId = keyof typeof SPECIALTY_NAMES;
 const SPECIALTY_IDS = Object.keys(SPECIALTY_NAMES) as SpecialtyId[];
 const isSpecialtyId = (v: string): v is SpecialtyId => Object.prototype.hasOwnProperty.call(SPECIALTY_NAMES, v);
 
-/** Keep in step with src/utils/region.ts (REGIONS). */
+/** shared/region.ts in the API's words: both cities in the name, places in English, both sides' postal codes in one list. */
+const apiRegion = (id: RegionId, name: string) => {
+    const { us, mx, center, postalPrefixes } = SITE_REGIONS[id];
+    return {
+        name, center,
+        us: { city: us.city, place: us.hint.en },
+        mx: { city: mx.city, place: mx.hint.en },
+        postalPrefixes: [...postalPrefixes.US, ...postalPrefixes.MX],
+    };
+};
 const REGIONS = {
-    'elpaso-juarez': {
-        name: 'El Paso – Ciudad Juárez',
-        us: { city: 'El Paso', place: 'Texas, United States' },
-        mx: { city: 'Ciudad Juárez', place: 'Chihuahua, Mexico' },
-        center: { lat: 31.738, lng: -106.455 },
-        postalPrefixes: ['798', '799', '880', '31', '32', '33'],
-    },
-    'sandiego-tijuana': {
-        name: 'San Diego – Tijuana',
-        us: { city: 'San Diego', place: 'California, United States' },
-        mx: { city: 'Tijuana', place: 'Baja California, Mexico' },
-        center: { lat: 32.58, lng: -117.04 },
-        postalPrefixes: ['919', '920', '921', '21', '22'],
-    },
-} as const;
-type RegionId = keyof typeof REGIONS;
+    'elpaso-juarez': apiRegion('elpaso-juarez', 'El Paso – Ciudad Juárez'),
+    'sandiego-tijuana': apiRegion('sandiego-tijuana', 'San Diego – Tijuana'),
+} satisfies Record<RegionId, unknown>;
 
 /**
  * Land border crossings, for describing US-side hotels. Keep in step with
@@ -141,9 +142,6 @@ function nearestCrossingOf(point: { lat: number; lng: number }, region: RegionId
     }
     return best;
 }
-const REGION_IDS = Object.keys(REGIONS) as RegionId[];
-const isRegionId = (v: unknown): v is RegionId =>
-    typeof v === 'string' && Object.prototype.hasOwnProperty.call(REGIONS, v);
 
 const SORTS = ['relevance', 'rating', 'reviews', 'distance', 'price'] as const;
 type SortMode = (typeof SORTS)[number];
@@ -456,17 +454,6 @@ const LANGUAGE_NAMES: Record<string, string> = {
     coreano: 'ko', korean: 'ko', arabe: 'ar', arabic: 'ar', hebreo: 'he', hebrew: 'he',
 };
 
-/** Case/accent-insensitive, so "juarez" finds "Juárez". Same as src/utils/search.ts. */
-function fold(s: string): string {
-    let out = '';
-    for (const ch of s.toLowerCase().normalize('NFD')) {
-        const code = ch.codePointAt(0)!;
-        if (code >= 0x300 && code <= 0x36f) continue;
-        out += ch;
-    }
-    return out;
-}
-
 function languageCodes(raw: unknown): string[] {
     if (!Array.isArray(raw)) return [];
     const codes = raw.map((r) => {
@@ -484,17 +471,13 @@ function photoUrl(v: unknown): string | null {
     return /^https?:\/\//.test(u) ? u : null;
 }
 
-function regionOfLng(lng: number): RegionId {
-    return lng < -110 ? 'sandiego-tijuana' : 'elpaso-juarez';
-}
-
 /** Accepts both the lean `provider_list` row and the full `providers` row. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- raw PostgREST row, read defensively
 function toRow(raw: any): Row | null {
     const lat = toNum(raw.lat);
     const lng = toNum(raw.lng);
     if (!raw.id || !Number.isFinite(lat) || !Number.isFinite(lng)) return null;
-    const region: RegionId = isRegionId(raw.region) ? raw.region : regionOfLng(lng);
+    const region: RegionId = isRegionId(raw.region) ? raw.region : regionOf(lng)!;
     const tier = raw.tier === 'featured' || raw.tier === 'promoted' ? raw.tier : 'basic';
     const price = toNum(raw.priceFromMxn ?? raw.pricefrommxn);
     const names: string[] = Array.isArray(raw.service_names)
@@ -532,174 +515,7 @@ function toRow(raw: any): Row | null {
     };
 }
 
-// ── Ratings: ports of src/utils/rating.ts ────────────────────────────────────
-
-const CONFIDENCE_WEIGHT = 25;
-const FALLBACK_PRIOR = 4.7;
-
-/** A rating we hold, or null when the provider has never been rated. */
-function ratingOf(p: Pick<Row, 'rating' | 'reviewCount'>): number | null {
-    if (!Number.isFinite(p.rating) || p.rating <= 0) return null;
-    if (!Number.isFinite(p.reviewCount) || p.reviewCount <= 0) return null;
-    return p.rating;
-}
-
-function shrunkScore(p: Pick<Row, 'rating' | 'reviewCount'>, prior: number): number {
-    const r = ratingOf(p);
-    if (r === null) return -1;
-    return (CONFIDENCE_WEIGHT * prior + r * p.reviewCount) / (CONFIDENCE_WEIGHT + p.reviewCount);
-}
-
-function priorMean(rows: readonly Row[]): number {
-    let sum = 0;
-    let n = 0;
-    for (const p of rows) {
-        const r = ratingOf(p);
-        if (r !== null) { sum += r; n += 1; }
-    }
-    return n > 0 ? sum / n : FALLBACK_PRIOR;
-}
-
-// ── Search: ports of src/utils/search.ts ─────────────────────────────────────
-
-const STOPWORDS = new Set([
-    'de', 'del', 'la', 'las', 'el', 'los', 'y', 'en', 'a', 'un', 'una',
-    'the', 'of', 'and', 'in', 'at', 'for',
-    'dr', 'dra', 'drs', 'doctor', 'doctora', 'lic', 'mtro', 'mtra',
-]);
-
-function tokenize(query: string): string[] {
-    return fold(query)
-        .split(/[^a-z0-9]+/)
-        .filter((w) => w.length > 0 && !STOPWORDS.has(w))
-        .filter((w) => w.length > 1 || /\d/.test(w));
-}
-
-const SYNONYM_GROUPS: readonly (readonly string[])[] = [
-    ['dentist', 'dentista', 'dental', 'odontolog', 'muela', 'muelas', 'diente', 'dientes'],
-    ['orthodontist', 'ortodoncia', 'ortodoncista', 'brackets', 'braces', 'frenos'],
-    ['plastic_surgery', 'plastica', 'plastic', 'cirujano', 'cirugia', 'aesthetic'],
-    ['aesthetician', 'estetica', 'dermatolog', 'piel', 'skin'],
-    ['obgyn', 'ginecolog', 'gineco', 'obstetra', 'obstetricia', 'embarazo', 'pregnancy',
-        'women', 'mujer', 'prenatal'],
-    ['physical_therapy', 'fisioterapia', 'fisioterapeuta', 'rehabilitacion', 'rehab',
-        'physio', 'terapia fisica'],
-    ['massage', 'masaje', 'masajista', 'quiropractico', 'chiropract'],
-    ['optometry', 'optometrista', 'optometria', 'oculista', 'oftalmolog', 'ojos',
-        'eyes', 'vista', 'lentes', 'glasses', 'optica'],
-    ['general', 'medicina general', 'medico general', 'family', 'familiar', 'primary', 'primaria'],
-    ['pediatrics', 'pediatra', 'pediatria', 'ninos', 'nino', 'kids', 'children', 'child', 'infantil'],
-    ['cardiology', 'cardiolog', 'corazon', 'heart', 'cardio'],
-    ['urgent_care', 'urgencias', 'urgencia', 'urgente', 'urgent', 'emergencia', 'emergency'],
-    ['mental_health', 'psicolog', 'psiquiatr', 'psycholog', 'psychiatr', 'salud mental',
-        'ansiedad', 'depresion', 'therapy', 'counseling'],
-    ['pharmacy', 'farmacia', 'botica', 'medicamentos', 'drugstore'],
-    ['telehealth', 'telemedicina', 'en linea', 'online', 'virtual', 'videoconsulta'],
-    ['neurology', 'neurolog', 'neurocirug', 'neurocirujano', 'neurosurg', 'cerebro', 'brain',
-        'migrana', 'migraine', 'jaqueca', 'cabeza', 'headache', 'epilepsia', 'epilepsy',
-        'convulsion', 'seizure'],
-    ['otolaryngology', 'otorrino', 'otorrinolaringolog', 'oido', 'oidos', 'garganta', 'throat',
-        'nariz', 'sinusitis', 'amigdalas', 'tonsils', 'audiolog', 'hearing', 'sordera'],
-    ['orthopedics', 'ortoped', 'orthoped', 'traumatolog', 'hueso', 'huesos', 'bone', 'fractura',
-        'fracture', 'rodilla', 'knee', 'columna', 'spine', 'cadera'],
-    ['gastroenterology', 'gastroenterolog', 'gastro', 'estomago', 'stomach', 'digestivo',
-        'digestive', 'reflujo', 'reflux', 'gastritis', 'colitis', 'intestino', 'intestinal'],
-    ['thoracic_pulmonology', 'neumolog', 'pulmonolog', 'pulmon', 'pulmones', 'pulmonary', 'lung', 'lungs',
-        'torax', 'thoracic', 'broncoscopia', 'bronchoscopy', 'asma', 'asthma', 'epoc', 'copd'],
-    ['bariatric_surgery', 'bariatr', 'obesidad', 'obesity', 'manga gastrica', 'gastric sleeve',
-        'bypass gastrico', 'gastric bypass', 'weight loss surgery', 'perdida de peso'],
-    ['general_surgery', 'cirugia general', 'cirujano general', 'general surgery', 'general surgeon'],
-];
-
-const SYNONYM_LOOKUP = new Map<string, readonly string[]>();
-for (const group of SYNONYM_GROUPS) for (const member of group) SYNONYM_LOOKUP.set(member, group);
-
-function expandTerm(term: string): readonly string[] {
-    const exact = SYNONYM_LOOKUP.get(term);
-    if (exact) return exact;
-    if (term.length >= 4) {
-        for (const group of SYNONYM_GROUPS) {
-            for (const member of group) {
-                if (member.startsWith(term)) return group;
-                if (member.length >= 4 && term.startsWith(member)) return group;
-            }
-        }
-    }
-    return [term];
-}
-
-const FIELD_WEIGHTS = { name: 100, specialty: 45, service: 35, city: 20, address: 15, org: 30, insurance: 10 } as const;
-type FieldKey = keyof typeof FIELD_WEIGHTS;
-const ALL_FIELDS = Object.keys(FIELD_WEIGHTS) as FieldKey[];
-const CONCEPT_FIELDS: FieldKey[] = ['specialty', 'service', 'insurance'];
-const EXACT = 1;
-const PREFIX = 0.6;
-const SUBSTRING = 0.3;
-const SYNONYM_PENALTY = 0.8;
-
-interface SearchDoc {
-    name: string;
-    specialty: string;
-    service: string;
-    city: string;
-    address: string;
-    insurance: string;
-    org: string;
-    doctor: boolean;
-    quality: number;
-}
-
-function matchStrength(field: string, needle: string): number {
-    if (!field || !needle) return 0;
-    const at = field.indexOf(needle);
-    if (at === -1) return 0;
-    if (field.length === needle.length) return EXACT;
-    if (at === 0 || !/[a-z0-9]/.test(field[at - 1])) return PREFIX;
-    return SUBSTRING;
-}
-
-function scoreDoc(doc: SearchDoc, terms: readonly string[]): number {
-    if (!terms.length) return 0;
-    let total = 0;
-    for (const term of terms) {
-        let best = 0;
-        const consider = (field: FieldKey, needle: string, penalty: number) => {
-            const strength = matchStrength(doc[field], needle);
-            if (strength === 0) return;
-            const score = FIELD_WEIGHTS[field] * strength * penalty;
-            if (score > best) best = score;
-        };
-        for (const field of ALL_FIELDS) consider(field, term, 1);
-        for (const needle of expandTerm(term)) {
-            if (needle === term) continue;
-            for (const field of CONCEPT_FIELDS) consider(field, needle, SYNONYM_PENALTY);
-        }
-        if (best === 0) return 0;
-        total += best;
-    }
-    return total * doc.quality;
-}
-
-// Same as src/utils/search.ts badgeMatches: the query names an organization this doctor holds a badge from.
-const GENERIC_ORG_WORDS = new Set([
-    'hospital', 'hospitales', 'clinica', 'clinicas', 'clinic', 'clinics', 'centro', 'center', 'centre',
-    'medico', 'medica', 'medical', 'colegio', 'consejo', 'asociacion', 'association', 'sociedad', 'society',
-    'grupo', 'group', 'mexicano', 'mexicana', 'nacional', 'general', 'salud', 'health',
-    // City and travel words that sit in an organization's name ("Juárez Med Travel"): "juarez" alone is a
-    // place, so it must not lift one cluster's members above every other doctor in Juárez.
-    'juarez', 'ciudad', 'tijuana', 'med', 'travel', 'turismo', 'tourism', 'cluster',
-]);
-function badgeMatches(doc: SearchDoc, terms: readonly string[]): boolean {
-    if (!doc.doctor || !doc.org || !terms.length) return false;
-    if (terms.every((t) => GENERIC_ORG_WORDS.has(t))) return false;
-    return doc.org.split('|').some((name) => terms.every((t) => matchStrength(name, t) >= PREFIX));
-}
-
-function qualityOf(p: Row): number {
-    const reviews = Math.log1p(Math.max(0, p.reviewCount || 0)) / Math.log1p(1000);
-    const rating = Math.max(0, Math.min(2, (p.rating || 0) - 3)) / 2;
-    return 1 + 0.15 * reviews + 0.15 * rating + (p.licensed ? 0.05 : 0);
-}
+// ── Search documents (scoring and ratings come from shared/) ─────────────────
 
 function buildDoc(p: Row): SearchDoc {
     const specialtyParts: string[] = [];
@@ -708,6 +524,7 @@ function buildDoc(p: Row): SearchDoc {
         if (isSpecialtyId(s)) specialtyParts.push(SPECIALTY_NAMES[s].en, SPECIALTY_NAMES[s].es);
     }
     return {
+        id: p.id,
         name: fold(p.name),
         specialty: fold(specialtyParts.join('|')),
         service: fold(p.serviceNames.join('|')),
@@ -717,6 +534,7 @@ function buildDoc(p: Row): SearchDoc {
         org: fold(p.organizations.map((o) => o.organization).join('|')),
         doctor: !p.kind,
         quality: qualityOf(p),
+        promoted: p.promoted,
     };
 }
 
@@ -783,7 +601,7 @@ async function loadRegion(region: RegionId): Promise<Snapshot> {
         byId.set(r.id, r);
         docs.set(r.id, buildDoc(r));
         // A few rows carry another state's postal code; only codes that belong
-        // to this region may place a centre (src/utils/region.ts explains why).
+        // to this region may place a centre (shared/region.ts explains why).
         if (r.postalCode && /^\d{5}$/.test(r.postalCode) && prefixes.some((p) => r.postalCode!.startsWith(p))) {
             const s = sums.get(r.postalCode) ?? { lat: 0, lng: 0, n: 0 };
             s.lat += r.lat; s.lng += r.lng; s.n += 1;
@@ -906,13 +724,6 @@ async function directoryRoute(res: Res, params: URLSearchParams) {
 
     return sendJson(res, 200, { region, part, parts: DIRECTORY_PARTS, generatedAt: new Date().toISOString(), rows }, CACHE_DIRECTORY);
 }
-
-const haversineKm = (aLat: number, aLng: number, bLat: number, bLng: number) => {
-    const rad = (d: number) => (d * Math.PI) / 180;
-    const h = Math.sin(rad(bLat - aLat) / 2) ** 2
-        + Math.cos(rad(aLat)) * Math.cos(rad(bLat)) * Math.sin(rad(bLng - aLng) / 2) ** 2;
-    return 2 * 6371 * Math.asin(Math.sqrt(h));
-};
 
 // ── Search parameters: one table drives validation, OpenAPI, MCP and the docs ─
 
@@ -1170,27 +981,7 @@ function parseSearch(input: Input): Query {
     };
 }
 
-// ── Search: ports of src/utils/filters.ts ────────────────────────────────────
-
-const FOCUSED_MAX_SPECIALTIES = 3;
-
-/** Orthodontist is folded into Dentist, as on the site: asking for dentists also finds orthodontist-only listings. */
-function hasSpecialty(p: Pick<Row, 'specialty'>, specialty: string): boolean {
-    return p.specialty.includes(specialty)
-        || (specialty === 'dentist' && p.specialty.includes('orthodontist'));
-}
-
-function isFocusedOn(p: Pick<Row, 'specialty'>, specialty: string): boolean {
-    if (!hasSpecialty(p, specialty)) return false;
-    if (specialty === 'dentist' && !p.specialty.includes('dentist')) return p.specialty.length <= FOCUSED_MAX_SPECIALTIES;
-    return p.specialty[0] === specialty || p.specialty.length <= FOCUSED_MAX_SPECIALTIES;
-}
-
-/** A generalist hospital with a dozen specialty tags sinks (at most half a star) in a specialty-filtered list. */
-function generalistPenalty(p: Row, selected: readonly string[]): number {
-    if (selected.length === 0 || selected.some((s) => isFocusedOn(p, s))) return 0;
-    return Math.min(0.5, 0.05 * (p.specialty.length - FOCUSED_MAX_SPECIALTIES));
-}
+// ── Search: the matching and ranking rules come from shared/filters.ts ────────
 
 interface SearchResult {
     total: number;
@@ -1244,7 +1035,7 @@ async function runSearch(q: Query): Promise<SearchResult> {
                 if (q.maxPriceMxn != null && p.priceFromMxn > q.maxPriceMxn) continue;
             }
             if (centre) {
-                const d = haversineKm(centre.lat, centre.lng, p.lat, p.lng);
+                const d = distanceKm(centre.lat, centre.lng, p.lat, p.lng);
                 if (d > q.radiusKm) continue;
                 distances.set(p.id, d);
             }
@@ -1260,7 +1051,7 @@ async function runSearch(q: Query): Promise<SearchResult> {
     }
 
     // "Relevance" means nothing without a query: nearest when there is a
-    // location, best-rated otherwise (src/utils/filters.ts effectiveSort).
+    // location, best-rated otherwise (shared/filters.ts effectiveSort).
     let sort: SortMode = q.sort;
     if (sort === 'relevance' && !q.terms.length) sort = centre ? 'distance' : 'rating';
     if (sort === 'distance' && !centre) {
@@ -1285,7 +1076,7 @@ async function runSearch(q: Query): Promise<SearchResult> {
             if (ra !== rb) return ra - rb;
         }
         if (q.paidPlacement === 'first' && placement(a) !== placement(b)) return placement(b) - placement(a);
-        // Doctors holding a badge from the organization the query names (src/utils/filters.ts).
+        // Doctors holding a badge from the organization the query names (shared/filters.ts).
         if (sort === 'relevance' && badged.size) {
             const d = (badged.has(b.id) ? 1 : 0) - (badged.has(a.id) ? 1 : 0);
             if (d !== 0) return d;

@@ -165,9 +165,10 @@ All write into `providers` (`source` = `google | manual | doctoralia`, plus self
 
 ## 6. Serverless functions (`api/`)
 
-Every file is **self-contained**: it cannot import from `src/`, so logic that exists in both places is a copy
-(search, rating and filters in `api/agent.ts`; shared helpers repeated per file). When you change the one, change
-the other and run the self-test.
+Files here cannot import from `src/`. `api/agent.ts` takes the search, rating, filter and region rules from
+`shared/`, which the site uses too. Everything else that exists in both places is a copy (specialty names,
+languages, badges and JSON-LD in `api/agent.ts`; helpers repeated per file): when you change the one, change the
+other and run the self-test.
 
 | File | What it does | Needs |
 |---|---|---|
