@@ -215,6 +215,16 @@ check('featured: benchmark', wm.text.includes('80%'));
     await call('');
     check('only a silent clinic: subject says so', sent[0]?.subject === '1 clinic has not answered a patient yet' && !sent[0].text.includes('no one marked as contacted'), sent[0]);
 
+    // Only the first list: the e-mail must be the one sent before this list had a sibling,
+    // hours rounded (30 h 40 m reads 31h) and the link closing the sentence.
+    served = [row('r', 'Clinica Redondeo', 30 + 40 / 60, 'new')];
+    sent.length = 0;
+    await call('');
+    const site = (process.env.PUBLIC_SITE_URL || 'https://medsociety.one').replace(/\/$/, '');
+    const before = `1 patient inquiry has been waiting over a day with no one marked as contacted:\n\nClinica Redondeo — 31h\n\n`
+        + `Press "Clinic contacted" on each in Admin → Inquiries once the clinic has been reached: ${site}/admin?tab=inquiries`;
+    check('only the first list: e-mail is word for word as before', sent[0]?.text === before && sent[0]?.subject === '1 patient inquiry is waiting', sent[0]);
+
     served = [ALL[1], ALL[3], ALL[7]];
     sent.length = 0;
     const quiet = await call('');
@@ -226,7 +236,17 @@ check('featured: benchmark', wm.text.includes('80%'));
     const noTo = await call('');
     check('no team inbox set: no e-mail, counts still reported', sent.length === 0 && noTo.team.clinic_silent === 1, noTo);
 
-    check('chaseLists keeps oldest first', chaseLists([ALL[0], ALL[2]].reverse(), Date.now()).uncontacted[0]?.id === 'a');
+    {
+        // Several rows per list, given newest first: both lists must come back oldest first.
+        const given = [
+            row('n1', 'Nueva 1', 26, 'new'), row('s1', 'Callada 1', 13, 'contacted', { contacted_at: ago(12) }),
+            row('n2', 'Nueva 2', 50, 'new'), row('s2', 'Callada 2', 20, 'contacted', { contacted_at: ago(19) }),
+            row('n3', 'Nueva 3', 100, 'new'), row('s3', 'Callada 3', 30, 'contacted', { contacted_at: ago(29) }),
+        ];
+        const sorted = chaseLists(given, Date.now());
+        const ids = (rs: ChaseRow[]) => rs.map((r) => r.id).join(',');
+        check('chaseLists keeps oldest first', ids(sorted.uncontacted) === 'n3,n2,n1' && ids(sorted.clinicSilent) === 's3,s2,s1', { u: ids(sorted.uncontacted), s: ids(sorted.clinicSilent) });
+    }
     check('chaseMail is null when both lists are empty', chaseMail({ uncontacted: [], clinicSilent: [] }, Date.now()) === null);
     globalThis.fetch = realFetch;
 }

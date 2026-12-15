@@ -554,13 +554,16 @@ export function chaseLists(rows: ChaseRow[], now: number): { uncontacted: ChaseR
 export function chaseMail(lists: { uncontacted: ChaseRow[]; clinicSilent: ChaseRow[] }, now: number): { subject: string; text: string } | null {
     const { uncontacted, clinicSilent } = lists;
     if (uncontacted.length === 0 && clinicSilent.length === 0) return null;
+    // The new list floors hours so "wrote Xh ago" and "Yh left" never add up past 24.
     const h = (iso: string) => `${Math.floor((now - Date.parse(iso)) / HOUR_MS)}h`;
     const clinic = (r: ChaseRow) => r.provider_name ?? 'A clinic';
+    const link = `${SITE}/admin?tab=inquiries`;
     const parts: string[] = [];
     if (uncontacted.length) {
+        // Word for word the reminder sent before the second list existed: hours rounded, link closing the sentence.
         parts.push(`${uncontacted.length} patient ${uncontacted.length === 1 ? 'inquiry has' : 'inquiries have'} been waiting over a day with no one marked as contacted:\n\n`
-            + uncontacted.map((r) => `${clinic(r)} — ${h(r.created_at)}`).join('\n')
-            + '\n\nPress "Clinic contacted" on each in Admin → Inquiries once the clinic has been reached.');
+            + uncontacted.map((r) => `${clinic(r)} — ${Math.round((now - Date.parse(r.created_at)) / HOUR_MS)}h`).join('\n')
+            + `\n\nPress "Clinic contacted" on each in Admin → Inquiries once the clinic has been reached: ${link}`);
     }
     if (clinicSilent.length) {
         parts.push(`${clinicSilent.length} ${clinicSilent.length === 1 ? 'clinic was' : 'clinics were'} contacted but no answer is recorded, ${CHASE_CLINIC_AFTER_HOURS} hours or more after the patient wrote. Ask the clinic again; the 24-hour mark is counted from the patient's question:\n\n`
@@ -568,14 +571,14 @@ export function chaseMail(lists: { uncontacted: ChaseRow[]; clinicSilent: ChaseR
                 const left = 24 - (now - Date.parse(r.created_at)) / HOUR_MS;
                 return `${clinic(r)} — patient wrote ${h(r.created_at)} ago, clinic contacted ${h(r.contacted_at as string)} ago, ${left > 0 ? `${Math.floor(left)}h left of the 24` : 'past 24h'}`;
             }).join('\n')
-            + '\n\nWhen the clinic answers, press "Clinic replied" with what they said (or set the appointment date in Trip requests).');
+            + `\n\nWhen the clinic answers, press "Clinic replied" with what they said (or set the appointment date in Trip requests): ${link}`);
     }
     const n = uncontacted.length + clinicSilent.length;
     return {
         subject: clinicSilent.length && !uncontacted.length
             ? `${clinicSilent.length} ${clinicSilent.length === 1 ? 'clinic has' : 'clinics have'} not answered a patient yet`
             : `${n} patient ${n === 1 ? 'inquiry is' : 'inquiries are'} waiting`,
-        text: `${parts.join('\n\n———\n\n')}\n\n${SITE}/admin?tab=inquiries`,
+        text: parts.join('\n\n———\n\n'),
     };
 }
 
