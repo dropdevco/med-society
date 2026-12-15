@@ -375,4 +375,22 @@ Things the baseline shows about today's search, recorded here and **not** change
 - **Limits:** 900 uncached requests per visitor (IP) per 10 minutes and instance, apart from the public API's budget.
 - **Parity:** `npx tsx scripts/search-parity.ts --candidate=server` compares the endpoints with the page: 272 of 272
   checks agree on that day's production rows (4,064 and 8,571). It asks for the first three pages, a middle one and the last of
-  every search, not every page. `--candidate=https://…` does the same against a deployment.
+  every search, not every page. `--candidate=https://…` does the same against a deployment; the
+  pull request's preview also agreed on all 272. Run one region at a time there: the visitor limit applies.
+
+### To settle before phase 2: the cold start
+
+Measured on the pull request's previews, 15 Dec 2026. A warm instance answers an uncached search in 0.3–0.5 s and a
+cached one in 0.35 s, with about 30 KB for the first page. **An instance with nothing in memory took 14 s for Tijuana
+and 5.6 s for Juárez** on the first load after a quiet spell; 1.5 s for Juárez when the database's API was already
+awake. The wait is in Supabase's API layer, not in our code or in Postgres (the same reads took at most 1.1 s there),
+and it is not new: the same eight reads through production's `/api/directory` took 5.7 s the first time and 1.7–2.9 s
+the next three.
+
+A first version gave up on the snapshot after 12 s and paged `provider_list` as well, 38 s in all. It now waits up to
+20 s and asks again only for the parts that failed.
+
+Recommended for phase 2: when an instance starts, read the eight `/api/directory` slices from Vercel's edge cache first
+and confirm them against `directory_snapshot` in the background. The slices are copies of the same table, and the edge
+answers without waiting for the database. Whatever is chosen, the page must keep today's whole-region loading as its
+fallback when the first answer is slow.
