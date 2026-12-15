@@ -280,11 +280,11 @@ async function selftest(): Promise<number> {
     check('a smart search lists nothing before the AI answers', smart.total === 0);
     const unknown = answer(prep, byName('near=00000 (unknown)'));
     check('an unknown postal code lists nothing', unknown.total === 0 && unknown.centre === null);
-    // Doors 4 m apart: which results count as equally near must not depend on
+    // Doors at uneven distances along 1 km: which results count as equally near must not depend on
     // the sort algorithm, which differs between browsers and the server.
     const street = Array.from({ length: 300 }, (_, i) => ({
         ...prep.providers[0], id: String(i), tier: 'basic' as const, promoted: false, featuredRank: undefined,
-        lat: 32.5 + i * 0.000036, lng: -117, rating: 1 + ((i * 37) % 41) / 10, reviewCount: 1 + i,
+        lat: 32.5 + ((i * 7919) % 1009) * 0.000009, lng: -117, rating: 1 + ((i * 31) % 41) / 10, reviewCount: 1 + i,
     }));
     const near = parseFilters(new URLSearchParams(`region=${region}&near=22010&sort=distance`), () => region);
     const walk = (list: typeof street) => applyFilters(list, near, {
