@@ -1,4 +1,4 @@
--- Checks for 0075 after it has been applied (twice) to the rows in stubs.sql.
+-- Checks for 0075 after it has been applied (twice) to the rows in rows.sql.
 -- Every line prints "<label> | t"; run.sh fails on any "f" or empty value.
 \pset format unaligned
 \pset tuples_only on
@@ -24,6 +24,15 @@ select 'questions closed before tracking (no closed_at, no answer) are left out'
 select 'questions closed through the queue with no answer still count', pg_temp.r('c3') is false;
 select 'leaving out untracked rows does not lower the bar of three', pg_temp.r('c4') is false;
 select 'an older contacted row that has a date is not untracked and counts', pg_temp.r('c5') is false;
+select 'the queue''s Close on the untracked rows does not cost the line', pg_temp.r('c6') is true;
+select 'the close step really ran (closed_at and status_before_close set, no contacted_at)',
+    (select bool_and(status = 'closed' and closed_at is not null and status_before_close = 'contacted' and contacted_at is null)
+       from public.patient_inquiries
+      where provider_id = '00000000-0000-0000-0000-0000000000c6'::uuid and created_at < timestamptz '2026-12-01');
+select 'a real contact closed with no answer still counts', pg_temp.r('c7') is false;
+select 'untracked rows closed then reopened stay out', pg_temp.r('c8') is true;
+select 'rows closed before tracking, then reopened, count as waiting (as the queue lists them late)', pg_temp.r('c9') is false;
+select 'untracked rows marked Clinic contacted today count as waiting (as the queue lists them late)', pg_temp.r('ca') is false;
 select 'never null (the profile shows nothing on false)', pg_temp.r('ff') is not null;
 
 -- What the public key can and cannot do.

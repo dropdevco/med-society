@@ -12,6 +12,15 @@ for _ in $(seq 1 40); do docker exec ms-reply-time-test pg_isready -U postgres -
 sleep 2
 psql() { docker exec ms-reply-time-test psql -U postgres -v ON_ERROR_STOP=1 -q -X "$@"; }
 psql -f /sql/stubs.sql
+# The real table and queue, as in supabase/tests/inquiry-queue/run.sh, so rows.sql
+# closes, reopens and marks rows with 0072's own admin_inquiry_mark.
+psql -f /migrations/0009_patient_inquiries.sql
+psql -f /migrations/0026_patient_inquiries_user.sql
+psql -c "alter table public.patient_inquiries add column if not exists appointment_on date, add column if not exists appointment_set_at timestamptz, add column if not exists appointment_time time, add column if not exists appointment_note text"
+psql -c "create table public.trip_items (inquiry_id uuid, updated_at timestamptz)"
+psql -c "$(sed -n '/^create or replace function public.admin_request_confirm/,/^grant execute on function public.admin_request_confirm/p' "$here/../../migrations/0065_trip_t4.sql")"
+psql -f /migrations/0072_inquiry_queue.sql
+psql -f /sql/rows.sql
 psql -f /migrations/0075_provider_reply_time.sql && psql -f /migrations/0075_provider_reply_time.sql && echo "0075 applied (twice, to prove it re-runs)"
 out="$(psql -f /sql/exercise.sql 2>&1)" || { echo "$out"; echo "FAILED: the script stopped on an error"; exit 1; }
 echo "$out"
