@@ -139,7 +139,7 @@ not been confirmed for 20 minutes. Every deploy empties the CDN cache, so the mi
 URL (`parseFilters` / `serializeFilters`), which decides discover-versus-results mode and makes searches
 shareable; do not add a parallel filter state.
 
-Smart search is region-scoped: `match_reviews(query_embedding, p_region, match_count)` (0022), so a Tijuana
+Smart search is region-scoped: `match_reviews(query_embedding, p_region, match_count)` (0022, made faster in 0077), so a Tijuana
 review can never rank for a Juárez query. The API requires `region` and answers 400 `bad_region` otherwise.
 New cities need an entry in `REGIONS`, a `regionOf` rule and postal prefixes.
 

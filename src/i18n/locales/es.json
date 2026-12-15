@@ -979,6 +979,10 @@
     "call911": "Llamar al 911",
     "countLabel": "Coincidencias en opiniones de pacientes",
     "countLoading": "Buscando en opiniones de pacientes…",
+    "countFailed": "Búsqueda sin terminar",
+    "failedTitle": "La búsqueda inteligente no funcionó esta vez",
+    "failedBody": "Algo falló de nuestro lado y no pudimos buscar médicos. Inténtalo de nuevo. Si es urgente, llama al 911.",
+    "retry": "Reintentar",
     "translatedFrom": {
       "es": "Traducido del español",
       "en": "Traducido del inglés"
