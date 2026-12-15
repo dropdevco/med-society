@@ -359,8 +359,17 @@ export function SearchPage() {
         return () => observer.disconnect();
     }, []);
 
+    /**
+     * Heights are remembered per provider, not per position. A card that stays
+     * in the results keeps its element and only moves, which triggers no new
+     * measurement: by position, it would get the height of the card that was
+     * there before and overlap the next one.
+     */
+    const rowKey = useCallback((i: number) => rowAt(i)?.id ?? `row-${i}`, [rowAt]);
+
     const rowVirtualizer = useWindowVirtualizer({
         count: total,
+        getItemKey: rowKey,
         estimateSize: () => ROW_HEIGHT + ROW_GAP,
         overscan: 6,
         scrollMargin: listTop,
@@ -732,7 +741,7 @@ export function SearchPage() {
                                             const p = rowAt(virtualRow.index);
                                             return (
                                                 <div
-                                                    key={p?.id ?? `row-${virtualRow.index}`}
+                                                    key={virtualRow.key}
                                                     data-index={virtualRow.index}
                                                     role="listitem"
                                                     aria-posinset={virtualRow.index + 1}
