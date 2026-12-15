@@ -215,6 +215,26 @@ function rank(folded: string, needle: string): number {
     return /[a-z0-9]/.test(folded[at - 1]) ? 0 : 1;
 }
 
+/**
+ * The provider names `suggest` would put first for what is typed, best first.
+ * The server answers with these so the browser need not hold every name: added
+ * to a vocabulary without names, they give `suggest` the same result.
+ */
+export function suggestNames(
+    names: SuggestVocabulary['providers'],
+    query: string,
+    max: number,
+): SuggestVocabulary['providers'] {
+    const needle = fold(query.trim());
+    if (needle.length < 2) return [];
+    return names
+        .map((n) => ({ n, r: rank(n.folded, needle) }))
+        .filter((x) => x.r >= 0)
+        .sort((a, b) => b.r - a.r || a.n.label.length - b.n.label.length)
+        .slice(0, max)
+        .map((x) => x.n);
+}
+
 const LIMITS: Record<SuggestionKind, number> = {
     specialty: 3,
     service: 3,

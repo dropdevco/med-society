@@ -55,7 +55,7 @@ export function casesFor(region: RegionId, prep: Prepared): Case[] {
         // Half-typed words.
         ...['dent', 'orto', 'ginec', 'card', 'derma'].map(text),
         // Names and clinics, and a word nothing matches.
-        ...['dra ana', 'maria', place.clinicName, 'zzqxv'].map(text),
+        ...['dra ana', 'maria', place.clinicName, 'star medica', 'conacem', 'zzqxv'].map(text),
         // Several words, and one that mixes a service with a place.
         ...['dentista centro', 'implantes dentales tijuana', 'limpieza dental', 'consulta general'].map(text),
         // Noise: stopwords only, one letter, digits, an insurer typed as text.
@@ -71,6 +71,9 @@ export function casesFor(region: RegionId, prep: Prepared): Case[] {
         { name: `ins=${topInsurer}`, filters: { insurances: [topInsurer] } },
         { name: `ins=${topInsurer},${secondInsurer}`, filters: { insurances: [topInsurer, secondInsurer] } },
         { name: 'lang=en', filters: { languages: ['en'] } },
+        { name: 'org=hospital-angeles,starmedica', filters: { orgs: ['hospital-angeles', 'starmedica'] } },
+        { name: 'org=conacem q=pediatra', filters: { orgs: ['conacem'], search: 'pediatra' } },
+        { name: 'spec=orthodontist', filters: { specialty: ['orthodontist'] } },
         { name: 'verified', filters: { verifiedOnly: true } },
         { name: 'priced', filters: { withPricing: true } },
         { name: 'priced max=800', filters: { withPricing: true, maxPriceMxn: 800 } },

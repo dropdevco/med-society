@@ -20,6 +20,8 @@ export interface Answer {
     total: number;
     /** Every result, in order. */
     ids: string[];
+    /** Set by an engine that answers in pages: the parts of the list it was asked for, instead of `ids`. */
+    pages?: { offset: number; ids: string[] }[];
     sortApplied: SortMode;
     centre: { lat: number; lng: number } | null;
     /** The box the map frames the results with, when there is no map area. */
@@ -30,6 +32,7 @@ export interface Answer {
         specialty: [string, number][];
         insurance: [string, number][];
         language: [string, number][];
+        org: [string, { name: string; count: number }][];
         verified: number;
         withPricing: number;
     };

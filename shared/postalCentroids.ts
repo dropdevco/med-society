@@ -1,9 +1,11 @@
-import type { Provider } from './provider.js';
 import { distanceKm } from './geo.js';
 import { inRegion, postalFitsRegion, type RegionId } from './region.js';
 
 /** Postal rows further than this from their code's median are typos, not neighbours. */
 const POSTAL_OUTLIER_KM = 25;
+
+/** The site's Provider and the API's row both fit. */
+interface Placed { lat: number; lng: number; postalCode?: string | null }
 
 function median(xs: number[]): number {
     const sorted = [...xs].sort((a, b) => a - b);
@@ -29,10 +31,10 @@ function median(xs: number[]): number {
  * reports "no providers in …" for a code from somewhere else.
  */
 export function postalCentroidsOf(
-    providers: readonly Provider[],
+    providers: readonly Placed[],
     region: RegionId,
 ): Map<string, { lat: number; lng: number }> {
-    const byCode = new Map<string, Provider[]>();
+    const byCode = new Map<string, Placed[]>();
     for (const p of providers) {
         if (!p.postalCode || !Number.isFinite(p.lat) || !Number.isFinite(p.lng)) continue;
         if (!postalFitsRegion(p.postalCode, region)) continue;

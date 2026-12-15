@@ -86,7 +86,7 @@ let planStub: ((url: string, init?: RequestInit) => Response | null) | null = nu
 let failList = false;
 let calls: string[] = [];
 /** What /rest/v1/directory_snapshot returns; null = the table does not exist. */
-let snapshot: { rows: unknown; row_count: number; checked_at: string }[] | null = null;
+let snapshot: { part?: number; rows: unknown; row_count: number; built_at?: string; checked_at: string }[] | null = null;
 globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     calls.push(`${init?.method ?? 'GET'} ${url}`);
@@ -101,7 +101,8 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     if (url.includes('/rest/v1/directory_snapshot')) {
         // null = migration 0057 not applied: PostgREST answers 404 for an unknown table.
         if (snapshot === null) return new Response('{"code":"42P01"}', { status: 404 });
-        return json(snapshot);
+        const part = /part=eq\.(\d)/.exec(url)?.[1];
+        return json(part && snapshot.some((s) => s.part !== undefined) ? snapshot.filter((s) => s.part === Number(part)) : snapshot);
     }
     if (url.includes('/rest/v1/provider_list')) {
         const region = /region=eq\.([a-z-]+)/.exec(url)?.[1];
@@ -346,6 +347,72 @@ check('directory loads by id (keyset), never by offset', calls.some((c) => c.inc
     check('a part with no snapshot row is paged', (await dir()).paged);
     snapshot = null;
 }
+
+// /api/find: the website's own search. Same answers as the page is checked by
+// scripts/search-parity.ts; here, where the rows come from and how paging behaves.
+{
+    const REAL_NOW = Date.now;
+    let ahead = 0;
+    const minutes = (n: number) => { ahead += n * 60_000; };
+    Date.now = () => REAL_NOW() + ahead;
+    const iso = (ms: number) => new Date(ms).toISOString();
+    const inPart = (rows: typeof LIST, part: number) => rows.filter((r) => parseInt(r.id[0], 16) >> 1 === part);
+    /** directory_snapshot as the job leaves it: every part checked now, changed at `built`. */
+    const job = (rows: typeof LIST, built: number) => Array.from({ length: 8 }, (_, part) => ({ part, rows: inPart(rows, part), row_count: inPart(rows, part).length, built_at: iso(built), checked_at: iso(Date.now()) }));
+    const find = async (what: string, q = '') => { calls = []; const o = await get(`route=find&region=sandiego-tijuana&what=${what}&${q}`); return { o, b: o.json(), read: calls.filter((c) => c.includes('/rest/v1/')) }; };
+    const settle = () => new Promise((r) => setTimeout(r, 20));
+
+    __test.forgetRegions();
+    const t1 = REAL_NOW() - 60_000;
+    snapshot = job(LIST, t1);
+    let f = await find('results', 'spec=dentist&limit=2');
+    check('find reads the region from the snapshot, never from provider_list', f.o.status === 200 && f.read.length === 9 && !f.read.some((c) => c.includes('provider_list')), f.read);
+    check('find pages the results: total, two rows, the frame and the pins of all', f.b.total === 5 && f.b.rows.length === 2 && f.b.pins.length === 5 && !!f.b.frame && f.b.v === String(t1), f.b);
+    check('find returns the database rows untouched, so the page reads them as today', f.b.rows.every((r: { id: string }) => JSON.stringify(r) === JSON.stringify(LIST.find((l) => l.id === r.id))));
+    check('find carries no contact details', !/"(?:email|phone|website|socials)"/.test(f.o.body));
+    check('find is cached at the edge for a minute', /s-maxage=60/.test(f.o.headers['cache-control'] ?? ''), f.o.headers);
+    const second = await find('results', `spec=dentist&limit=2&offset=2&v=${t1}`);
+    check('find: the next page continues the first, from memory', second.b.rows.length === 2 && !second.b.changed && second.b.pins === undefined && second.read.length === 0 && !second.b.rows.some((r: { id: string }) => f.b.rows.some((x: { id: string }) => x.id === r.id)), second.b);
+
+    minutes(6);
+    snapshot = job(LIST, t1);
+    f = await find('results'); await settle();
+    check('find after 5 minutes answers at once and checks in the background, without re-reading unchanged rows', f.o.status === 200 && calls.filter((c) => c.includes('directory_snapshot')).length === 1, calls);
+
+    minutes(6);
+    const t2 = REAL_NOW();
+    snapshot = job(LIST.slice(1), t2);
+    f = await find('results'); await settle();
+    check('find keeps the old rows while new ones load', f.b.total === LIST.length && f.b.v === String(t1), f.b.v);
+    f = await find('results', `spec=dentist&limit=2&offset=2&v=${t1}`);
+    check('find: rows that changed between pages restart the list from the top', f.b.changed === true && f.b.offset === 0 && f.b.v === String(t2) && f.b.total === 4 && f.b.pins.length === 4, f.b);
+
+    minutes(1);
+    const t3 = REAL_NOW() + 1000;
+    snapshot = job(LIST, t3);
+    f = await find('results', `offset=1&limit=2&v=${t3}`);
+    check('find: an instance behind the version the visitor holds catches up first', f.b.v === String(t3) && f.b.changed === false && f.b.total === LIST.length, f.b.v);
+
+    __test.forgetRegions();
+    snapshot = null;
+    f = await find('results', 'q=ortodoncia');
+    check('find without the snapshot table pages provider_list', f.o.status === 200 && f.read.some((c) => c.includes('provider_list')) && f.b.total === 1 && /^p[0-9a-f]{12}$/.test(f.b.v), f.b.v);
+
+    f = await find('pins', 'box=32.7,-117.2,32.8,-117.1');
+    check('find pins: only results inside the camera box', f.b.pins.length === 1 && f.b.pins[0].id === U(6), f.b);
+    const bad = await Promise.all([find('pins'), find('results', 'limit=500'), find('results', 'offset=-1'), find('results', 'near=22000&near_lat=abc&near_lng=1'), find('results', `q=${'a'.repeat(301)}`)]);
+    check('find refuses a missing box, an oversized page, a negative offset, a bad point and an endless query', bad.every((x) => x.o.status === 400 && x.o.headers['cache-control'] === 'no-store'), bad.map((x) => x.o.status));
+    check('find: unknown answers and regions are errors', (await find('nope')).o.status === 404 && (await get('route=find&region=mars&what=results')).status === 400);
+
+    // The Spanish and English names the server searches and labels with are the interface's own.
+    const en = JSON.parse(readFileSync(new URL('../src/i18n/locales/en.json', import.meta.url), 'utf-8')) as { specialties: Record<string, string> };
+    const off = Object.entries(__test.SPECIALTY_NAMES).filter(([id, n]) => n.en !== en.specialties[id] || n.es !== (es.specialties as Record<string, string>)[id]).map(([id]) => id);
+    check('specialty names match the site\'s locale files, in both languages', off.length === 0 && Object.keys(en.specialties).every((id) => id in __test.SPECIALTY_NAMES), off);
+
+    Date.now = REAL_NOW;
+    __test.forgetRegions();
+    for (const region of ['sandiego-tijuana', 'elpaso-juarez']) await rest(`providers&region=${region}`);
+}
 const near = (await rest('providers&near_postal=22000&radius_km=3&sort=distance')).json();
 check('near_postal centres on providers holding that code and reports distance', near.pagination.total === 5 && typeof near.data[0].distance_km === 'number');
 check('unknown postal code is a clear 400', (await rest('providers&near_postal=99999')).status === 400);
@@ -505,6 +572,7 @@ check('border crossings: api/agent.ts and src/utils/borderCrossings.ts hold the 
 failList = true;
 r = await get(`route=page&kind=provider&id=${U(7)}`, { accept: 'text/html' });
 check('database down: the plain app shell is served, so people are never locked out', r.status === 200 && r.body === SHELL, r.status);
+check('database down: the website search keeps answering too', (await get('route=find&region=sandiego-tijuana&what=results')).status === 200);
 check('database down: search keeps answering from the last snapshot', (await get('route=v1&path=providers')).status === 200);
 r = await get(`route=v1&path=providers/${U(1)}`);
 check('database down: an uncached lookup says so with a retryable error', r.status === 502 && r.json().error.code === 'upstream_failed');
