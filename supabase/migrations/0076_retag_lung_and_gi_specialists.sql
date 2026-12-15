@@ -22,6 +22,8 @@
 --      not touch and that a GI or lung search found: that key, GI first (the
 --      order the sweep runs them in).
 -- Rules 2 and 3 skip recovery houses (kind = 'stay'): a stay is not a doctor.
+-- They do include clinics (kind = 'clinic'): 0049 marked most Google listings
+-- as clinics, and a GI or lung clinic belongs under its specialty too.
 -- Self-listed and admin-added listings (source not 'google', no Doctoralia
 -- link) are never touched: their owners chose their specialties.
 --
@@ -95,7 +97,7 @@ cross join (values
 ) as r(key, pattern)
 where p.source = 'google'
   and p."doctoraliaId" is null
-  and p.kind is null
+  and p.kind is distinct from 'stay'
   and p.name ~* r.pattern;
 
 -- 3. San Diego searches (the staging table only exists where the sweep ran).
@@ -110,7 +112,7 @@ begin
     from public.providers p
     join public.google_places_san_diego g on g.place_id = p."googlePlaceId"
     where p.source = 'google'
-      and p.kind is null
+      and p.kind is distinct from 'stay'
       and p.specialty = array['general']::text[]
       and not exists (select 1 from retag_0076 t where t.provider_id = p.id)
       and exists (select 1 from unnest(g.found_via) q where q ~* '^(gastroenterologist|endoscopy center|pulmonologist) in ');
@@ -160,7 +162,7 @@ drop function pg_temp.retag_merge_0076(text[], text[], boolean);
 -- the end, so their first specialty does not change.
 --   select p.id, p.name, p.source, p.specialty from public.providers p
 --   where p.specialty = array['general']::text[]
---     and (   (p.kind is null and p.name ~* '(neum[oó]log|pulm[oó]n|\mlungs?\M|\mt[oó]rax\M|tor[aá]cic|thoracic surg|gastroenterol|\mgastro\M|digestiv|endosc[oó]p|colonosc[oó]p)')
+--     and (   (p.source = 'google' and p."doctoraliaId" is null and p.kind is distinct from 'stay' and p.name ~* '(neum[oó]log|pulm[oó]n|\mlungs?\M|\mt[oó]rax\M|tor[aá]cic|thoracic surg|gastroenterol|\mgastro\M|digestiv|endosc[oó]p|colonosc[oó]p)')
 --          or p.id in (select provider_id from public.doctoralia_doctors
 --                      where found_under_slugs && array['neumologo', 'neumologo-pediatra', 'cirujano-toracico', 'clinicas/neumologia']))
 --   order by p.name;

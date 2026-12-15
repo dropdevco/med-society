@@ -4,7 +4,7 @@ create role anon; create role authenticated;
 create table public.providers (
     id uuid primary key, name text not null, specialty text[] not null default '{}',
     source text, "doctoraliaId" text, "googlePlaceId" text,
-    kind text check (kind is null or kind in ('stay')));
+    kind text check (kind is null or kind in ('stay', 'clinic')));  -- as 0049 left it
 create table public.doctoralia_doctors (
     doctoralia_id text primary key, entity_type text not null default 'doctor',
     specializations text[] not null default '{}', found_under_slugs text[] not null default '{}',
@@ -24,16 +24,18 @@ insert into public.providers (id, name, specialty, source, "doctoraliaId", "goog
   ('00000000-0000-0000-0000-000000000006', 'Hospital Seis',              '{urgent_care,general}','doctoralia', 'd6', null, null),
   ('00000000-0000-0000-0000-000000000007', 'Dr. Siete Cardiovascular',   '{cardiology}',         'doctoralia', 'd7', null, null),
   ('00000000-0000-0000-0000-000000000008', 'Dra. Ocho Neumóloga',        '{general,pediatrics}', 'doctoralia', 'd8', null, null),
-  -- Google, by name
+  -- Google, by name. 0049's backfill set kind = 'clinic' on every Google listing
+  -- not linked to a doctor and not named Dr/Dra, so in production most of these
+  -- are clinics. Row 11 stays null to cover listings imported as doctors.
   ('00000000-0000-0000-0000-000000000011', 'Clínica del Pulmón',         '{general}',            'google', null, 'p11', null),
-  ('00000000-0000-0000-0000-000000000012', 'Gastro Health',              '{general}',            'google', null, 'p12', null),
-  ('00000000-0000-0000-0000-000000000013', 'Gastronomía Tijuana Café',   '{general}',            'google', null, 'p13', null),
-  ('00000000-0000-0000-0000-000000000014', 'Hospital Tórax y Urgencias', '{urgent_care}',        'google', null, 'p14', null),
-  ('00000000-0000-0000-0000-000000000015', 'Coastal Endoscopy Center',   '{general}',            'google', null, 'p15', null),
-  ('00000000-0000-0000-0000-000000000016', 'Hospital del Tórax',         '{urgent_care,general}','google', null, 'p16', null),
+  ('00000000-0000-0000-0000-000000000012', 'Gastro Health',              '{general}',            'google', null, 'p12', 'clinic'),
+  ('00000000-0000-0000-0000-000000000013', 'Gastronomía Tijuana Café',   '{general}',            'google', null, 'p13', 'clinic'),
+  ('00000000-0000-0000-0000-000000000014', 'Hospital Tórax y Urgencias', '{urgent_care}',        'google', null, 'p14', 'clinic'),
+  ('00000000-0000-0000-0000-000000000015', 'Coastal Endoscopy Center',   '{general}',            'google', null, 'p15', 'clinic'),
+  ('00000000-0000-0000-0000-000000000016', 'Hospital del Tórax',         '{urgent_care,general}','google', null, 'p16', 'clinic'),
   ('00000000-0000-0000-0000-000000000017', 'Casa de Recuperación Digestiva', '{general}',        'google', null, 'p17', 'stay'),
-  -- Google, San Diego searches
-  ('00000000-0000-0000-0000-000000000021', 'John Smith, MD',             '{general}',            'google', null, 'p21', null),
+  -- Google, San Diego searches ("John Smith, MD" is not named Dr, so 0049 made it a clinic)
+  ('00000000-0000-0000-0000-000000000021', 'John Smith, MD',             '{general}',            'google', null, 'p21', 'clinic'),
   ('00000000-0000-0000-0000-000000000022', 'Jane Roe, MD',               '{general}',            'google', null, 'p22', null),
   ('00000000-0000-0000-0000-000000000023', 'Maria Lopez, MD',            '{general}',            'google', null, 'p23', null),
   ('00000000-0000-0000-0000-000000000024', 'Ana Ruiz, MD',               '{cardiology}',         'google', null, 'p24', null),

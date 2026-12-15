@@ -27,13 +27,13 @@ select 'doctoralia: untouched mapped_specialties stay',
 select 'doctoralia: cardiovascular surgeon mapped_specialties stay',
     (select mapped_specialties from public.doctoralia_doctors where doctoralia_id = 'd7') = '{cardiology}';
 select 'name: Clínica del Pulmón', pg_temp.spec(11) = '{thoracic_pulmonology}';
-select 'name: Gastro Health', pg_temp.spec(12) = '{gastroenterology}';
-select 'name: Gastronomía is not GI', pg_temp.spec(13) = '{general}';
-select 'name: a hospital stays urgent care first and gains the key', pg_temp.spec(14) = '{urgent_care,thoracic_pulmonology}';
-select 'name: Endoscopy Center', pg_temp.spec(15) = '{gastroenterology}';
-select 'name: urgent care + general hospital does not become primary care first', pg_temp.spec(16) = '{urgent_care,general,thoracic_pulmonology}';
+select 'name: Gastro Health (kind clinic)', pg_temp.spec(12) = '{gastroenterology}';
+select 'name: Gastronomía (kind clinic) is not GI', pg_temp.spec(13) = '{general}';
+select 'name: a hospital (kind clinic) stays urgent care first and gains the key', pg_temp.spec(14) = '{urgent_care,thoracic_pulmonology}';
+select 'name: Endoscopy Center (kind clinic)', pg_temp.spec(15) = '{gastroenterology}';
+select 'name: urgent care + general hospital (kind clinic) does not become primary care first', pg_temp.spec(16) = '{urgent_care,general,thoracic_pulmonology}';
 select 'name: a recovery house (kind stay) is untouched', pg_temp.spec(17) = '{general}';
-select 'search: internal medicine + gastroenterologist', pg_temp.spec(21) = '{gastroenterology}';
+select 'search: internal medicine + gastroenterologist (kind clinic)',pg_temp.spec(21) = '{gastroenterology}';
 select 'search: family medicine + pulmonologist', pg_temp.spec(22) = '{thoracic_pulmonology}';
 select 'search: family medicine + pediatrician stays primary care', pg_temp.spec(23) = '{general}';
 select 'search: a row that is not plain general is left alone', pg_temp.spec(24) = '{cardiology}';
