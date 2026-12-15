@@ -1,6 +1,5 @@
 import { useTranslation } from 'react-i18next';
 import type { Specialty } from '../../types/provider';
-import { SpecialtyIcon } from '../icons/Icons';
 import { SPECIALTY_ART } from '../icons/categoryArt';
 import { ScrollRail } from './ScrollRail';
 
@@ -42,9 +41,7 @@ export function CategoryRail({ order, active, onToggle, tiles }: CategoryRailPro
                         style={{ ['--cat-c' as string]: 'var(--accent)' }}
                     >
                         <span className="ms-cat-ico">
-                            {SPECIALTY_ART[s]
-                                ? <img src={SPECIALTY_ART[s]} alt={t(`specialties.${s}`)} width={64} height={64} decoding="async" />
-                                : <SpecialtyIcon specialty={s} size={tiles ? 30 : 28} weight={1.25} role="img" aria-hidden={false} aria-label={t(`specialties.${s}`)} />}
+                            <img src={SPECIALTY_ART[s]} alt={t(`specialties.${s}`)} width={64} height={64} decoding="async" />
                         </span>
                         {/* The icon's alt text already names the tab; hearing it twice helps no one. */}
                         <span aria-hidden="true">{t(`specialties.${s}`)}</span>

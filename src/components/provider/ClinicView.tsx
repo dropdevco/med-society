@@ -66,11 +66,11 @@ export function ClinicMain({ provider, doctors, focus, loading, children }: {
                             f.count > 0 ? (
                                 <button key={f.key} type="button" className={`ms-clinic-chip${only === f.key ? ' is-on' : ''}`}
                                     aria-pressed={only === f.key} onClick={() => setOnly(only === f.key ? null : f.key)}>
-                                    <SpecialtyIcon specialty={f.key} size={14} /> {label(f.key)} <span>{f.count}</span>
+                                    <SpecialtyIcon specialty={f.key} size={18} /> {label(f.key)} <span>{f.count}</span>
                                 </button>
                             ) : (
                                 <span key={f.key} className="ms-clinic-chip is-static">
-                                    <SpecialtyIcon specialty={f.key} size={14} /> {label(f.key)}
+                                    <SpecialtyIcon specialty={f.key} size={18} /> {label(f.key)}
                                 </span>
                             )
                         ))}

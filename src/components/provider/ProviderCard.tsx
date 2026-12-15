@@ -177,7 +177,7 @@ export function ProviderCard({
                             onError={() => setBroken(true)}
                         />
                     ) : (
-                        <SpecialtyIcon specialty={provider.specialty[0]} size={30} weight={1.6} />
+                        <SpecialtyIcon specialty={provider.specialty[0]} size={30} />
                     )}
                 </div>
 
