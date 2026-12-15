@@ -944,7 +944,7 @@ const SEARCH_PARAMS: readonly ParamDef[] = [
     },
     {
         name: 'specialty', type: 'string', list: true, values: SPECIALTY_IDS,
-        description: 'Specialty ids (see /api/v1/specialties). A provider matches if it holds any of them. English and Spanish labels are also accepted.',
+        description: 'Specialty ids (see /api/v1/specialties). A provider matches if it holds any of them; dentist also matches orthodontists. English and Spanish labels are also accepted.',
         example: ['dentist', 'orthodontist'],
     },
     {
@@ -1174,8 +1174,15 @@ function parseSearch(input: Input): Query {
 
 const FOCUSED_MAX_SPECIALTIES = 3;
 
-function isFocusedOn(p: Row, specialty: string): boolean {
-    if (!p.specialty.includes(specialty)) return false;
+/** Orthodontist is folded into Dentist, as on the site: asking for dentists also finds orthodontist-only listings. */
+function hasSpecialty(p: Pick<Row, 'specialty'>, specialty: string): boolean {
+    return p.specialty.includes(specialty)
+        || (specialty === 'dentist' && p.specialty.includes('orthodontist'));
+}
+
+function isFocusedOn(p: Pick<Row, 'specialty'>, specialty: string): boolean {
+    if (!hasSpecialty(p, specialty)) return false;
+    if (specialty === 'dentist' && !p.specialty.includes('dentist')) return p.specialty.length <= FOCUSED_MAX_SPECIALTIES;
     return p.specialty[0] === specialty || p.specialty.length <= FOCUSED_MAX_SPECIALTIES;
 }
 
@@ -1221,7 +1228,7 @@ async function runSearch(q: Query): Promise<SearchResult> {
     for (const snap of snaps) {
         for (const p of snap.rows) {
             if (q.country && p.country !== q.country) continue;
-            if (q.specialty.length && !q.specialty.some((s) => p.specialty.includes(s))) continue;
+            if (q.specialty.length && !q.specialty.some((s) => hasSpecialty(p, s))) continue;
             if (q.minRating > 0 && (ratingOf(p) === null || p.rating < q.minRating)) continue;
             if (insurance.length) {
                 const held = p.insurances.map(fold);
@@ -1675,7 +1682,7 @@ async function specialtiesEnvelope(region: RegionId | null, lang: Lang) {
             let holds = 0;
             let focused = 0;
             for (const s of snaps) for (const p of s.rows) {
-                if (!p.specialty.includes(id)) continue;
+                if (!hasSpecialty(p, id)) continue;
                 holds += 1;
                 if (isFocusedOn(p, id)) focused += 1;
             }
@@ -1690,7 +1697,7 @@ async function specialtiesEnvelope(region: RegionId | null, lang: Lang) {
                 api_url: `${SITE}/api/v1/providers?${region ? `region=${region}&` : ''}specialty=${id}`,
             };
         }),
-        notes: ['focused_provider_count excludes general hospitals that list many specialties, as the site does when ranking a specialty.'],
+        notes: ['focused_provider_count excludes general hospitals that list many specialties, as the site does when ranking a specialty.', 'dentist also counts orthodontists, as on the site; orthodontist counts only those.'],
     };
 }
 
@@ -4682,5 +4689,5 @@ export const __test = {
     tokenize, scoreDoc, badgeMatches, buildDoc, shrunkScore, ratingOf, parseSearch, negotiate, toRow, blocksToMarkdown, organizationsOf,
     openApiSpec, languageCodes, expandTerm, fold, SEARCH_PARAMS, MCP_TOOLS, providerJsonLd, rpcHandle,
     parseCopy, copyWarnings, parseSiteHtml, isPublicIp, fetchPublicHtml, BORDER_CROSSINGS,
-    planFacts, askPlanner, PLAN_SYSTEM,
+    planFacts, askPlanner, PLAN_SYSTEM, hasSpecialty, isFocusedOn,
 };
