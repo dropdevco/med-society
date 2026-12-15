@@ -118,7 +118,10 @@ export function useDirectory(filters: ProviderFilters, searching: boolean, smart
 
     const comparing = engine === 'compare' && client.settled && server.settled && !client.postalPending;
     useEffect(() => {
-        if (comparing) compareDirectories({ filters, ui, searching, client, server });
+        if (!comparing) return;
+        // The filter counts come in their own request: wait for things to stop changing.
+        const timer = setTimeout(() => compareDirectories({ filters, ui, searching, client, server }), 1_000);
+        return () => clearTimeout(timer);
         // Compared once both have answered a search, not whenever either object is rebuilt.
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [comparing, filters, ui, searching, client.top, server.top, client.homeRows, server.homeRows, server.facets]);

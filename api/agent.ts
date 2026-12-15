@@ -58,7 +58,7 @@ import { getCache, waitUntil } from '@vercel/functions';
 import { addDays, checkText, daysBetween, draftForTrip, draftPlan, nearestHotels, proposalChecks, toRaw, tripForModel, validateProposal, type PlanAsk, type PlanFacts, type Proposal, type Trip, type TripItem } from './_tripRules.js';
 import { parseArea, parseFilters } from '../shared/filterParams.js';
 import { BOX_PINS, RESULT_PINS, createFindEngine, type FindEngine, type FindQuery, type RawRow, type UiLang } from '../shared/findEngine.js';
-import { generalistPenalty, hasSpecialty, isFocusedOn } from '../shared/filters.js';
+import { generalistPenalty, hasSpecialty, isFocusedOn, sortStep } from '../shared/filters.js';
 import { distanceKm } from '../shared/geo.js';
 import { postalCentroidsOf } from '../shared/postalCentroids.js';
 import type { Specialty } from '../shared/provider.js';
@@ -1354,8 +1354,8 @@ async function runSearch(q: Query): Promise<SearchResult> {
 
         switch (sort) {
             case 'relevance': {
-                const d = (scores.get(b.id) ?? 0) - (scores.get(a.id) ?? 0);
-                if (Math.abs(d) > 0.001) return d;
+                const d = sortStep(scores.get(b.id) ?? 0, 0.001) - sortStep(scores.get(a.id) ?? 0, 0.001);
+                if (d !== 0) return d;
                 break;
             }
             case 'reviews': {
@@ -1364,8 +1364,9 @@ async function runSearch(q: Query): Promise<SearchResult> {
                 break;
             }
             case 'distance': {
-                const d = (distances.get(a.id) ?? Infinity) - (distances.get(b.id) ?? Infinity);
-                if (Math.abs(d) > 0.01) return d;
+                const da = sortStep(distances.get(a.id) ?? Infinity, 0.01);
+                const db = sortStep(distances.get(b.id) ?? Infinity, 0.01);
+                if (da !== db) return da - db;
                 break;
             }
             case 'price': {
@@ -1377,9 +1378,9 @@ async function runSearch(q: Query): Promise<SearchResult> {
             case 'rating':
                 break;
         }
-        const d = (shrunkScore(b, priorOf(b)) - (penalties.get(b.id) ?? 0))
-            - (shrunkScore(a, priorOf(a)) - (penalties.get(a.id) ?? 0));
-        if (Math.abs(d) > 0.0001) return d;
+        const d = sortStep(shrunkScore(b, priorOf(b)) - (penalties.get(b.id) ?? 0), 0.0001)
+            - sortStep(shrunkScore(a, priorOf(a)) - (penalties.get(a.id) ?? 0), 0.0001);
+        if (d !== 0) return d;
         return (b.reviewCount || 0) - (a.reviewCount || 0);
     });
 

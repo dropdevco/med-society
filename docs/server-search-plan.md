@@ -419,5 +419,10 @@ The page must still keep today's whole-region loading as its fallback when the s
 - Pins also carry their place in the results, the photo id, plan and source, which the map card and click tracking
   read. `/api/find/:region/rows?ids=` returns providers the AI answer or a name suggestion points to.
 
+- **Order of near-equal distances** changed for everyone, whichever engine searches. "Less than 10 m apart counts as
+  equal" is not a consistent rule (a = b, b = c, yet a < c), and Chrome and Node sorted such lists differently. Values now
+  fall on fixed steps (`sortStep` in `shared/filters.ts`), so every browser and the server agree. Same providers, nothing
+  more than 10 m out of place; other sorts keep their order on the production rows checked.
+
 Not built: keeping the region summary in IndexedDB (section 7). The edge answers it in about 0.3 s; revisit if phase 3
 shows the search box waiting for it.

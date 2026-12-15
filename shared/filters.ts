@@ -241,6 +241,15 @@ export function effectiveSort(filters: ProviderFilters, ctx: FilterContext): Sor
     return ctx.centre ? 'distance' : 'rating';
 }
 
+/**
+ * The step a value falls on, so near-equal values sort as equal.
+ *
+ * Never sort by "differ by less than x" instead: with that rule a can equal b
+ * and b equal c while a and c differ, and then each JavaScript engine orders
+ * the same list its own way. The server and every browser must give one order.
+ */
+export const sortStep = (value: number, size: number): number => Math.round(value / size);
+
 /** Filter, score and sort in one pass. Returns a new array; inputs are untouched. */
 export function applyFilters(
     providers: readonly Provider[],
@@ -272,8 +281,9 @@ export function applyFilters(
         kept.push(p);
     }
 
-    const byDistance = (a: Provider, b: Provider) =>
-        (distances.get(a.id) ?? Infinity) - (distances.get(b.id) ?? Infinity);
+    // Sub-10m differences are noise from averaged postal centroids.
+    const distanceStep = (p: Provider) => sortStep(distances.get(p.id) ?? Infinity, 0.01);
+    const scoreStep = (p: Provider) => sortStep(scores.get(p.id) ?? 0, 0.001);
 
     /**
      * Hand-curated rows, above everything, on the default browse only.
@@ -322,8 +332,8 @@ export function applyFilters(
 
         switch (sort) {
             case 'relevance': {
-                const d = (scores.get(b.id) ?? 0) - (scores.get(a.id) ?? 0);
-                if (Math.abs(d) > 0.001) return d;
+                const d = scoreStep(b) - scoreStep(a);
+                if (d !== 0) return d;
                 break;
             }
             case 'reviews': {
@@ -332,9 +342,8 @@ export function applyFilters(
                 break;
             }
             case 'distance': {
-                const d = byDistance(a, b);
-                // Sub-10m differences are noise from averaged postal centroids.
-                if (Math.abs(d) > 0.01) return d;
+                // Compared before subtracting: without a centre both are Infinity.
+                if (distanceStep(a) !== distanceStep(b)) return distanceStep(a) - distanceStep(b);
                 break;
             }
             case 'price': {
@@ -362,9 +371,9 @@ export function applyFilters(
          * Unrated providers score below every rated one. They are not bad;
          * they are unknown, and unknown belongs after known in a ranking.
          */
-        const d = (shrunkScore(b, ctx.prior) - (penalties.get(b.id) ?? 0))
-            - (shrunkScore(a, ctx.prior) - (penalties.get(a.id) ?? 0));
-        if (Math.abs(d) > 0.0001) return d;
+        const standing = (p: Provider) => sortStep(shrunkScore(p, ctx.prior) - (penalties.get(p.id) ?? 0), 0.0001);
+        const d = standing(b) - standing(a);
+        if (d !== 0) return d;
         return (b.reviewCount || 0) - (a.reviewCount || 0);
     });
 

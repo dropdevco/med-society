@@ -32,6 +32,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { REGION_IDS, isRegionId, type RegionId } from '../src/utils/region';
+import { parseFilters } from '../shared/filterParams';
+import { applyFilters } from '../shared/filters';
 import { answer, prepare, regionAnswer, type Prepared } from './search-parity/reference';
 import { casesFor } from './search-parity/cases';
 import { compareAnswers, compareRegions, type Difference } from './search-parity/compare';
@@ -278,6 +280,19 @@ async function selftest(): Promise<number> {
     check('a smart search lists nothing before the AI answers', smart.total === 0);
     const unknown = answer(prep, byName('near=00000 (unknown)'));
     check('an unknown postal code lists nothing', unknown.total === 0 && unknown.centre === null);
+    // Doors 4 m apart: which results count as equally near must not depend on
+    // the sort algorithm, which differs between browsers and the server.
+    const street = Array.from({ length: 300 }, (_, i) => ({
+        ...prep.providers[0], id: String(i), tier: 'basic' as const, promoted: false, featuredRank: undefined,
+        lat: 32.5 + i * 0.000036, lng: -117, rating: 1 + ((i * 37) % 41) / 10, reviewCount: 1 + i,
+    }));
+    const near = parseFilters(new URLSearchParams(`region=${region}&near=22010&sort=distance`), () => region);
+    const walk = (list: typeof street) => applyFilters(list, near, {
+        index: new Map(), terms: [], centre: { lat: 32.5, lng: -117 }, prior: 4.5,
+    }).map((p) => p.id).join();
+    check('near-equal distances sort one way, whatever the engine', walk(street).split(',').length === 300
+        && walk(street) === walk([...street].reverse()) && walk(street) === walk([...street].sort((x, y) => x.rating - y.rating)));
+
     const area = answer(prep, byName('area=downtown'));
     check('a map area search has no frame of its own', area.frame === null);
 
