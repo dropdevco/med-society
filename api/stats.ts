@@ -13,7 +13,8 @@
  *       and Promoted listings on the 1st, the weekly digest to Featured listings
  *       on Mondays. Listings that have not cleared the "enough data" bar get
  *       nothing — an email saying "0 views" is worse than silence. Also emails the
- *       team any patient inquiry still untouched after a day.
+ *       team any patient inquiry still untouched after a day, and any clinic that
+ *       was contacted but has not answered 12 hours after the patient wrote.
  *       `&dry=1` lists what would go out and sends nothing.
  *
  * Both need `Authorization: Bearer $CRON_SECRET`.
@@ -519,40 +520,95 @@ async function sendReports(now: Date, dry: boolean) {
     return { monthly, weekly, sent, skipped, would: dry ? plan : undefined, team };
 }
 
+/** An open patient question, as the daily chase reads it (columns from 0009, 0065 and 0072). */
+export interface ChaseRow {
+    id: string; provider_name: string | null; created_at: string; status: string;
+    contacted_at: string | null; replied_at: string | null; appointment_on: string | null;
+}
+
+const HOUR_MS = 36e5;
+/** A clinic that was contacted and has not answered 12 hours after the question gets chased. */
+export const CHASE_CLINIC_AFTER_HOURS = 12;
+
+/**
+ * Splits open questions into the two lists the team is reminded of:
+ *  - `uncontacted`: still 'new' more than a day after the patient wrote (as before);
+ *  - `clinicSilent`: the team reached the clinic (contacted_at recorded) but no
+ *    answer is on record (no reply, no appointment date) 12 hours or more after
+ *    the patient wrote, so the 24-hour target is at risk. Rows marked
+ *    'contacted' before migration 0072 have no contacted_at; nobody knows when
+ *    the clinic was reached, so they stay out, as in the Admin queue.
+ * Both keep only the last 7 days, oldest first.
+ */
+export function chaseLists(rows: ChaseRow[], now: number): { uncontacted: ChaseRow[]; clinicSilent: ChaseRow[] } {
+    const age = (r: ChaseRow) => now - Date.parse(r.created_at);
+    const recent = rows.filter((r) => age(r) < 7 * DAY_MS).sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at));
+    return {
+        uncontacted: recent.filter((r) => r.status === 'new' && age(r) > DAY_MS),
+        clinicSilent: recent.filter((r) => r.status === 'contacted' && !!r.contacted_at && !r.replied_at && !r.appointment_on
+            && age(r) >= CHASE_CLINIC_AFTER_HOURS * HOUR_MS),
+    };
+}
+
+/** The team's reminder: subject and plain text. Null when there is nothing to chase. */
+export function chaseMail(lists: { uncontacted: ChaseRow[]; clinicSilent: ChaseRow[] }, now: number): { subject: string; text: string } | null {
+    const { uncontacted, clinicSilent } = lists;
+    if (uncontacted.length === 0 && clinicSilent.length === 0) return null;
+    const h = (iso: string) => `${Math.floor((now - Date.parse(iso)) / HOUR_MS)}h`;
+    const clinic = (r: ChaseRow) => r.provider_name ?? 'A clinic';
+    const parts: string[] = [];
+    if (uncontacted.length) {
+        parts.push(`${uncontacted.length} patient ${uncontacted.length === 1 ? 'inquiry has' : 'inquiries have'} been waiting over a day with no one marked as contacted:\n\n`
+            + uncontacted.map((r) => `${clinic(r)} — ${h(r.created_at)}`).join('\n')
+            + '\n\nPress "Clinic contacted" on each in Admin → Inquiries once the clinic has been reached.');
+    }
+    if (clinicSilent.length) {
+        parts.push(`${clinicSilent.length} ${clinicSilent.length === 1 ? 'clinic was' : 'clinics were'} contacted but no answer is recorded, ${CHASE_CLINIC_AFTER_HOURS} hours or more after the patient wrote. Ask the clinic again; the 24-hour mark is counted from the patient's question:\n\n`
+            + clinicSilent.map((r) => {
+                const left = 24 - (now - Date.parse(r.created_at)) / HOUR_MS;
+                return `${clinic(r)} — patient wrote ${h(r.created_at)} ago, clinic contacted ${h(r.contacted_at as string)} ago, ${left > 0 ? `${Math.floor(left)}h left of the 24` : 'past 24h'}`;
+            }).join('\n')
+            + '\n\nWhen the clinic answers, press "Clinic replied" with what they said (or set the appointment date in Trip requests).');
+    }
+    const n = uncontacted.length + clinicSilent.length;
+    return {
+        subject: clinicSilent.length && !uncontacted.length
+            ? `${clinicSilent.length} ${clinicSilent.length === 1 ? 'clinic has' : 'clinics have'} not answered a patient yet`
+            : `${n} patient ${n === 1 ? 'inquiry is' : 'inquiries are'} waiting`,
+        text: `${parts.join('\n\n———\n\n')}\n\n${SITE}/admin?tab=inquiries`,
+    };
+}
+
 /**
  * Tell the team about a patient who wrote in and has not been answered. The
- * clinic is contacted on the patient's behalf (api/inquiry.ts), so the thing to
- * chase is the team's own queue, not the doctor.
+ * clinic is contacted on the patient's behalf (api/inquiry.ts), so the reminder
+ * goes to the team, who chase the clinic: once when nobody has contacted it
+ * after a day, and once when the clinic was contacted but has not answered
+ * 12 hours after the patient wrote (the cron runs daily, so "12 hours or more").
  */
 async function chaseInquiries(dry: boolean) {
     const to = process.env.LEAD_NOTIFY_TO;
     const now = Date.now();
-    const rows = await db<{ id: string; provider_name: string | null; created_at: string }[]>(
-        `patient_inquiries?select=id,provider_name,created_at&status=eq.new`
-        + `&created_at=lt.${new Date(now - DAY_MS).toISOString()}&created_at=gt.${new Date(now - 7 * DAY_MS).toISOString()}`
-        + `&order=created_at.asc&limit=50`,
+    const rows = await db<ChaseRow[]>(
+        `patient_inquiries?select=id,provider_name,created_at,status,contacted_at,replied_at,appointment_on&status=in.(new,contacted)`
+        + `&created_at=lt.${new Date(now - CHASE_CLINIC_AFTER_HOURS * HOUR_MS).toISOString()}&created_at=gt.${new Date(now - 7 * DAY_MS).toISOString()}`
+        + `&order=created_at.asc&limit=100`,
     );
-    if (rows.length === 0 || !to || dry) return { waiting: rows.length, emailed: false };
+    const lists = chaseLists(rows, now);
+    const counts = { waiting: lists.uncontacted.length, clinic_silent: lists.clinicSilent.length };
+    const mail = chaseMail(lists, now);
+    if (!mail || !to || dry) return { ...counts, emailed: false };
 
-    const list = rows.map((r) => {
-        const hours = Math.round((now - Date.parse(r.created_at)) / 36e5);
-        return `${r.provider_name ?? 'A clinic'} — ${hours}h`;
-    });
     const apiKey = process.env.RESEND_API_KEY;
     const from = process.env.LEAD_NOTIFY_FROM;
-    if (!apiKey || !from) return { waiting: rows.length, emailed: false };
+    if (!apiKey || !from) return { ...counts, emailed: false };
 
-    const body = `${rows.length} patient ${rows.length === 1 ? 'inquiry has' : 'inquiries have'} been waiting over a day with no one marked as contacted:\n\n${list.join('\n')}\n\nPress "Clinic contacted" on each in Admin → Inquiries once the clinic has been reached: ${SITE}/admin?tab=inquiries`;
     const r = await fetch('https://api.resend.com/emails', {
         method: 'POST',
         headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-            from, to: to.split(',').map((x) => x.trim()),
-            subject: `${rows.length} patient ${rows.length === 1 ? 'inquiry is' : 'inquiries are'} waiting`,
-            text: body,
-        }),
+        body: JSON.stringify({ from, to: to.split(',').map((x) => x.trim()), subject: mail.subject, text: mail.text }),
     });
-    return { waiting: rows.length, emailed: r.ok };
+    return { ...counts, emailed: r.ok };
 }
 
 // ── Email content ───────────────────────────────────────────────────────────

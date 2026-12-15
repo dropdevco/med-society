@@ -5,9 +5,9 @@
  *
  *   npx tsx scripts/stats-selftest.ts
  */
-import {
-    aggregateDemand, aggregateProviderEvents, isoWeek, localHour, reportMail, utcDay,
-    type ImpressionRow, type ProfileEventRow, type SearchRow, type StatsPayload,
+import handler, {
+    aggregateDemand, aggregateProviderEvents, chaseLists, chaseMail, isoWeek, localHour, reportMail, utcDay,
+    type ChaseRow, type ImpressionRow, type ProfileEventRow, type SearchRow, type StatsPayload,
 } from '../api/stats';
 import { classifyVisit } from '../src/lib/attribution';
 import { matchSearchTerms } from '../src/utils/searchTerms';
@@ -153,6 +153,83 @@ const wm = reportMail(r('featured', 'en'), featured, 'weekly');
 check('featured: weekly numbers from the last 7 days', wm.text.includes('28 profile views') && wm.text.includes('up 100%'), wm.text);
 check('featured: busiest hour', wm.text.includes('14:00'));
 check('featured: benchmark', wm.text.includes('80%'));
+
+// ── Daily chase, through the cron's own entry point (GET /api/stats?job=reports) ──
+// fetch is replaced: Supabase answers with made-up rows, Resend calls are recorded.
+// The made-up keys below are not secrets; nothing leaves this process.
+{
+    const H = 36e5;
+    const ago = (h: number) => new Date(Date.now() - h * H).toISOString();
+    const row = (id: string, name: string, createdH: number, status: string, extra: Partial<ChaseRow> = {}): ChaseRow => ({
+        id, provider_name: name, created_at: ago(createdH), status, contacted_at: null, replied_at: null, appointment_on: null, ...extra,
+    });
+    const ALL: ChaseRow[] = [
+        row('a', 'Clinica Nadie', 30, 'new'),                                                    // not contacted after a day
+        row('b', 'Clinica Pronto', 14, 'new'),                                                   // not contacted, under a day: not yet
+        row('c', 'Clinica Callada', 14, 'contacted', { contacted_at: ago(13) }),                  // contacted, no answer at 14 h
+        row('d', 'Clinica Contesto', 20, 'contacted', { contacted_at: ago(19), replied_at: ago(2) }),
+        row('e', 'Clinica Fecha', 20, 'contacted', { contacted_at: ago(19), appointment_on: '2026-12-20' }),
+        row('f', 'Clinica Vieja', 40, 'contacted'),                                              // marked before 0072, no time
+        row('g', 'Clinica Semana', 8 * 24, 'contacted', { contacted_at: ago(8 * 24 - 1) }),      // older than a week
+        row('h', 'Clinica Reciente', 10, 'contacted', { contacted_at: ago(9) }),                  // under 12 h
+    ];
+    let served: ChaseRow[] = ALL;
+    const sent: { subject: string; text: string; to: string[] }[] = [];
+    const queries: string[] = [];
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+        const u = String(input);
+        if (u.startsWith('https://db.test/rest/v1/patient_inquiries')) { queries.push(decodeURIComponent(u)); return new Response(JSON.stringify(served), { status: 200 }); }
+        if (u === 'https://api.resend.com/emails') { sent.push(JSON.parse(String(init?.body))); return new Response('{}', { status: 200 }); }
+        throw new Error(`unexpected fetch ${u}`);
+    }) as typeof fetch;
+    Object.assign(process.env, {
+        CRON_SECRET: 'test-cron', VITE_SUPABASE_URL: 'https://db.test', SUPABASE_SERVICE_ROLE_KEY: 'test-only',
+        RESEND_API_KEY: 'test-only', LEAD_NOTIFY_FROM: 'team@example.com', LEAD_NOTIFY_TO: 'a@example.com, b@example.com',
+    });
+    const call = async (q: string) => {
+        let code = 0; let body: Record<string, unknown> = {};
+        const res = { status(c: number) { code = c; return res; }, json(b: unknown) { body = b as Record<string, unknown>; } };
+        // 2026-12-16 is a Wednesday and not the 1st: no doctor reports, only the chase.
+        await handler({ url: `/api/stats?job=reports&date=2026-12-16${q}`, headers: { authorization: 'Bearer test-cron' } } as never, res as never);
+        return { code, team: body.team as { waiting: number; clinic_silent: number; emailed: boolean } };
+    };
+
+    const dry = await call('&dry=1');
+    check('chase dry run: counts, sends nothing', dry.code === 200 && dry.team.waiting === 1 && dry.team.clinic_silent === 1 && sent.length === 0, dry);
+    check('chase reads new and contacted questions only', queries[0]?.includes('status=in.(new,contacted)') && queries[0]?.includes('replied_at') && queries[0]?.includes('contacted_at'), queries[0]);
+
+    const live = await call('');
+    const m = sent[0];
+    check('chase sends one e-mail to the team', live.team.emailed && sent.length === 1 && m.to.length === 2, { live, sent: sent.length });
+    check('lists the clinic nobody contacted after a day', m?.text.includes('Clinica Nadie — 30h'), m?.text);
+    check('lists the clinic contacted with no answer at 12 h+, with the time left', m?.text.includes('Clinica Callada — patient wrote 14h ago, clinic contacted 13h ago, 9h left of the 24'), m?.text);
+    for (const [name, why] of [['Clinica Pronto', 'not contacted, under a day'], ['Clinica Contesto', 'clinic replied'], ['Clinica Fecha', 'appointment date recorded'],
+        ['Clinica Vieja', 'contacted before 0072, no time'], ['Clinica Semana', 'over a week old'], ['Clinica Reciente', 'under 12 hours']] as const) {
+        check(`leaves out ${name} (${why})`, !m?.text.includes(name));
+    }
+    check('subject counts both lists', m?.subject === '2 patient inquiries are waiting', m?.subject);
+
+    served = [ALL[2]];
+    sent.length = 0;
+    await call('');
+    check('only a silent clinic: subject says so', sent[0]?.subject === '1 clinic has not answered a patient yet' && !sent[0].text.includes('no one marked as contacted'), sent[0]);
+
+    served = [ALL[1], ALL[3], ALL[7]];
+    sent.length = 0;
+    const quiet = await call('');
+    check('nothing to chase: no e-mail', sent.length === 0 && quiet.team.emailed === false && quiet.team.clinic_silent === 0, quiet);
+
+    served = ALL;
+    delete process.env.LEAD_NOTIFY_TO;
+    sent.length = 0;
+    const noTo = await call('');
+    check('no team inbox set: no e-mail, counts still reported', sent.length === 0 && noTo.team.clinic_silent === 1, noTo);
+
+    check('chaseLists keeps oldest first', chaseLists([ALL[0], ALL[2]].reverse(), Date.now()).uncontacted[0]?.id === 'a');
+    check('chaseMail is null when both lists are empty', chaseMail({ uncontacted: [], clinicSilent: [] }, Date.now()) === null);
+    globalThis.fetch = realFetch;
+}
 
 console.log(failures === 0 ? '\nall checks passed' : `\n${failures} check(s) FAILED`);
 process.exit(failures === 0 ? 0 : 1);
