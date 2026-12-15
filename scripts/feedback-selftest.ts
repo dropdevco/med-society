@@ -7,7 +7,7 @@
  */
 import handler, {
     applyEvidence, fingerprint, heuristicTriage, looksLikeSpam, pageKey, parseFeedback, parseModelReply,
-    shouldEscalate, stripQuery, type Evidence, type FeedbackInput, type Triage,
+    shouldEscalate, stripQuery, withoutMessagingIds, type Evidence, type FeedbackInput, type Triage,
 } from '../api/feedback';
 
 process.env.VITE_SUPABASE_URL = 'https://example.supabase.co';
@@ -88,6 +88,15 @@ check('path must be a path; query dropped', (() => {
     const a = parseFeedback({ ...good, path: 'https://evil.example/x' });
     const b = parseFeedback({ ...good, path: '/search?q=chest+pain' });
     return a.ok && a.input.pagePath === null && b.ok && b.input.pagePath === '/search';
+})());
+check('messaging addresses and error lines lose their ids; other pages keep theirs', (() => {
+    const id = '3f2b8c1e-5a47-4d0b-9c63-1e2d4f6a8b90';
+    const p = parseFeedback({ ...good, path: `/messages/patients/${id}/${id}`, errors: [
+        { type: 'http', msg: `GET https://messaging-api.medsociety.one/v1/listings/${id}/patients/${id} → 500`, path: `/messages/${id}` },
+        { type: 'error', msg: `TypeError at /providers/${id}`, path: '/' },
+    ] });
+    return p.ok && p.input.pagePath === '/messages/patients/:id/:id' && !p.input.errors[0].msg.includes(id)
+        && p.input.errors[1].msg.includes(id) && withoutMessagingIds(`/providers/${id}`) === `/providers/${id}`;
 })());
 check('errors are capped, typed and keyed', (() => {
     const p = parseFeedback({ ...good, errors: [{ type: 'error', msg: 'boom', path: '/providers/3f2b8c1e-5a47-4d0b-9c63-1e2d4f6a8b90' }, { type: 'x', msg: 'bad' }, ...Array(20).fill({ type: 'http', msg: 'GET /a → 500', path: '/' })] });

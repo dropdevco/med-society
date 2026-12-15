@@ -1,0 +1,264 @@
+// Alerts: telling someone that something is waiting for them, and where to tell them.
+//
+// An alert never carries a message, a summary, a name or who wrote: only that something
+// is waiting, on a phone number or an e-mail address (ADR 0017). Who is told (ADR 0020):
+// the front desk when a patient writes without asking for anyone; whoever is mentioned; a
+// doctor when they are added to a patient; the patient when the clinic answers (not for a
+// team note); the clinic's urgent contacts, at once, when a patient message is flagged urgent
+// (ADR 0021). Where it goes:
+//   - a doctor: that doctor's own alert contacts;
+//   - the front desk: the clinic's alert contacts (it can keep several);
+//   - a listing that has set none up, claimed or not: the phone and e-mail on its public page;
+//   - a doctor with neither: the clinic's, so the patient isn't left waiting;
+//   - the patient: their account's e-mail.
+// One alert per conversation and recipient until they open it, and none to someone who
+// has it open as it happens. Alerts are always recorded here. They are sent, through GHL,
+// only when sending is switched on (alert-sender.ts); otherwise `sending` is false and
+// `sentAt` stays null.
+import type { RequestContext } from './context.js';
+import { audit } from './audit.js';
+import { isRefusal, withContext, type Db, type Tx } from './db.js';
+import { HttpError, forbidden, invalid, notFound } from './errors.js';
+import type { AlertSender, AlertToSend } from './alert-sender.js';
+import type { ClinicDoctors } from './doctors.js';
+import type { ListingContact, ListingDirectory } from './listings.js';
+import type { Presence } from './presence.js';
+
+export const CHANNELS = ['phone', 'email'] as const;
+export type Channel = (typeof CHANNELS)[number];
+export type AlertReason = 'patient_wrote' | 'clinic_wrote' | 'mentioned' | 'connected' | 'urgent';
+
+/** A clinic's front desk can keep several; this is a ceiling, not a target. */
+const MAX_CONTACTS = 10;
+
+/** Whether this person keeps a listing's alert contacts: its team, or the doctor whose listing it is. */
+export function managesAlerts(ctx: RequestContext, listingId: string): boolean {
+    return ctx.providerIds.includes(listingId) || ctx.doctorLinks.some((l) => l.split(':')[1] === listingId);
+}
+
+/** A phone number or e-mail as typed, tidied; throws 400 naming `value` if it isn't one. */
+export function cleanContact(channel: Channel, raw: string): string {
+    if (channel === 'phone') {
+        // Spaces, dashes, dots and brackets are how people write numbers; the number itself is digits.
+        const value = raw.replace(/[\s().-]/g, '');
+        if (!/^\+?\d{8,15}$/.test(value)) throw invalid('value');
+        return value;
+    }
+    const value = raw.trim().toLowerCase();
+    if (value.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)) throw invalid('value');
+    return value;
+}
+
+interface ContactRow { id: string; channel: Channel; value: string; label: string | null; urgent: boolean; created_at: Date }
+interface AlertRow {
+    id: string; conversation_id: string; provider_id: string; recipient_id: string; reason: AlertReason; channel: Channel; destination: string;
+    source: 'settings' | 'listing' | 'clinic' | 'account'; created_at: Date; cleared_at: Date | null; sent_at: Date | null;
+    send_error: string | null; sent_test: boolean;
+}
+
+const contactJson = (c: ContactRow) => ({ id: c.id, channel: c.channel, value: c.value, label: c.label, urgent: c.urgent });
+
+/**
+ * A listing's alert settings: the contacts it keeps, the phone and e-mail on its public
+ * page (used while it keeps none), and its latest alerts, newest first. For whoever keeps
+ * the listing's contacts; anyone else gets 403.
+ */
+export async function readAlerts(
+    tx: Tx, ctx: RequestContext, requestId: string, listingId: string, onListing: ListingContact[], sender: AlertSender | null,
+) {
+    if (!managesAlerts(ctx, listingId)) throw forbidden('not_yours');
+    const contacts = (await tx.query<ContactRow>(
+        `select id, channel, value, label, urgent, created_at from messaging.alert_contacts
+          where owner_kind = 'listing' and owner_id = $1 order by created_at, channel desc, value`,
+        [listingId],
+    )).rows;
+    const recent = (await tx.query<AlertRow>(
+        `select id, conversation_id, provider_id, recipient_id, reason, channel, destination, source, created_at, cleared_at, sent_at, send_error, sent_test
+           from messaging.alerts
+          where recipient_kind = 'listing' and (recipient_id = $1 or (source = 'clinic' and provider_id = $1))
+            -- Never alerts about your own conversation as a patient (urgent flags, asks, care team).
+            and not exists (select 1 from messaging.conversations c
+                             where c.id = conversation_id and c.patient_user_id = messaging.app_user())
+          order by created_at desc, id limit 30`,
+        [listingId],
+    )).rows;
+    await audit(tx, ctx, requestId, 'alerts.open', { providerId: listingId });
+    return {
+        // false: alerts are only recorded. testing: what is sent goes to the test recipient, not to `to`.
+        sending: sender !== null,
+        testing: sender?.test ?? false,
+        contacts: contacts.map(contactJson),
+        // Where alerts go while the listing keeps no contacts of its own.
+        onListing,
+        recent: recent.map((a) => ({
+            id: a.id,
+            at: a.created_at.toISOString(),
+            reason: a.reason,
+            channel: a.channel,
+            // A doctor told through the clinic's list sees that it went there, not the clinic's numbers.
+            to: a.source === 'clinic' && !ctx.providerIds.includes(a.provider_id) ? null : a.destination,
+            source: a.source,
+            // An alert for one of the clinic's doctors that came to the clinic because the doctor has no contact.
+            forDoctorId: a.recipient_id === listingId ? null : a.recipient_id,
+            threadId: a.conversation_id,
+            clearedAt: a.cleared_at?.toISOString() ?? null,
+            sentAt: a.sent_at?.toISOString() ?? null,
+            // Sent to the test recipient instead of `to`; or a short reason it was not sent.
+            sentTest: a.sent_test,
+            sendError: a.send_error,
+        })),
+    };
+}
+
+export async function addContact(
+    tx: Tx, ctx: RequestContext, requestId: string, listingId: string,
+    input: { channel: Channel; value: string; label: string | null },
+) {
+    if (!managesAlerts(ctx, listingId)) throw forbidden('not_yours');
+    // Adds to one listing's list take turns (until this transaction ends), so two at the same
+    // moment can't both pass the count below and go past the limit.
+    await tx.query(`select pg_advisory_xact_lock(hashtextextended('messaging.alert_contacts:' || $1, 0))`, [listingId]);
+    const count = (await tx.query<{ n: number }>(
+        `select count(*)::int as n from messaging.alert_contacts where owner_kind = 'listing' and owner_id = $1`, [listingId],
+    )).rows[0]?.n ?? 0;
+    if (count >= MAX_CONTACTS) throw new HttpError(400, 'too_many_contacts');
+    let row: ContactRow | undefined;
+    try {
+        row = (await tx.query<ContactRow>(
+            `insert into messaging.alert_contacts (owner_kind, owner_id, channel, value, label, added_by)
+             values ('listing', $1, $2, $3, $4, messaging.app_user())
+             on conflict (owner_kind, owner_id, channel, value) do nothing
+             returning id, channel, value, label, urgent, created_at`,
+            [listingId, input.channel, input.value, input.label],
+        )).rows[0];
+    } catch (err) {
+        if (isRefusal(err)) throw forbidden('not_yours');
+        throw err;
+    }
+    if (!row) throw new HttpError(409, 'already_added');
+    await audit(tx, ctx, requestId, 'alerts.contact_add', { providerId: listingId });
+    return { contact: contactJson(row) };
+}
+
+/** Mark a contact as one told about urgent messages, or not. 404 for a contact this person doesn't keep. */
+export async function setContactUrgent(tx: Tx, ctx: RequestContext, requestId: string, contactId: string, urgent: boolean) {
+    const row = (await tx.query<{ owner_id: string }>(
+        `select owner_id from messaging.alert_contacts where id = $1 and owner_kind = 'listing'`, [contactId],
+    )).rows[0];
+    if (!row) throw notFound();
+    try {
+        await tx.query('select messaging.set_contact_urgent($1, $2)', [contactId, urgent]);
+    } catch (err) {
+        if (isRefusal(err)) throw notFound();
+        throw err;
+    }
+    await audit(tx, ctx, requestId, 'alerts.contact_urgent', { providerId: row.owner_id });
+    const c = (await tx.query<ContactRow>('select id, channel, value, label, urgent, created_at from messaging.alert_contacts where id = $1', [contactId])).rows[0]!;
+    return { contact: contactJson(c) };
+}
+
+export async function removeContact(tx: Tx, ctx: RequestContext, requestId: string, contactId: string) {
+    // Row-level security hides contacts this person doesn't keep: those are simply not found.
+    const gone = (await tx.query<{ owner_id: string }>(
+        `delete from messaging.alert_contacts where id = $1 and owner_kind = 'listing' returning owner_id`, [contactId],
+    )).rows[0];
+    if (!gone) throw notFound();
+    await audit(tx, ctx, requestId, 'alerts.contact_remove', { providerId: gone.owner_id });
+    return { ok: true };
+}
+
+interface Queued { status: 'queued' | 'waiting' | 'needs_listing' | 'nowhere' | 'nothing_new' | 'capped'; listingId: string; clinicId: string; alerts?: AlertToSend[] }
+
+type AlertApp = { db: Db; listings: ListingDirectory; doctors?: ClinicDoctors; presence: Presence; sender?: AlertSender | null; sendInline?: boolean };
+
+/**
+ * Record an alert for what just happened in a conversation, as the person who did it.
+ * `recipient`: the listing to tell (the conversation's listing for its front desk, or a
+ * doctor's); null for the patient ('clinic_wrote'). Best effort and after the fact: the
+ * message is already stored, so a failure here is logged (by request id, never with a
+ * destination) and nothing else changes.
+ */
+export async function queueAlert(
+    app: AlertApp, ctx: RequestContext, requestId: string, conversationId: string, reason: AlertReason, recipient: string | null,
+): Promise<Queued['status'] | 'watching' | 'failed'> {
+    try {
+        // The person it is for has the conversation open right now: they have seen it, no need to
+        // tell them. An urgent message is told regardless: whoever is on call may not be looking.
+        if (reason !== 'urgent' && (reason === 'clinic_wrote' ? app.presence.watching(conversationId, 'patient')
+            : recipient !== null && app.presence.watching(conversationId, 'clinic', recipient))) return 'watching';
+
+        const ask = (onListing: ListingContact[] | null, onClinic: ListingContact[] | null) =>
+            withContext(app.db, ctx, async (tx) => (await tx.query<{ r: Queued }>(
+                'select messaging.queue_alert($1, $2, $3::jsonb, $4::jsonb, $5) as r',
+                [conversationId, reason, onListing ? JSON.stringify(onListing) : null, onClinic ? JSON.stringify(onClinic) : null,
+                    reason === 'clinic_wrote' ? null : recipient],
+            )).rows[0]!.r);
+
+        let out = await ask(null, null);
+        if (out.status === 'needs_listing') {
+            // The recipient keeps no alert contacts: their public listing's phone and e-mail,
+            // and for a doctor with neither, the clinic's as the last resort.
+            const onListing = await app.listings.contacts(out.listingId);
+            const onClinic = onListing.length === 0 && out.listingId !== out.clinicId ? await app.listings.contacts(out.clinicId) : null;
+            out = await ask(onListing, onClinic);
+        }
+        // Held back by the hourly ceiling: said in the log (by request id only), so it is never silent.
+        if (out.status === 'capped') console.warn(`[messaging] ${requestId} alert held back: 60 an hour already went to that recipient`);
+        // Sending takes a second or two with GHL, so the person who wrote is not kept
+        // waiting for it (unless asked to, in tests).
+        if (out.status === 'queued' && app.sender && out.alerts?.length) {
+            const sending = sendAlerts(app.db, app.sender, ctx, requestId, out.alerts);
+            if (app.sendInline) await sending;
+        }
+        return out.status;
+    } catch (err) {
+        console.error(`[messaging] ${requestId} alert not recorded:`, err instanceof Error ? err.message : 'unknown error');
+        return 'failed';
+    }
+}
+
+/**
+ * Everyone to tell about a message just stored: the patient when the clinic answered (not
+ * for a team note); whoever the writer mentioned, else the front desk when the patient wrote.
+ * Never the writer about their own message.
+ */
+export async function alertForMessage(
+    app: AlertApp, ctx: RequestContext, requestId: string, conversationId: string,
+    m: { duplicate: boolean; side: 'patient' | 'clinic'; teamOnly: boolean; mentions: string[]; listingId: string; writerActsFor: string[] },
+): Promise<void> {
+    if (m.duplicate) return;
+    // A doctor named who no longer works at the clinic (still on the care team, since leaving in
+    // Supabase changes nothing here) is not told: they can no longer read the conversation.
+    // If Supabase can't say who still works there, everyone named is told, and for a patient's
+    // message the front desk too, so someone who can answer always is (the alert must not fail
+    // a message already stored).
+    let listFailed = false;
+    const atClinic = m.mentions.some((to) => to !== m.listingId) && app.doctors
+        ? await app.doctors.list(m.listingId).then((ds) => new Set(ds.map((d) => d.doctorId)), () => { listFailed = true; return null; }) : null;
+    const stillThere = (to: string) => to === m.listingId || !atClinic || atClinic.has(to);
+    if (m.side === 'patient') {
+        // Whoever they named who is still there; the front desk when nobody named is.
+        const named = m.mentions.filter(stillThere);
+        const told = named.length && !listFailed ? named : [...new Set([...named, m.listingId])];
+        for (const to of told) await queueAlert(app, ctx, requestId, conversationId, 'patient_wrote', to);
+        return;
+    }
+    if (!m.teamOnly) await queueAlert(app, ctx, requestId, conversationId, 'clinic_wrote', null);
+    for (const to of m.mentions) {
+        if (!m.writerActsFor.includes(to) && stillThere(to)) await queueAlert(app, ctx, requestId, conversationId, 'mentioned', to);
+    }
+}
+
+/** Send each alert just recorded and write down what became of it. Never throws: an alert is best effort. */
+async function sendAlerts(db: Db, sender: AlertSender, ctx: RequestContext, requestId: string, alerts: AlertToSend[]): Promise<void> {
+    for (const alert of alerts) {
+        try {
+            const result = await sender.deliver(alert);
+            await withContext(db, ctx, (tx) => tx.query(
+                'select messaging.alert_sent($1, $2, $3)', [alert.id, result.ok ? null : result.error, result.ok ? result.test : false],
+            ));
+        } catch (err) {
+            console.error(`[messaging] ${requestId} alert not sent:`, err instanceof Error ? err.message : 'unknown error');
+        }
+    }
+}

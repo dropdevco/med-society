@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import type { Provider } from '../../types/provider';
@@ -12,6 +12,11 @@ import { IconCheck, IconPhone } from '../icons/Icons';
 import { Select } from '../form/Select';
 import { TRIPS_ON } from '../../utils/trips';
 import { CITY } from '../../utils/itinerary';
+import {
+    MESSAGING_DEMO, MESSAGING_ON, MessagingError, messagingApi, newClientId, openDemoPicker, useMessagingAvailability, useMessagingMe, type Thread,
+} from '../../lib/messaging';
+import { NO_CAPTURE } from '../../lib/analyticsPrivacy';
+import { ensureConsent } from '../messages/consent';
 
 const MAX_MESSAGE = 1000;
 /** The character count only appears when the limit is in sight; until then it is noise. */
@@ -125,17 +130,57 @@ function ClinicAvatar({ provider }: { provider: Provider }) {
  * with their email already filled in as the way to reach them, when they come
  * back. Asking for the account at the moment of sending — after the question is
  * written — rather than in front of an empty box.
+ *
+ * With messaging on (VITE_MESSAGING=on) the same box opens or continues the
+ * patient's conversation with the clinic's front desk (messaging/api) instead
+ * of e-mailing the team: no reply address is asked for, nothing is tracked,
+ * and the message text stays in the messaging database. On a doctor's page the
+ * message goes to the doctor's clinic, marked as about the doctor.
  */
-export function InquiryForm({ provider, onSent, doctors = [] }: {
+export function InquiryForm({ provider, onSent, doctors = [], clinics = [] }: {
     provider: Provider;
     onSent?: () => void;
     /** On a clinic page: its doctors, so the patient can say who they want to see. */
     doctors?: { id: string; name: string }[];
+    /** On a doctor's page: the clinics they work at (messaging writes to the clinic). */
+    clinics?: { id: string; name: string }[];
 }) {
     const { t, i18n } = useTranslation();
     const navigate = useNavigate();
     const uid = useId();
-    const { user, loading: checkingSession } = useSession();
+    const { user: sessionUser, loading: sessionLoading } = useSession();
+    const messaging = MESSAGING_ON;
+    // With messaging on, this box shows the conversation: keep analytics' click capture off it.
+    const noCapture = messaging ? ` ${NO_CAPTURE}` : '';
+    const msg = useMessagingMe();
+    // Messaging paused, stopped or not answering: the box stays, with what they wrote, and can't send.
+    const availability = useMessagingAvailability();
+    const unavailable = messaging && availability === 'unavailable';
+    // In the local demo, the person picked in the "Sign in as" bar is the account.
+    const demoName = msg.me ? msg.me.demo?.name ?? '' : null;
+    const demoUser = useMemo(() => (demoName === null ? null : { email: '', user_metadata: { full_name: demoName } }), [demoName]);
+    const user = MESSAGING_DEMO ? demoUser : sessionUser;
+    const checkingSession = MESSAGING_DEMO ? msg.loading : sessionLoading;
+
+    // Messaging: who receives it. A doctor who works at a clinic is reached through its front desk.
+    const [chosenClinic, setChosenClinic] = useState('');
+    const viaClinic = messaging && clinics.length > 0;
+    const target = viaClinic ? clinics.find((c) => c.id === chosenClinic) ?? clinics[0]! : { id: provider.id, name: provider.name };
+    const clientId = useRef<string | null>(null);
+    const [threadId, setThreadId] = useState<string | null>(null);
+    const [existing, setExisting] = useState<{ listing: string; thread: string } | null>(null);
+    const signedInForMessaging = messaging && Boolean(msg.me);
+    useEffect(() => {
+        if (!signedInForMessaging) return;
+        let live = true;
+        messagingApi<{ threads: Thread[] }>('GET', `/threads?listing=${target.id}&view=all`)
+            .then(({ threads }) => {
+                const mine = threads.find((th) => th.me.role === 'patient');
+                if (live) setExisting(mine ? { listing: target.id, thread: mine.id } : null);
+            })
+            .catch(() => { /* the box still works without the shortcut */ });
+        return () => { live = false; };
+    }, [signedInForMessaging, target.id]);
 
     // A message written before signing up, restored once; see lib/inquiryDraft.ts.
     const [draft] = useState(() => loadDraft(provider.id));
@@ -164,7 +209,8 @@ export function InquiryForm({ provider, onSent, doctors = [] }: {
     const kind = detectKind(contact);
     const errors = {
         name: name.trim().length < 2 ? t('inquiry.errName') : '',
-        contact: contactValid(contact) ? '' : t('inquiry.errContact'),
+        // Messaging answers inside MedSociety: no reply address is asked for.
+        contact: messaging || contactValid(contact) ? '' : t('inquiry.errContact'),
         message:
             message.trim().length < 5
                 ? t('inquiry.errMessage')
@@ -225,8 +271,10 @@ export function InquiryForm({ provider, onSent, doctors = [] }: {
             textRef.current?.focus();
             return;
         }
-        track('inquiry_login_prompt', { provider_id: provider.id, mode });
         saveDraft(provider.id, { message });
+        // Local demo: "signing in" is picking an invented person in the demo bar.
+        if (MESSAGING_DEMO) return openDemoPicker();
+        if (!messaging) track('inquiry_login_prompt', { provider_id: provider.id, mode });
         const next = encodeURIComponent(`/providers/${provider.id}`);
         navigate(`/login?${mode === 'up' ? 'mode=signup&' : ''}next=${next}`);
     };
@@ -234,12 +282,46 @@ export function InquiryForm({ provider, onSent, doctors = [] }: {
     async function submit(e?: FormEvent) {
         e?.preventDefault();
         if (!user) return goAuth('up');
-        if (inFlight.current || status === 'sending') return;
+        if (inFlight.current || status === 'sending' || unavailable) return;
         setTouched({ name: true, contact: true, message: true });
         if (errors.name || errors.contact || errors.message) return;
 
         inFlight.current = true;
+        // Messaging: a patient agrees to the privacy notice before their first message goes.
+        // If they'd rather not, the message stays written and nothing is sent.
+        if (messaging && !(await ensureConsent())) {
+            inFlight.current = false;
+            return;
+        }
         setStatus('sending');
+
+        if (messaging) {
+            // One id per message, kept across retries, so a retried send is stored once.
+            clientId.current ??= newClientId();
+            try {
+                const out = await messagingApi<{ thread: Thread }>('POST', '/threads', {
+                    listingId: target.id,
+                    displayName: name.trim(),
+                    body: message.trim(),
+                    clientId: clientId.current,
+                    // On a doctor's page: about that doctor. On a clinic's page: the doctor picked, if any.
+                    ...(viaClinic ? { aboutDoctorId: provider.id } : chosenPractitioner ? { aboutDoctorId: chosenPractitioner } : {}),
+                });
+                clientId.current = null;
+                setThreadId(out.thread.id);
+                clearDraft(provider.id);
+                setStatus('sent');
+                onSent?.();
+            } catch (err) {
+                const e = err instanceof MessagingError ? err : new MessagingError(0, 'network');
+                setErrorKind(e.status === 0 ? 'network' : e.status === 401 ? 'auth' : e.status === 429 ? 'too_many' : 'server');
+                setStatus('error');
+            } finally {
+                inFlight.current = false;
+            }
+            return;
+        }
+
         const result = await sendInquiry({
             providerId: provider.id,
             providerName: provider.name,
@@ -271,7 +353,7 @@ export function InquiryForm({ provider, onSent, doctors = [] }: {
         // What the patient wrote, sent as their own bubble, then our answer —
         // so "sent" looks like a message that went, not a form that cleared.
         return (
-            <div className="inq inq-sent" role="status">
+            <div className={`inq inq-sent${noCapture}`} role="status">
                 <span className="inq-sr">{t('inquiry.successTitle')}</span>
                 <div className="inq-line is-out">
                     <div className="inq-bubble is-out">{message.trim()}</div>
@@ -284,14 +366,19 @@ export function InquiryForm({ provider, onSent, doctors = [] }: {
                     <div className="inq-bubble is-in">
                         <span className="inq-sender">MedSociety</span>
                         <p>
-                            {t('inquiry.successReply', {
-                                name: name.trim().split(/\s+/)[0],
-                                clinic: provider.name,
-                                contact: contact.trim(),
-                            })}
+                            {messaging
+                                ? t('messaging.sentReply', { name: name.trim().split(/\s+/)[0], clinic: target.name })
+                                : t('inquiry.successReply', {
+                                    name: name.trim().split(/\s+/)[0],
+                                    clinic: provider.name,
+                                    contact: contact.trim(),
+                                })}
                         </p>
                     </div>
                 </div>
+                {messaging && threadId && (
+                    <Link className="inq-plan" to={`/messages/${threadId}`}>{t('messaging.continue')} →</Link>
+                )}
                 {/* My trips (T2): the question can sit in a trip until the clinic gives a date. */}
                 {TRIPS_ON && (
                     <Link className="inq-plan" to={`/trips?plan=${encodeURIComponent(provider.id)}`}>
@@ -318,15 +405,24 @@ export function InquiryForm({ provider, onSent, doctors = [] }: {
                 : t('inquiry.errorGeneric');
 
     return (
-        <form ref={formRef} className="inq" onSubmit={submit} noValidate aria-busy={sending}>
+        <form ref={formRef} className={`inq${noCapture}`} onSubmit={submit} noValidate aria-busy={sending}>
             <h3 className="inq-sr">{t('inquiry.messageTitle', { clinic: provider.name })}</h3>
 
-            {/* The clinic speaks first. */}
+            {messaging && user && existing?.listing === target.id && (
+                <p className="inq-existing">
+                    <span>{t('messaging.existing')}</span>
+                    <Link to={`/messages/${existing.thread}`}>{t('messaging.open')}</Link>
+                </p>
+            )}
+
+            {/* The clinic speaks first. With messaging on a doctor's page, it is the doctor's clinic. */}
             <div className="inq-line is-in">
-                <ClinicAvatar provider={provider} />
+                {viaClinic
+                    ? <span className="inq-avatar ms-mono" style={{ ['--mono-h' as string]: `${hueOf(target.id)}deg` } as React.CSSProperties} aria-hidden="true">{initialsOf(target.name)}</span>
+                    : <ClinicAvatar provider={provider} />}
                 <div className="inq-bubble is-in">
-                    <span className="inq-sender">{provider.name}</span>
-                    <p>{t('inquiry.greeting')}</p>
+                    <span className="inq-sender">{target.name}</span>
+                    <p>{!messaging ? t('inquiry.greeting') : viaClinic ? t('messaging.greetingDoctor', { doctor: provider.name }) : t('messaging.greeting')}</p>
                 </div>
             </div>
 
@@ -355,6 +451,17 @@ export function InquiryForm({ provider, onSent, doctors = [] }: {
                     <Select id={`${uid}-doctor`} value={chosenPractitioner} disabled={sending} onChange={(v) => setChosenPractitioner(v)}>
                         <option value="">{t('inquiry.doctorAny')}</option>
                         {doctors.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+                    </Select>
+                    {messaging && <span className="inq-doctor-hint">{t('messaging.doctorHint')}</span>}
+                </div>
+            )}
+
+            {/* Messaging, on the page of a doctor who works at more than one clinic: which front desk. */}
+            {viaClinic && clinics.length > 1 && (
+                <div className="inq-doctor">
+                    <label htmlFor={`${uid}-clinic`}>{t('messaging.sendTo')}</label>
+                    <Select id={`${uid}-clinic`} value={target.id} disabled={sending} onChange={(v) => setChosenClinic(v)}>
+                        {clinics.map((c) => <option key={c.id} value={c.id}>{t('messaging.sendToFrontDesk', { clinic: c.name })}</option>)}
                     </Select>
                 </div>
             )}
@@ -433,6 +540,7 @@ export function InquiryForm({ provider, onSent, doctors = [] }: {
                             <p id={`${uid}-name-msg`} className="inq-msg is-error" aria-live="polite">{show('name')}</p>
                         </div>
 
+                        {!messaging && (
                         <div className={`inq-field${show('contact') ? ' is-invalid' : ''}`}>
                             <div className="inq-field-row">
                                 {kind === 'email' ? <MailIcon /> : <IconPhone size={18} weight={1.9} />}
@@ -459,11 +567,21 @@ export function InquiryForm({ provider, onSent, doctors = [] }: {
                                 {show('contact') || hint}
                             </p>
                         </div>
+                        )}
                     </>
                 )}
             </div>
 
-            {status === 'error' && (
+            {unavailable && (
+                <div className="inq-error" role="status">
+                    <div>
+                        <strong>{t('messaging.unavailable.title')}</strong>
+                        <span>{t('messaging.unavailable.box')}</span>
+                    </div>
+                </div>
+            )}
+
+            {status === 'error' && !unavailable && (
                 <div className="inq-error" role="alert">
                     <div>
                         <strong>{t('inquiry.errorTitle')}</strong>
@@ -480,7 +598,7 @@ export function InquiryForm({ provider, onSent, doctors = [] }: {
             {user || checkingSession ? (
                 // While the session is still being restored this is the same button,
                 // inert, so a signed-in patient never sees the sign-up prompt flash by.
-                <button type="submit" className="inq-submit" disabled={sending || checkingSession}>
+                <button type="submit" className="inq-submit" disabled={sending || checkingSession || unavailable}>
                     {sending ? <span className="inq-spinner" aria-hidden="true" /> : <SendIcon />}
                     {sending ? t('inquiry.sending') : t('inquiry.submit')}
                 </button>
@@ -500,7 +618,9 @@ export function InquiryForm({ provider, onSent, doctors = [] }: {
                 </div>
             )}
 
-            <p className="inq-privacy">{t('inquiry.privacy')}</p>
+            {/* Where a patient writes to a clinic: this is not where emergencies go. */}
+            {messaging && <p className="msg-emergency inq-emergency">{t('messaging.emergency')}</p>}
+            <p className="inq-privacy">{messaging ? t('messaging.privacy') : t('inquiry.privacy')}</p>
         </form>
     );
 }

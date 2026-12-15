@@ -1,0 +1,76 @@
+# Messaging on AWS
+
+How the messaging database and API run on AWS for the pilot ([ADR 0023](../../docs/adr/0023-messaging-hosting-on-aws.md)): one CloudFormation stack in us-west-2 (Oregon) and a few scripts that use the AWS CLI. Nothing here holds a secret, and nothing is created in AWS until you run `stack.sh`.
+
+**Creating the stack starts paid services, about $28–31 a month while running and about $6 while stopped. Tell David before creating it.**
+
+## What it creates
+
+| Piece | What | Monthly (14 Dec 2026 prices) |
+|---|---|---|
+| Database | RDS PostgreSQL 17, db.t4g.micro, one zone, 20 GB gp3, encrypted, 7 days of backups, private, encrypted connections only | $14 |
+| API server | EC2 t4g.micro (ARM), Amazon Linux 2023, the API behind Caddy (HTTPS, Let's Encrypt), only port 443 open, reached by Session Manager (no SSH) | $6.77 |
+| Fixed address | So the DNS record survives stop and start | $3.65 |
+| Audit trail | CloudTrail for every action in the account, kept 6 years | about $0 |
+| Threat detection | GuardDuty, with database sign-in monitoring | $2–5 |
+| Alerts | E-mail for GuardDuty findings and sensitive changes; a budget alert at 50% and 100% | $0 |
+| Settings | Parameter Store under `/medsociety/messaging/` (the GHL token encrypted) | $0 |
+
+The API signs in to the database with the server's AWS identity (no password on the server). Encryption uses AWS-managed keys.
+
+## First time
+
+You need:
+- the AWS CLI, signed in to DropDev's account;
+- the [Session Manager plugin](https://docs.aws.amazon.com/systems-manager/latest/userguide/session-manager-working-with-install-plugin.html);
+- Docker (for `psql`).
+
+Before any real patient data, accept the AWS Business Associate Addendum in AWS Artifact. That moves the account to paid billing, which is why the budget alert comes with the stack.
+
+0. `cp messaging/infra/target.env.example messaging/infra/target.env` and fill it in. It holds:
+   - the AWS profile and the account's id;
+   - the region;
+   - the API address;
+   - the alert e-mail.
+
+   It is ignored by git, so the account id stays out of this public repository. Every script refuses to run while a value is still a placeholder, or when the profile is signed in to another account.
+1. `bash messaging/infra/stack.sh`. It shows the account, region, address and e-mail, asks you to confirm, then asks for a database admin password (20+ characters). Save the password in the password manager first; nothing else keeps it. It takes about 15 minutes.
+2. Confirm the subscription e-mail AWS sends to the alert address.
+3. Add a DNS **A** record for the API address, pointing at the `ApiAddress` the script prints. Caddy gets its certificate on its own once the record resolves.
+4. `bash messaging/infra/settings.sh`: the Supabase URL and public key, the site URL, and whether alerts are sent. If they are, it also asks for the GHL token and a test e-mail.
+5. `bash messaging/infra/migrate.sh`: applies `messaging/db/migrations` and the API's sign-in role (`rds-roles.sql`) through an encrypted tunnel. psql asks for the admin password.
+6. `bash messaging/infra/release.sh`: builds the API, uploads it and starts it.
+7. `bash messaging/infra/status.sh`: everything running, and the API answering 200 at `/v1/health`.
+8. In Vercel, set `VITE_MESSAGING_API_URL=https://<API address>` for the **Production** environment only (and `VITE_MESSAGING=on` when messaging is released). Preview deployments then have no messaging API and show messages as temporarily unavailable, so a preview never writes to the pilot's database. Development uses the local database (`npm run messaging:dev`). `vercel.json` already allows `https://messaging-api.medsociety.one` in the CSP; change both if the address differs.
+
+From here on, every database change is a new numbered migration (ADR 0017): `0001_messaging.sql` is no longer edited in place.
+
+## Day to day
+
+| Command | What it does |
+|---|---|
+| `bash messaging/infra/stop.sh` | Stops the server and the database between tests (while stopped, patients' deletions wait: they run at the next start), and keeps the database stopped (AWS starts a stopped database after 7 days; a daily schedule stops it again). The site shows messages as temporarily unavailable meanwhile. **Never during the pilot;** to stop messaging during the pilot, pause it |
+| `bash messaging/infra/start.sh` | Starts both (the database takes 5–10 minutes) and turns the keep-stopped schedule off. Starts paused if it was paused |
+| `bash messaging/infra/status.sh` | Database, server, schedule, whether messaging is paused, and what the API answers |
+| `bash messaging/infra/pause.sh` | Pauses messaging without stopping AWS: the site shows "Messages are temporarily unavailable", nothing is read or written, and the hourly sweeps keep running. For when something is wrong. Restarts the API (a few seconds) |
+| `bash messaging/infra/resume.sh` | Turns messaging back on; the site notices within 30 seconds |
+| `bash messaging/infra/release.sh` | A new version of the API |
+| `bash messaging/infra/release.sh --restart` | Restarts the API (after `settings.sh`) |
+| `bash messaging/infra/stack.sh` | Applies changes to `messaging.yaml` (keeps the password and settings) |
+
+To look at the server: `aws ssm start-session --region us-west-2 --target <ApiServerId>`. The API's log is `journalctl -u messaging-api`, and it holds request ids, never message text.
+
+A stack update that brings a newer Amazon Linux image replaces the server. It holds no data, so run `release.sh` again afterwards.
+
+## Security checks
+
+- **Monthly, and before the pilot,** run [Prowler](https://github.com/prowler-cloud/prowler) with read-only credentials: `prowler aws --region us-west-2 --compliance hipaa_aws`. Fix or record every high finding.
+- **Someone named reads the alert e-mails** (GuardDuty findings of medium severity or higher, any use of the root user in this region, and sensitive changes: network rules and routes, the database and its snapshots and exports, the audit trail, GuardDuty's settings, S3 access).
+- **What the alerts don't cover yet, and monitoring not set up,** are listed in the private review notes (ask Isaac). Protect the root user with MFA and keep its keys deleted.
+- Turn on MFA for every AWS sign-in, and don't use the root account day to day.
+
+## If something exists already
+
+- **A GuardDuty detector already in the region:** stack creation fails. Delete the `Detector` resource from the template, or remove the old detector.
+- **Another CloudTrail trail in the account:** the first trail's management events are free, but a second one's are billed. Remove the `Trail` from the template if the account already has one.
+- **Deleting the stack** keeps a final database snapshot, and keeps the release and audit buckets (`Retain`). Deletion protection on the database has to be turned off first. **Delete that final snapshot within 7 days** (or once its data is safely elsewhere): the privacy notice tells patients that deleted information stays in backups for at most 7 more days, and a kept snapshot would hold it for good.

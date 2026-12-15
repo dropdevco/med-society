@@ -53,6 +53,29 @@ export function loadDraft(providerId: string): InquiryDraft | null {
     }
 }
 
+/** Drafts past their 48 hours, for every listing: run when the site starts, so a message
+ *  written before signing up never stays on a shared computer longer than that. */
+export function clearOldDrafts(): void {
+    try {
+        for (let i = localStorage.length - 1; i >= 0; i--) {
+            const k = localStorage.key(i);
+            if (k?.startsWith('ms-inquiry-draft:')) loadDraft(k.slice('ms-inquiry-draft:'.length));
+        }
+    } catch { /* storage unavailable: nothing to clear */ }
+}
+
+/** Every kept draft: on signing out, so a question written on a shared computer goes with the person. */
+export function clearAllDrafts(): void {
+    try {
+        for (let i = localStorage.length - 1; i >= 0; i--) {
+            const k = localStorage.key(i);
+            if (k?.startsWith('ms-inquiry-draft:')) localStorage.removeItem(k);
+        }
+    } catch {
+        // nothing to clear
+    }
+}
+
 export function clearDraft(providerId: string): void {
     try {
         localStorage.removeItem(key(providerId));

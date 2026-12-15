@@ -1,5 +1,6 @@
 import { supabase } from './supabase';
 import { track } from './posthog';
+import { clearAllDrafts } from './inquiryDraft';
 
 /**
  * Sign-in, sign-up and sign-out, as functions that never throw.
@@ -129,7 +130,12 @@ export async function hasPasskey(): Promise<boolean> {
 
 export async function signOut(): Promise<void> {
     track('sign_out');
-    await supabase?.auth.signOut();
+    clearAllDrafts();
+    if (!supabase) return;
+    // Signing out everywhere needs Supabase to answer; if it doesn't, the session would stay on
+    // this computer while the person thinks they left. Then sign out here at least.
+    const { error } = await supabase.auth.signOut();
+    if (error) await supabase.auth.signOut({ scope: 'local' });
 }
 
 // Claiming a listing lives in ./claims.ts (claim_submit, migration 0047).

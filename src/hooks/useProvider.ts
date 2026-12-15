@@ -4,6 +4,7 @@ import { supabase } from '../lib/supabase';
 import { fetchProviderRow } from '../lib/providerRead';
 import { normalizeProvider } from '../utils/normalizeProvider';
 import { mockProviders } from '../data/providers';
+import { demoProvider } from '../data/messagingDemo';
 
 interface ProviderResult {
     id: string;
@@ -36,12 +37,14 @@ export function useProvider(id: string | undefined): { provider: Provider | null
 
         const fallback = (): Provider | null => mockProviders.find((p) => p.id === id) ?? null;
 
-        if (!supabase) {
+        // Local messaging demo only: the invented clinics of messaging/db/seed.sql.
+        const demo = demoProvider(id);
+        if (!supabase || demo) {
             // Resolved as a microtask, like the Supabase branch below, so the
             // setState always happens inside an async callback rather than
             // synchronously in the effect body itself.
             Promise.resolve().then(() => {
-                if (live) setResult({ id, provider: fallback() });
+                if (live) setResult({ id, provider: demo ?? fallback() });
             });
             return () => { live = false; };
         }

@@ -108,6 +108,11 @@ function placePhotoDevMiddleware(mode: string): Plugin {
 }
 
 // https://vite.dev/config/
+// Messaging's local API (the demo's invented people, or development's own database) answers only
+// on this computer: with messaging on, the dev server listens only here and proxies to it; with
+// it off, there is no proxy, so the site on the network never passes requests to that API.
+const messagingOn = (mode: string) => loadEnv(mode, process.cwd(), 'VITE_').VITE_MESSAGING === 'on'
+
 export default defineConfig(({ mode }) => ({
     plugins: [react(), placePhotoDevMiddleware(mode)],
     define: {
@@ -126,7 +131,11 @@ export default defineConfig(({ mode }) => ({
         },
     },
     server: {
-        host: true,
+        host: messagingOn(mode) ? 'localhost' : true,
         port: 5174,
+        // Patient–clinic messaging (messaging/api) runs as its own server; development only.
+        // changeOrigin off: the API sees the address the browser used, and in the demo and
+        // development it refuses any that isn't this computer (the short form would rewrite it).
+        proxy: messagingOn(mode) ? { '/messaging-api': { target: 'http://127.0.0.1:5190', changeOrigin: false } } : undefined,
     },
 }))

@@ -110,7 +110,11 @@ export function ProviderView({ provider, titleId }: { provider: Provider; titleI
     // Messaging is the page's main action, so it sits in the wide column.
     const inquiry = (
         <div data-section="inquiry">
-            <InquiryForm provider={provider} doctors={isClinic ? team.practitioners : undefined} />
+            <InquiryForm
+                provider={provider}
+                doctors={isClinic ? team.practitioners : undefined}
+                clinics={isClinic ? undefined : team.clinics}
+            />
         </div>
     );
     // Latest first, whatever the rating: a sample picked by stars would flatter the clinic.

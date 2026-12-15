@@ -37,14 +37,25 @@ const IGNORED = /ResizeObserver loop|Script error\.?$|Non-Error promise rejectio
 /** Requests that must not be recorded: analytics, and the report itself. */
 const SKIP_URL = /\/ingest\b|\/api\/feedback\b|\/api\/form-event\b/;
 
+const UUIDS = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
+/** Messaging's pages and API: their addresses name conversations, patients and clinics. */
+const MESSAGING = /\/messages(\/|$)|messaging-api/;
+
 function push(type: RecordedError['type'], raw: unknown): void {
     try {
-        const msg = stripQuery(String(raw ?? '').replace(/\s+/g, ' ').trim()).slice(0, 300);
+        let msg = stripQuery(String(raw ?? '').replace(/\s+/g, ' ').trim()).slice(0, 300);
+        let path = window.location.pathname;
+        // On messaging's pages, or about its API, keep the shape of what failed and drop the ids,
+        // so a later report never ties a patient to a clinic.
+        if (MESSAGING.test(path) || MESSAGING.test(msg)) {
+            msg = msg.replace(UUIDS, ':id');
+            path = path.replace(UUIDS, ':id');
+        }
         if (!msg || IGNORED.test(msg)) return;
         // The same line twice in a row (a render loop) is one finding, not eight.
         const last = buffer[buffer.length - 1];
         if (last && last.msg === msg && last.type === type) return;
-        buffer.push({ type, msg, path: window.location.pathname, at: Date.now() });
+        buffer.push({ type, msg, path, at: Date.now() });
         if (buffer.length > MAX) buffer.shift();
     } catch { /* recording must never throw */ }
 }
