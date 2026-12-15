@@ -30,6 +30,6 @@ const APPOINTMENT_ERRORS: Record<string, string> = {
     admins_only: 'Only admins can send this.',
     not_signed_in: 'Sign in again, then retry.',
     not_found: 'This request no longer exists.',
-    not_configured: 'E-mail is not set up on the server (Resend settings missing). Nothing was sent.',
+    not_configured: 'E-mail is not set up on the server (the GoHighLevel token is missing). Nothing was sent.',
     send_failed: 'The e-mail service refused it. Nothing was sent; try again later.',
 };

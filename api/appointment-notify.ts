@@ -18,12 +18,19 @@
  * saving, and confirms. A wrong date is fixed by saving the right one and
  * sending again; the e-mail says to reply if anything is off.
  *
+ * ── Where it goes, and how ───────────────────────────────────────────────────
+ * To the patient's confirmed account e-mail; only when the account has none
+ * (or it is unconfirmed) to the e-mail they typed on the form, which nobody
+ * has checked. It is sent through GoHighLevel, like the claim e-mails (no
+ * Resend): the patient becomes a GHL contact and the e-mail goes out in their
+ * conversation, so their reply lands in the GHL inbox. See api/_ghlMail.ts.
+ *
  * ── Env (server-only) ───────────────────────────────────────────────────────
  *   VITE_SUPABASE_URL (or SUPABASE_URL), VITE_SUPABASE_ANON_KEY, SUPABASE_SERVICE_ROLE_KEY
- *   RESEND_API_KEY, LEAD_NOTIFY_FROM   same as api/inquiry.ts
- *   LEAD_NOTIFY_TO                     the patient's replies go here (reply_to)
+ *   GHL_PIT_MEDSOCIETY, GHL_LOCATION_MEDSOCIETY, PATIENT_EMAIL_FROM   see api/_ghlMail.ts
  */
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { ghlMailConfig, ghlSendEmail } from './_ghlMail.js';
 
 type Req = IncomingMessage & { body?: unknown };
 type Res = ServerResponse & { status: (code: number) => Res; json: (body: unknown) => void };
@@ -126,10 +133,14 @@ export function renderAppointmentEmail(a: Appointment, site = SITE): { subject: 
     return { subject, html, text };
 }
 
-/** Where the patient is answered: the e-mail they gave, else their confirmed account e-mail. */
+/**
+ * Where the e-mail goes: the patient's confirmed account e-mail first (it has been checked, so a typo on the
+ * form cannot send their appointment to a stranger), else the e-mail they typed. `accountEmail` is null
+ * unless the account's e-mail is confirmed.
+ */
 export function recipientFor(contactKind: string | null, contact: string | null, accountEmail: string | null): string | null {
-    if (contactKind === 'email' && contact && EMAIL.test(contact)) return contact;
     if (accountEmail && EMAIL.test(accountEmail)) return accountEmail;
+    if (contactKind === 'email' && contact && EMAIL.test(contact)) return contact;
     return null;
 }
 
@@ -194,10 +205,9 @@ export default async function handler(req: Req, res: Res) {
     if (!m) return res.status(401).json({ ok: false, error: 'not_signed_in' });
 
     const c = cfg();
-    const apiKey = process.env.RESEND_API_KEY;
-    const from = process.env.LEAD_NOTIFY_FROM;
-    if (!c || !apiKey || !from) {
-        console.error('[appointment-notify] not configured (Supabase service key, RESEND_API_KEY or LEAD_NOTIFY_FROM missing)');
+    const ghl = ghlMailConfig();
+    if (!c || !ghl) {
+        console.error('[appointment-notify] not configured (Supabase service key or GHL_PIT_MEDSOCIETY missing)');
         return res.status(500).json({ ok: false, error: 'not_configured' });
     }
     if (!(await isAdmin(c, m[1]))) return res.status(403).json({ ok: false, error: 'admins_only' });
@@ -212,7 +222,7 @@ export default async function handler(req: Req, res: Res) {
     if (!row.appointment_on) return res.status(409).json({ ok: false, error: 'no_date' });
 
     let account: string | null = null;
-    if (row.contact_kind !== 'email' && row.user_id && UUID.test(row.user_id)) {
+    if (row.user_id && UUID.test(row.user_id)) {
         const u = await serviceGet<{ email?: string; email_confirmed_at?: string | null }>(c, `/auth/v1/admin/users/${row.user_id}`);
         account = u?.email && u.email_confirmed_at ? u.email : null;
     }
@@ -238,19 +248,10 @@ export default async function handler(req: Req, res: Res) {
         language: row.language === 'en' ? 'en' : 'es',
         region,
     });
-    const team = (process.env.LEAD_NOTIFY_TO ?? '').split(',').map((a) => a.trim()).filter(Boolean);
     try {
-        const r = await fetch('https://api.resend.com/emails', {
-            method: 'POST',
-            headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
-            body: JSON.stringify({ from, to: [to], subject: mail.subject, html: mail.html, text: mail.text, ...(team[0] ? { reply_to: team[0] } : {}) }),
-        });
-        if (!r.ok) {
-            console.error('[appointment-notify] resend failed:', r.status, (await r.text().catch(() => '')).slice(0, 300));
-            return res.status(502).json({ ok: false, error: 'send_failed' });
-        }
+        await ghlSendEmail(ghl, { to, name: row.patient_name, subject: mail.subject, html: mail.html, source: 'MedSociety appointment' });
     } catch (e) {
-        console.error('[appointment-notify] resend threw:', String(e).slice(0, 200));
+        console.error('[appointment-notify] GHL send failed:', String(e).slice(0, 300));
         return res.status(502).json({ ok: false, error: 'send_failed' });
     }
     return res.status(200).json({ ok: true, sentTo: maskEmail(to) });

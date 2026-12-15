@@ -1,7 +1,7 @@
 /**
  * Checks for api/appointment-notify.ts: the e-mail that tells a patient the
  * appointment the team saved. Runs the real handler (the entry point Vercel
- * calls) with `fetch` stubbed, so nothing reaches Supabase, Resend or the
+ * calls) with `fetch` stubbed, so nothing reaches Supabase, GoHighLevel or the
  * network.
  *
  *   npx tsx scripts/appointment-notify-selftest.ts
@@ -12,9 +12,8 @@ const ENV = {
     VITE_SUPABASE_URL: 'https://example.supabase.co',
     SUPABASE_SERVICE_ROLE_KEY: 'service-key',
     VITE_SUPABASE_ANON_KEY: 'anon-key',
-    RESEND_API_KEY: 'resend-key',
-    LEAD_NOTIFY_FROM: 'MedSociety <hi@example.com>',
-    LEAD_NOTIFY_TO: 'team@example.com, other@example.com',
+    GHL_PIT_MEDSOCIETY: 'ghl-pit-token',
+    PATIENT_EMAIL_FROM: 'MedSociety Care <care@example.com>',
 };
 Object.assign(process.env, ENV);
 
@@ -33,7 +32,8 @@ let calls: Call[] = [];
 let admin = true;
 let row: Record<string, unknown> | null = null;
 let account: Record<string, unknown> = { email: 'account@example.com', email_confirmed_at: '2026-10-01T00:00:00Z' };
-let resendStatus = 200;
+let sendStatus = 200;
+let upsertStatus = 200;
 const tijuanaClinic = () => ({ address: 'Blvd. Agua Caliente 123, Tijuana, B.C.', region: 'sandiego-tijuana' as string | null });
 let provider = tijuanaClinic();
 
@@ -50,15 +50,22 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     if (url.includes('/rest/v1/patient_inquiries')) return new Response(JSON.stringify(row ? [row] : []), { status: 200 });
     if (url.includes('/auth/v1/admin/users/')) return new Response(JSON.stringify(account), { status: 200 });
     if (url.includes('/rest/v1/providers')) return new Response(JSON.stringify([provider]), { status: 200 });
-    if (url.includes('api.resend.com')) return new Response('{}', { status: resendStatus });
+    if (url.endsWith('/contacts/upsert')) return new Response(JSON.stringify({ contact: { id: 'contact-1' } }), { status: upsertStatus });
+    if (url.endsWith('/conversations/messages')) return new Response(JSON.stringify({ messageId: 'msg-1' }), { status: sendStatus });
     throw new Error(`unexpected fetch ${url}`);
 }) as typeof fetch;
 
-const reset = () => { calls = []; admin = true; row = baseRow(); account = { email: 'account@example.com', email_confirmed_at: '2026-10-01T00:00:00Z' }; resendStatus = 200; provider = tijuanaClinic(); };
+const reset = () => { calls = []; admin = true; row = baseRow(); account = { email: 'account@example.com', email_confirmed_at: '2026-10-01T00:00:00Z' }; sendStatus = 200; upsertStatus = 200; provider = tijuanaClinic(); };
 const called = (needle: string) => calls.filter((c) => c.url.includes(needle));
+const decode = (h: string) => h.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&amp;/g, '&');
+/** What went out through GoHighLevel: the contact it was for, and the message in their conversation. */
 const sentMail = () => {
-    const c = called('api.resend.com')[0];
-    return c ? (JSON.parse(String(c.init?.body)) as { to: string[]; subject: string; html: string; text: string; reply_to?: string }) : null;
+    const up = called('/contacts/upsert')[0];
+    const msg = called('/conversations/messages')[0];
+    if (!up || !msg) return null;
+    const contact = JSON.parse(String(up.init?.body)) as { email: string; name?: string; locationId: string; tags?: unknown };
+    const body = JSON.parse(String(msg.init?.body)) as { type: string; contactId: string; subject: string; html: string; emailFrom?: string };
+    return { to: [contact.email], contact, ...body, text: decode(body.html), auth: (msg.init?.headers as Record<string, string>).Authorization };
 };
 
 async function post(opts: { token?: string | null; body?: unknown; method?: string } = {}) {
@@ -87,8 +94,9 @@ async function main() {
     check('bad date is shown as typed, not as "Invalid Date"', formatDay('soon', 'en') === 'soon');
     check('time en is 12-hour', formatTime('10:30:00', 'en') === '10:30 AM' && formatTime('00:15', 'en') === '12:15 AM' && formatTime('13:00', 'en') === '1:00 PM');
     check('time es is 24-hour', formatTime('13:00:00', 'es') === '13:00');
-    check('recipient: the e-mail they gave first', recipientFor('email', 'a@x.com', 'b@x.com') === 'a@x.com');
-    check('recipient: phone contact falls back to account', recipientFor('phone', '+52 664 123 4567', 'b@x.com') === 'b@x.com');
+    check('recipient: the confirmed account e-mail first, even when they typed another', recipientFor('email', 'a@x.com', 'b@x.com') === 'b@x.com');
+    check('recipient: no confirmed account e-mail → the one they typed', recipientFor('email', 'a@x.com', null) === 'a@x.com');
+    check('recipient: phone contact → account e-mail', recipientFor('phone', '+52 664 123 4567', 'b@x.com') === 'b@x.com');
     check('recipient: none when neither is an e-mail', recipientFor('phone', '+52 664', null) === null);
     check('mask keeps the domain only', maskEmail('patient@example.com') === 'pa•••@example.com');
     const noTime = renderAppointmentEmail({ patientName: 'Sam', clinic: 'C', providerId: null, address: null, day: '2027-02-01', time: null, note: null, language: 'en' });
@@ -117,14 +125,18 @@ async function main() {
     reset();
     r = await post();
     let m = sentMail();
-    check('happy path (es) → 200 with masked address', r.code === 200 && r.json.sentTo === 'an•••@example.com', r);
-    check('sent to the e-mail the patient gave, replies to the team', m?.to[0] === 'ana@example.com' && m?.reply_to === 'team@example.com', m && { to: m.to, reply_to: m.reply_to });
+    check('happy path (es) → 200 with masked address', r.code === 200 && r.json.sentTo === 'ac•••@example.com', r);
+    check('sent to the confirmed account e-mail, not the one typed on the form', m?.to[0] === 'account@example.com' && m.contact.email !== 'ana@example.com', m && { to: m.to });
+    check('it goes out through GoHighLevel: contact upserted, then an Email message in that contact’s conversation', m?.type === 'Email' && m.contactId === 'contact-1' && m.contact.name === 'Ana <b>López</b>' && m.contact.locationId.length > 5, m && { type: m.type, contactId: m.contactId });
+    check('the GHL token is used and the contact carries no tags', m?.auth === 'Bearer ghl-pit-token' && m.contact.tags === undefined);
+    check('from the patient-facing address', m?.emailFrom === 'MedSociety Care <care@example.com>', m?.emailFrom);
+    check('nothing goes to Resend', calls.every((c) => !c.url.includes('resend')));
     check('Spanish subject names clinic and date', m?.subject === 'Tu cita en Clínica Dental Río: miércoles, 6 de enero de 2027', m?.subject);
     check('Spanish body: 24-hour time, address, map link, note', Boolean(m && /10:30 h/.test(m.text) && /Blvd\. Agua Caliente 123/.test(m.text) && /google\.com\/maps\/search\/\?api=1&query=Blvd\.%20Agua/.test(m.text) && /radiografías/.test(m.text)), m?.text);
     check('profile link uses providers.id', Boolean(m?.html.includes(`https://medsociety.one/providers/${PROVIDER}`)));
     check('patient name and note are escaped in HTML', Boolean(m && m.html.includes('Ana &lt;b&gt;López&lt;/b&gt;') && !m.html.includes('<b>López') && m.html.includes('&amp; radiografías')));
     check('no English in the Spanish e-mail', Boolean(m && !/appointment|Clinic|Address/.test(m.text)), m?.text);
-    check('account e-mail not looked up when they gave one', called('/auth/v1/admin/users/').length === 0);
+    check('the account e-mail is looked up (service role), to check it is confirmed', called('/auth/v1/admin/users/').length === 1);
 
     check('Tijuana clinic: the time is named as Tijuana / San Diego time', Boolean(m && /\(hora de Tijuana \/ San Diego\)/.test(m.text) && /hora de Tijuana \/ San Diego/.test(m.html)), m?.text);
     check('provider region is read from the database', called('/rest/v1/providers?select=address,region&').length === 1, called('/rest/v1/providers').map((c) => c.url));
@@ -158,14 +170,34 @@ async function main() {
     r = await post();
     check('phone contact and unconfirmed account → 422 no_email, nothing sent', r.code === 422 && r.json.error === 'no_email' && !sentMail(), r);
 
-    reset(); resendStatus = 500;
+    reset(); account = { email: 'account@example.com', email_confirmed_at: null };
     r = await post();
-    check('Resend refuses → 502 send_failed (admin is told, not "sent")', r.code === 502 && r.json.error === 'send_failed', r);
+    m = sentMail();
+    check('an unconfirmed account e-mail is not used: the typed e-mail is the fallback', r.code === 200 && m?.to[0] === 'ana@example.com', m && { to: m.to });
 
-    reset(); delete process.env.RESEND_API_KEY;
+    reset(); row = { ...baseRow(), user_id: null };
     r = await post();
-    check('Resend not configured → 500 not_configured, before any read', r.code === 500 && r.json.error === 'not_configured' && calls.length === 0, r);
-    process.env.RESEND_API_KEY = ENV.RESEND_API_KEY;
+    m = sentMail();
+    check('no account at all: the typed e-mail', r.code === 200 && m?.to[0] === 'ana@example.com' && called('/auth/v1/admin/users/').length === 0, m && { to: m.to });
+
+    reset(); delete process.env.PATIENT_EMAIL_FROM;
+    r = await post();
+    m = sentMail();
+    check('no PATIENT_EMAIL_FROM: GHL’s default sender (no emailFrom sent)', r.code === 200 && m !== null && m.emailFrom === undefined, m?.emailFrom);
+    process.env.PATIENT_EMAIL_FROM = ENV.PATIENT_EMAIL_FROM;
+
+    reset(); sendStatus = 500;
+    r = await post();
+    check('GHL refuses the message → 502 send_failed (admin is told, not "sent")', r.code === 502 && r.json.error === 'send_failed' && !JSON.stringify(r).includes('ghl-pit-token'), r);
+
+    reset(); upsertStatus = 401;
+    r = await post();
+    check('GHL refuses the contact (bad token) → 502 send_failed, no message attempted', r.code === 502 && r.json.error === 'send_failed' && called('/conversations/messages').length === 0, r);
+
+    reset(); delete process.env.GHL_PIT_MEDSOCIETY;
+    r = await post();
+    check('no GHL token → 500 not_configured, before any read', r.code === 500 && r.json.error === 'not_configured' && calls.length === 0, r);
+    process.env.GHL_PIT_MEDSOCIETY = ENV.GHL_PIT_MEDSOCIETY;
 
     console.error = realError;
     console.log(failures ? `\n${failures} check(s) failed` : '\nall checks passed');
