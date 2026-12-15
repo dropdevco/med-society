@@ -60,7 +60,7 @@ export function ScoreboardTable({ rows, now, loadedAll }: { rows: QueueRow[]; no
             </div>
             <p className="adm-empty">
                 Each row counts the questions sent that day and fills in as the team records steps in the Inquiries tab.
-                “Answered” is a written reply or an appointment date, as in the queue; “within 24 h” is out of the questions that are over 24 hours old or already answered.
+                “Answered” is a written reply or an appointment date, as in the queue; “Within 24 h” counts questions with a recorded answer time plus those still waiting after 24 hours, which count as misses. Questions closed without an answer, older questions marked contacted with no time, and answers with no time recorded are left out, as in the Inquiries tab. Because of the late questions, this rate can be lower than the tab’s “recorded replies came within 24 h”, which leaves them out.
                 All regions are counted (the queue does not carry the region).
                 {s.partial ? ` Only the newest ${rows.length} questions were loaded, so the oldest days shown may be missing some.` : ''}
             </p>

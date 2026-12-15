@@ -5,10 +5,16 @@
  *
  * Every number is a count of questions sent that day (a cohort), so a day's
  * row keeps filling in as the team records the clinic's answer later. The
- * rules for "contacted", "answered" and "within 24 h" are the queue's own
- * (src/utils/inquiryQueue.ts), so the scoreboard and the queue never disagree.
+ * rules for "answered", "waiting", "late" and the reply time are the queue's
+ * own (src/utils/inquiryQueue.ts). One difference is deliberate. The 24-hour
+ * rate here counts questions still waiting past 24 h as misses. The Inquiries
+ * tab's "X of Y recorded replies came within 24 h" only covers questions with
+ * an answer, and lists the late ones separately. So for the same questions,
+ * the scoreboard's "within" equals the tab's X, and its "out of" equals the
+ * tab's Y plus its "over 24 h" count. Otherwise a clinic that never answers
+ * would make the rate look better.
  */
-import { awaitingReply, clinicAnswered, replyHours, REPLY_TARGET_HOURS, type QueueRow } from './inquiryQueue';
+import { awaitingReply, clinicAnswered, overdue, replyHours, REPLY_TARGET_HOURS, type QueueRow } from './inquiryQueue';
 
 /** The pilot is Tijuana: days start and end at midnight there. */
 export const PILOT_TZ = 'America/Tijuana';
@@ -24,7 +30,7 @@ export interface ScoreRow {
     answered: number;
     /** Answered within 24 hours of the question, by the recorded times. */
     within24h: number;
-    /** Questions old enough to judge the 24-hour target: over 24 h old, or already answered. */
+    /** Questions the 24-hour target can be judged on: an answer time is recorded, or still waiting past 24 h (see judged24h). */
     due24h: number;
     /** Still waiting for the clinic (not closed, no answer). */
     waiting: number;
@@ -48,6 +54,19 @@ export function pilotDay(iso: string, tz = PILOT_TZ): string {
 
 const empty = (day: string): ScoreRow => ({ day, sent: 0, contacted: 0, answered: 0, within24h: 0, due24h: 0, waiting: 0, appointment: 0 });
 
+/**
+ * Whether a question counts in the 24-hour rate. Two kinds of rows count: one
+ * with a recorded answer time (the questions the Inquiries tab's
+ * "X of Y recorded replies" counts), and one still waiting past 24 hours (the
+ * tab's "over 24 h", a known miss). Other rows stay out, as they do in the
+ * queue, because nobody knows when or whether the clinic answered: closed
+ * without an answer, marked contacted before 0072 with no time (`untracked`),
+ * or an answer with no time recorded.
+ */
+export function judged24h(r: QueueRow, now: number): boolean {
+    return replyHours(r) !== null || overdue(r, now);
+}
+
 function add(into: ScoreRow, r: QueueRow, now: number) {
     const answered = clinicAnswered(r);
     const h = replyHours(r);
@@ -55,7 +74,7 @@ function add(into: ScoreRow, r: QueueRow, now: number) {
     if (r.contacted_at || answered || r.status === 'contacted' || r.status === 'replied') into.contacted++;
     if (answered) into.answered++;
     if (h !== null && h <= REPLY_TARGET_HOURS) into.within24h++;
-    if (answered || now - Date.parse(r.created_at) > REPLY_TARGET_HOURS * HOUR) into.due24h++;
+    if (judged24h(r, now)) into.due24h++;
     if (awaitingReply(r)) into.waiting++;
     if (r.appointment_on) into.appointment++;
 }
