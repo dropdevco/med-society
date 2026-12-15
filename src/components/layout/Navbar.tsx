@@ -9,6 +9,8 @@ import { RECORDS_ON, TRIPS_ON } from '../../utils/trips';
 import { MESSAGING_DEMO, MESSAGING_ON, useUnreadCount } from '../../lib/messaging';
 import { useIsClinician } from '../../hooks/useIsClinician';
 import { FORUMS_LISTED, FORUM_PATH } from '../../lib/forumRoutes';
+import { nextMenuFocus } from '../../utils/menuFocus';
+import { TRAVEL_SHOWN } from '../../utils/travelVisibility';
 
 /**
  * Light is the product default. A previously stored preference still wins,
@@ -52,10 +54,28 @@ export function Navbar() {
         setMenuOpen(false);
     }
     const burgerRef = useRef<HTMLButtonElement>(null);
+    const menuRef = useRef<HTMLElement>(null);
 
     useEffect(() => {
         if (!menuOpen) return;
+        // Visible ones only: from 700px up the menu's own "List your clinic"
+        // is hidden (the bar shows it), and focus() on it would do nothing.
+        const menuItems = () =>
+            Array.from(menuRef.current?.querySelectorAll<HTMLElement>('a[href], button') ?? [])
+                .filter((el) => el.getClientRects().length > 0);
+        // The menu is portaled to the end of <body>: without this, the next
+        // Tab would walk the whole page before reaching "Sign in".
+        menuItems()[0]?.focus();
         const onKey = (e: KeyboardEvent) => {
+            if (e.key === 'Tab') {
+                // Keep Tab in a ring of burger + menu items while it is open.
+                const items = menuItems();
+                const at = items.indexOf(document.activeElement as HTMLElement);
+                const next = nextMenuFocus(items.length, at, e.shiftKey);
+                e.preventDefault();
+                (next < 0 ? burgerRef.current : items[next])?.focus();
+                return;
+            }
             if (e.key !== 'Escape') return;
             setMenuOpen(false);
             burgerRef.current?.focus();
@@ -76,7 +96,7 @@ export function Navbar() {
     /** Every browsing destination. */
     const menuLinks: { to: string; label: string; active: boolean }[] = [
         { to: '/', label: t('nav.findProviders'), active: pathname === '/' },
-        { to: '/hotels', label: t('nav.hotels'), active: pathname === '/hotels' },
+        ...(TRAVEL_SHOWN ? [{ to: '/hotels', label: t('nav.hotels'), active: pathname === '/hotels' }] : []),
         ...(FORUMS_LISTED
             ? [{ to: FORUM_PATH.patients, label: t('nav.askDoctor'), active: pathname.startsWith(FORUM_PATH.patients) }]
             : []),
@@ -203,7 +223,7 @@ export function Navbar() {
             {menuOpen && createPortal(
                 <>
                     <div className="ms-menu-scrim" onClick={() => setMenuOpen(false)} aria-hidden="true" />
-                    <nav id="ms-site-menu" className="ms-menu" aria-label={t('nav.menu')}>
+                    <nav ref={menuRef} id="ms-site-menu" className="ms-menu" aria-label={t('nav.menu')}>
                         {menuLinks.map((l) => (
                             <Link
                                 key={l.to}

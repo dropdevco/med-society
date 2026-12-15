@@ -12,7 +12,8 @@ interface FilterModalProps {
     resetFilters: () => void;
     facets: FacetCounts;
     /** Live result count — the footer button is the user's proof it worked. */
-    count: number;
+    /** Null while the directory is loading: there is no count to promise yet. */
+    count: number | null;
     onClose: () => void;
 }
 
@@ -76,7 +77,7 @@ export function FilterModal({
                         {t('filters.clearFilters')}
                     </button>
                     <button onClick={onClose} className="ms-modal-go press">
-                        {t('filters.showResults', {
+                        {count === null ? `${t('map.loading')}…` : t('filters.showResults', {
                             count,
                             defaultValue: `Show ${count} results`,
                         })}

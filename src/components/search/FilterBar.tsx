@@ -113,7 +113,7 @@ export function FilterBar({ filters, updateFilter, patchFilters, facets }: Filte
                     {specialtyOptions.map((key) => (
                         <CheckRow
                             key={key}
-                            icon={<SpecialtyIcon specialty={key} size={15} weight={1.8} />}
+                            icon={<SpecialtyIcon specialty={key} size={20} />}
                             label={t(`specialties.${key}`)}
                             count={facets.specialty.get(key) ?? 0}
                             checked={filters.specialty.includes(key)}

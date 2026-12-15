@@ -54,7 +54,7 @@ export function prepare(rows: readonly Record<string, unknown>[], region: Region
     return { region, lang, providers, index, vocabulary, centroids, prior: priorMean(providers) };
 }
 
-const sortedCounts = <K extends string>(m: Map<K, number>): [K, number][] =>
+export const sortedCounts = <K extends string, V>(m: Map<K, V>): [K, V][] =>
     [...m.entries()].sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
 
 /** One search, as the page would show it. */
@@ -94,6 +94,7 @@ export function answer(prep: Prepared, c: Case): Answer {
             specialty: sortedCounts(facets.specialty),
             insurance: sortedCounts(facets.insurance),
             language: sortedCounts(facets.language),
+            org: sortedCounts(facets.org),
             verified: facets.verified,
             withPricing: facets.withPricing,
         },
@@ -127,7 +128,7 @@ export function regionAnswer(prep: Prepared): RegionAnswer {
 }
 
 /** Boxes go over JSON; keep the comparison about position, not float noise. */
-function roundBox(b: MapBox | null): MapBox | null {
+export function roundBox(b: MapBox | null): MapBox | null {
     if (!b) return null;
     const r = (n: number) => Math.round(n * 1e6) / 1e6;
     return { north: r(b.north), south: r(b.south), east: r(b.east), west: r(b.west) };

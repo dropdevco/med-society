@@ -5,6 +5,7 @@ import { fetchProviderRow } from '../lib/providerRead';
 import { normalizeProvider } from '../utils/normalizeProvider';
 import { mockProviders } from '../data/providers';
 import { demoProvider } from '../data/messagingDemo';
+import { loadProvider } from '../utils/directoryFallback';
 
 interface ProviderResult {
     id: string;
@@ -16,10 +17,11 @@ interface ProviderResult {
  * A single provider by id, for the dedicated provider page.
  *
  * Same source as the rest of the directory (`ClaimPage` fetches the very same
- * way): Supabase first, falling back to `mockProviders` when there is no
- * client configured or the row can't be found — so a `/providers/:id` link
- * built from mock data during local dev, or hit while Supabase is down,
- * still resolves.
+ * way): Supabase first. Under `vite dev` only, it falls back to the sample
+ * `mockProviders` when there is no client or the row can't be found, so
+ * links built from sample data resolve locally. On the live site a missing
+ * row is "not found": old links to sample ids (`ep-001`…) never open a
+ * made-up clinic.
  *
  * `loading` is derived from comparing the requested id against the id the
  * last-settled result was fetched for, rather than a separate boolean set at
@@ -35,16 +37,13 @@ export function useProvider(id: string | undefined): { provider: Provider | null
         if (!id) return;
         let live = true;
 
-        const fallback = (): Provider | null => mockProviders.find((p) => p.id === id) ?? null;
-
         // Local messaging demo only: the invented clinics of messaging/db/seed.sql.
         const demo = demoProvider(id);
-        if (!supabase || demo) {
-            // Resolved as a microtask, like the Supabase branch below, so the
-            // setState always happens inside an async callback rather than
-            // synchronously in the effect body itself.
+        if (demo) {
+            // Resolved as a microtask, like loadProvider below, so the setState always
+            // happens inside an async callback rather than synchronously in the effect body.
             Promise.resolve().then(() => {
-                if (live) setResult({ id, provider: demo ?? fallback() });
+                if (live) setResult({ id, provider: demo });
             });
             return () => { live = false; };
         }
@@ -52,9 +51,10 @@ export function useProvider(id: string | undefined): { provider: Provider | null
         // Contact columns are not readable from the browser's table grant
         // (migration 0032), so the full row comes through a function: one
         // provider per call, throttled per client. See lib/providerRead.ts.
-        fetchProviderRow(id)
-            .then((row) => (row ? normalizeProvider(row) : fallback()))
-            .catch(fallback)
+        // Always settles in an async callback, never synchronously in the
+        // effect body. The sample clinic for an id stands in only under
+        // `vite dev`; on the live site it is "not found".
+        loadProvider(id, supabase ? fetchProviderRow : null, normalizeProvider, mockProviders, import.meta.env.DEV)
             .then((provider) => {
                 if (live) setResult({ id, provider });
             });

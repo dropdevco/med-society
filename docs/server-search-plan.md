@@ -1,6 +1,8 @@
 # Server-side directory search: plan
 
-Status: **approved 17 Nov 2026; phase 0 done** (section 14). Phases 1–5 are not built yet.
+Status: **approved 17 Nov 2026; phase 0 done** (section 14). The search logic moved to `shared/` on 15 Dec 2026, ahead
+of phase 1. **Phase 1 built 15 Dec 2026** (section 15). **Phase 2 built 15 Dec 2026** (section 16), off unless
+`?engine=server`. Phases 3–5 are not built yet.
 Depends on PR 28 (`perf/directory-snapshot`, the cached `/api/directory/:region/:part` slices).
 
 ## 1. Goal
@@ -84,7 +86,7 @@ the website's rules; the public REST/MCP API keeps its documented behaviour unle
 | Insurance filter | exact name match | folded substring match |
 | Language filter | provider lists the language | also requires `languagesConfirmed` |
 | Paid placement | always first | optional (`paid_placement`) |
-| Postal-code centre | median-based outlier removal, in-region checks (`postalCentroidsOf`) | plain average of rows with an in-region prefix |
+| Postal-code centre | median-based outlier removal, in-region checks (`postalCentroidsOf`) | the same since phase 1 |
 | Specialty words searched | key + label in the UI language + English label | key + English + Spanish label |
 | Map area | `mapArea` box filter | none |
 
@@ -105,10 +107,13 @@ added `/api/directory/:region/:part`. All are `GET`, so the edge cache can answe
 | `/api/find/:region/meta?lang=` | the region summary (section 5.4) | `s-maxage=300, stale-while-revalidate=86400` |
 | `/api/find/:region/home` | the home page rows | same |
 
-The browser builds query strings in one fixed parameter order, so equal searches hit the same cache entry. The
-parameters mirror today's URL (`q`, `spec`, `country`, `rating`, `ins`, `lang`, `org`, `badge` ([badge filters](badge-filters.md)), `verified`, `priced`, `max`,
-`sort`, `area`) plus what the browser resolves itself: `near_lat`, `near_lng`, `r` for a postal search, `smart_spec`
-for a smart search, `offset`, `limit` (at most 50), and `lang` for the interface language.
+The browser builds query strings in one fixed parameter order (`findParams`, `facetParams` in
+`shared/filterParams.ts`), so equal searches hit the same cache entry. The parameters are today's URL, read by the same
+`parseFilters` the page uses (`q`, `spec`, `country`, `rating`, `ins`, `lang`, `org`, `verified`, `priced`, `max`,
+`sort`, `area`, `near`, `r`), plus: `ui=en|es` for the interface language (`lang` is already the languages filter);
+`near_lat`, `near_lng` only for a postal code the geocoder had to place; `smart=1` and `smart_spec=a,b` for a smart
+search; `offset`, `limit` (at most 50) and `v` for paging; `box` for `pins`. [Badge types](badge-filters.md) (`badge`)
+join them when that filter is built.
 
 Results are the same `provider_list` rows the browser loads today, so `normalizeProvider` and every card keep
 working unchanged. No contact fields: the server's copy comes from the anon-readable slices, never from the service
@@ -307,10 +312,14 @@ Production rows, 17 Nov 2026. Times are from a laptop running `tsx`, today's `sr
 ## 13. Decisions
 
 1. ~~Approve the approach~~: approved 17 Nov 2026.
-2. **Open — the public REST/MCP API:** keep its current rules (insurance substring match, confirmed languages only),
-   or switch it to the website's rules so both always agree?
-3. **Open — shared module:** the spike worked (section 14). Move the search logic to `shared/` and drop the
-   copy-and-compare rule for these files?
+2. ~~The public REST/MCP API~~: decided 15 Dec 2026. Postal-code centres follow the website. Insurance stays a substring
+   match and languages count only when confirmed. The specialty names shown were already the website's; the API keeps
+   *searching* them in both languages, because the website's rule (the interface language only) would take
+   `esteticista` from 252 results to 0 for a caller with the default `lang=en`.
+3. ~~Shared module~~: yes, 15 Dec 2026. Search, filters, facets, ratings, distances, regions, postal centres and the
+   provider types are in `shared/`, used by the site and `api/agent.ts`. The API keeps its own filter loop, specialty
+   names and row reader until decision 2 and phase 1. `discover.ts`, `images.ts` and `normalizeProvider.ts` moved with
+   phase 1.
 
 ## 14. Phase 0 results (17 Nov 2026)
 
@@ -350,3 +359,70 @@ Things the baseline shows about today's search, recorded here and **not** change
   address fields.
 - `22000` typed as text matches 1,375 listings through their addresses; as a postal search it is 5,158 within 5 km.
 - `sort=distance` with no location keeps "distance" as the applied sort and falls through to the rating order.
+
+## 15. Phase 1 as built (15 Dec 2026)
+
+- **`shared/findEngine.ts`** answers everything the page asks from one region's rows: results, facets, names, pins,
+  summary, home rows. It only calls the page's own modules, in the order `useProviders` does.
+- **`findRoute` in `api/agent.ts`** serves it at `/api/find/:region/(results|facets|names|pins|meta|home)`. No new
+  function, no migration.
+- **Rows** come from `directory_snapshot` (migration 0057) directly, not through the edge slices; if that table is
+  missing, stale (20 minutes) or incomplete, the function pages `provider_list`. The public API reads the same copy.
+- **Freshness:** a copy is used for 5 minutes, then keeps answering for up to 10 more while a new one loads. The check
+  reads only the parts' dates; the rows are read again only when they changed.
+- **`v`** is when the rows last changed (`built_at`), so every instance names the same rows the same way. If it moved
+  between two pages the answer says `changed: true` and starts from the top. An instance holding older rows than the
+  visitor has seen refreshes first.
+- **Limits:** 900 uncached requests per visitor (IP) per 10 minutes and instance, apart from the public API's budget.
+- **Parity:** `npx tsx scripts/search-parity.ts --candidate=server` compares the endpoints with the page: 272 of 272
+  checks agree on that day's production rows (4,064 and 8,571). It asks for the first three pages, a middle one and the last of
+  every search, not every page. `--candidate=https://…` does the same against a deployment; the
+  pull request's preview also agreed on all 272. Run one region at a time there: the visitor limit applies.
+
+### The cold start (settled 15 Dec 2026)
+
+Measured on the pull request's previews, 15 Dec 2026. A warm instance answers an uncached search in 0.3–0.5 s and a
+cached one in 0.35 s, with about 30 KB for the first page. **An instance with nothing in memory took 14 s for Tijuana
+and 5.6 s for Juárez** on the first load after a quiet spell; 1.5 s for Juárez when the database's API was already
+awake. The wait is in Supabase's API layer, not in our code or in Postgres (the same reads took at most 1.1 s there),
+and it is not new: the same eight reads through production's `/api/directory` took 5.7 s the first time and 1.7–2.9 s
+the next three.
+
+A first version gave up on the snapshot after 12 s and paged `provider_list` as well, 38 s in all. It now waits up to
+20 s and asks again only for the parts that failed.
+
+Starting from the edge slices, as first recommended, is not enough: a deploy empties that cache too. Instead each
+region's eight parts are also kept in **Vercel's Runtime Cache**, which keeps its entries across deployments (one set for
+previews, one for production; about 0.25 MB a part, 24 hours).
+
+- A new instance starts from that copy. If it was confirmed in the last 5 minutes it answers at once; up to 15, at once
+  while it is checked in the background; older, after giving the database 1 second to send newer rows.
+- `/api/directory` gives the live read 1 second, then answers with the stored part, which the edge keeps for 30 seconds
+  instead of 5 minutes.
+- A check reads the eight dates and then only the parts that changed.
+- With no stored copy, or a damaged one, requests wait for the database as before.
+
+The page must still keep today's whole-region loading as its fallback when the server's first answer is slow.
+
+## 16. Phase 2 as built (15 Dec 2026)
+
+- **`src/hooks/useDirectory.ts`** gives the page one shape (`Directory`) from either engine. `useClientDirectory` is the
+  former `useProviders`, unchanged; with the server searching it downloads nothing.
+- **`useServerDirectory.ts`** holds the pages of results in view (30 rows each), up to 400 pins, the region summary,
+  filter counts and home rows. While a new search is on its way the previous list stays, and counts, empty states,
+  the AI panel and analytics wait for the new answer (`settled`).
+- **The switch** is `src/lib/searchEngine.ts`: `VITE_SEARCH_ENGINE`, overridden by `?engine=client|server|compare` for the
+  browser tab. The page never adds it to a URL, and drops it with the first filter changed.
+- **Fallback:** one failed request, or none answered in 4 s, and the page searches in the browser until it is
+  reloaded (`search_server_fallback` in PostHog, with the reason). Missing name suggestions do not count as a failure.
+- **`compare`** shows the browser's results and logs `[search compare] same` or `DIFFERENT` for each search.
+- Pins also carry their place in the results, the photo id, plan and source, which the map card and click tracking
+  read. `/api/find/:region/rows?ids=` returns providers the AI answer or a name suggestion points to.
+
+- **Order of near-equal distances** changed for everyone, whichever engine searches. "Less than 10 m apart counts as
+  equal" is not a consistent rule (a = b, b = c, yet a < c), and Chrome and Node sorted such lists differently. Values now
+  fall on fixed steps (`sortStep` in `shared/filters.ts`), so every browser and the server agree. Same providers, nothing
+  more than 10 m out of place; other sorts keep their order on the production rows checked.
+
+Not built: keeping the region summary in IndexedDB (section 7). The edge answers it in about 0.3 s; revisit if phase 3
+shows the search box waiting for it.

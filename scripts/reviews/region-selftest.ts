@@ -4,7 +4,7 @@
  *   npx tsx scripts/reviews/region-selftest.ts
  *
  * Covers: request validation (api/ai-search.ts), server cache keys, the
- * triage prompt, migration 0022's SQL (region filter before ranking), and the
+ * triage prompt, migration 0077's SQL (region filter before ranking), and the
  * enrich.ts helpers (--region parsing, seed planning, cost estimate).
  */
 import * as fs from 'fs';
@@ -39,7 +39,7 @@ check('server cache key is case-insensitive', cacheKey('elpaso-juarez', 'es', 'A
 const hook = fs.readFileSync('src/hooks/useAiSearch.ts', 'utf-8');
 check('client cache key includes region', /`\$\{region\}:\$\{lang\}:/.test(hook));
 check('client request body includes region', /JSON\.stringify\(\{\s*query,\s*lang,\s*region\s*\}\)/.test(hook));
-check('client effect deps include region', /\[key, query, lang, region\]/.test(hook));
+check('client effect deps include region', /\[key, query, lang, region, attempt\]/.test(hook));
 
 // ── Triage prompt ────────────────────────────────────────────────────────────
 const pTj = triagePrompt('es', 'sandiego-tijuana');
@@ -57,24 +57,25 @@ const api = fs.readFileSync('api/ai-search.ts', 'utf-8');
 check('API passes p_region to match_reviews', /p_region:\s*region/.test(api));
 check('API drops candidates from another region', /\.filter\(\(c\) => c\.region === region\)/.test(api));
 
-// ── Migration 0022 ───────────────────────────────────────────────────────────
-const sql = fs.readFileSync('supabase/migrations/0022_region_scoped_review_search.sql', 'utf-8')
+// ── Migration 0077 (the current match_reviews; its results: supabase/tests/review-search) ───────────────────────────────────────────────────────────
+const sql = fs.readFileSync('supabase/migrations/0077_faster_review_search.sql', 'utf-8')
   .split('\n').map((l) => l.replace(/--.*$/, '')).join('\n').toLowerCase();
-const body = sql.slice(sql.indexOf('as $$'), sql.lastIndexOf('$$;'));
+const fn = sql.slice(sql.indexOf('function public.match_reviews('));
+const body = fn.slice(fn.indexOf('as $$'), fn.lastIndexOf('$$;'));
 const iWhere = body.indexOf('where');
 const iRegion = body.indexOf('p.region = p_region');
 const iOrder = body.indexOf('order by');
 const iLimit = body.indexOf('limit');
-check('function joins providers on provider_id', /join public\.providers p on p\.id = e\.provider_id/.test(body));
+check('function joins providers on provider_id', /join public\.providers p on p\.id = b\.provider_id/.test(body));
 check('region filter is in WHERE, before ORDER BY and LIMIT', iWhere >= 0 && iRegion > iWhere && iOrder > iRegion && iLimit > iOrder,
   `where@${iWhere} region@${iRegion} order@${iOrder} limit@${iLimit}`);
 check('only live listings', /p\.status = 'live'/.test(body.slice(iWhere, iOrder)));
 check('no OR in the WHERE clause (nothing can widen the filter)', !/\bor\b/.test(body.slice(iWhere, iOrder)));
-check('p_region has no default', /p_region\s+text\s*,/.test(sql) && !/p_region\s+text\s+default/.test(sql));
-check('old two-argument signature dropped', sql.includes('drop function if exists public.match_reviews(extensions.vector, int);'));
+check('p_region has no default', /p_region\s+text\s*,/.test(fn) && !/p_region\s+text\s+default/.test(fn));
 check('new signature revoked from public/anon/authenticated',
   sql.includes('revoke all on function public.match_reviews(extensions.vector, text, int) from public, anon, authenticated;'));
-check('only one create function', (sql.match(/create (or replace )?function/g) ?? []).length === 1);
+check('only one match_reviews', (sql.match(/function public\.match_reviews\([^)]*query_embedding/g) ?? []).length === 1);
+check('the copy is closed to anon/authenticated', sql.includes('revoke all on public.review_search_bits from public, anon, authenticated;'));
 
 // ── enrich.ts helpers ────────────────────────────────────────────────────────
 check('--region=<id> parsed', parseRegionArg(['tag', '--region=sandiego-tijuana']) === 'sandiego-tijuana');

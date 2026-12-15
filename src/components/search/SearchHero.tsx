@@ -5,6 +5,7 @@ import { parseCityValue, suggest, type Suggestion, type SuggestVocabulary } from
 import { insurerSections, type InsurerSection } from '../../utils/insurers';
 import { isPostalQuery, normalizePostal } from '../../utils/geo';
 import { REGIONS, type RegionId } from '../../utils/region';
+import { useProviderNames } from '../../hooks/useProviderNames';
 import { regionPatch } from '../../utils/filters';
 import { whereLabel as whereLabelOf } from '../../utils/place';
 import { PlacePicker } from './PlacePicker';
@@ -26,6 +27,8 @@ interface Draft {
 interface SearchHeroProps {
     filters: ProviderFilters;
     vocabulary: SuggestVocabulary;
+    /** Ask the server for provider names in this region; null when `vocabulary` holds them. */
+    namesFrom?: RegionId | null;
     /** Every insurer we hold, most common first. Feeds the third segment. */
     insurers: string[];
     /** Commits the draft as a filter patch — this is what runs the search. */
@@ -87,7 +90,7 @@ function draftFrom(f: ProviderFilters): Draft {
  * a moment where the user had finished saying what they wanted.
  */
 export function SearchHero({
-    filters, vocabulary, insurers, onSubmit, onProvider, autoFocus, onWhereChange, onRegionChange,
+    filters, vocabulary, namesFrom = null, insurers, onSubmit, onProvider, autoFocus, onWhereChange, onRegionChange,
     onDismiss,
     dismissArea,
 }: SearchHeroProps) {
@@ -206,9 +209,10 @@ export function SearchHero({
         };
     }, [onDismiss, dismissArea]);
 
+    const names = useProviderNames(namesFrom, open === 'what' ? draft.text : '');
     const suggestions = useMemo(
-        () => (open === 'what' ? suggest(vocabulary, draft.text) : []),
-        [open, draft.text, vocabulary],
+        () => (open === 'what' ? suggest(namesFrom ? { ...vocabulary, providers: names } : vocabulary, draft.text) : []),
+        [open, draft.text, vocabulary, namesFrom, names],
     );
 
     // The first Escape closes a showing popover; the next one closes the box.
@@ -586,7 +590,7 @@ function MiniChip({ label, onRemove }: { label: string; onRemove: () => void }) 
 
 function SuggestionIcon({ s }: { s: Suggestion }) {
     const inner =
-        s.kind === 'specialty' ? <SpecialtyIcon specialty={s.value as Specialty} size={16} />
+        s.kind === 'specialty' ? <SpecialtyIcon specialty={s.value as Specialty} size={20} />
             : s.kind === 'city' || s.kind === 'postal' ? <IconMapPin size={16} />
                 : s.kind === 'provider' ? <IconStar size={16} />
                     : s.kind === 'insurance' ? <IconShield size={16} />

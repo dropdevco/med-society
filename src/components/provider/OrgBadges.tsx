@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { ProviderBadge } from '../../types/provider';
-import { badgeLink, cardRow, GROUPS, groupOf, idOf, monogram } from '../../utils/orgBadges';
+import { cardRow, GROUPS, groupOf, idOf, monogram } from '../../utils/orgBadges';
 import './orgBadges.css';
 
 function Tile({ badge, on, onToggle }: { badge: ProviderBadge; on: boolean; onToggle: () => void }) {
@@ -20,29 +20,19 @@ function Tile({ badge, on, onToggle }: { badge: ProviderBadge; on: boolean; onTo
     );
 }
 
+/**
+ * What a tapped badge says, and no more: the specialty it certifies, who
+ * certified it, and until when. The certificate number, the board's full name,
+ * the type and the verification date stay in the data, not on the card.
+ */
 function Detail({ badge }: { badge: ProviderBadge }) {
     const { t, i18n } = useTranslation();
-    const day = (iso: string | null | undefined) => (iso ? new Date(iso).toLocaleDateString(i18n.language, { dateStyle: 'medium', timeZone: 'UTC' }) : null);
-    const link = badgeLink(badge);
-    const rows: [string, string | null | undefined][] = [
-        [t('badges.type'), t(`badges.group.${groupOf(badge)}`)],
-        [t('badges.consejo'), badge.facts?.consejo],
-        [t('badges.certificate'), badge.facts?.certificate],
-        [t('badges.register'), badge.facts?.register],
-        [t('badges.verifiedOn'), day(badge.confirmed_at)],
-        [t('badges.validFrom'), day(badge.valid_from)],
-        [t('badges.validTo'), badge.valid_to ? day(badge.valid_to) : t('badges.rechecked')],
-    ];
+    const until = badge.valid_to ? new Date(badge.valid_to).toLocaleDateString(i18n.language, { dateStyle: 'medium', timeZone: 'UTC' }) : null;
     return (
         <div className="ms-orgdetail" onClick={(e) => { e.preventDefault(); e.stopPropagation(); }}>
             <strong>{badge.label || badge.name}</strong>
             {badge.label && badge.label !== badge.name && <span className="ms-orgdetail-org">{badge.name}</span>}
-            <dl>
-                {rows.filter(([, v]) => v).map(([k, v]) => (
-                    <div key={k}><dt>{k}</dt><dd>{v}</dd></div>
-                ))}
-            </dl>
-            {link && <a href={link.href} target="_blank" rel="noopener noreferrer">{link.kind === 'source' ? t('badges.source') : t('badges.about', { name: badge.name })} ↗</a>}
+            {until && <span className="ms-orgdetail-until">{t('badges.validTo')} {until}</span>}
         </div>
     );
 }

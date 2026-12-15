@@ -3,7 +3,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import type { Provider } from '../../types/provider';
 import { sendInquiry } from '../../lib/inquiries';
-import { clearDraft, loadDraft, saveDraft } from '../../lib/inquiryDraft';
+import { createDraftAutosave, loadDraft, saveDraft } from '../../lib/inquiryDraft';
 import { useSession } from '../../hooks/useSession';
 import { track } from '../../lib/posthog';
 import { providerProps } from '../../utils/analytics';
@@ -158,7 +158,11 @@ export function InquiryForm({ provider, onSent, doctors = [], clinics = [] }: {
     const unavailable = messaging && availability === 'unavailable';
     // In the local demo, the person picked in the "Sign in as" bar is the account.
     const demoName = msg.me ? msg.me.demo?.name ?? '' : null;
-    const demoUser = useMemo(() => (demoName === null ? null : { email: '', user_metadata: { full_name: demoName } }), [demoName]);
+    const demoId = msg.me?.userId ?? '';
+    const demoUser = useMemo(
+        () => (demoName === null ? null : { id: demoId, email: '', user_metadata: { full_name: demoName } }),
+        [demoName, demoId],
+    );
     const user = MESSAGING_DEMO ? demoUser : sessionUser;
     const checkingSession = MESSAGING_DEMO ? msg.loading : sessionLoading;
 
@@ -182,10 +186,33 @@ export function InquiryForm({ provider, onSent, doctors = [], clinics = [] }: {
         return () => { live = false; };
     }, [signedInForMessaging, target.id]);
 
-    // A message written before signing up, restored once; see lib/inquiryDraft.ts.
-    const [draft] = useState(() => loadDraft(provider.id));
-    const [message, setMessage] = useState(draft?.message ?? '');
-    const [restored, setRestored] = useState(draft !== null);
+    // A kept message is only ever shown to a signed-in account (see
+    // lib/inquiryDraft.ts), so it is looked for once the session says which
+    // account that is, not when the page opens.
+    const userId = user?.id ?? null;
+    const [autosave] = useState(() => createDraftAutosave(provider.id, ''));
+    const [message, setMessage] = useState('');
+    // Only a draft kept across the account round trip says "welcome back";
+    // one kept by the autosave below just comes back in the box.
+    const [restored, setRestored] = useState(false);
+    const [seenUser, setSeenUser] = useState<string | null>(null);
+    if (userId !== seenUser) {
+        setSeenUser(userId);
+        if (seenUser) {
+            // Signed out, or a different account signed in on this page: what is
+            // in the box was the previous account's, so it does not carry over.
+            setMessage('');
+            setRestored(false);
+            autosave.restored('');
+        }
+        const draft = userId ? loadDraft(provider.id, userId) : null;
+        // Whatever was typed since the page opened wins over what was kept.
+        if (draft && (seenUser || !message.trim())) {
+            setMessage(draft.message);
+            autosave.restored(draft.message);
+            setRestored(draft.fromAuth === true);
+        }
+    }
 
     // null = untouched, so the account's own details fill in until the patient
     // types something else (derived, not copied into state by an effect).
@@ -235,6 +262,16 @@ export function InquiryForm({ provider, onSent, doctors = [], clinics = [] }: {
         if (restored && signedIn) formRef.current?.scrollIntoView({ block: 'center', behavior: 'smooth' });
     }, [restored, signedIn]);
 
+    // A signed-in patient's message is kept a moment after each change, so a
+    // reload or a dropped connection does not lose it; the rules (stored only
+    // when signed in, not while sending, emptying the box removes it even when
+    // signed out) live in
+    // createDraftAutosave, where scripts/inquiry-draft-selftest.ts checks them.
+    useEffect(() => {
+        autosave.change(message, { userId, status });
+        return autosave.cancel;
+    }, [autosave, message, userId, status]);
+
     const reset = () => {
         setMessage('');
         setNameInput(null);
@@ -271,7 +308,7 @@ export function InquiryForm({ provider, onSent, doctors = [], clinics = [] }: {
             textRef.current?.focus();
             return;
         }
-        saveDraft(provider.id, { message });
+        saveDraft(provider.id, { message, fromAuth: true }, null);
         // Local demo: "signing in" is picking an invented person in the demo bar.
         if (MESSAGING_DEMO) return openDemoPicker();
         if (!messaging) track('inquiry_login_prompt', { provider_id: provider.id, mode });
@@ -309,7 +346,7 @@ export function InquiryForm({ provider, onSent, doctors = [], clinics = [] }: {
                 });
                 clientId.current = null;
                 setThreadId(out.thread.id);
-                clearDraft(provider.id);
+                autosave.clear(userId);
                 setStatus('sent');
                 onSent?.();
             } catch (err) {
@@ -337,7 +374,7 @@ export function InquiryForm({ provider, onSent, doctors = [], clinics = [] }: {
 
         if (result.ok) {
             track('inquiry_sent', providerProps(provider, { message_length: message.trim().length }));
-            clearDraft(provider.id);
+            autosave.clear(user.id);
             setStatus('sent');
             onSent?.();
         } else {
@@ -352,8 +389,9 @@ export function InquiryForm({ provider, onSent, doctors = [], clinics = [] }: {
     if (status === 'sent') {
         // What the patient wrote, sent as their own bubble, then our answer —
         // so "sent" looks like a message that went, not a form that cleared.
+        // Always out of click capture, messaging on or off: this view shows the patient's own words.
         return (
-            <div className={`inq inq-sent${noCapture}`} role="status">
+            <div className={`inq inq-sent ${NO_CAPTURE}`} role="status">
                 <span className="inq-sr">{t('inquiry.successTitle')}</span>
                 <div className="inq-line is-out">
                     <div className="inq-bubble is-out">{message.trim()}</div>

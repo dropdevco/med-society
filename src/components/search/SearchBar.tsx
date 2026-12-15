@@ -235,7 +235,7 @@ export function SearchBar({ value, onChange, onSuggestion, vocabulary, large, re
 function SuggestionIcon({ s }: { s: Suggestion }) {
     const box = { display: 'flex', flexShrink: 0, color: 'var(--gray-500)' } as const;
     if (s.kind === 'specialty') {
-        return <span style={box}><SpecialtyIcon specialty={s.value as Specialty} size={16} /></span>;
+        return <span style={box}><SpecialtyIcon specialty={s.value as Specialty} size={20} /></span>;
     }
     if (s.kind === 'city' || s.kind === 'postal') {
         return <span style={box}><IconMapPin size={16} /></span>;

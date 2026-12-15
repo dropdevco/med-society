@@ -7,10 +7,9 @@ import { hueOf } from '../../utils/images';
 import { usePortraitPhoto } from '../../hooks/usePortraitPhoto';
 import { ratingOf, ratingSource } from '../../utils/rating';
 import { formatPrice } from '../../utils/currency';
-import { profileViews } from '../../utils/profileViews';
 import {
     IconStar, IconMapPin, IconChevronRight, IconPromoted,
-    IconVerified, IconViews, SpecialtyIcon, CountryIcon,
+    IconVerified, SpecialtyIcon, CountryIcon,
 } from '../icons/Icons';
 import { placeLabel } from '../../utils/place';
 import { isPlainClick } from '../../utils/linkClick';
@@ -81,8 +80,6 @@ export function ProviderCard({
 
     const insurances = provider.insurances ?? [];
     const extraInsurers = Math.max(0, insurances.length - INSURANCE_CHIPS);
-    // Placeholder, not measured traffic — see profileViews.ts.
-    const providerViews = profileViews(provider);
 
     return (
         <div className="ms-save-wrap">
@@ -180,7 +177,7 @@ export function ProviderCard({
                             onError={() => setBroken(true)}
                         />
                     ) : (
-                        <SpecialtyIcon specialty={provider.specialty[0]} size={30} weight={1.6} />
+                        <SpecialtyIcon specialty={provider.specialty[0]} size={30} />
                     )}
                 </div>
 
@@ -242,24 +239,6 @@ export function ProviderCard({
                     }}>
                         <RatingBadge provider={provider} />
 
-                        {/*
-                          Placeholder until real view tracking exists — see
-                          profileViews.ts. Sits next to the rating rather than as
-                          its own row so a card that's already this dense doesn't
-                          grow taller just to fit it.
-                        */}
-                        <span style={{
-                            display: 'flex', alignItems: 'center', gap: '0.24rem', flexShrink: 0,
-                            fontSize: '0.78rem', color: 'var(--gray-500)',
-                        }}>
-                            <IconViews size={13} />
-                            {t('card.profileViews', {
-                                count: providerViews,
-                                formatted: providerViews.toLocaleString(i18n.language),
-                                defaultValue: `${providerViews} profile views`,
-                            })}
-                        </span>
-
                         <span style={{
                             display: 'flex', alignItems: 'center', gap: '0.3rem', minWidth: 0,
                             fontSize: '0.82rem', color: 'var(--gray-400)',
@@ -288,7 +267,7 @@ export function ProviderCard({
                             flexWrap: 'nowrap', overflow: 'hidden',
                         }}>
                             {provider.priceFromMxn != null && (
-                                <Badge bg="var(--gold-dim)" fg="var(--gold)">
+                                <Badge bg="var(--accent-dim)" fg="var(--accent)">
                                     <data value={provider.priceFromMxn} data-currency="MXN" data-price-from="true">
                                         {t('card.priceFrom', {
                                             price: formatPrice(provider.priceFromMxn, i18n.language),

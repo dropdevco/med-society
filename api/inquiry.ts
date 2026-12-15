@@ -27,8 +27,16 @@
  *
  * The email is best-effort: if it fails after the row is saved we log it and
  * still return ok, because the inquiry is safely stored either way.
+ *
+ * The patient also gets a receipt (renderReceipt) in the language they wrote
+ * in, at their verified account e-mail: who the question went to and what
+ * happens next. It does not repeat the question. It is sent through GoHighLevel,
+ * not Resend (api/_ghlMail.ts), so it needs GHL_PIT_MEDSOCIETY and, for a
+ * sender patients see, PATIENT_EMAIL_FROM; the team alert above keeps using
+ * Resend. Best-effort, like the alert.
  */
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { ghlMailConfig, ghlSendEmail } from './_ghlMail.js';
 
 type Req = IncomingMessage & { body?: unknown; socket?: { remoteAddress?: string } };
 type Res = ServerResponse & {
@@ -210,14 +218,25 @@ async function insertRow(row: StoredRow, url: string, key: string): Promise<bool
     return r.ok;
 }
 
-async function sendEmail(row: InquiryRow, account: AuthUser): Promise<void> {
+/** Mail is best-effort: a slow call must not hold the patient's "sent" past this. */
+const RESEND_TIMEOUT_MS = 4000;
+
+/** The team alert's Resend settings: without all three it is not sent. */
+function mailConfig(): { apiKey: string; from: string; team: string[] } | null {
     const apiKey = process.env.RESEND_API_KEY;
     const from = process.env.LEAD_NOTIFY_FROM;
-    const to = (process.env.LEAD_NOTIFY_TO ?? '').split(',').map((a) => a.trim()).filter(Boolean);
-    if (!apiKey || !from || to.length === 0) {
+    const team = (process.env.LEAD_NOTIFY_TO ?? '').split(',').map((a) => a.trim()).filter(Boolean);
+    if (!apiKey || !from || team.length === 0) return null;
+    return { apiKey, from, team };
+}
+
+async function sendEmail(row: InquiryRow, account: AuthUser): Promise<void> {
+    const cfg = mailConfig();
+    if (!cfg) {
         console.error('[inquiry] email not configured (RESEND_API_KEY / LEAD_NOTIFY_FROM / LEAD_NOTIFY_TO)');
         return;
     }
+    const { apiKey, from, team: to } = cfg;
     const link = row.provider_id ? `${SITE}/providers/${row.provider_id}` : null;
     const clinic = row.provider_name ?? 'unknown provider';
     const subject = `Patient question for ${clinic}`;
@@ -261,8 +280,63 @@ async function sendEmail(row: InquiryRow, account: AuthUser): Promise<void> {
             text,
             reply_to: row.contact_kind === 'email' ? row.contact : account.email,
         }),
+        signal: AbortSignal.timeout(RESEND_TIMEOUT_MS),
     });
     if (!r.ok) console.error('[inquiry] resend failed:', r.status, (await r.text().catch(() => '')).slice(0, 300));
+}
+
+/**
+ * The patient's receipt: who their question went to and what happens next, in
+ * the language they wrote in. It does not quote the question: a medical
+ * question does not belong in an ordinary e-mail. Exported for the self-test.
+ * Wording matches the form's own success line (inquiry.successReply / inquiry.privacy).
+ */
+export function renderReceipt(row: InquiryRow): { subject: string; html: string; text: string } {
+    const es = row.language === 'es';
+    const clinic = row.provider_name ?? (es ? 'la clínica' : 'the clinic');
+    const link = row.provider_id ? `${SITE}/providers/${row.provider_id}` : null;
+    const subject = es ? `Recibimos tu pregunta para ${clinic}` : `We received your question for ${clinic}`;
+    const hi = es ? `Hola, ${row.patient_name}:` : `Hi ${row.patient_name},`;
+    const got = es ? `Recibimos tu pregunta para ${clinic}.` : `We received your question for ${clinic}.`;
+    const next = es
+        ? `Qué sigue: contactaremos a ${clinic} por ti y te responderemos a ${row.contact} en cuanto tengamos su respuesta.`
+        : `What happens next: we'll contact ${clinic} for you and get back to you at ${row.contact} as soon as we have their answer.`;
+    const help = es
+        ? '¿Quieres agregar algo o no has sabido de nosotros? Responde a este correo.'
+        : 'Want to add something, or haven’t heard from us? Reply to this e-mail.';
+    const privacy = es
+        ? 'Solo MedSociety ve tus datos. Los compartimos con la clínica únicamente para responder tu pregunta.'
+        : 'Only MedSociety sees your details. We share them with the clinic only to answer your question.';
+    const linkLabel = es ? `Ver el perfil de ${clinic}` : `See ${clinic}'s profile`;
+
+    const p = (s: string, extra = '') => `<p style="margin:0 0 14px;font:15px/1.5 system-ui,sans-serif${extra}">${esc(s)}</p>`;
+    const html =
+        `<div lang="${row.language}" style="max-width:560px;margin:0 auto;padding:24px 20px;color:#1a1a1a">` +
+        p(hi) +
+        p(got) +
+        p(next) +
+        (link ? `<p style="margin:0 0 14px;font:15px/1.5 system-ui,sans-serif"><a href="${esc(link)}">${esc(linkLabel)}</a></p>` : '') +
+        p(help) +
+        p(privacy, ';color:#666;font-size:13px') +
+        '</div>';
+    const text = [hi, '', got, '', next, ...(link ? ['', `${linkLabel}: ${link}`] : []), '', help, '', privacy].join('\n');
+    return { subject, html, text };
+}
+
+/**
+ * Sends the receipt to the account's verified e-mail, never to the typed
+ * contact: that one is unconfirmed, and this must not mail strangers. Through
+ * GoHighLevel; the patient's reply lands in the GHL inbox. Best-effort, like
+ * the team alert.
+ */
+async function sendReceipt(row: InquiryRow, account: AuthUser): Promise<void> {
+    const cfg = ghlMailConfig();
+    if (!cfg) {
+        console.error('[inquiry] receipt not sent: GHL_PIT_MEDSOCIETY is not set');
+        return;
+    }
+    const { subject, html } = renderReceipt(row);
+    await ghlSendEmail(cfg, { to: account.email, name: row.patient_name, subject, html, source: 'MedSociety patient question' }, fetch, RESEND_TIMEOUT_MS);
 }
 
 /**
@@ -354,11 +428,10 @@ export default async function handler(req: Req, res: Res) {
     // journey. Ids only: nothing the patient wrote leaves this function.
     await capture('inquiry_received', user.id, { provider_id: parsed.row.provider_id });
 
-    try {
-        await sendEmail(parsed.row, user);
-    } catch (e) {
-        console.error('[inquiry] email threw:', String(e).slice(0, 200));
-    }
+    // Side by side, each with its own timeout, so a slow mail service costs one wait, not two.
+    const [alert, receipt] = await Promise.allSettled([sendEmail(parsed.row, user), sendReceipt(parsed.row, user)]);
+    if (alert.status === 'rejected') console.error('[inquiry] email threw:', String(alert.reason).slice(0, 200));
+    if (receipt.status === 'rejected') console.error('[inquiry] receipt threw:', String(receipt.reason).slice(0, 200));
 
     return res.status(200).json({ ok: true });
 }

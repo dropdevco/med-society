@@ -116,7 +116,9 @@ src/
   components/forum/          forum UI and clinician gate
   components/admin/          admin tabs (Billing, Feedback, Directory, Forms, Clinic lookup)
   components/feedback/       the Feedback widget
-  hooks/useProviders.ts      loads one region, owns filters as URL params, search index and facets
+  hooks/useDirectory.ts      the search results, from the browser's engine or the server's (VITE_SEARCH_ENGINE)
+  hooks/useProviders.ts      filters as URL params; the browser's engine: loads one region, search index and facets
+  hooks/useServerDirectory.ts  the server's engine: pages of results from /api/find
   lib/                       supabase, auth, billing (Stripe checkout/portal), inquiries, forum, providerRead,
                              adminApi, posthog, clientErrors, webmcp
   utils/                     region, search, filters, facets, rating, images, searchTerms (analytics
@@ -130,7 +132,7 @@ docs/                        agent-integration, doctor-analytics, ghl-billing-wo
 
 ### Search and the region model
 
-`useProviders` loads **one region** from the lean view `provider_list` and keeps `?region=` in the URL.
+By default `useClientDirectory` (hooks/useProviders.ts) loads **one region** from the lean view `provider_list` and keeps `?region=` in the URL.
 Picking a place in the other region switches immediately. The rows arrive in 8 parts from `/api/directory/:region/:part`
 (Vercel's CDN cache, 5 minutes). On a cache miss the function reads `directory_snapshot`, a ready-made copy of each part
 that pg_cron rebuilds every 5 minutes (migration 0057), and pages `provider_list` only when that copy is missing or has
@@ -139,7 +141,7 @@ not been confirmed for 20 minutes. Every deploy empties the CDN cache, so the mi
 URL (`parseFilters` / `serializeFilters`), which decides discover-versus-results mode and makes searches
 shareable; do not add a parallel filter state.
 
-Smart search is region-scoped: `match_reviews(query_embedding, p_region, match_count)` (0022), so a Tijuana
+Smart search is region-scoped: `match_reviews(query_embedding, p_region, match_count)` (0022, made faster in 0077), so a Tijuana
 review can never rank for a Juárez query. The API requires `region` and answers 400 `bad_region` otherwise.
 New cities need an entry in `REGIONS`, a `regionOf` rule and postal prefixes.
 
@@ -167,9 +169,10 @@ All write into `providers` (`source` = `google | manual | doctoralia`, plus self
 
 ## 6. Serverless functions (`api/`)
 
-Every file is **self-contained**: it cannot import from `src/`, so logic that exists in both places is a copy
-(search, rating and filters in `api/agent.ts`; shared helpers repeated per file). When you change the one, change
-the other and run the self-test.
+Files here cannot import from `src/`. `api/agent.ts` takes the search, rating, filter and region rules from
+`shared/`, which the site uses too. Everything else that exists in both places is a copy (specialty names,
+languages, badges and JSON-LD in `api/agent.ts`; helpers repeated per file): when you change the one, change the
+other and run the self-test.
 
 | File | What it does | Needs |
 |---|---|---|
@@ -248,9 +251,14 @@ npx tsx scripts/idle-signout-selftest.ts        # messaging: sign-out after 15 m
 - **Messaging requires an account.** `api/inquiry.ts` verifies the Supabase token with Auth, refuses anonymous
   and unconfirmed accounts (401 `auth_required`), and stores `patient_inquiries.user_id`. The patient's draft is
   kept in localStorage for 48 hours across sign-up.
-- **Feedback escalation is deliberately strict.** A report is only e-mailed when backed by evidence (a recorded
-  error on that page, two or more similar reports in 24 h, or an identical earlier one). A lone report is
-  stored and queued in `/admin`. Change it in `shouldEscalate` / `corroborated` and the matching self-test.
+- **Feedback escalation is deliberately strict.** A report is only e-mailed when backed by evidence
+  from other senders (two or more reports on that page in 24 h, an identical earlier one, or one other report
+  on that page plus an error the browser recorded there). Browser errors alone never count, since the browser
+  sends them and they can be faked. Alerts are capped at 10 an hour overall and 1 an hour per sender. A lone
+  report is stored and queued in `/admin`. "Sender" means IP hash, so people behind one shared address (an office,
+  a clinic network, a mobile carrier) count as one sender. Without corroboration, a model's severity is capped at
+  `medium` unless the wording alone earns `high` (`modelSeverity`). Change it in `shouldEscalate` / `corroborated`
+  and the matching self-test.
 - **Insights stay hidden** until a listing clears `stats_settings` (50 views in 30 days and 7 days of data), or
   has a `provider_stats_overrides` row. The search-term dictionary (`src/utils/searchTerms.ts`) holds services
   only: no conditions, nothing reproductive, sexual or mental-health. The public profile still shows a

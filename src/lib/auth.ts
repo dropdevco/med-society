@@ -130,6 +130,8 @@ export async function hasPasskey(): Promise<boolean> {
 
 export async function signOut(): Promise<void> {
     track('sign_out');
+    // A half-written message to a clinic must not wait for whoever signs in next, even under
+    // this account's own name: every kept draft goes.
     clearAllDrafts();
     if (!supabase) return;
     // Signing out everywhere needs Supabase to answer; if it doesn't, the session would stay on

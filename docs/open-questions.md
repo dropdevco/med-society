@@ -8,7 +8,7 @@ When work raises a new question that isn't answered right away, it's added here 
 
 This repository is public: no keys, personal data or security details here.
 
-Last updated 14 December 2026.
+Last updated 15 December 2026.
 
 ## Hotel and flight booking
 
@@ -215,7 +215,7 @@ Listed on 15 Dec to look over; none is started. Which, and in what order?
 
 *Why it matters:* these are what is left before release that code can settle. *Since 15 Dec.*
 
-**Answer:** Item 5: Isaac owns it (David, 15 Dec). Merge main into the messaging branch, where Carlos fixed the listing page's draft on 12 Dec, and check that no patient text reaches PostHog from the listing page's message box or from messaging. The others are not decided yet.
+**Answer:** Item 5, done 15 Dec (Isaac, asked by David): main is merged into the messaging branch, with Carlos's per-account drafts. No patient text reaches PostHog: PostHog never records what is typed in a text box, the messaging pages send nothing, and the listing page's sent message (which shows the patient's words) is now out of click capture whether messaging is on or off. Signing out takes every kept draft. `scripts/analytics-privacy-selftest.ts` and `scripts/inquiry-draft-selftest.ts` check it. The others are not decided yet.
 
 ### M27 · Who may add doctors to a clinic
 Since ADR 0022 a doctor at a clinic reads every patient there, assessments included, so adding a doctor gives that access. Who on a clinic's team should be able to add doctors (owners only, or staff too)? When a doctor claims their listing, should they confirm each clinic they are linked to? Should a clinic stop editing a doctor's listing once the doctor claims it? These are Supabase changes on main. A proposal with the details is in the private review notes (ask Isaac).
@@ -244,6 +244,18 @@ Messaging has only been run with invented people and a simulated Supabase. Who s
 ## My trips
 
 ## Hotel amenities
+
+## Adding doctors
+
+### A1 · Who may add doctors by telling Claude?
+The teammate who asked for this is not an admin, so the connector refuses them. Adding them to `app_admins` lets them do it, and also opens all of /admin to them: claim ID documents, billing, analytics, feedback. Leaving them out means only current admins use it, and the teammate sends the details to an admin. Never lend an admin's key: what they did would be recorded as that admin. See [add-doctor-claude.md](add-doctor-claude.md). *Since 4 Dec.*
+
+**Answer:** 
+
+### A2 · Is the team on a shared Claude plan?
+A Claude Team or Enterprise plan gives every member the same connector credential, so every member would add doctors as one admin. If the team is on one, each admin needs a personal Claude account for this, or the connector needs its own sign-in instead of a key. *Since 5 Dec.*
+
+**Answer:** 
 
 ## Elsewhere
 
@@ -274,7 +286,14 @@ Pull request 41 (docs) is still open: merge or close? *Noted 29 Nov.*
 
 **Answer:** 
 
-### E8 · Supabase or AWS for the rest of the site
+### E8 · Unsent messages on a shared computer
+A message a signed-in patient is writing to a clinic is now kept on their device for up to 48 hours until it is sent, so it survives a reload or a dropped connection. (A signed-out visitor's message is kept only when they choose "Create an account" or "Sign in", as before.) Signing out does not clear it. Should signing out remove unsent messages? That is a change to `src/lib/auth.ts` (sign-in code), so it needs someone to approve it.
+*Why it matters:* on a shared or clinic computer, the next person could open the same doctor's page and see the question, signed out or signed in to a different account (where it would sit in their box, ready to send under their name). Whoever sees it can delete it: emptying the box removes it even when signed out. *Noted 10 Dec.*
+*Option that needs no sign-in code:* the autosave could store the patient's account id with the message, and the form would bring back an autosaved message only for that same signed-in account (a message saved on the way to "Create an account" / "Sign in" would still come back, as now). Nobody else on the device would see it, and deleting would still work. Choose: (a) this option, (b) clear on sign-out in `src/lib/auth.ts`, (c) both, or (d) accept up to 48 hours' exposure on shared devices. *Added 11 Dec.*
+
+**Answer:** 
+
+### E9 · Supabase or AWS for the rest of the site
 David (12 Dec): signing a business associate agreement with Supabase needs its enterprise plan, which is expensive. Should everything move to AWS, where the messaging database is going anyway? Isaac is evaluating it. Moving is more than copying data, because the access rules are written inside Supabase and would be rebuilt. Carlos and David favour doing it sooner, while there is less to rebuild.
 *Why it matters:* it decides where patients' profiles and sign-in live, and what a move costs later. *Since 12 Dec.*
 

@@ -92,8 +92,18 @@ check("the messaging API's log names no conversation, patient or clinic", () => 
     assert.ok(src.includes('loggedPath(url.pathname)'));
 });
 
-check('a message written before signing up is cleared after 48 hours, whatever page is opened', () => {
+check('a message written before signing up is cleared once past its time, whatever page is opened', () => {
     assert.ok(readFileSync('src/main.tsx', 'utf8').includes('clearOldDrafts()'));
+});
+
+check("the listing page's sent message, which shows the patient's words, is never in click capture", () => {
+    const form = readFileSync('src/components/provider/InquiryForm.tsx', 'utf8');
+    assert.ok(form.includes('className={`inq inq-sent ${NO_CAPTURE}`}'));
+});
+
+check('signing out takes every kept draft, not only the unclaimed ones', () => {
+    const auth = readFileSync('src/lib/auth.ts', 'utf8');
+    assert.ok(auth.includes('clearAllDrafts()') && !auth.includes('clearUnclaimedDrafts()'));
 });
 
 console.info(process.exitCode ? `\nFAILED (${passed} passed)` : `\nall ${passed} checks passed`);

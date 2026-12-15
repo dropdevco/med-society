@@ -11,6 +11,7 @@ import { TripMap } from '../components/travel/TripMap';
 import { hotelToClinic, tripPlaces, type Place } from '../lib/tripPlaces';
 import { useSession } from '../hooks/useSession';
 import { acceptInvite, addItem, addRequest, createInvite, createTrip, deleteItem, deleteTrip, inviteUrl, isMine, leaveTrip, linkBooking, listActivities, listMembers, loadShared, loadTrips, looseRequests, placeNewBookings, previewInvite, removeMember, setShare, shareUrl, updateItem, updateTrip, type ItemInput, type Member, type MyInquiry, type TripActivity, type TripsData } from '../lib/myTrips';
+import { REQUEST_WORD, requestStage } from '../utils/tripRequests';
 import { CITY, MANUAL_KINDS, addDays, bookingSpan, checkKey, daysBetween, nextUp, sortTrips, timeline, tripChecks, tripDays, tripName, type Check, type Entry, type ItemKind, type RegionId, type Trip, type TripItem } from '../utils/itinerary';
 import type { Reservation } from '../utils/trips';
 import { ReservationsPage } from './ReservationsPage';
@@ -277,7 +278,7 @@ function RequestCard({ request: q, trips, highlight, dates, onNew, onPlaced }: {
                 <b>{q.provider_name || t('mytrips.kind.visit')}</b>
                 <small>{t('mytrips.requestSent', { date: dates.day(q.created_at) })} · {q.appointment_on
                     ? t('mytrips.reqConfirmed', { when: `${dates.day(q.appointment_on)}${q.appointment_time ? `, ${dates.time(q.appointment_time.slice(0, 5))}` : ''}` })
-                    : q.status === 'new' ? t('mytrips.reqWaiting') : t('mytrips.reqAnswered')}</small>
+                    : t(REQUEST_WORD[requestStage(q)])}</small>
                 <div className="ms-mytrips-actions is-left">
                     {trips.slice(0, 3).map((tr) => (
                         <button key={tr.id} type="button" className="ms-mytrips-ghost" disabled={busy} onClick={() => void put(tr.id)}>{t('mytrips.addTo', { name: tr.name })}</button>

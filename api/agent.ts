@@ -30,11 +30,11 @@
  *   • Read-only, public data only. It talks to Supabase with the ANON key and
  *     therefore can never return more than the browser could already read; it
  *     never touches the service-role key. Emails are deliberately not exposed.
- *   • The same answers as the site. Search scoring, filters, the paid-placement
- *     tiers and the confidence-weighted rating sort are ports of
- *     src/utils/{search,filters,rating}.ts (scripts/agent-selftest.ts checks
- *     they still agree). Keep them in step: this file is self-contained on
- *     purpose, like every other file in api/ (see forum-notify.ts).
+ *   • The same answers as the site. Search scoring, specialty matching, ratings,
+ *     distances and regions are the site's own code, imported from shared/. The
+ *     API's own choices stay here: insurers match as a substring, and only
+ *     confirmed languages count. api/ files may import from shared/ (with a .js
+ *     extension) but never from src/.
  *   • Honest about what a field means. A rating of 0 is "unrated", `verified`
  *     is a paid badge, `languages` may be unknown, prices are "from" prices in
  *     MXN. The response says so instead of leaving an agent to guess.
@@ -53,7 +53,18 @@ import { createHash, timingSafeEqual } from 'node:crypto';
 import { lookup as dnsLookup } from 'node:dns/promises';
 import { isIP } from 'node:net';
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { addDays, checkText, daysBetween, draftForTrip, draftPlan, nearestHotels, proposalChecks, toRaw, tripForModel, validateProposal, type PlanAsk, type PlanFacts, type Proposal, type Trip, type TripItem } from './_tripRules';
+import { gunzipSync, gzipSync } from 'node:zlib';
+import { getCache, waitUntil } from '@vercel/functions';
+import { addDays, checkText, daysBetween, draftForTrip, draftPlan, nearestHotels, proposalChecks, toRaw, tripForModel, validateProposal, type PlanAsk, type PlanFacts, type Proposal, type Trip, type TripItem } from './_tripRules.js';
+import { parseArea, parseFilters } from '../shared/filterParams.js';
+import { BOX_PINS, RESULT_PINS, createFindEngine, type FindEngine, type FindQuery, type RawRow, type UiLang } from '../shared/findEngine.js';
+import { generalistPenalty, hasSpecialty, isFocusedOn, sortStep } from '../shared/filters.js';
+import { distanceKm } from '../shared/geo.js';
+import { postalCentroidsOf } from '../shared/postalCentroids.js';
+import type { Specialty } from '../shared/provider.js';
+import { FALLBACK_PRIOR, priorMean, ratingOf, shrunkScore } from '../shared/rating.js';
+import { REGION_IDS, REGIONS as SITE_REGIONS, isRegionId, regionOf, type RegionId } from '../shared/region.js';
+import { badgeMatches, expandTerm, fold, qualityOf, scoreDoc, tokenize, type SearchDoc } from '../shared/search.js';
 
 type Req = IncomingMessage & {
     body?: unknown;
@@ -89,29 +100,26 @@ const SPECIALTY_NAMES = {
     orthopedics: { en: 'Orthopedics & Trauma', es: 'Ortopedia y Traumatología' },
     gastroenterology: { en: 'Gastroenterology', es: 'Gastroenterología' },
     thoracic_pulmonology: { en: 'Thoracic Surgery & Pulmonology', es: 'Cirugía de Tórax y Neumología' },
+    bariatric_surgery: { en: 'Bariatric Surgery', es: 'Cirugía Bariátrica' },
+    general_surgery: { en: 'General Surgery', es: 'Cirugía General' },
 } as const;
 type SpecialtyId = keyof typeof SPECIALTY_NAMES;
 const SPECIALTY_IDS = Object.keys(SPECIALTY_NAMES) as SpecialtyId[];
 const isSpecialtyId = (v: string): v is SpecialtyId => Object.prototype.hasOwnProperty.call(SPECIALTY_NAMES, v);
 
-/** Keep in step with src/utils/region.ts (REGIONS). */
+/** shared/region.ts in the API's words: both cities in the name, places in English. */
+const apiRegion = (id: RegionId, name: string) => {
+    const { us, mx, center } = SITE_REGIONS[id];
+    return {
+        name, center,
+        us: { city: us.city, place: us.hint.en },
+        mx: { city: mx.city, place: mx.hint.en },
+    };
+};
 const REGIONS = {
-    'elpaso-juarez': {
-        name: 'El Paso – Ciudad Juárez',
-        us: { city: 'El Paso', place: 'Texas, United States' },
-        mx: { city: 'Ciudad Juárez', place: 'Chihuahua, Mexico' },
-        center: { lat: 31.738, lng: -106.455 },
-        postalPrefixes: ['798', '799', '880', '31', '32', '33'],
-    },
-    'sandiego-tijuana': {
-        name: 'San Diego – Tijuana',
-        us: { city: 'San Diego', place: 'California, United States' },
-        mx: { city: 'Tijuana', place: 'Baja California, Mexico' },
-        center: { lat: 32.58, lng: -117.04 },
-        postalPrefixes: ['919', '920', '921', '21', '22'],
-    },
-} as const;
-type RegionId = keyof typeof REGIONS;
+    'elpaso-juarez': apiRegion('elpaso-juarez', 'El Paso – Ciudad Juárez'),
+    'sandiego-tijuana': apiRegion('sandiego-tijuana', 'San Diego – Tijuana'),
+} satisfies Record<RegionId, unknown>;
 
 /**
  * Land border crossings, for describing US-side hotels. Keep in step with
@@ -139,9 +147,6 @@ function nearestCrossingOf(point: { lat: number; lng: number }, region: RegionId
     }
     return best;
 }
-const REGION_IDS = Object.keys(REGIONS) as RegionId[];
-const isRegionId = (v: unknown): v is RegionId =>
-    typeof v === 'string' && Object.prototype.hasOwnProperty.call(REGIONS, v);
 
 const SORTS = ['relevance', 'rating', 'reviews', 'distance', 'price'] as const;
 type SortMode = (typeof SORTS)[number];
@@ -188,7 +193,13 @@ const ACCESS_SUMMARY =
 
 const MAX_LIMIT = 50;
 const DEFAULT_LIMIT = 20;
-const SNAPSHOT_TTL_MS = 10 * 60 * 1000;
+const REGION_FRESH_MS = 5 * 60_000;
+const REGION_STALE_MS = 15 * 60_000;
+/** A request may ask for a newer copy, but not more often than this. */
+const REGION_RECHECK_MS = 15_000;
+const REGION_PART_TIMEOUT_MS = 20_000;
+/** How long a request waits for newer rows when it already has some. */
+const REFRESH_PATIENCE_MS = 1_000;
 const SITEMAP_CHUNK = 5000;
 
 // ── Small helpers ────────────────────────────────────────────────────────────
@@ -283,6 +294,8 @@ const HITS = new Map<string, number[]>();
 const WINDOW_MS = 10 * 60 * 1000;
 /** Pages, documents and sitemaps are what crawlers read; they get a roomier limit than the API. */
 const MAX_PAGES_PER_WINDOW = 300;
+/** The website's search: typing and panning the map ask often, so it has its own, larger budget. */
+const MAX_FINDS_PER_WINDOW = 900;
 
 function rateLimited(bucket: string, max: number): boolean {
     const now = Date.now();
@@ -346,11 +359,11 @@ function supabaseConfig(): { url: string; key: string } {
 
 async function sb(
     path: string,
-    opts: { method?: 'GET' | 'POST'; body?: unknown; count?: boolean } = {},
+    opts: { method?: 'GET' | 'POST'; body?: unknown; count?: boolean; timeoutMs?: number } = {},
 ): Promise<{ data: unknown; total: number | null }> {
     const { url, key } = supabaseConfig();
     const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 12_000);
+    const timer = setTimeout(() => ctrl.abort(), opts.timeoutMs ?? 12_000);
     try {
         const res = await fetch(`${url}/rest/v1/${path}`, {
             method: opts.method ?? 'GET',
@@ -454,17 +467,6 @@ const LANGUAGE_NAMES: Record<string, string> = {
     coreano: 'ko', korean: 'ko', arabe: 'ar', arabic: 'ar', hebreo: 'he', hebrew: 'he',
 };
 
-/** Case/accent-insensitive, so "juarez" finds "Juárez". Same as src/utils/search.ts. */
-function fold(s: string): string {
-    let out = '';
-    for (const ch of s.toLowerCase().normalize('NFD')) {
-        const code = ch.codePointAt(0)!;
-        if (code >= 0x300 && code <= 0x36f) continue;
-        out += ch;
-    }
-    return out;
-}
-
 function languageCodes(raw: unknown): string[] {
     if (!Array.isArray(raw)) return [];
     const codes = raw.map((r) => {
@@ -482,17 +484,13 @@ function photoUrl(v: unknown): string | null {
     return /^https?:\/\//.test(u) ? u : null;
 }
 
-function regionOfLng(lng: number): RegionId {
-    return lng < -110 ? 'sandiego-tijuana' : 'elpaso-juarez';
-}
-
 /** Accepts both the lean `provider_list` row and the full `providers` row. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- raw PostgREST row, read defensively
 function toRow(raw: any): Row | null {
     const lat = toNum(raw.lat);
     const lng = toNum(raw.lng);
     if (!raw.id || !Number.isFinite(lat) || !Number.isFinite(lng)) return null;
-    const region: RegionId = isRegionId(raw.region) ? raw.region : regionOfLng(lng);
+    const region: RegionId = isRegionId(raw.region) ? raw.region : regionOf(lng)!;
     const tier = raw.tier === 'featured' || raw.tier === 'promoted' ? raw.tier : 'basic';
     const price = toNum(raw.priceFromMxn ?? raw.pricefrommxn);
     const names: string[] = Array.isArray(raw.service_names)
@@ -530,171 +528,7 @@ function toRow(raw: any): Row | null {
     };
 }
 
-// ── Ratings: ports of src/utils/rating.ts ────────────────────────────────────
-
-const CONFIDENCE_WEIGHT = 25;
-const FALLBACK_PRIOR = 4.7;
-
-/** A rating we hold, or null when the provider has never been rated. */
-function ratingOf(p: Pick<Row, 'rating' | 'reviewCount'>): number | null {
-    if (!Number.isFinite(p.rating) || p.rating <= 0) return null;
-    if (!Number.isFinite(p.reviewCount) || p.reviewCount <= 0) return null;
-    return p.rating;
-}
-
-function shrunkScore(p: Pick<Row, 'rating' | 'reviewCount'>, prior: number): number {
-    const r = ratingOf(p);
-    if (r === null) return -1;
-    return (CONFIDENCE_WEIGHT * prior + r * p.reviewCount) / (CONFIDENCE_WEIGHT + p.reviewCount);
-}
-
-function priorMean(rows: readonly Row[]): number {
-    let sum = 0;
-    let n = 0;
-    for (const p of rows) {
-        const r = ratingOf(p);
-        if (r !== null) { sum += r; n += 1; }
-    }
-    return n > 0 ? sum / n : FALLBACK_PRIOR;
-}
-
-// ── Search: ports of src/utils/search.ts ─────────────────────────────────────
-
-const STOPWORDS = new Set([
-    'de', 'del', 'la', 'las', 'el', 'los', 'y', 'en', 'a', 'un', 'una',
-    'the', 'of', 'and', 'in', 'at', 'for',
-    'dr', 'dra', 'drs', 'doctor', 'doctora', 'lic', 'mtro', 'mtra',
-]);
-
-function tokenize(query: string): string[] {
-    return fold(query)
-        .split(/[^a-z0-9]+/)
-        .filter((w) => w.length > 0 && !STOPWORDS.has(w))
-        .filter((w) => w.length > 1 || /\d/.test(w));
-}
-
-const SYNONYM_GROUPS: readonly (readonly string[])[] = [
-    ['dentist', 'dentista', 'dental', 'odontolog', 'muela', 'muelas', 'diente', 'dientes'],
-    ['orthodontist', 'ortodoncia', 'ortodoncista', 'brackets', 'braces', 'frenos'],
-    ['plastic_surgery', 'plastica', 'plastic', 'cirujano', 'cirugia', 'aesthetic'],
-    ['aesthetician', 'estetica', 'dermatolog', 'piel', 'skin'],
-    ['obgyn', 'ginecolog', 'gineco', 'obstetra', 'obstetricia', 'embarazo', 'pregnancy',
-        'women', 'mujer', 'prenatal'],
-    ['physical_therapy', 'fisioterapia', 'fisioterapeuta', 'rehabilitacion', 'rehab',
-        'physio', 'terapia fisica'],
-    ['massage', 'masaje', 'masajista', 'quiropractico', 'chiropract'],
-    ['optometry', 'optometrista', 'optometria', 'oculista', 'oftalmolog', 'ojos',
-        'eyes', 'vista', 'lentes', 'glasses', 'optica'],
-    ['general', 'medicina general', 'medico general', 'family', 'familiar', 'primary', 'primaria'],
-    ['pediatrics', 'pediatra', 'pediatria', 'ninos', 'nino', 'kids', 'children', 'child', 'infantil'],
-    ['cardiology', 'cardiolog', 'corazon', 'heart', 'cardio'],
-    ['urgent_care', 'urgencias', 'urgencia', 'urgente', 'urgent', 'emergencia', 'emergency'],
-    ['mental_health', 'psicolog', 'psiquiatr', 'psycholog', 'psychiatr', 'salud mental',
-        'ansiedad', 'depresion', 'therapy', 'counseling'],
-    ['pharmacy', 'farmacia', 'botica', 'medicamentos', 'drugstore'],
-    ['telehealth', 'telemedicina', 'en linea', 'online', 'virtual', 'videoconsulta'],
-    ['neurology', 'neurolog', 'neurocirug', 'neurocirujano', 'neurosurg', 'cerebro', 'brain',
-        'migrana', 'migraine', 'jaqueca', 'cabeza', 'headache', 'epilepsia', 'epilepsy',
-        'convulsion', 'seizure'],
-    ['otolaryngology', 'otorrino', 'otorrinolaringolog', 'oido', 'oidos', 'garganta', 'throat',
-        'nariz', 'sinusitis', 'amigdalas', 'tonsils', 'audiolog', 'hearing', 'sordera'],
-    ['orthopedics', 'ortoped', 'orthoped', 'traumatolog', 'hueso', 'huesos', 'bone', 'fractura',
-        'fracture', 'rodilla', 'knee', 'columna', 'spine', 'cadera'],
-    ['gastroenterology', 'gastroenterolog', 'gastro', 'estomago', 'stomach', 'digestivo',
-        'digestive', 'reflujo', 'reflux', 'gastritis', 'colitis', 'intestino', 'intestinal'],
-    ['thoracic_pulmonology', 'neumolog', 'pulmonolog', 'pulmon', 'pulmones', 'pulmonary', 'lung', 'lungs',
-        'torax', 'thoracic', 'broncoscopia', 'bronchoscopy', 'asma', 'asthma', 'epoc', 'copd'],
-];
-
-const SYNONYM_LOOKUP = new Map<string, readonly string[]>();
-for (const group of SYNONYM_GROUPS) for (const member of group) SYNONYM_LOOKUP.set(member, group);
-
-function expandTerm(term: string): readonly string[] {
-    const exact = SYNONYM_LOOKUP.get(term);
-    if (exact) return exact;
-    if (term.length >= 4) {
-        for (const group of SYNONYM_GROUPS) {
-            for (const member of group) {
-                if (member.startsWith(term)) return group;
-                if (member.length >= 4 && term.startsWith(member)) return group;
-            }
-        }
-    }
-    return [term];
-}
-
-const FIELD_WEIGHTS = { name: 100, specialty: 45, service: 35, city: 20, address: 15, org: 30, insurance: 10 } as const;
-type FieldKey = keyof typeof FIELD_WEIGHTS;
-const ALL_FIELDS = Object.keys(FIELD_WEIGHTS) as FieldKey[];
-const CONCEPT_FIELDS: FieldKey[] = ['specialty', 'service', 'insurance'];
-const EXACT = 1;
-const PREFIX = 0.6;
-const SUBSTRING = 0.3;
-const SYNONYM_PENALTY = 0.8;
-
-interface SearchDoc {
-    name: string;
-    specialty: string;
-    service: string;
-    city: string;
-    address: string;
-    insurance: string;
-    org: string;
-    doctor: boolean;
-    quality: number;
-}
-
-function matchStrength(field: string, needle: string): number {
-    if (!field || !needle) return 0;
-    const at = field.indexOf(needle);
-    if (at === -1) return 0;
-    if (field.length === needle.length) return EXACT;
-    if (at === 0 || !/[a-z0-9]/.test(field[at - 1])) return PREFIX;
-    return SUBSTRING;
-}
-
-function scoreDoc(doc: SearchDoc, terms: readonly string[]): number {
-    if (!terms.length) return 0;
-    let total = 0;
-    for (const term of terms) {
-        let best = 0;
-        const consider = (field: FieldKey, needle: string, penalty: number) => {
-            const strength = matchStrength(doc[field], needle);
-            if (strength === 0) return;
-            const score = FIELD_WEIGHTS[field] * strength * penalty;
-            if (score > best) best = score;
-        };
-        for (const field of ALL_FIELDS) consider(field, term, 1);
-        for (const needle of expandTerm(term)) {
-            if (needle === term) continue;
-            for (const field of CONCEPT_FIELDS) consider(field, needle, SYNONYM_PENALTY);
-        }
-        if (best === 0) return 0;
-        total += best;
-    }
-    return total * doc.quality;
-}
-
-// Same as src/utils/search.ts badgeMatches: the query names an organization this doctor holds a badge from.
-const GENERIC_ORG_WORDS = new Set([
-    'hospital', 'hospitales', 'clinica', 'clinicas', 'clinic', 'clinics', 'centro', 'center', 'centre',
-    'medico', 'medica', 'medical', 'colegio', 'consejo', 'asociacion', 'association', 'sociedad', 'society',
-    'grupo', 'group', 'mexicano', 'mexicana', 'nacional', 'general', 'salud', 'health',
-    // City and travel words that sit in an organization's name ("Juárez Med Travel"): "juarez" alone is a
-    // place, so it must not lift one cluster's members above every other doctor in Juárez.
-    'juarez', 'ciudad', 'tijuana', 'med', 'travel', 'turismo', 'tourism', 'cluster',
-]);
-function badgeMatches(doc: SearchDoc, terms: readonly string[]): boolean {
-    if (!doc.doctor || !doc.org || !terms.length) return false;
-    if (terms.every((t) => GENERIC_ORG_WORDS.has(t))) return false;
-    return doc.org.split('|').some((name) => terms.every((t) => matchStrength(name, t) >= PREFIX));
-}
-
-function qualityOf(p: Row): number {
-    const reviews = Math.log1p(Math.max(0, p.reviewCount || 0)) / Math.log1p(1000);
-    const rating = Math.max(0, Math.min(2, (p.rating || 0) - 3)) / 2;
-    return 1 + 0.15 * reviews + 0.15 * rating + (p.licensed ? 0.05 : 0);
-}
+// ── Search documents (scoring and ratings come from shared/) ─────────────────
 
 function buildDoc(p: Row): SearchDoc {
     const specialtyParts: string[] = [];
@@ -703,6 +537,7 @@ function buildDoc(p: Row): SearchDoc {
         if (isSpecialtyId(s)) specialtyParts.push(SPECIALTY_NAMES[s].en, SPECIALTY_NAMES[s].es);
     }
     return {
+        id: p.id,
         name: fold(p.name),
         specialty: fold(specialtyParts.join('|')),
         service: fold(p.serviceNames.join('|')),
@@ -712,19 +547,19 @@ function buildDoc(p: Row): SearchDoc {
         org: fold(p.organizations.map((o) => o.organization).join('|')),
         doctor: !p.kind,
         quality: qualityOf(p),
+        promoted: p.promoted,
     };
 }
 
 // ── Region snapshots ─────────────────────────────────────────────────────────
 
 interface Snapshot {
-    at: number;
     region: RegionId;
     rows: Row[];
     byId: Map<string, Row>;
     docs: Map<string, SearchDoc>;
     prior: number;
-    /** Average position of every provider carrying a given postal code (in this region's ranges). */
+    /** Centre of each postal code, by the website's rule (shared/postalCentroids.ts). */
     postal: Map<string, { lat: number; lng: number }>;
 }
 
@@ -743,7 +578,7 @@ const SLICES: Array<[string | null, string | null]> = [
     ['7fffffff-ffff-ffff-ffff-ffffffffffff', 'c0000000-0000-0000-0000-000000000000'],
     ['bfffffff-ffff-ffff-ffff-ffffffffffff', null],
 ];
-async function loadRegion(region: RegionId): Promise<Snapshot> {
+async function pageRegionRows(region: RegionId): Promise<RawRow[]> {
     const page = async (after: string | null, before: string | null): Promise<Array<{ id?: unknown }>> => {
         const path = `provider_list?select=*&region=eq.${region}${after ? `&id=gt.${after}` : ''}${before ? `&id=lt.${before}` : ''}&order=id&limit=${PAGE_SIZE}`;
         for (let attempt = 0; ; attempt++) {
@@ -767,48 +602,198 @@ async function loadRegion(region: RegionId): Promise<Snapshot> {
     }));
     // In id order, each row once.
     const seen = new Set<string>();
-    const raw = slices.flat().filter((r) => { const id = String(r.id); if (seen.has(id)) return false; seen.add(id); return true; });
+    return slices.flat().filter((r) => { const id = String(r.id); if (seen.has(id)) return false; seen.add(id); return true; }) as RawRow[];
+}
 
+/** The public API's view of a region's rows. */
+function buildSnapshot(region: RegionId, raw: readonly RawRow[]): Snapshot {
     const rows = raw.map(toRow).filter((r): r is Row => r !== null);
     const docs = new Map<string, SearchDoc>();
     const byId = new Map<string, Row>();
-    const sums = new Map<string, { lat: number; lng: number; n: number }>();
-    const prefixes = REGIONS[region].postalPrefixes as readonly string[];
     for (const r of rows) {
         byId.set(r.id, r);
         docs.set(r.id, buildDoc(r));
-        // A few rows carry another state's postal code; only codes that belong
-        // to this region may place a centre (src/utils/region.ts explains why).
-        if (r.postalCode && /^\d{5}$/.test(r.postalCode) && prefixes.some((p) => r.postalCode!.startsWith(p))) {
-            const s = sums.get(r.postalCode) ?? { lat: 0, lng: 0, n: 0 };
-            s.lat += r.lat; s.lng += r.lng; s.n += 1;
-            sums.set(r.postalCode, s);
-        }
     }
-    const postal = new Map<string, { lat: number; lng: number }>();
-    for (const [code, s] of sums) postal.set(code, { lat: s.lat / s.n, lng: s.lng / s.n });
-    return { at: Date.now(), region, rows, byId, docs, prior: priorMean(rows), postal };
+    return { region, rows, byId, docs, prior: priorMean(rows), postal: postalCentroidsOf(rows, region) };
 }
 
-const SNAPSHOTS = new Map<RegionId, { snap?: Snapshot; pending?: Promise<Snapshot> }>();
+/** One of a region's eight parts. `builtAt` is when its rows last changed, `storedAt` when that was last confirmed. */
+interface RegionPart { builtAt: number; storedAt: number; rows: RawRow[] }
 
-/** Memoised per region; a failed refresh serves the previous copy rather than an error. */
-async function snapshot(region: RegionId): Promise<Snapshot> {
-    const entry = SNAPSHOTS.get(region) ?? {};
-    SNAPSHOTS.set(region, entry);
-    if (entry.snap && Date.now() - entry.snap.at < SNAPSHOT_TTL_MS) return entry.snap;
-    if (!entry.pending) {
-        entry.pending = loadRegion(region)
-            .then((s) => { entry.snap = s; return s; })
-            .finally(() => { entry.pending = undefined; });
-    }
+// ── The copy that outlives deploys ───────────────────────────────────────────
+//
+// Every deploy empties Vercel's CDN cache and starts new instances, and after a
+// quiet spell the database's API takes 5–14 s for the first big read (measured
+// 15 Dec 2026). So the parts are also kept in Vercel's Runtime Cache, which sits
+// beside the function and keeps its entries across deployments. They answer at
+// once while the database is asked whether anything changed.
+
+const STORED_TTL_S = 24 * 60 * 60;
+/** Unchanged parts are written again this often, so they do not expire. */
+const STORED_REWRITE_MS = 30 * 60_000;
+const storedKey = (region: RegionId, part: number) => `directory-part:1:${region}:${part}`;
+/** Off Vercel there is nothing to outlive, and tests should see every read. */
+const hasStore = () => Boolean(process.env.VERCEL);
+
+async function readStoredPart(region: RegionId, part: number): Promise<RegionPart | null> {
+    if (!hasStore()) return null;
     try {
-        return await entry.pending;
+        const v = await getCache().get(storedKey(region, part)) as { builtAt?: number; storedAt?: number; gz?: string } | null | undefined;
+        if (!v || typeof v.gz !== 'string' || typeof v.builtAt !== 'number' || typeof v.storedAt !== 'number') return null;
+        const rows: unknown = JSON.parse(gunzipSync(Buffer.from(v.gz, 'base64')).toString('utf8'));
+        return Array.isArray(rows) ? { builtAt: v.builtAt, storedAt: v.storedAt, rows: rows as RawRow[] } : null;
     } catch (err) {
-        if (entry.snap) return entry.snap;
-        throw err;
+        console.warn(`[agent] stored copy ${region}/${part} unreadable:`, err instanceof Error ? err.message : err);
+        return null;
     }
 }
+
+/** An entry may hold 2 MB; a part is about 1.1 MB of JSON, 0.25 MB like this. */
+async function storePart(region: RegionId, part: number, p: RegionPart): Promise<void> {
+    if (!hasStore()) return;
+    try {
+        const gz = gzipSync(JSON.stringify(p.rows)).toString('base64');
+        await getCache().set(storedKey(region, part), { builtAt: p.builtAt, storedAt: p.storedAt, gz }, { ttl: STORED_TTL_S });
+    } catch (err) {
+        console.warn(`[agent] could not store ${region}/${part}:`, err instanceof Error ? err.message : err);
+    }
+}
+
+/** The promise's value, or null if it fails or takes longer than `ms`. It keeps running. */
+function within<T>(promise: Promise<T>, ms: number): Promise<T | null> {
+    let timer: ReturnType<typeof setTimeout>;
+    const late = new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), ms); });
+    return Promise.race([promise.catch(() => null), late]).finally(() => clearTimeout(timer));
+}
+
+/**
+ * A region's parts from directory_snapshot (migration 0057), the copy pg_cron
+ * checks every 5 minutes, or null when it cannot be trusted. Only the parts that
+ * changed since `known` are read; for the rest only their dates are.
+ */
+async function readRegionParts(region: RegionId, known: readonly RegionPart[] | null): Promise<RegionPart[] | null> {
+    try {
+        const { data } = await sb(`directory_snapshot?select=part,built_at,checked_at&region=eq.${region}`, { timeoutMs: REGION_PART_TIMEOUT_MS });
+        const heads = new Map((data as { part: number; built_at: string; checked_at: string }[]).map((h) => [h.part, h]));
+        const now = Date.now();
+        const parts = await Promise.all(Array.from({ length: DIRECTORY_PARTS }, async (_, part): Promise<RegionPart | null> => {
+            const head = heads.get(part);
+            if (!head || !(now - Date.parse(head.checked_at) < SNAPSHOT_MAX_AGE_MS)) return null;
+            const held = known?.[part];
+            if (held && held.builtAt === Date.parse(head.built_at)) {
+                if (now - held.storedAt < STORED_REWRITE_MS) return held;
+                const confirmed = { ...held, storedAt: now };
+                waitUntil(storePart(region, part, confirmed));
+                return confirmed;
+            }
+            // After a quiet spell the database's API can take over 12 s for the first
+            // big read. Wait, and ask again only for what failed: paging provider_list
+            // is several times the work, on a server that is already behind.
+            const read = () => readDirectorySnapshot(region, part, Date.now(), REGION_PART_TIMEOUT_MS);
+            const fresh = await read() ?? await read();
+            if (!fresh) return null;
+            const made = { builtAt: fresh.builtAt, storedAt: now, rows: fresh.rows as RawRow[] };
+            waitUntil(storePart(region, part, made));
+            return made;
+        }));
+        return parts.every((p) => p !== null) ? parts : null;
+    } catch (err) {
+        console.warn('[agent] region snapshot unavailable:', err instanceof Error ? err.message : err);
+        return null;
+    }
+}
+
+/**
+ * One region in this instance's memory. The public API and the website's search
+ * each build their own index from the same rows, the first time they are asked.
+ */
+interface HeldRegion {
+    /** When the rows were last confirmed. */
+    at: number;
+    /** UTC day the engines were built: an expired certification stops showing the next day. */
+    day: string;
+    /** When the rows last changed (ms), so every instance names the same rows the same way. */
+    version: string;
+    /** Null when the rows were paged from provider_list. */
+    parts: readonly RegionPart[] | null;
+    rows: readonly RawRow[];
+    api: () => Snapshot;
+    engine: () => FindEngine;
+}
+
+const lazy = <T>(make: () => T) => { let held: { value: T } | null = null; return () => (held ??= { value: make() }).value; };
+const utcDay = () => new Date().toISOString().slice(0, 10);
+
+const holdRegion = (region: RegionId, at: number, version: string, parts: readonly RegionPart[] | null, rows: readonly RawRow[]): HeldRegion => ({
+    at, day: utcDay(), version, parts, rows,
+    api: lazy(() => buildSnapshot(region, rows)),
+    engine: lazy(() => createFindEngine(rows, region, (ui, s) => SPECIALTY_NAMES[s as SpecialtyId]?.[ui] ?? s)),
+});
+
+const holdParts = (region: RegionId, at: number, parts: readonly RegionPart[]) =>
+    holdRegion(region, at, String(Math.max(...parts.map((p) => p.builtAt))), parts, parts.flatMap((p) => p.rows));
+
+async function loadHeldRegion(region: RegionId, previous: HeldRegion | undefined): Promise<HeldRegion> {
+    const parts = await readRegionParts(region, previous?.parts ?? null);
+    const now = Date.now();
+    if (parts) {
+        const same = previous?.parts && parts.every((p, i) => p.rows === previous.parts![i].rows);
+        return same ? { ...previous, at: now, parts } : holdParts(region, now, parts);
+    }
+    const rows = await pageRegionRows(region);
+    const version = `p${createHash('sha256').update(JSON.stringify(rows)).digest('hex').slice(0, 12)}`;
+    return previous?.version === version ? { ...previous, at: now } : holdRegion(region, now, version, null, rows);
+}
+
+/** What the Runtime Cache kept, all eight parts or nothing. */
+async function storedRegion(region: RegionId): Promise<HeldRegion | null> {
+    if (!hasStore()) return null;
+    const parts = await Promise.all(Array.from({ length: DIRECTORY_PARTS }, (_, part) => readStoredPart(region, part)));
+    if (!parts.every((p) => p !== null)) return null;
+    return holdParts(region, Math.min(...parts.map((p) => p.storedAt)), parts);
+}
+
+interface RegionEntry { held?: HeldRegion; pending?: Promise<HeldRegion>; start?: Promise<HeldRegion | null> }
+const HELD = new Map<RegionId, RegionEntry>();
+
+/**
+ * A new instance starts from the stored copy. A copy is fresh for 5 minutes;
+ * until 15 it answers while a new one loads; after that the new one gets a
+ * moment to arrive before the old one answers anyway. Only with no copy at all
+ * does a request wait for the database.
+ *
+ * `atLeast` is a version another instance answered with: when it is newer than
+ * ours, ours gets the same moment to catch up, so a list does not step back.
+ */
+async function heldRegion(region: RegionId, atLeast: string | null = null): Promise<HeldRegion> {
+    const entry: RegionEntry = HELD.get(region) ?? {};
+    HELD.set(region, entry);
+    if (!entry.held) {
+        const stored = await (entry.start ??= storedRegion(region));
+        if (stored) entry.held ??= stored;
+    }
+    const refresh = () => (entry.pending ??= loadHeldRegion(region, entry.held)
+        .then((h) => { entry.held = h; return h; })
+        .finally(() => { entry.pending = undefined; }));
+
+    if (!entry.held) return refresh();
+    if (entry.held.day !== utcDay()) {
+        const { at, version, parts, rows } = entry.held;
+        entry.held = holdRegion(region, at, version, parts, rows);
+    }
+    const age = Date.now() - entry.held.at;
+    const behind = atLeast !== null && /^\d{13}$/.test(atLeast) && /^\d+$/.test(entry.held.version)
+        && Number(atLeast) > Number(entry.held.version) && age > REGION_RECHECK_MS;
+    if (age < REGION_FRESH_MS && !behind) return entry.held;
+
+    // A failure keeps the copy we have; the next request tries again.
+    const refreshed = refresh();
+    waitUntil(refreshed.catch(() => undefined));
+    if (age >= REGION_STALE_MS || behind) await within(refreshed, REFRESH_PATIENCE_MS);
+    return entry.held;
+}
+
+const snapshot = async (region: RegionId): Promise<Snapshot> => (await heldRegion(region)).api();
 
 // ── Directory parts: the app's region list, served from Vercel's cache ───────
 //
@@ -837,6 +822,7 @@ const DIRECTORY_PARTS = 8;
 const DIRECTORY_PAGE = 500;
 /** Edge copies are fresh for 5 minutes, then served stale while one request refreshes them. */
 const CACHE_DIRECTORY = 'public, s-maxage=300, stale-while-revalidate=86400';
+const CACHE_DIRECTORY_STORED = 'public, s-maxage=30, stale-while-revalidate=86400';
 
 /** [lower inclusive, upper exclusive) uuid bounds of one slice; null = open end. */
 function partBounds(part: number): [string | null, string | null] {
@@ -854,17 +840,17 @@ const SNAPSHOT_MAX_AGE_MS = 20 * 60_000;
  * applied), the part has no row, or the refresh job has stopped: the caller then
  * pages provider_list as before, so the directory never depends on the job.
  */
-async function readDirectorySnapshot(region: RegionId, part: number, now = Date.now()): Promise<{ rows: unknown[]; checkedAt: string } | null> {
+async function readDirectorySnapshot(region: RegionId, part: number, now = Date.now(), timeoutMs?: number): Promise<{ rows: unknown[]; checkedAt: string; builtAt: number } | null> {
     try {
-        const { data } = await sb(`directory_snapshot?select=rows,row_count,checked_at&region=eq.${region}&part=eq.${part}`);
-        const row = (data as { rows?: unknown; row_count?: number; checked_at?: string }[])[0];
-        if (!row || !Array.isArray(row.rows) || typeof row.checked_at !== 'string') return null;
+        const { data } = await sb(`directory_snapshot?select=rows,row_count,built_at,checked_at&region=eq.${region}&part=eq.${part}`, { timeoutMs });
+        const row = (data as { rows?: unknown; row_count?: number; built_at?: string; checked_at?: string }[])[0];
+        if (!row || !Array.isArray(row.rows) || typeof row.checked_at !== 'string' || !row.built_at) return null;
         if (row.rows.length !== row.row_count) return null;
         const age = now - Date.parse(row.checked_at);
         if (!(age < SNAPSHOT_MAX_AGE_MS)) return null;
-        return { rows: row.rows, checkedAt: row.checked_at };
+        return { rows: row.rows, checkedAt: row.checked_at, builtAt: Date.parse(row.built_at) };
     } catch (err) {
-        console.warn('[agent] directory snapshot unavailable, paging provider_list:', err instanceof Error ? err.message : err);
+        console.warn(`[agent] directory snapshot ${region}/${part} unavailable:`, err instanceof Error ? err.message : err);
         return null;
     }
 }
@@ -879,7 +865,26 @@ async function directoryRoute(res: Res, params: URLSearchParams) {
 
     // The ready-made copy (migration 0057), rebuilt every 5 minutes by pg_cron:
     // one stored row instead of up to three pages built on the spot.
-    const snapshot = await readDirectorySnapshot(region, part);
+    // It gets a moment; then the copy that outlives deploys answers, kept only
+    // briefly at the edge, while the read finishes and replaces it.
+    const storedRead = readStoredPart(region, part);
+    const live = readDirectorySnapshot(region, part).then(async (s) => {
+        const stored = await storedRead;
+        const now = Date.now();
+        if (s && (stored?.builtAt !== s.builtAt || now - stored.storedAt > STORED_REWRITE_MS)) {
+            waitUntil(storePart(region, part, { builtAt: s.builtAt, storedAt: now, rows: s.rows as RawRow[] }));
+        }
+        return s;
+    });
+    waitUntil(live);
+    let snapshot = await within(live, REFRESH_PATIENCE_MS);
+    if (!snapshot) {
+        const stored = await storedRead;
+        if (stored) {
+            return sendJson(res, 200, { region, part, parts: DIRECTORY_PARTS, generatedAt: new Date(stored.storedAt).toISOString(), rows: stored.rows }, CACHE_DIRECTORY_STORED);
+        }
+        snapshot = await live;
+    }
     if (snapshot) {
         return sendJson(res, 200, { region, part, parts: DIRECTORY_PARTS, generatedAt: snapshot.checkedAt, rows: snapshot.rows }, CACHE_DIRECTORY);
     }
@@ -902,12 +907,93 @@ async function directoryRoute(res: Res, params: URLSearchParams) {
     return sendJson(res, 200, { region, part, parts: DIRECTORY_PARTS, generatedAt: new Date().toISOString(), rows }, CACHE_DIRECTORY);
 }
 
-const haversineKm = (aLat: number, aLng: number, bLat: number, bLng: number) => {
-    const rad = (d: number) => (d * Math.PI) / 180;
-    const h = Math.sin(rad(bLat - aLat) / 2) ** 2
-        + Math.cos(rad(aLat)) * Math.cos(rad(bLat)) * Math.sin(rad(bLng - aLng) / 2) ** 2;
-    return 2 * 6371 * Math.asin(Math.sqrt(h));
-};
+// ── The website's own search (docs/server-search-plan.md, section 4) ─────────
+//
+// GET /api/find/:region/(results|facets|names|pins|rows|meta|home)
+//
+// Not the public API: these answer the directory page with exactly what it would
+// compute itself (shared/findEngine.ts), and may change with it. The search is
+// given in the page's own URL parameters (shared/filterParams.ts), plus:
+//   ui=en|es             interface language (`lang` is already the languages filter)
+//   near_lat, near_lng   the geocoder's answer, for a postal code no listing carries
+//   smart_spec           specialties the AI answer named (with smart=1)
+//   offset, limit, v     paging; `v` is the version the first page was answered from
+//   box                  for pins: the map's camera, south,west,north,east
+//   ids                  for rows: up to 20 provider ids, comma-separated
+//
+// The page uses them with VITE_SEARCH_ENGINE=server or ?engine=server (src/hooks/useDirectory.ts).
+
+const FIND_PAGE = 30;
+const FIND_PAGE_MAX = 50;
+const CACHE_FIND = 'public, s-maxage=60, stale-while-revalidate=600';
+const CACHE_FIND_REGION = 'public, s-maxage=300, stale-while-revalidate=86400';
+
+function findNumber(params: URLSearchParams, name: string, min: number, max: number): number | null {
+    const raw = params.get(name);
+    if (raw === null || raw === '') return null;
+    const n = Number(raw);
+    if (!Number.isFinite(n) || n < min || n > max) {
+        throw new ApiError(400, 'invalid_parameter', `${name}: a number from ${min} to ${max}.`, { param: name });
+    }
+    return n;
+}
+
+function findQuery(params: URLSearchParams, region: RegionId): FindQuery {
+    const filters = { ...parseFilters(params, () => region), region };
+    if (filters.search.length > 300) throw new ApiError(400, 'invalid_parameter', 'q: up to 300 characters.', { param: 'q' });
+    const lat = findNumber(params, 'near_lat', -90, 90);
+    const lng = findNumber(params, 'near_lng', -180, 180);
+    return {
+        filters,
+        ui: findUi(params),
+        geocoded: lat !== null && lng !== null ? { lat, lng } : null,
+        smartSpecialties: toList(params.getAll('smart_spec')).filter(isSpecialtyId) as Specialty[],
+    };
+}
+
+const findUi = (params: URLSearchParams): UiLang => (params.get('ui') === 'es' ? 'es' : 'en');
+
+async function findRoute(res: Res, params: URLSearchParams) {
+    const region = params.get('region');
+    if (!isRegionId(region)) throw new ApiError(400, 'invalid_parameter', 'region: not a known region.', { param: 'region', allowed: REGION_IDS });
+    const what = params.get('what');
+    const asked = params.get('v');
+    const { version: v, engine: engineOf } = await heldRegion(region, asked);
+    const engine = engineOf();
+
+    switch (what) {
+        case 'results': {
+            const q = findQuery(params, region);
+            const limit = Math.max(1, Math.trunc(findNumber(params, 'limit', 1, FIND_PAGE_MAX) ?? FIND_PAGE));
+            let offset = Math.trunc(findNumber(params, 'offset', 0, 100_000) ?? 0);
+            // The rows changed since the first page: start over rather than join two versions.
+            const changed = offset > 0 && asked !== null && asked !== v;
+            if (changed) offset = 0;
+            const { matches, sort, centre } = engine.search(q);
+            return sendJson(res, 200, {
+                v, changed, total: matches.length, offset, sort, centre,
+                rows: engine.rawOf(matches.slice(offset, offset + limit)),
+                // Later pages change neither the frame nor the pins.
+                ...(offset === 0 ? { frame: engine.frameOf(q, matches), pins: engine.pins(matches, RESULT_PINS) } : {}),
+            }, CACHE_FIND);
+        }
+        case 'pins': {
+            const q = findQuery(params, region);
+            const box = parseArea(params.get('box'));
+            if (!box) throw new ApiError(400, 'invalid_parameter', 'box: south,west,north,east in degrees.', { param: 'box' });
+            return sendJson(res, 200, { v, pins: engine.pins(engine.search(q).matches, BOX_PINS, box) }, CACHE_FIND);
+        }
+        case 'facets': return sendJson(res, 200, { v, ...engine.facets(findQuery(params, region)) }, CACHE_FIND);
+        case 'names': return sendJson(res, 200, { v, names: engine.names((params.get('q') ?? '').slice(0, 100)) }, CACHE_FIND);
+        case 'rows': {
+            const ids = toList(params.getAll('ids')).slice(0, 20);
+            return sendJson(res, 200, { v, rows: engine.byId(ids) }, CACHE_FIND);
+        }
+        case 'meta': return sendJson(res, 200, { v, region, ...engine.meta(findUi(params)) }, CACHE_FIND_REGION);
+        case 'home': return sendJson(res, 200, { v, rows: engine.home() }, CACHE_FIND_REGION);
+        default: throw new ApiError(404, 'not_found', 'Unknown route.');
+    }
+}
 
 // ── Search parameters: one table drives validation, OpenAPI, MCP and the docs ─
 
@@ -939,7 +1025,7 @@ const SEARCH_PARAMS: readonly ParamDef[] = [
     },
     {
         name: 'specialty', type: 'string', list: true, values: SPECIALTY_IDS,
-        description: 'Specialty ids (see /api/v1/specialties). A provider matches if it holds any of them. English and Spanish labels are also accepted.',
+        description: 'Specialty ids (see /api/v1/specialties). A provider matches if it holds any of them; dentist also matches orthodontists. English and Spanish labels are also accepted.',
         example: ['dentist', 'orthodontist'],
     },
     {
@@ -1165,20 +1251,7 @@ function parseSearch(input: Input): Query {
     };
 }
 
-// ── Search: ports of src/utils/filters.ts ────────────────────────────────────
-
-const FOCUSED_MAX_SPECIALTIES = 3;
-
-function isFocusedOn(p: Row, specialty: string): boolean {
-    if (!p.specialty.includes(specialty)) return false;
-    return p.specialty[0] === specialty || p.specialty.length <= FOCUSED_MAX_SPECIALTIES;
-}
-
-/** A generalist hospital with a dozen specialty tags sinks (at most half a star) in a specialty-filtered list. */
-function generalistPenalty(p: Row, selected: readonly string[]): number {
-    if (selected.length === 0 || selected.some((s) => isFocusedOn(p, s))) return 0;
-    return Math.min(0.5, 0.05 * (p.specialty.length - FOCUSED_MAX_SPECIALTIES));
-}
+// ── Search: the matching and ranking rules come from shared/filters.ts ────────
 
 interface SearchResult {
     total: number;
@@ -1216,7 +1289,7 @@ async function runSearch(q: Query): Promise<SearchResult> {
     for (const snap of snaps) {
         for (const p of snap.rows) {
             if (q.country && p.country !== q.country) continue;
-            if (q.specialty.length && !q.specialty.some((s) => p.specialty.includes(s))) continue;
+            if (q.specialty.length && !q.specialty.some((s) => hasSpecialty(p, s))) continue;
             if (q.minRating > 0 && (ratingOf(p) === null || p.rating < q.minRating)) continue;
             if (insurance.length) {
                 const held = p.insurances.map(fold);
@@ -1232,7 +1305,7 @@ async function runSearch(q: Query): Promise<SearchResult> {
                 if (q.maxPriceMxn != null && p.priceFromMxn > q.maxPriceMxn) continue;
             }
             if (centre) {
-                const d = haversineKm(centre.lat, centre.lng, p.lat, p.lng);
+                const d = distanceKm(centre.lat, centre.lng, p.lat, p.lng);
                 if (d > q.radiusKm) continue;
                 distances.set(p.id, d);
             }
@@ -1248,7 +1321,7 @@ async function runSearch(q: Query): Promise<SearchResult> {
     }
 
     // "Relevance" means nothing without a query: nearest when there is a
-    // location, best-rated otherwise (src/utils/filters.ts effectiveSort).
+    // location, best-rated otherwise (shared/filters.ts effectiveSort).
     let sort: SortMode = q.sort;
     if (sort === 'relevance' && !q.terms.length) sort = centre ? 'distance' : 'rating';
     if (sort === 'distance' && !centre) {
@@ -1273,7 +1346,7 @@ async function runSearch(q: Query): Promise<SearchResult> {
             if (ra !== rb) return ra - rb;
         }
         if (q.paidPlacement === 'first' && placement(a) !== placement(b)) return placement(b) - placement(a);
-        // Doctors holding a badge from the organization the query names (src/utils/filters.ts).
+        // Doctors holding a badge from the organization the query names (shared/filters.ts).
         if (sort === 'relevance' && badged.size) {
             const d = (badged.has(b.id) ? 1 : 0) - (badged.has(a.id) ? 1 : 0);
             if (d !== 0) return d;
@@ -1281,8 +1354,8 @@ async function runSearch(q: Query): Promise<SearchResult> {
 
         switch (sort) {
             case 'relevance': {
-                const d = (scores.get(b.id) ?? 0) - (scores.get(a.id) ?? 0);
-                if (Math.abs(d) > 0.001) return d;
+                const d = sortStep(scores.get(b.id) ?? 0, 0.001) - sortStep(scores.get(a.id) ?? 0, 0.001);
+                if (d !== 0) return d;
                 break;
             }
             case 'reviews': {
@@ -1291,8 +1364,9 @@ async function runSearch(q: Query): Promise<SearchResult> {
                 break;
             }
             case 'distance': {
-                const d = (distances.get(a.id) ?? Infinity) - (distances.get(b.id) ?? Infinity);
-                if (Math.abs(d) > 0.01) return d;
+                const da = sortStep(distances.get(a.id) ?? Infinity, 0.01);
+                const db = sortStep(distances.get(b.id) ?? Infinity, 0.01);
+                if (da !== db) return da - db;
                 break;
             }
             case 'price': {
@@ -1304,9 +1378,9 @@ async function runSearch(q: Query): Promise<SearchResult> {
             case 'rating':
                 break;
         }
-        const d = (shrunkScore(b, priorOf(b)) - (penalties.get(b.id) ?? 0))
-            - (shrunkScore(a, priorOf(a)) - (penalties.get(a.id) ?? 0));
-        if (Math.abs(d) > 0.0001) return d;
+        const d = sortStep(shrunkScore(b, priorOf(b)) - (penalties.get(b.id) ?? 0), 0.0001)
+            - sortStep(shrunkScore(a, priorOf(a)) - (penalties.get(a.id) ?? 0), 0.0001);
+        if (d !== 0) return d;
         return (b.reviewCount || 0) - (a.reviewCount || 0);
     });
 
@@ -1670,7 +1744,7 @@ async function specialtiesEnvelope(region: RegionId | null, lang: Lang) {
             let holds = 0;
             let focused = 0;
             for (const s of snaps) for (const p of s.rows) {
-                if (!p.specialty.includes(id)) continue;
+                if (!hasSpecialty(p, id)) continue;
                 holds += 1;
                 if (isFocusedOn(p, id)) focused += 1;
             }
@@ -1685,7 +1759,7 @@ async function specialtiesEnvelope(region: RegionId | null, lang: Lang) {
                 api_url: `${SITE}/api/v1/providers?${region ? `region=${region}&` : ''}specialty=${id}`,
             };
         }),
-        notes: ['focused_provider_count excludes general hospitals that list many specialties, as the site does when ranking a specialty.'],
+        notes: ['focused_provider_count excludes general hospitals that list many specialties, as the site does when ranking a specialty.', 'dentist also counts orthodontists, as on the site; orthodontist counts only those.'],
     };
 }
 
@@ -2027,7 +2101,7 @@ const SPECIALTY_SCHEMA: Partial<Record<SpecialtyId, string>> = {
     obgyn: 'Gynecologic', optometry: 'Optometric', pediatrics: 'Pediatric', cardiology: 'Cardiovascular',
     urgent_care: 'Emergency', mental_health: 'Psychiatric', neurology: 'Neurologic', otolaryngology: 'Otolaryngologic',
     orthopedics: 'Musculoskeletal', gastroenterology: 'Gastroenterologic', plastic_surgery: 'PlasticSurgery',
-    thoracic_pulmonology: 'Pulmonary',
+    thoracic_pulmonology: 'Pulmonary', bariatric_surgery: 'Surgical', general_surgery: 'Surgical',
     general: 'PrimaryCare',
 };
 
@@ -3448,7 +3522,7 @@ const SITE_THEMES = {
 } as const;
 
 const SITE_THEME_OF: Record<string, keyof typeof SITE_THEMES> = {
-    cardiology: 'clay', gastroenterology: 'clay', urgent_care: 'clay', thoracic_pulmonology: 'clay',
+    cardiology: 'clay', gastroenterology: 'clay', urgent_care: 'clay', thoracic_pulmonology: 'clay', bariatric_surgery: 'clay', general_surgery: 'clay',
     dentist: 'sky', orthodontist: 'sky', general: 'sky', telehealth: 'sky',
     obgyn: 'rose', plastic_surgery: 'rose', aesthetician: 'rose',
     mental_health: 'plum', neurology: 'plum',
@@ -3459,8 +3533,8 @@ const SITE_THEME_OF: Record<string, keyof typeof SITE_THEMES> = {
 
 /** Specialties grouped by how their visitors decide (docs/doctor-sites.md). A recovery center is set per site: the directory files it under "general". */
 const SITE_ARCHETYPE_OF: Record<string, Archetype> = {
-    cardiology: 'specialist', gastroenterology: 'specialist', neurology: 'specialist', orthopedics: 'specialist', otolaryngology: 'specialist', obgyn: 'specialist', thoracic_pulmonology: 'specialist',
-    plastic_surgery: 'procedures', aesthetician: 'procedures', orthodontist: 'procedures',
+    cardiology: 'specialist', gastroenterology: 'specialist', neurology: 'specialist', orthopedics: 'specialist', otolaryngology: 'specialist', obgyn: 'specialist', thoracic_pulmonology: 'specialist', general_surgery: 'specialist',
+    plastic_surgery: 'procedures', aesthetician: 'procedures', orthodontist: 'procedures', bariatric_surgery: 'procedures',
     dentist: 'routine', optometry: 'routine', pediatrics: 'routine', general: 'routine', urgent_care: 'routine', telehealth: 'routine',
     mental_health: 'therapy', physical_therapy: 'therapy', massage: 'therapy',
     pharmacy: 'multi',
@@ -4471,6 +4545,7 @@ export default async function handler(req: Req, res: Res) {
         const isApi = route === 'v1' || route === 'mcp' || route === 'trip-plan';
         const limited = access.keyed
             ? rateLimited(`key:${access.keyId}`, access.perWindow)
+            : route === 'find' ? rateLimited(`find:${ip}`, MAX_FINDS_PER_WINDOW)
             : rateLimited(`${isApi ? 'api' : 'page'}:${ip}`, isApi ? access.perWindow : MAX_PAGES_PER_WINDOW);
         if (limited) {
             res.setHeader('Retry-After', '60');
@@ -4490,6 +4565,7 @@ export default async function handler(req: Req, res: Res) {
             case 'site-copy': return await siteCopyRoute(req, res);
             case 'site-grab': return await siteGrabRoute(req, res);
             case 'directory': return await directoryRoute(res, params);
+            case 'find': return await findRoute(res, params);
             default: throw new ApiError(404, 'not_found', 'Unknown route.');
         }
     } catch (err) {
@@ -4677,5 +4753,7 @@ export const __test = {
     tokenize, scoreDoc, badgeMatches, buildDoc, shrunkScore, ratingOf, parseSearch, negotiate, toRow, blocksToMarkdown, organizationsOf,
     openApiSpec, languageCodes, expandTerm, fold, SEARCH_PARAMS, MCP_TOOLS, providerJsonLd, rpcHandle,
     parseCopy, copyWarnings, parseSiteHtml, isPublicIp, fetchPublicHtml, BORDER_CROSSINGS,
-    planFacts, askPlanner, PLAN_SYSTEM,
+    planFacts, askPlanner, PLAN_SYSTEM, hasSpecialty, isFocusedOn, SPECIALTY_NAMES,
+    /** Forget the regions in memory, as a new instance would. */
+    forgetRegions: () => HELD.clear(), storedKey,
 };

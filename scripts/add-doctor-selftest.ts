@@ -9,7 +9,7 @@
  *
  *   npx tsx scripts/add-doctor-selftest.ts
  */
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { SpecialtyLabels } from '../src/types/provider';
 import {
     CITIES, SPECIALTIES, emptyDraft, errorText, isDoctoraliaUrl, isShortDoctoraliaUrl, mailErrorText, mailtoLink, missingFor, profileMessage,
@@ -82,9 +82,24 @@ const sql = readFileSync(new URL('../supabase/migrations/0068_admin_add_doctor.s
 const lists = [...sql.matchAll(/where k in \(([^)]*)\)/g)].map((m) => [...m[1].matchAll(/'([a-z_]+)'/g)].map((x) => x[1]));
 const specLists = lists.filter((l) => l.length > 5);
 check('the migration has the specialty whitelists (submit, update)', specLists.length === 2, specLists.length);
-/** Keys later migrations append to the whitelists 0068 wrote. */
-const later = readFileSync(new URL('../supabase/migrations/0070_thoracic_pulmonology.sql', import.meta.url), 'utf8');
-const added = [...later.matchAll(/''gastroenterology'', ''(\w+)''\)/g)].map((m) => m[1]);
+/**
+ * Keys later migrations append to the whitelists 0068 wrote, in the order they are applied.
+ * Each one patches the live function (`execute replace(def, '<last key>)', '<last key>, <new keys>)')`),
+ * so the newest definition is 0068's list plus every key added after it.
+ */
+const dir = new URL('../supabase/migrations/', import.meta.url);
+const patches = readdirSync(dir).filter((f) => /^00(69|[7-9]\d)_.*\.sql$/.test(f)).sort()
+    .map((f) => readFileSync(new URL(f, dir), 'utf8').match(/execute replace\(def, '''(\w+)''\)', '''\w+'', ((?:''\w+''(?:, )?)+)\)'\)/))
+    .filter((m): m is RegExpMatchArray => m !== null);
+const added: string[] = [];
+let chained = true;
+for (const m of patches) {
+    const last = added.length ? added[added.length - 1] : specLists[0][specLists[0].length - 1];
+    if (m[1] !== last) chained = false;
+    added.push(...[...m[2].matchAll(/''(\w+)''/g)].map((x) => x[1]));
+}
+check('the later migrations were found', patches.length >= 2, patches.length);
+check('each later migration appends to the end of the list the one before it left', chained, patches.map((m) => m[1]));
 check('every whitelist equals the page’s list', specLists.every((l) => [...l, ...added].join(',') === SPECIALTIES.join(',')), specLists.map((l) => l.length));
 check('every specialty the site knows can be picked', Object.keys(SpecialtyLabels).every((s) => (SPECIALTIES as string[]).includes(s)));
 check('languages whitelist is es, en', lists.some((l) => l.join(',') === 'es,en'));

@@ -59,6 +59,7 @@ function placePhotoDevMiddleware(mode: string): Plugin {
                 [/^\/mcp\/account(?:\?|$)/, () => 'route=mcp&account=1'],
                 [/^\/\.well-known\/oauth-protected-resource(?:\/mcp\/account)?(?:\?|$)/, () => 'route=oauth-resource'],
                 [/^\/api\/directory\/([a-z-]+)\/(\d+)(?:\?|$)/, (m) => `route=directory&region=${m[1]}&part=${m[2]}`],
+                [/^\/api\/find\/([a-z-]+)\/([a-z]+)(?:\?|$)/, (m) => `route=find&region=${m[1]}&what=${m[2]}`],
                 [/^\/openapi\.json(?:\?|$)/, () => 'route=openapi'],
                 [/^\/llms\.txt(?:\?|$)/, () => 'route=llms'],
                 [/^\/llms-full\.txt(?:\?|$)/, () => 'route=llms-full'],

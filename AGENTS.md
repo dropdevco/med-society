@@ -11,7 +11,8 @@ MedSociety (medsociety.one): a bilingual (EN/ES) directory and lead marketplace 
 | Path | What |
 |---|---|
 | `src/` | The app: pages, components, hooks, `lib/` (Supabase, auth, billing), `utils/` (search, filters, region) |
-| `api/` | Vercel functions. **Self-contained**: they cannot import from `src/`; shared logic is copied and checked by self-tests |
+| `shared/` | Search, filters and their URL parameters, facets, ratings, distances, regions, home rows, row reading and the provider types: one copy, used by the site and by `api/`. `src/utils/*` and `src/types/provider.ts` re-export it. `findEngine.ts` is the server side of the directory search ([plan](docs/server-search-plan.md)) |
+| `api/` | Vercel functions. They cannot import from `src/`, only from `shared/`; other shared logic is copied and checked by self-tests |
 | `supabase/migrations/` | Applied by hand to production. Check production's `schema_migrations` and open PRs before choosing a number |
 | `messaging/` | Patient–clinic messaging, built and not released (off unless `VITE_MESSAGING=on`): its own Postgres (`db/`), its API (`api/`) and a local demo. Start with its [README](messaging/README.md); decisions are [ADR 0017](docs/adr/0017-messaging-own-database.md) and [0018](docs/adr/0018-messaging-threads-and-visibility.md) |
 | `messaging/infra/` | Messaging on AWS for the pilot: one CloudFormation stack (RDS, one API server, CloudTrail, GuardDuty, alerts) and start, stop, migrate and release scripts. Creating it costs money: tell David first. See its [README](messaging/infra/README.md) and [ADR 0023](docs/adr/0023-messaging-hosting-on-aws.md) |
@@ -25,6 +26,7 @@ MedSociety (medsociety.one): a bilingual (EN/ES) directory and lead marketplace 
 | `docs/groupings.md` | Listings, doctors, clinics, organizations, clusters, sources and badges: what each is and how they connect |
 | `docs/clinics.md` | Clinics: teams, adding doctors, invites, the clinic page |
 | `docs/add-doctor.md` | /add-doctor (admins): create or find a doctor's profile, check it, send the doctor its link |
+| `docs/add-doctor-claude.md` | The same by telling Claude: per-admin keys, `/mcp/admin`, limits |
 | `docs/hotels.md` | Hotels near the clinics: the Google Places finder, curation, where they show |
 | `docs/open-questions.md` | Decisions and checks waiting on someone. Add to it whenever work raises a question that is not answered right away |
 | `docs/wallet-passes.md` | What it takes to add a reservation to Apple, Google or Samsung Wallet (researched, not built) |
@@ -40,8 +42,9 @@ MedSociety (medsociety.one): a bilingual (EN/ES) directory and lead marketplace 
 - **`doctors.id` is internal.** No form, page or message ever asks a doctor for it; doctors are found by cédula or name. Page URLs stay on `providers.id`, which must never change.
 - **Doctor data from sources never lands in git.** Run output lives in `scripts/sources/.data/` (ignored). Self-test fixtures are synthetic.
 - **LiteAPI calls follow the usage rules** in [`docs/travel-booking.md`](docs/travel-booking.md#liteapi-usage-rules): one search per city side and stay, canonical queries, edge-cached answers, no calls without dates. Flights follow the same rules. `npx tsx scripts/hotels-selftest.ts` and `npx tsx scripts/flights-selftest.ts` check them.
-- **Change one copy, change the other.** Search, rating and filter logic exists in both `src/utils/` and `api/agent.ts`; run `npx tsx scripts/agent-selftest.ts` after touching either.
+- **Search, rating and filter rules live in `shared/`.** Change them there, then run `npx tsx scripts/agent-selftest.ts`. Files in `shared/` use no browser or Node API and import only each other, and every import in or of `shared/` from `api/` ends in `.js` (without it the function crashes on Vercel). What `api/agent.ts` still copies (specialty names, languages, badges, JSON-LD): change one copy, change the other.
 - **Use our own controls, not the browser's:** `Select`, `BirthDateField` and `confirmDialog` in `src/components/form/` instead of `<select>`, date-of-birth pickers and `window.confirm`; `FormNotices` replaces the browser's validation bubbles. Show US-dollar prices with `usd()` from `src/utils/money.ts`, so the currency is named.
+- **Every specialty icon is a 3D render, never a line drawing.** Wherever a specialty is pictured (category rail, filter chips, search suggestions, cards, covers), use `SpecialtyIcon` or `SPECIALTY_ART` in `src/components/icons/categoryArt.ts`; there is no green or line-art fallback. `SPECIALTY_ART` is a complete `Record<Specialty, string>`, so a new `Specialty` without a render fails the build. Make missing renders with `scripts/icons3d/render.py` (clay style, 256px WebP, same look as `src/assets/icons3d/`); never draw an SVG for one.
 - **Stage named paths only** (never `git add -A`); `docs/proposals/` holds third-party logos and screenshots and must not be committed.
 - **A decision that contradicts an ADR or the delegation plan is raised, not made quietly.** Open conflict today: what "Verified" means ([ADR 0005](docs/adr/0005-meaning-of-verified.md)).
 
@@ -53,10 +56,13 @@ npm run build                # tsc -b && vite build
 npm run lint                 # has known errors, see HANDOFF.md section 10
 npm run sources:selftest     # source pipeline checks, no network
 npm run badges:selftest      # organization badges: links, card layout, API, both languages
+npm run add-doctor-connector:selftest   # add a doctor by telling Claude, no network
+bash supabase/tests/add-doctor-connector/run.sh  # its migration in a throwaway Postgres (Docker)
 npx tsx scripts/bookings-selftest.ts   # reservations: record rules, e-mail, calendar file, no network
 npx tsx scripts/trips-selftest.ts      # My trips: placing bookings in trips, the timeline, no network
 bash supabase/tests/trips/run.sh       # trips migration (0062) in a throwaway Postgres
-npx tsx scripts/search-parity.ts --selftest   # search parity harness (docs/server-search-plan.md), no network
+bash supabase/tests/review-search/run.sh   # smart search's review lookup (0077) in a throwaway Postgres
+npx tsx scripts/search-parity.ts --selftest   # server search answers as the page does (docs/server-search-plan.md), no network
 bash supabase/tests/doctors-and-badges/run.sh  # doctor and badge migrations in a throwaway Postgres
 npm run sources -- --source=hospital-angeles   # one source, dry run
 docker compose up -d scheduler dashboard       # weekly timer + health page on http://localhost:5180

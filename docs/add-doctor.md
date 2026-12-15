@@ -94,10 +94,10 @@ narrower "add doctors only" role.
 | `api/claim-notify.ts` | `renderDoctorEmail`, `drainDoctorRequests` |
 | `scripts/add-doctor-selftest.ts` | `npm run add-doctor:selftest` |
 | `scripts/claim-notify-selftest.ts` | the e-mails |
+| `docs/add-doctor-claude.md` | adding a doctor by telling Claude (keys, connector, limits) |
 
-## Not built: "tell Claude"
+## Tell Claude instead of filling in the form
 
-The meeting also asked for telling Claude about a doctor instead of filling in a
-form. A connector would call the same RPCs. The hard part is authentication: it
-must act as a named admin with a key good only for these calls, never a token
-for the whole account.
+Built on top of the same functions: an admin makes a key on **/admin → Added doctors → Claude connection**
+and adds it to Claude as a custom connector, then tells Claude about a doctor. See
+[add-doctor-claude.md](add-doctor-claude.md). It never sends the e-mail; step 3 stays on this page.
