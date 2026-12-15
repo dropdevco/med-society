@@ -112,6 +112,7 @@ begin
     from public.providers p
     join public.google_places_san_diego g on g.place_id = p."googlePlaceId"
     where p.source = 'google'
+      and p."doctoraliaId" is null  -- as rule 2: a Doctoralia link means rule 1 governs
       and p.kind is distinct from 'stay'
       and p.specialty = array['general']::text[]
       and not exists (select 1 from retag_0076 t where t.provider_id = p.id)
@@ -145,7 +146,11 @@ set specialty = n.new_specialty
 from retag_new_0076 n
 where n.provider_id = p.id;
 
--- Keep Doctoralia's projection in step, so a re-sync does not undo rule 1.
+-- Keep Doctoralia's staged projection in step with the listing. This does not
+-- last for doctors matched only by their specialization text: load.ts rewrites
+-- mapped_specialties from mapSpecialties(found_under_slugs) on every stage run,
+-- so their next re-sync drops the key there again. providers.specialty is set
+-- on insert only, so the public listing keeps the key either way.
 update public.doctoralia_doctors d
 set mapped_specialties = pg_temp.retag_merge_0076(d.mapped_specialties, n.keys, n.drop_general),
     updated_at = now()
@@ -158,14 +163,38 @@ drop table retag_0076;
 drop function pg_temp.retag_merge_0076(text[], text[], boolean);
 
 -- Preview without changing anything (run before applying; read-only). It lists
--- the plain-'general' rows; rows with other specialties only gain the key at
--- the end, so their first specialty does not change.
+-- every plain-'general' row the migration changes (rules 1, 2 and 3), so its
+-- row count equals the rows specialty_retag_0076 will log with
+-- old_specialty = '{general}'. Rows with other specialties only gain the key
+-- at the end, so their first specialty does not change. Run preview A where
+-- public.google_places_san_diego exists, preview B where it does not (B is A
+-- without rule 3). supabase/tests/specialty-retag/run.sh runs both, exactly as
+-- written here, and compares them with the log.
+-- preview A begin
 --   select p.id, p.name, p.source, p.specialty from public.providers p
 --   where p.specialty = array['general']::text[]
---     and (   (p.source = 'google' and p."doctoraliaId" is null and p.kind is distinct from 'stay' and p.name ~* '(neum[oó]log|pulm[oó]n|\mlungs?\M|\mt[oó]rax\M|tor[aá]cic|thoracic surg|gastroenterol|\mgastro\M|digestiv|endosc[oó]p|colonosc[oó]p)')
---          or p.id in (select provider_id from public.doctoralia_doctors
---                      where found_under_slugs && array['neumologo', 'neumologo-pediatra', 'cirujano-toracico', 'clinicas/neumologia']))
+--     and (   (p.source = 'google' and p."doctoraliaId" is null and p.kind is distinct from 'stay'
+--              and (   p.name ~* '(neum[oó]log|pulm[oó]n|\mlungs?\M|\mt[oó]rax\M|tor[aá]cic|thoracic surg|gastroenterol|\mgastro\M|digestiv|endosc[oó]p|colonosc[oó]p)'
+--                   or p."googlePlaceId" in (select g.place_id from public.google_places_san_diego g
+--                                            where exists (select 1 from unnest(g.found_via) q
+--                                                          where q ~* '^(gastroenterologist|endoscopy center|pulmonologist) in '))))
+--          or p.id in (select d.provider_id from public.doctoralia_doctors d
+--                      where d.found_under_slugs && array['neumologo', 'neumologo-pediatra', 'cirujano-toracico', 'clinicas/neumologia']
+--                         or exists (select 1 from unnest(d.specializations) s
+--                                    where s ~* '(neum[oó]log|t[oó]rax|tor[aá]cic)' and s !~* 'cardiovascular')))
 --   order by p.name;
+-- preview A end
+-- preview B begin
+--   select p.id, p.name, p.source, p.specialty from public.providers p
+--   where p.specialty = array['general']::text[]
+--     and (   (p.source = 'google' and p."doctoraliaId" is null and p.kind is distinct from 'stay'
+--              and p.name ~* '(neum[oó]log|pulm[oó]n|\mlungs?\M|\mt[oó]rax\M|tor[aá]cic|thoracic surg|gastroenterol|\mgastro\M|digestiv|endosc[oó]p|colonosc[oó]p)')
+--          or p.id in (select d.provider_id from public.doctoralia_doctors d
+--                      where d.found_under_slugs && array['neumologo', 'neumologo-pediatra', 'cirujano-toracico', 'clinicas/neumologia']
+--                         or exists (select 1 from unnest(d.specializations) s
+--                                    where s ~* '(neum[oó]log|t[oó]rax|tor[aá]cic)' and s !~* 'cardiovascular')))
+--   order by p.name;
+-- preview B end
 --
 -- Rollback (exact, from the log):
 --   update public.providers p set specialty = l.old_specialty

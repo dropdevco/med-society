@@ -24,6 +24,7 @@ insert into public.providers (id, name, specialty, source, "doctoraliaId", "goog
   ('00000000-0000-0000-0000-000000000006', 'Hospital Seis',              '{urgent_care,general}','doctoralia', 'd6', null, null),
   ('00000000-0000-0000-0000-000000000007', 'Dr. Siete Cardiovascular',   '{cardiology}',         'doctoralia', 'd7', null, null),
   ('00000000-0000-0000-0000-000000000008', 'Dra. Ocho Neumóloga',        '{general,pediatrics}', 'doctoralia', 'd8', null, null),
+  ('00000000-0000-0000-0000-000000000009', 'Dr. Nueve Neumólogo',        '{general}',            'doctoralia', 'd9', null, null),
   -- Google, by name. 0049's backfill set kind = 'clinic' on every Google listing
   -- not linked to a doctor and not named Dr/Dra, so in production most of these
   -- are clinics. Row 11 stays null to cover listings imported as doctors.
@@ -40,6 +41,8 @@ insert into public.providers (id, name, specialty, source, "doctoraliaId", "goog
   ('00000000-0000-0000-0000-000000000023', 'Maria Lopez, MD',            '{general}',            'google', null, 'p23', null),
   ('00000000-0000-0000-0000-000000000024', 'Ana Ruiz, MD',               '{cardiology}',         'google', null, 'p24', null),
   ('00000000-0000-0000-0000-000000000025', 'Harbor Recovery House',      '{general}',            'google', null, 'p25', 'stay'),
+  -- Linked to Doctoralia, so rule 1 governs it, not the San Diego searches (as in rule 2)
+  ('00000000-0000-0000-0000-000000000026', 'Dr. Veintiseis Linked',      '{general}',            'google', 'd26', 'p26', null),
   -- Self-listed: never touched, whatever the name says
   ('00000000-0000-0000-0000-000000000031', 'Neumología Propia',          '{general}',            'self', null, null, null);
 
@@ -51,11 +54,14 @@ insert into public.doctoralia_doctors (doctoralia_id, entity_type, specializatio
   ('d5', 'doctor',   '{Internista}',                   '{internista}',           '{general}',             '00000000-0000-0000-0000-000000000005'),
   ('d6', 'facility', '{}',                             '{clinicas/neumologia}',  '{urgent_care,general}', '00000000-0000-0000-0000-000000000006'),
   ('d7', 'doctor',   '{"Cirujano cardiovascular y torácico"}', '{cirujano-cardiovascular-y-toracico}', '{cardiology}', '00000000-0000-0000-0000-000000000007'),
-  ('d8', 'doctor',   '{Neumólogo}',                    '{neumologo}',            '{general,pediatrics}',  '00000000-0000-0000-0000-000000000008');
+  ('d8', 'doctor',   '{Neumólogo}',                    '{neumologo}',            '{general,pediatrics}',  '00000000-0000-0000-0000-000000000008'),
+  -- Listed under a general slug; only the specialization text says lung (rule 1's second branch)
+  ('d9', 'doctor',   '{Neumólogo}',                    '{medico-general}',       '{general}',             '00000000-0000-0000-0000-000000000009');
 
 insert into public.google_places_san_diego (place_id, found_via) values
   ('p21', '{"internal medicine doctor in San Diego, CA","gastroenterologist in San Diego, CA"}'),
   ('p22', '{"family medicine doctor in San Diego, CA","pulmonologist in San Diego, CA"}'),
   ('p23', '{"family medicine doctor in San Diego, CA","pediatrician in San Diego, CA"}'),
   ('p24', '{"pulmonologist in San Diego, CA"}'),
-  ('p25', '{"pulmonologist in San Diego, CA"}');
+  ('p25', '{"pulmonologist in San Diego, CA"}'),
+  ('p26', '{"pulmonologist in San Diego, CA"}');

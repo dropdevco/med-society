@@ -16,6 +16,7 @@ select 'doctoralia: an internist is untouched', pg_temp.spec(5) = '{general}';
 select 'doctoralia: a hospital stays urgent care first', pg_temp.spec(6) = '{urgent_care,general,thoracic_pulmonology}';
 select 'doctoralia: cardiovascular y torácico surgeon stays cardiology (as load.ts maps it)', pg_temp.spec(7) = '{cardiology}';
 select 'doctoralia: dropped general is replaced in place', pg_temp.spec(8) = '{thoracic_pulmonology,pediatrics}';
+select 'doctoralia: matched by specialization text only, loses general', pg_temp.spec(9) = '{thoracic_pulmonology}';
 select 'doctoralia: mapped_specialties replaces general in place',
     (select mapped_specialties from public.doctoralia_doctors where doctoralia_id = 'd8') = '{thoracic_pulmonology,pediatrics}';
 select 'doctoralia: mapped_specialties follows',
@@ -38,8 +39,9 @@ select 'search: family medicine + pulmonologist', pg_temp.spec(22) = '{thoracic_
 select 'search: family medicine + pediatrician stays primary care', pg_temp.spec(23) = '{general}';
 select 'search: a row that is not plain general is left alone', pg_temp.spec(24) = '{cardiology}';
 select 'search: a recovery house (kind stay) is untouched', pg_temp.spec(25) = '{general}';
+select 'search: a Doctoralia-linked listing is left to rule 1', pg_temp.spec(26) = '{general}';
 select 'self-listed rows are never touched', pg_temp.spec(31) = '{general}';
-select 'log: one row per changed listing', (select count(*) from public.specialty_retag_0076) = 13;
+select 'log: one row per changed listing', (select count(*) from public.specialty_retag_0076) = 14;
 select 'log: holds the value before the first run',
     (select old_specialty from public.specialty_retag_0076 where provider_id = '00000000-0000-0000-0000-000000000001') = '{general}';
 select 'log: anon cannot read it', not has_table_privilege('anon', 'public.specialty_retag_0076', 'select');
