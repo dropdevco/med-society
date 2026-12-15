@@ -14,7 +14,16 @@ select 'questions older than 180 days do not count', pg_temp.r('a5') is false;
 select 'questions under 24 h old are not judged yet', pg_temp.r('a6') is false;
 select 'closed without an answer counts as not answered', pg_temp.r('a7') is false;
 select 'no questions at all', pg_temp.r('a8') is false;
-select 'a reply stamped before the question does not count as fast', pg_temp.r('a9') is false;
+select 'a reply stamped up to a minute before the question counts as 0 h, as in the queue', pg_temp.r('a9') is true;
+select 'an appointment date recorded inside a day is an answer', pg_temp.r('b1') is true;
+select 'the earlier of the date and the written reply is the answer', pg_temp.r('b2') is true;
+select 'a date recorded after a day is a slow answer', pg_temp.r('b3') is false;
+select 'an answer with no recorded time is left out, as in the queue', pg_temp.r('b4') is true;
+select 'questions marked contacted before tracking (no times) are left out', pg_temp.r('c1') is true;
+select 'questions closed before tracking (no closed_at, no answer) are left out', pg_temp.r('c2') is true;
+select 'questions closed through the queue with no answer still count', pg_temp.r('c3') is false;
+select 'leaving out untracked rows does not lower the bar of three', pg_temp.r('c4') is false;
+select 'an older contacted row that has a date is not untracked and counts', pg_temp.r('c5') is false;
 select 'never null (the profile shows nothing on false)', pg_temp.r('ff') is not null;
 
 -- What the public key can and cannot do.
