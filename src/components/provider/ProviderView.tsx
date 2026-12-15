@@ -12,6 +12,7 @@ import { ReviewCarousel } from './ReviewCarousel';
 import { ClinicPhotos } from './ClinicPhotos';
 import { InsuranceList } from './InsuranceList';
 import { InquiryForm } from './InquiryForm';
+import { ReplyTime } from './ReplyTime';
 import { ContactCard, DetailRow } from './ContactCard';
 import { ClinicMain } from './ClinicView';
 import { clinicFocus } from '../../utils/clinicFocus';
@@ -108,6 +109,7 @@ export function ProviderView({ provider, titleId }: { provider: Provider; titleI
     // Messaging is the page's main action, so it sits in the wide column.
     const inquiry = (
         <div data-section="inquiry">
+            <ReplyTime providerId={provider.id} />
             <InquiryForm provider={provider} doctors={isClinic ? team.practitioners : undefined} />
         </div>
     );
