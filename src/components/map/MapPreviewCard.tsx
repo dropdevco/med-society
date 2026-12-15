@@ -33,7 +33,7 @@ export function MapPreviewCard({ provider, left, top }: { provider: Provider; le
                 {photo ? (
                     <img src={photo} srcSet={srcSet} alt="" onError={() => setBrokenUrl(photo)} />
                 ) : (
-                    <SpecialtyIcon specialty={provider.specialty[0]} size={44} weight={1.5} />
+                    <SpecialtyIcon specialty={provider.specialty[0]} size={44} />
                 )}
                 {provider.promoted && <span className="ms-map-card-tag">{t('drawer.promoted')}</span>}
             </div>

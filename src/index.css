@@ -1028,6 +1028,10 @@ select option {
      labels wrap inside the slot instead (balanced, at most two lines). */
   flex: 0 0 7.6rem;
   width: 7.6rem;
+  /* Never narrower than its longest word: a label may wrap between words, but a
+     word is never broken across lines ("Otorrinolaringología" got cut in two).
+     A slot with a long word grows to fit it instead. */
+  min-width: min-content;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -1042,6 +1046,9 @@ select option {
   line-height: 1.2;
   white-space: normal;
   text-wrap: balance;
+  overflow-wrap: normal;
+  word-break: normal;
+  hyphens: none;
   border-bottom: 2px solid transparent;
   transition: color 0.18s var(--ease-out), border-color 0.18s var(--ease-out), opacity 0.18s var(--ease-out);
   opacity: 0.8;
@@ -1085,7 +1092,7 @@ select option {
 }
 .ms-cats.is-tiles .ms-cat:hover .ms-cat-ico { transform: translateY(-2px); }
 .ms-cats.is-tiles .ms-cat-ico img { width: 3.375rem; height: 3.375rem; }
-.ms-cats.is-tiles .ms-cat > span:last-child { white-space: normal; text-align: center; max-width: 100%; line-height: 1.2; text-wrap: balance; overflow-wrap: anywhere; }
+.ms-cats.is-tiles .ms-cat > span:last-child { white-space: normal; text-align: center; max-width: 100%; line-height: 1.2; text-wrap: balance; overflow-wrap: normal; word-break: normal; hyphens: none; }
 .ms-cats-band .ms-band-inner { padding-top: 0; padding-bottom: 0; }
 
 /* ─── Results toolbar ────────────────────────────────── */

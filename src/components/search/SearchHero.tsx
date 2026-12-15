@@ -586,7 +586,7 @@ function MiniChip({ label, onRemove }: { label: string; onRemove: () => void }) 
 
 function SuggestionIcon({ s }: { s: Suggestion }) {
     const inner =
-        s.kind === 'specialty' ? <SpecialtyIcon specialty={s.value as Specialty} size={16} />
+        s.kind === 'specialty' ? <SpecialtyIcon specialty={s.value as Specialty} size={20} />
             : s.kind === 'city' || s.kind === 'postal' ? <IconMapPin size={16} />
                 : s.kind === 'provider' ? <IconStar size={16} />
                     : s.kind === 'insurance' ? <IconShield size={16} />

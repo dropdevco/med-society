@@ -243,7 +243,7 @@ function Monogram({ provider, hidden }: { provider: Provider; hidden: boolean })
                 position: 'absolute', right: '-14%', bottom: '-16%',
                 opacity: 0.22, display: 'flex',
             }}>
-                <SpecialtyIcon specialty={provider.specialty[0]} size={132} weight={1.1} />
+                <SpecialtyIcon specialty={provider.specialty[0]} size={132} />
             </span>
             <span style={{
                 position: 'relative',
