@@ -106,6 +106,8 @@ export function useDirectory(filters: ProviderFilters, searching: boolean, smart
     const [engine, setEngine] = useState(searchEngine);
 
     const onFail = useCallback((err: unknown) => {
+        // Requests sent together fail together: one fallback, reported once.
+        if (searchEngine() === 'client') return;
         const reason = err instanceof Error ? (err.name === 'TimeoutError' ? 'timeout' : err.message.slice(0, 60)) : 'unknown';
         console.warn('[search] the server did not answer, searching in the browser:', reason);
         if (searchEngine() === 'server') track('search_server_fallback', { reason });

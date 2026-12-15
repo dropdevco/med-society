@@ -412,7 +412,7 @@ The page must still keep today's whole-region loading as its fallback when the s
   filter counts and home rows. While a new search is on its way the previous list stays, and counts, empty states,
   the AI panel and analytics wait for the new answer (`settled`).
 - **The switch** is `src/lib/searchEngine.ts`: `VITE_SEARCH_ENGINE`, overridden by `?engine=client|server|compare` for the
-  browser tab. The page rewrites its URL without it, so shared links do not carry it.
+  browser tab. The page never adds it to a URL, and drops it with the first filter changed.
 - **Fallback:** one failed request, or none answered in 4 s, and the page searches in the browser until it is
   reloaded (`search_server_fallback` in PostHog, with the reason). Missing name suggestions do not count as a failure.
 - **`compare`** shows the browser's results and logs `[search compare] same` or `DIFFERENT` for each search.
