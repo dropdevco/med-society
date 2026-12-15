@@ -1,0 +1,149 @@
+/**
+ * Checks for the admin inquiry queue rules (src/utils/inquiryQueue.ts,
+ * migration 0072). No network. The database side is checked by
+ * `bash supabase/tests/inquiry-queue/run.sh`.
+ *
+ *   npx tsx scripts/inquiry-queue-selftest.ts
+ */
+import { awaitingReply, hoursLabel, inView, localToIso, overdue, queueCounts, replyHours, stageLine, stepArgs, undoSteps, type QueueRow } from '../src/utils/inquiryQueue';
+
+let failures = 0;
+const check = (label: string, ok: boolean, detail?: unknown) => {
+    if (!ok) failures++;
+    console.log(`${ok ? '  ok  ' : ' FAIL '} ${label}${ok || detail === undefined ? '' : ` — ${JSON.stringify(detail)}`}`);
+};
+
+const NOW = Date.parse('2026-12-12T12:00:00Z');
+const ago = (h: number) => new Date(NOW - h * 36e5).toISOString();
+const row = (over: Partial<QueueRow>): QueueRow => ({
+    id: 'x', created_at: ago(2), provider_id: null, provider_name: 'Clinica', patient_name: 'Ana', language: 'en', preferred_time: null,
+    message: 'Hi', status: 'new', contacted_at: null, replied_at: null, clinic_reply: null, closed_at: null, appointment_on: null, appointment_set_at: null, ...over,
+});
+
+const fresh = row({});
+const late = row({ created_at: ago(30) });
+const contactedLate = row({ created_at: ago(30), status: 'contacted', contacted_at: ago(29) });
+const repliedFast = row({ created_at: ago(30), status: 'replied', contacted_at: ago(29), replied_at: ago(20), clinic_reply: 'Yes' });
+const repliedSlow = row({ created_at: ago(80), status: 'replied', replied_at: ago(10), clinic_reply: 'Late' });
+const closedNoReply = row({ created_at: ago(90), status: 'closed', closed_at: ago(1) });
+const legacyContacted = row({ created_at: ago(72), status: 'contacted' });
+
+check('a new question waits for the clinic', awaitingReply(fresh) && !overdue(fresh, NOW));
+check('over 24 hours without a reply is late', overdue(late, NOW));
+check('contacting the clinic does not stop the 24-hour clock', overdue(contactedLate, NOW));
+check('a recorded reply ends the wait', !awaitingReply(repliedFast) && !overdue(repliedFast, NOW));
+check('a closed question is not waiting', !awaitingReply(closedNoReply) && !overdue(closedNoReply, NOW));
+check('exactly 24 hours is not yet late', !overdue(row({ created_at: ago(24) }), NOW));
+
+check('reply time is measured from the question', replyHours(repliedFast) === 10, replyHours(repliedFast));
+check('no reply recorded gives no reply time', replyHours(late) === null);
+check('a reply time before the question counts as zero, never negative', replyHours(row({ created_at: ago(1), replied_at: ago(2) })) === 0);
+
+const all = [fresh, late, contactedLate, repliedFast, repliedSlow, closedNoReply, legacyContacted];
+const c = queueCounts(all, NOW);
+check('counts: waiting, late, replied, within 24 h, older', c.waiting === 3 && c.late === 2 && c.replied === 2 && c.within24h === 1 && c.older === 1, c);
+check('view "waiting" lists only questions without a reply', all.filter((r) => inView(r, 'waiting', NOW)).length === 3);
+check('view "late" lists only questions over 24 h', all.filter((r) => inView(r, 'late', NOW)).length === 2);
+check('view "older" lists only contacted rows with no time and no answer', all.filter((r) => inView(r, 'older', NOW)).length === 1 && inView(legacyContacted, 'older', NOW));
+check('view "open" hides closed ones', all.filter((r) => inView(r, 'open', NOW)).length === 6);
+check('view "all" lists everything', all.filter((r) => inView(r, 'all', NOW)).length === 7);
+check('counts of an empty queue are zero', JSON.stringify(queueCounts([], NOW)) === JSON.stringify({ waiting: 0, late: 0, replied: 0, within24h: 0, older: 0 }));
+
+check('hours: under one', hoursLabel(0.4) === 'under 1 h');
+check('hours: plain', hoursLabel(5.9) === '5 h');
+check('hours: days and hours', hoursLabel(51) === '2 d 3 h', hoursLabel(51));
+check('hours: whole days', hoursLabel(72) === '3 d');
+
+const s1 = stageLine(repliedFast, NOW);
+check('stage line shows contact time and a reply inside 24 h', s1.includes('clinic contacted 2026-12-11 07:00 UTC') && s1.includes('replied after 10 h (within 24 h)'), s1);
+check('stage line flags a reply over 24 h', stageLine(repliedSlow, NOW).includes('(over 24 h)'), stageLine(repliedSlow, NOW));
+check('stage line never invents a contact time for old rows', stageLine(legacyContacted, NOW).includes('time not recorded'), stageLine(legacyContacted, NOW));
+check('stage line says how long a question has waited', stageLine(late, NOW).includes('waiting 30 h for the clinic'), stageLine(late, NOW));
+check('stage line of a new question claims no contact', !stageLine(fresh, NOW).includes('contacted'), stageLine(fresh, NOW));
+check('stage line of a closed one says closed and not waiting', stageLine(closedNoReply, NOW).endsWith('closed') && !stageLine(closedNoReply, NOW).includes('waiting'), stageLine(closedNoReply, NOW));
+check('stage line shows the appointment date', stageLine(row({ status: 'contacted', appointment_on: '2026-12-20' }), NOW).includes('appointment 2026-12-20'));
+
+// An appointment date recorded in Trip requests (admin_request_confirm, 0065) is the clinic's answer:
+// it sets appointment_on, appointment_set_at and status 'contacted', never replied_at.
+const dated = row({ created_at: ago(72), status: 'contacted', appointment_on: '2026-12-20', appointment_set_at: ago(62) });
+const datedLate = row({ created_at: ago(80), status: 'contacted', appointment_on: '2026-12-20', appointment_set_at: ago(20) });
+const datedNoTime = row({ created_at: ago(72), status: 'contacted', appointment_on: '2026-12-20' });
+check('an appointment date ends the wait', !awaitingReply(dated) && !inView(dated, 'waiting', NOW));
+check('an appointment date is never late', !overdue(dated, NOW) && !overdue(datedLate, NOW) && !overdue(datedNoTime, NOW) && !inView(dated, 'late', NOW));
+check('an appointment date is not an older untracked row', !inView(dated, 'older', NOW) && !inView(datedNoTime, 'older', NOW));
+check('the answer time of an appointment is when the date was recorded', replyHours(dated) === 10, replyHours(dated));
+check('a written reply before the date is the answer time', replyHours({ ...dated, replied_at: ago(70) }) === 2, replyHours({ ...dated, replied_at: ago(70) }));
+// The clinic gave a date 5 h after the question; the team types up its written message the next day
+// (Clinic replied, When empty, so replied_at = now). The answer still came after 5 h.
+const datedFast = row({ created_at: ago(30), status: 'contacted', contacted_at: ago(25), appointment_on: '2026-12-20', appointment_set_at: ago(25) });
+const datedThenWritten = { ...datedFast, status: 'replied', replied_at: ago(0), clinic_reply: 'See you Friday' };
+check('a written reply typed up after the date does not make the answer later', replyHours(datedThenWritten) === 5, replyHours(datedThenWritten));
+const sw = stageLine(datedThenWritten, NOW);
+check('stage line of a date then a later written reply says the date came within 24 h', sw.includes('clinic gave a date after 5 h (within 24 h)') && !sw.includes('over 24 h'), sw);
+const cw = queueCounts([datedThenWritten], NOW);
+check('a later written reply keeps the question within 24 h in the counts', cw.replied === 1 && cw.within24h === 1, cw);
+check('withdrawing that later reply leaves the date as the answer', replyHours({ ...datedThenWritten, replied_at: null, clinic_reply: null, status: 'contacted' }) === 5);
+// Rescheduled in Trip requests: 0072's admin_request_confirm keeps appointment_set_at (checked in exercise.sql),
+// so the row has a new date and the first answer time.
+const rescheduled = { ...datedFast, appointment_on: '2026-12-27' };
+check('a rescheduled appointment keeps its first answer time', replyHours(rescheduled) === 5 && stageLine(rescheduled, NOW).includes('(within 24 h)'), stageLine(rescheduled, NOW));
+const cd = queueCounts([dated, datedLate, datedNoTime], NOW);
+check('appointment dates count in the 24-hour measure', cd.waiting === 0 && cd.late === 0 && cd.replied === 2 && cd.within24h === 1 && cd.older === 0, cd);
+const sd = stageLine(dated, NOW);
+check('stage line of an appointment says the clinic gave a date, not waiting', sd.includes('clinic gave a date after 10 h (within 24 h)') && !sd.includes('waiting') && !sd.includes('time not recorded'), sd);
+check('stage line of an appointment with no recorded time invents none', stageLine(datedNoTime, NOW).includes('clinic gave a date (time not recorded)'), stageLine(datedNoTime, NOW));
+
+// Rows marked 'contacted' before 0072 have no contacted_at and no answer.
+check('an older contacted row with no time is not waiting or late', !awaitingReply(legacyContacted) && !overdue(legacyContacted, NOW));
+check('pressing Clinic contacted on it gives it a time, so it waits again', awaitingReply({ ...legacyContacted, contacted_at: ago(1) }) && overdue({ ...legacyContacted, contacted_at: ago(1) }, NOW));
+check('stage line of an older contacted row does not claim it is waiting', !stageLine(legacyContacted, NOW).includes('waiting'), stageLine(legacyContacted, NOW));
+
+// The rows the database now leaves behind (checked there by supabase/tests/inquiry-queue/exercise.sql).
+// A date set then cleared in Trip requests: 0072's admin_request_confirm keeps a contact time.
+const dateCleared = row({ created_at: ago(30), status: 'contacted', contacted_at: ago(20) });
+check('a cleared appointment date waits again and is late after 24 h', awaitingReply(dateCleared) && overdue(dateCleared, NOW) && inView(dateCleared, 'waiting', NOW) && !inView(dateCleared, 'older', NOW));
+const sc = stageLine(dateCleared, NOW);
+check('stage line of a cleared date does not say "before this queue"', !sc.includes('before this queue') && sc.includes('waiting 30 h for the clinic'), sc);
+// An older contacted row closed then reopened: 0072 puts back 'contacted' (status_before_close), not 'new'.
+const legacyReopened = row({ ...legacyContacted });
+check('an older contacted row closed and reopened is still older, not waiting or late', !awaitingReply(legacyReopened) && !overdue(legacyReopened, NOW) && inView(legacyReopened, 'older', NOW));
+check('the same row reopened to new would be late (what 0072 now prevents)', overdue({ ...legacyContacted, status: 'new' }, NOW));
+
+check('an empty time means now (null)', localToIso('') === null && localToIso('   ') === null);
+check('a typed time becomes an ISO time', typeof localToIso('2026-12-11T09:10') === 'string' && localToIso('2026-12-11T09:10')!.endsWith('Z'));
+check('a broken time is refused', localToIso('not a date') === null);
+
+// What the panel sends for each button (InquiryQueuePanel → stepArgs → admin_inquiry_mark).
+const typed = '2026-12-11T09:10';
+const closeArgs = stepArgs('closed', typed, '');
+check('Close keeps the time typed in When', 'at' in closeArgs && closeArgs.at === localToIso(typed), closeArgs);
+const contactArgs = stepArgs('contacted', typed, 'ignored');
+check('Clinic contacted keeps the typed time and sends no answer', 'at' in contactArgs && contactArgs.at === localToIso(typed) && contactArgs.reply === null, contactArgs);
+const replyArgs = stepArgs('replied', '', '  Yes  ');
+check('Clinic replied sends the trimmed answer, empty When = now', 'at' in replyArgs && replyArgs.at === null && replyArgs.reply === 'Yes', replyArgs);
+check('Clinic replied without an answer is stopped', 'problem' in stepArgs('replied', '', '   '));
+check('a broken When is stopped before any call', 'problem' in stepArgs('closed', 'nope', ''));
+const reopenArgs = stepArgs('reopen', '', '');
+check('Reopen sends no time', 'at' in reopenArgs && reopenArgs.at === null, reopenArgs);
+
+// Withdrawing a step recorded by mistake (admin_inquiry_mark 'undo-contacted' / 'undo-replied').
+const undoNames = (r: QueueRow) => undoSteps(r).map((u) => u.step).join(',');
+check('a new question offers nothing to withdraw', undoNames(fresh) === '', undoNames(fresh));
+check('a contacted question offers to withdraw the contact', undoNames(contactedLate) === 'undo-contacted', undoNames(contactedLate));
+check('an older contacted row (no time) can be withdrawn too, so the chase lists it again', undoNames(legacyContacted) === 'undo-contacted', undoNames(legacyContacted));
+check('a replied question offers to withdraw the reply and the contact', undoNames(repliedFast) === 'undo-contacted,undo-replied', undoNames(repliedFast));
+check('a reply recorded without a contact offers only the reply', undoNames(repliedSlow) === 'undo-replied', undoNames(repliedSlow));
+check('a contact that comes from an appointment date is withdrawn in Trip requests, not here', undoNames(dated) === '' && undoNames({ ...dated, contacted_at: ago(62) }) === '', undoNames(dated));
+check('a closed question offers no withdraw (reopen it first)', undoNames({ ...repliedFast, status: 'closed', closed_at: ago(1) }) === '');
+check('every withdraw asks before it runs', undoSteps(repliedFast).every((u) => u.label.length > 0 && u.confirm.length > 0));
+const undoArgs = stepArgs('undo-replied', typed, 'ignored');
+check('a withdraw sends no time and no answer', 'at' in undoArgs && undoArgs.at === null && undoArgs.reply === null, undoArgs);
+check('a withdraw is not stopped by an empty answer box', 'at' in stepArgs('undo-contacted', '', ''));
+// What the rows look like once the database has withdrawn the step (checked there by exercise.sql).
+const unContacted = { ...contactedLate, status: 'new', contacted_at: null };
+check('a withdrawn contact waits again and is late after 24 h', awaitingReply(unContacted) && overdue(unContacted, NOW) && !stageLine(unContacted, NOW).includes('contacted'), stageLine(unContacted, NOW));
+const unReplied = { ...repliedFast, status: 'contacted', replied_at: null, clinic_reply: null };
+check('a withdrawn reply waits again and leaves the 24-hour measure', awaitingReply(unReplied) && replyHours(unReplied) === null && queueCounts([unReplied], NOW).replied === 0);
+
+console.log(failures ? `\n${failures} check(s) failed` : '\nall inquiry queue checks passed');
+process.exit(failures ? 1 : 0);

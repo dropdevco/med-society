@@ -39,8 +39,9 @@ import * as crypto from 'crypto';
 import { createClient } from '@supabase/supabase-js';
 import { distanceMeters, nameSimilarity } from './load';
 import type { Specialty } from '../../src/types/provider';
-import { buildStaticQueries, classifyEnglish, isUsAddress, resolveTarget, usSideOfBorder } from './sweep-targets';
+import { buildStaticQueries, isUsAddress, resolveTarget, usSideOfBorder } from './sweep-targets';
 import { RECOVERY_ALLOWLIST, nameNorm, phoneNorm } from './recovery-allowlist';
+import { classifySpanish, classifyUs, queryInfoMap, type QueryInfo } from './googleSpecialty';
 
 const argv = process.argv.slice(2);
 const commit = argv.includes('--commit');
@@ -84,41 +85,6 @@ async function selectAll<T>(table: string, columns: string, apply?: (q: any) => 
   return out;
 }
 
-/**
- * Google's `types` are coarse ('doctor', 'dentist', 'hospital'), so this is a
- * best-effort classification. Anything unrecognised falls back to 'general'
- * rather than being dropped — a mislabelled provider is recoverable, a missing
- * one is invisible.
- */
-function classify(types: string[], name: string): Specialty[] {
-  const t = new Set(types);
-  // Accent-fold before matching: 'Psicóloga' must hit the /psicolog/ pattern,
-  // and Spanish business names are full of accents.
-  const n = name
-    .normalize('NFD')
-    .replace(/[̀-ͯ]/g, '')
-    .toLowerCase();
-  const out = new Set<Specialty>();
-
-  if (t.has('dentist') || /dental|odontolog|dentist/.test(n)) out.add('dentist');
-  if (/ortodon|bracket/.test(n)) out.add('orthodontist');
-  if (/plastic|estetic|cirugia pl/.test(n)) out.add('plastic_surgery');
-  if (/spa|belleza|skin|piel|dermat/.test(n)) out.add('aesthetician');
-  if (/ginec|obstetr|mujer|matern/.test(n)) out.add('obgyn');
-  if (/laboratorio|analisis clinic|patolog/.test(n)) out.add('general');
-  if (t.has('physiotherapist') || /fisioterap|rehabilitac|quiropr|terapia fisica/.test(n)) out.add('physical_therapy');
-  if (/masaje|massage/.test(n)) out.add('massage');
-  if (/optic|oftalmolog|vista|ojos|ocular|lentes/.test(n)) out.add('optometry');
-  if (/pediatr|ninos|infantil/.test(n)) out.add('pediatrics');
-  if (/cardiolog|corazon|cardiaco/.test(n)) out.add('cardiology');
-  if (t.has('hospital') || /urgencia|emergenc/.test(n)) out.add('urgent_care');
-  if (/psicolog|psiquiatr|salud mental|psicoterap|psicoanal/.test(n)) out.add('mental_health');
-  if (t.has('pharmacy') || t.has('drugstore') || /farmacia/.test(n)) out.add('pharmacy');
-
-  if (!out.size) out.add('general');
-  return [...out];
-}
-
 interface GoogleRow {
   place_id: string;
   name: string;
@@ -139,22 +105,13 @@ interface GoogleRow {
 }
 
 /** Query text → specialty, for US rows whose name says nothing classifiable. */
-const querySpecialty = new Map<string, { specialty: Specialty[]; generic: boolean }>(
-  target.querySource === 'static'
-    ? buildStaticQueries(target).map((q) => [q.text, { specialty: q.specialty ?? [], generic: !!q.generic }])
-    : [],
+const querySpecialty: Map<string, QueryInfo> = queryInfoMap(
+  target.querySource === 'static' ? buildStaticQueries(target) : [],
 );
 
 function classifyRow(g: GoogleRow): Specialty[] {
-  if (!isUs) return classify(g.types ?? [], g.name);
-  const byName = classifyEnglish(g.types ?? [], g.name);
-  if (byName.length) return byName;
-  // Fall back to the first specific (non-generic) query that found it.
-  for (const q of g.found_via ?? []) {
-    const hit = querySpecialty.get(q);
-    if (hit && !hit.generic && hit.specialty.length) return hit.specialty;
-  }
-  return ['general'];
+  if (!isUs) return classifySpanish(g.types ?? [], g.name);
+  return classifyUs(g.types ?? [], g.name, g.found_via ?? [], querySpecialty);
 }
 
 function cityFor(g: GoogleRow): string {

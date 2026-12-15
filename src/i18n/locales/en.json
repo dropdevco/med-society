@@ -126,10 +126,9 @@
     "consejo": "Consejo",
     "certificate": "Certificate",
     "register": "Register number",
-    "verifiedOn": "Verified on",
+    "verifiedAsOf": "Verified as of {{date}}",
     "validFrom": "Valid from",
     "validTo": "Valid to",
-    "rechecked": "Re-checked weekly",
     "source": "See the source",
     "about": "What is {{name}}?",
     "more_one": "+{{count}} more",
@@ -202,7 +201,9 @@
     "otolaryngology": "Ear, Nose & Throat",
     "orthopedics": "Orthopedics & Trauma",
     "gastroenterology": "Gastroenterology",
-    "thoracic_pulmonology": "Thoracic Surgery & Pulmonology"
+    "thoracic_pulmonology": "Thoracic Surgery & Pulmonology",
+    "bariatric_surgery": "Bariatric Surgery",
+    "general_surgery": "General Surgery"
   },
   "sales": {
     "heroEyebrow": "For clinics in Tijuana and Ciudad Juárez",

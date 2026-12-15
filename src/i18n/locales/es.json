@@ -125,10 +125,9 @@
     "type": "Tipo",
     "consejo": "Consejo",
     "certificate": "Certificado",
-    "verifiedOn": "Verificado el",
+    "verifiedAsOf": "Verificado al {{date}}",
     "validFrom": "Vigente desde",
     "validTo": "Vigente hasta",
-    "rechecked": "Se revisa cada semana",
     "register": "Número de registro",
     "source": "Ver la fuente",
     "about": "¿Qué es {{name}}?",
@@ -202,7 +201,9 @@
     "otolaryngology": "Otorrinolaringología",
     "orthopedics": "Ortopedia y Traumatología",
     "gastroenterology": "Gastroenterología",
-    "thoracic_pulmonology": "Cirugía de Tórax y Neumología"
+    "thoracic_pulmonology": "Cirugía de Tórax y Neumología",
+    "bariatric_surgery": "Cirugía Bariátrica",
+    "general_surgery": "Cirugía General"
   },
   "sales": {
     "heroEyebrow": "Para clínicas en Tijuana y Ciudad Juárez",
