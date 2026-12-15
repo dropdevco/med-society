@@ -664,7 +664,8 @@ export function SearchPage() {
                                 patchFilters={patchFilters}
                                 resetFilters={resetFilters}
                                 count={providers.length}
-                                countLabel={!loading && (filters.smart || providers.length === 0) && aiHasAnswer
+                                // Not "0 providers": nothing has been counted yet.
+                                countLabel={loading ? `${t('map.loading')}…` : (filters.smart || providers.length === 0) && aiHasAnswer
                                     ? (ai.loading ? t('ai.countLoading') : t('ai.countLabel'))
                                     : undefined}
                                 activeCount={activeCount}
@@ -899,7 +900,7 @@ export function SearchPage() {
                     patchFilters={patchFiltersFromDialog}
                     resetFilters={resetFiltersFromDialog}
                     facets={facets}
-                    count={providers.length}
+                    count={loading ? null : providers.length}
                     onClose={() => setFiltersOpen(false)}
                 />
             )}

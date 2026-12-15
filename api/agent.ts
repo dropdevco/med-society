@@ -53,6 +53,8 @@ import { createHash, timingSafeEqual } from 'node:crypto';
 import { lookup as dnsLookup } from 'node:dns/promises';
 import { isIP } from 'node:net';
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { gunzipSync, gzipSync } from 'node:zlib';
+import { getCache, waitUntil } from '@vercel/functions';
 import { addDays, checkText, daysBetween, draftForTrip, draftPlan, nearestHotels, proposalChecks, toRaw, tripForModel, validateProposal, type PlanAsk, type PlanFacts, type Proposal, type Trip, type TripItem } from './_tripRules.js';
 import { parseArea, parseFilters } from '../shared/filterParams.js';
 import { BOX_PINS, RESULT_PINS, createFindEngine, type FindEngine, type FindQuery, type RawRow, type UiLang } from '../shared/findEngine.js';
@@ -196,6 +198,8 @@ const REGION_STALE_MS = 15 * 60_000;
 /** A request may ask for a newer copy, but not more often than this. */
 const REGION_RECHECK_MS = 15_000;
 const REGION_PART_TIMEOUT_MS = 20_000;
+/** How long a request waits for newer rows when it already has some. */
+const REFRESH_PATIENCE_MS = 1_000;
 const SITEMAP_CHUNK = 5000;
 
 // ── Small helpers ────────────────────────────────────────────────────────────
@@ -613,36 +617,88 @@ function buildSnapshot(region: RegionId, raw: readonly RawRow[]): Snapshot {
     return { region, rows, byId, docs, prior: priorMean(rows), postal: postalCentroidsOf(rows, region) };
 }
 
-/**
- * A region's rows from directory_snapshot (migration 0057), the copy pg_cron
- * checks every 5 minutes, or null when it cannot be trusted. `known` is the
- * version already held: when nothing changed, only the small columns are read.
- */
-async function readRegionSnapshot(region: RegionId, known: string | null): Promise<{ version: string; rows: RawRow[] | null } | null> {
-    try {
-        const { data } = await sb(`directory_snapshot?select=part,built_at,checked_at&region=eq.${region}`);
-        const heads = data as { part?: number; built_at?: string; checked_at?: string }[];
-        if (new Set(heads.map((h) => h.part)).size !== DIRECTORY_PARTS) return null;
-        const latest = (builtAt: (string | undefined)[]) => Math.max(...builtAt.map((t) => Date.parse(t ?? '')));
-        const now = Date.now();
-        if (!heads.every((h) => now - Date.parse(h.checked_at ?? '') < SNAPSHOT_MAX_AGE_MS)) return null;
-        const version = latest(heads.map((h) => h.built_at));
-        if (!Number.isFinite(version)) return null;
-        if (String(version) === known) return { version: known, rows: null };
+/** One of a region's eight parts. `builtAt` is when its rows last changed, `storedAt` when that was last confirmed. */
+interface RegionPart { builtAt: number; storedAt: number; rows: RawRow[] }
 
-        const parts = await Promise.all(Array.from({ length: DIRECTORY_PARTS }, async (_, part) => {
+// ── The copy that outlives deploys ───────────────────────────────────────────
+//
+// Every deploy empties Vercel's CDN cache and starts new instances, and after a
+// quiet spell the database's API takes 5–14 s for the first big read (measured
+// 15 Dec 2026). So the parts are also kept in Vercel's Runtime Cache, which sits
+// beside the function and keeps its entries across deployments. They answer at
+// once while the database is asked whether anything changed.
+
+const STORED_TTL_S = 24 * 60 * 60;
+/** Unchanged parts are written again this often, so they do not expire. */
+const STORED_REWRITE_MS = 30 * 60_000;
+const storedKey = (region: RegionId, part: number) => `directory-part:1:${region}:${part}`;
+/** Off Vercel there is nothing to outlive, and tests should see every read. */
+const hasStore = () => Boolean(process.env.VERCEL);
+
+async function readStoredPart(region: RegionId, part: number): Promise<RegionPart | null> {
+    if (!hasStore()) return null;
+    try {
+        const v = await getCache().get(storedKey(region, part)) as { builtAt?: number; storedAt?: number; gz?: string } | null | undefined;
+        if (!v || typeof v.gz !== 'string' || typeof v.builtAt !== 'number' || typeof v.storedAt !== 'number') return null;
+        const rows: unknown = JSON.parse(gunzipSync(Buffer.from(v.gz, 'base64')).toString('utf8'));
+        return Array.isArray(rows) ? { builtAt: v.builtAt, storedAt: v.storedAt, rows: rows as RawRow[] } : null;
+    } catch (err) {
+        console.warn(`[agent] stored copy ${region}/${part} unreadable:`, err instanceof Error ? err.message : err);
+        return null;
+    }
+}
+
+/** An entry may hold 2 MB; a part is about 1.1 MB of JSON, 0.25 MB like this. */
+async function storePart(region: RegionId, part: number, p: RegionPart): Promise<void> {
+    if (!hasStore()) return;
+    try {
+        const gz = gzipSync(JSON.stringify(p.rows)).toString('base64');
+        await getCache().set(storedKey(region, part), { builtAt: p.builtAt, storedAt: p.storedAt, gz }, { ttl: STORED_TTL_S });
+    } catch (err) {
+        console.warn(`[agent] could not store ${region}/${part}:`, err instanceof Error ? err.message : err);
+    }
+}
+
+/** The promise's value, or null if it fails or takes longer than `ms`. It keeps running. */
+function within<T>(promise: Promise<T>, ms: number): Promise<T | null> {
+    let timer: ReturnType<typeof setTimeout>;
+    const late = new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), ms); });
+    return Promise.race([promise.catch(() => null), late]).finally(() => clearTimeout(timer));
+}
+
+/**
+ * A region's parts from directory_snapshot (migration 0057), the copy pg_cron
+ * checks every 5 minutes, or null when it cannot be trusted. Only the parts that
+ * changed since `known` are read; for the rest only their dates are.
+ */
+async function readRegionParts(region: RegionId, known: readonly RegionPart[] | null): Promise<RegionPart[] | null> {
+    try {
+        const { data } = await sb(`directory_snapshot?select=part,built_at,checked_at&region=eq.${region}`, { timeoutMs: REGION_PART_TIMEOUT_MS });
+        const heads = new Map((data as { part: number; built_at: string; checked_at: string }[]).map((h) => [h.part, h]));
+        const now = Date.now();
+        const parts = await Promise.all(Array.from({ length: DIRECTORY_PARTS }, async (_, part): Promise<RegionPart | null> => {
+            const head = heads.get(part);
+            if (!head || !(now - Date.parse(head.checked_at) < SNAPSHOT_MAX_AGE_MS)) return null;
+            const held = known?.[part];
+            if (held && held.builtAt === Date.parse(head.built_at)) {
+                if (now - held.storedAt < STORED_REWRITE_MS) return held;
+                const confirmed = { ...held, storedAt: now };
+                waitUntil(storePart(region, part, confirmed));
+                return confirmed;
+            }
             // After a quiet spell the database's API can take over 12 s for the first
             // big read. Wait, and ask again only for what failed: paging provider_list
             // is several times the work, on a server that is already behind.
             const read = () => readDirectorySnapshot(region, part, Date.now(), REGION_PART_TIMEOUT_MS);
-            return await read() ?? await read();
+            const fresh = await read() ?? await read();
+            if (!fresh) return null;
+            const made = { builtAt: fresh.builtAt, storedAt: now, rows: fresh.rows as RawRow[] };
+            waitUntil(storePart(region, part, made));
+            return made;
         }));
-        if (!parts.every((p) => p !== null)) return null;
-        // A rebuild between the two reads is dated by what was actually read.
-        const read = latest(parts.map((p) => p.builtAt));
-        return { version: String(Number.isFinite(read) ? read : version), rows: parts.flatMap((p) => p.rows as RawRow[]) };
+        return parts.every((p) => p !== null) ? parts : null;
     } catch (err) {
-        console.warn('[agent] region snapshot unavailable, paging provider_list:', err instanceof Error ? err.message : err);
+        console.warn('[agent] region snapshot unavailable:', err instanceof Error ? err.message : err);
         return null;
     }
 }
@@ -658,6 +714,9 @@ interface HeldRegion {
     day: string;
     /** When the rows last changed (ms), so every instance names the same rows the same way. */
     version: string;
+    /** Null when the rows were paged from provider_list. */
+    parts: readonly RegionPart[] | null;
+    rows: readonly RawRow[];
     api: () => Snapshot;
     engine: () => FindEngine;
 }
@@ -665,55 +724,73 @@ interface HeldRegion {
 const lazy = <T>(make: () => T) => { let held: { value: T } | null = null; return () => (held ??= { value: make() }).value; };
 const utcDay = () => new Date().toISOString().slice(0, 10);
 
-async function loadHeldRegion(region: RegionId, previous: HeldRegion | undefined): Promise<HeldRegion> {
-    const day = utcDay();
-    const known = previous?.day === day ? previous.version : null;
-    const snap = await readRegionSnapshot(region, known);
-    if (snap && snap.rows === null && previous) return { ...previous, at: Date.now() };
+const holdRegion = (region: RegionId, at: number, version: string, parts: readonly RegionPart[] | null, rows: readonly RawRow[]): HeldRegion => ({
+    at, day: utcDay(), version, parts, rows,
+    api: lazy(() => buildSnapshot(region, rows)),
+    engine: lazy(() => createFindEngine(rows, region, (ui, s) => SPECIALTY_NAMES[s as SpecialtyId]?.[ui] ?? s)),
+});
 
-    const rows = snap?.rows ?? await pageRegionRows(region);
-    const version = snap?.version ?? `p${createHash('sha256').update(JSON.stringify(rows)).digest('hex').slice(0, 12)}`;
-    if (previous && version === known) return { ...previous, at: Date.now() };
-    return {
-        at: Date.now(), day, version,
-        api: lazy(() => buildSnapshot(region, rows)),
-        engine: lazy(() => createFindEngine(rows, region, (ui, s) => SPECIALTY_NAMES[s as SpecialtyId]?.[ui] ?? s)),
-    };
+const holdParts = (region: RegionId, at: number, parts: readonly RegionPart[]) =>
+    holdRegion(region, at, String(Math.max(...parts.map((p) => p.builtAt))), parts, parts.flatMap((p) => p.rows));
+
+async function loadHeldRegion(region: RegionId, previous: HeldRegion | undefined): Promise<HeldRegion> {
+    const parts = await readRegionParts(region, previous?.parts ?? null);
+    const now = Date.now();
+    if (parts) {
+        const same = previous?.parts && parts.every((p, i) => p.rows === previous.parts![i].rows);
+        return same ? { ...previous, at: now, parts } : holdParts(region, now, parts);
+    }
+    const rows = await pageRegionRows(region);
+    const version = `p${createHash('sha256').update(JSON.stringify(rows)).digest('hex').slice(0, 12)}`;
+    return previous?.version === version ? { ...previous, at: now } : holdRegion(region, now, version, null, rows);
 }
 
-const HELD = new Map<RegionId, { held?: HeldRegion; pending?: Promise<HeldRegion> }>();
+/** What the Runtime Cache kept, all eight parts or nothing. */
+async function storedRegion(region: RegionId): Promise<HeldRegion | null> {
+    if (!hasStore()) return null;
+    const parts = await Promise.all(Array.from({ length: DIRECTORY_PARTS }, (_, part) => readStoredPart(region, part)));
+    if (!parts.every((p) => p !== null)) return null;
+    return holdParts(region, Math.min(...parts.map((p) => p.storedAt)), parts);
+}
+
+interface RegionEntry { held?: HeldRegion; pending?: Promise<HeldRegion>; start?: Promise<HeldRegion | null> }
+const HELD = new Map<RegionId, RegionEntry>();
 
 /**
- * Fresh for 5 minutes; then the old copy keeps answering while a new one loads,
- * for up to 10 more; after that a request waits for the new one. A failed load
- * serves the previous copy rather than an error.
+ * A new instance starts from the stored copy. A copy is fresh for 5 minutes;
+ * until 15 it answers while a new one loads; after that the new one gets a
+ * moment to arrive before the old one answers anyway. Only with no copy at all
+ * does a request wait for the database.
  *
  * `atLeast` is a version another instance answered with: when it is newer than
- * ours, ours is refreshed first, so a list does not step back in time.
+ * ours, ours gets the same moment to catch up, so a list does not step back.
  */
 async function heldRegion(region: RegionId, atLeast: string | null = null): Promise<HeldRegion> {
-    const entry = HELD.get(region) ?? {};
+    const entry: RegionEntry = HELD.get(region) ?? {};
     HELD.set(region, entry);
+    if (!entry.held) {
+        const stored = await (entry.start ??= storedRegion(region));
+        if (stored) entry.held ??= stored;
+    }
     const refresh = () => (entry.pending ??= loadHeldRegion(region, entry.held)
         .then((h) => { entry.held = h; return h; })
         .finally(() => { entry.pending = undefined; }));
 
-    const { held } = entry;
-    if (held) {
-        const age = Date.now() - held.at;
-        const behind = atLeast !== null && /^\d{13}$/.test(atLeast) && /^\d+$/.test(held.version)
-            && Number(atLeast) > Number(held.version) && age > REGION_RECHECK_MS;
-        if (!behind && held.day === utcDay()) {
-            if (age < REGION_FRESH_MS) return held;
-            if (age < REGION_STALE_MS) { refresh().catch(() => { /* the next request tries again */ }); return held; }
-        }
+    if (!entry.held) return refresh();
+    if (entry.held.day !== utcDay()) {
+        const { at, version, parts, rows } = entry.held;
+        entry.held = holdRegion(region, at, version, parts, rows);
     }
-    try {
-        return await refresh();
-    } catch (err) {
-        if (held) return held;
-        throw err;
-    }
+    const age = Date.now() - entry.held.at;
+    const behind = atLeast !== null && /^\d{13}$/.test(atLeast) && /^\d+$/.test(entry.held.version)
+        && Number(atLeast) > Number(entry.held.version) && age > REGION_RECHECK_MS;
+    if (age < REGION_FRESH_MS && !behind) return entry.held;
+
+    // A failure keeps the copy we have; the next request tries again.
+    const refreshed = refresh();
+    waitUntil(refreshed.catch(() => undefined));
+    if (age >= REGION_STALE_MS || behind) await within(refreshed, REFRESH_PATIENCE_MS);
+    return entry.held;
 }
 
 const snapshot = async (region: RegionId): Promise<Snapshot> => (await heldRegion(region)).api();
@@ -745,6 +822,7 @@ const DIRECTORY_PARTS = 8;
 const DIRECTORY_PAGE = 500;
 /** Edge copies are fresh for 5 minutes, then served stale while one request refreshes them. */
 const CACHE_DIRECTORY = 'public, s-maxage=300, stale-while-revalidate=86400';
+const CACHE_DIRECTORY_STORED = 'public, s-maxage=30, stale-while-revalidate=86400';
 
 /** [lower inclusive, upper exclusive) uuid bounds of one slice; null = open end. */
 function partBounds(part: number): [string | null, string | null] {
@@ -762,15 +840,15 @@ const SNAPSHOT_MAX_AGE_MS = 20 * 60_000;
  * applied), the part has no row, or the refresh job has stopped: the caller then
  * pages provider_list as before, so the directory never depends on the job.
  */
-async function readDirectorySnapshot(region: RegionId, part: number, now = Date.now(), timeoutMs?: number): Promise<{ rows: unknown[]; checkedAt: string; builtAt?: string } | null> {
+async function readDirectorySnapshot(region: RegionId, part: number, now = Date.now(), timeoutMs?: number): Promise<{ rows: unknown[]; checkedAt: string; builtAt: number } | null> {
     try {
         const { data } = await sb(`directory_snapshot?select=rows,row_count,built_at,checked_at&region=eq.${region}&part=eq.${part}`, { timeoutMs });
         const row = (data as { rows?: unknown; row_count?: number; built_at?: string; checked_at?: string }[])[0];
-        if (!row || !Array.isArray(row.rows) || typeof row.checked_at !== 'string') return null;
+        if (!row || !Array.isArray(row.rows) || typeof row.checked_at !== 'string' || !row.built_at) return null;
         if (row.rows.length !== row.row_count) return null;
         const age = now - Date.parse(row.checked_at);
         if (!(age < SNAPSHOT_MAX_AGE_MS)) return null;
-        return { rows: row.rows, checkedAt: row.checked_at, builtAt: row.built_at };
+        return { rows: row.rows, checkedAt: row.checked_at, builtAt: Date.parse(row.built_at) };
     } catch (err) {
         console.warn(`[agent] directory snapshot ${region}/${part} unavailable:`, err instanceof Error ? err.message : err);
         return null;
@@ -787,7 +865,26 @@ async function directoryRoute(res: Res, params: URLSearchParams) {
 
     // The ready-made copy (migration 0057), rebuilt every 5 minutes by pg_cron:
     // one stored row instead of up to three pages built on the spot.
-    const snapshot = await readDirectorySnapshot(region, part);
+    // It gets a moment; then the copy that outlives deploys answers, kept only
+    // briefly at the edge, while the read finishes and replaces it.
+    const storedRead = readStoredPart(region, part);
+    const live = readDirectorySnapshot(region, part).then(async (s) => {
+        const stored = await storedRead;
+        const now = Date.now();
+        if (s && (stored?.builtAt !== s.builtAt || now - stored.storedAt > STORED_REWRITE_MS)) {
+            waitUntil(storePart(region, part, { builtAt: s.builtAt, storedAt: now, rows: s.rows as RawRow[] }));
+        }
+        return s;
+    });
+    waitUntil(live);
+    let snapshot = await within(live, REFRESH_PATIENCE_MS);
+    if (!snapshot) {
+        const stored = await storedRead;
+        if (stored) {
+            return sendJson(res, 200, { region, part, parts: DIRECTORY_PARTS, generatedAt: new Date(stored.storedAt).toISOString(), rows: stored.rows }, CACHE_DIRECTORY_STORED);
+        }
+        snapshot = await live;
+    }
     if (snapshot) {
         return sendJson(res, 200, { region, part, parts: DIRECTORY_PARTS, generatedAt: snapshot.checkedAt, rows: snapshot.rows }, CACHE_DIRECTORY);
     }
@@ -4652,5 +4749,5 @@ export const __test = {
     parseCopy, copyWarnings, parseSiteHtml, isPublicIp, fetchPublicHtml, BORDER_CROSSINGS,
     planFacts, askPlanner, PLAN_SYSTEM, hasSpecialty, isFocusedOn, SPECIALTY_NAMES,
     /** Forget the regions in memory, as a new instance would. */
-    forgetRegions: () => HELD.clear(),
+    forgetRegions: () => HELD.clear(), storedKey,
 };
