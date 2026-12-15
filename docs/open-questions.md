@@ -209,7 +209,7 @@ Listed on 15 Dec to look over; none is started. Which, and in what order?
 1. **A second sign-in step for clinic accounts.** Front desk, doctors and owners enter a code from an authenticator app (Supabase app codes, free) before they read patients' messages; the API refuses a clinic request without it. Patients sign in as now. The biggest security gap left that needs no counsel. Ties to M25.
 2. **Adults only.** Nothing checks age (M13 point 1). The cheap form is "I am 18 or older" at the consent step; it changes the notice, so it waits for counsel's wording.
 3. **Deleting for age.** A daily job that deletes messages and summaries past a set age, built on today's deletion. The period is counsel's call (M5).
-4. **`docs/supabase-health-data-audit.md`** is not committed, and M19 links to it. Read it for anything that should stay out of a public repository first.
+4. ~~**`docs/supabase-health-data-audit.md`** is not committed.~~ Done 15 Dec: read for anything that should stay out of a public repository, then committed.
 5. **The PostHog fix on main** waits as its own task.
 6. **Security items from the December reviews that are not fixed yet** (decisions on analytics text, alert limits, watching failed deletions, the site's content policy, signing patients out, and small database points). The details are in the private review notes, not in this public repository: ask Isaac.
 
