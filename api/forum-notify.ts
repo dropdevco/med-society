@@ -572,4 +572,6 @@ const SPECIALTY: Record<string, Record<Lang, string>> = {
     orthopedics: { en: 'Orthopedics', es: 'Ortopedia y Traumatología' },
     gastroenterology: { en: 'Gastroenterology', es: 'Gastroenterología' },
     thoracic_pulmonology: { en: 'Thoracic Surgery & Pulmonology', es: 'Cirugía de Tórax y Neumología' },
+    bariatric_surgery: { en: 'Bariatric Surgery', es: 'Cirugía Bariátrica' },
+    general_surgery: { en: 'General Surgery', es: 'Cirugía General' },
 };

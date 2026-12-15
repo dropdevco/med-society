@@ -101,6 +101,9 @@ const SYNONYM_GROUPS: readonly (readonly string[])[] = [
         'digestive', 'reflujo', 'reflux', 'gastritis', 'colitis', 'intestino', 'intestinal'],
     ['thoracic_pulmonology', 'neumolog', 'pulmonolog', 'pulmon', 'pulmones', 'pulmonary', 'lung', 'lungs',
         'torax', 'thoracic', 'broncoscopia', 'bronchoscopy', 'asma', 'asthma', 'epoc', 'copd'],
+    ['bariatric_surgery', 'bariatr', 'obesidad', 'obesity', 'manga gastrica', 'gastric sleeve',
+        'bypass gastrico', 'gastric bypass', 'weight loss surgery', 'perdida de peso'],
+    ['general_surgery', 'cirugia general', 'cirujano general', 'general surgery', 'general surgeon'],
 ];
 
 const SYNONYM_LOOKUP = new Map<string, readonly string[]>();

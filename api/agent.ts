@@ -89,6 +89,8 @@ const SPECIALTY_NAMES = {
     orthopedics: { en: 'Orthopedics & Trauma', es: 'Ortopedia y Traumatología' },
     gastroenterology: { en: 'Gastroenterology', es: 'Gastroenterología' },
     thoracic_pulmonology: { en: 'Thoracic Surgery & Pulmonology', es: 'Cirugía de Tórax y Neumología' },
+    bariatric_surgery: { en: 'Bariatric Surgery', es: 'Cirugía Bariátrica' },
+    general_surgery: { en: 'General Surgery', es: 'Cirugía General' },
 } as const;
 type SpecialtyId = keyof typeof SPECIALTY_NAMES;
 const SPECIALTY_IDS = Object.keys(SPECIALTY_NAMES) as SpecialtyId[];
@@ -604,6 +606,9 @@ const SYNONYM_GROUPS: readonly (readonly string[])[] = [
         'digestive', 'reflujo', 'reflux', 'gastritis', 'colitis', 'intestino', 'intestinal'],
     ['thoracic_pulmonology', 'neumolog', 'pulmonolog', 'pulmon', 'pulmones', 'pulmonary', 'lung', 'lungs',
         'torax', 'thoracic', 'broncoscopia', 'bronchoscopy', 'asma', 'asthma', 'epoc', 'copd'],
+    ['bariatric_surgery', 'bariatr', 'obesidad', 'obesity', 'manga gastrica', 'gastric sleeve',
+        'bypass gastrico', 'gastric bypass', 'weight loss surgery', 'perdida de peso'],
+    ['general_surgery', 'cirugia general', 'cirujano general', 'general surgery', 'general surgeon'],
 ];
 
 const SYNONYM_LOOKUP = new Map<string, readonly string[]>();
@@ -2027,7 +2032,7 @@ const SPECIALTY_SCHEMA: Partial<Record<SpecialtyId, string>> = {
     obgyn: 'Gynecologic', optometry: 'Optometric', pediatrics: 'Pediatric', cardiology: 'Cardiovascular',
     urgent_care: 'Emergency', mental_health: 'Psychiatric', neurology: 'Neurologic', otolaryngology: 'Otolaryngologic',
     orthopedics: 'Musculoskeletal', gastroenterology: 'Gastroenterologic', plastic_surgery: 'PlasticSurgery',
-    thoracic_pulmonology: 'Pulmonary',
+    thoracic_pulmonology: 'Pulmonary', bariatric_surgery: 'Surgical', general_surgery: 'Surgical',
     general: 'PrimaryCare',
 };
 
@@ -3448,7 +3453,7 @@ const SITE_THEMES = {
 } as const;
 
 const SITE_THEME_OF: Record<string, keyof typeof SITE_THEMES> = {
-    cardiology: 'clay', gastroenterology: 'clay', urgent_care: 'clay', thoracic_pulmonology: 'clay',
+    cardiology: 'clay', gastroenterology: 'clay', urgent_care: 'clay', thoracic_pulmonology: 'clay', bariatric_surgery: 'clay', general_surgery: 'clay',
     dentist: 'sky', orthodontist: 'sky', general: 'sky', telehealth: 'sky',
     obgyn: 'rose', plastic_surgery: 'rose', aesthetician: 'rose',
     mental_health: 'plum', neurology: 'plum',
@@ -3459,8 +3464,8 @@ const SITE_THEME_OF: Record<string, keyof typeof SITE_THEMES> = {
 
 /** Specialties grouped by how their visitors decide (docs/doctor-sites.md). A recovery center is set per site: the directory files it under "general". */
 const SITE_ARCHETYPE_OF: Record<string, Archetype> = {
-    cardiology: 'specialist', gastroenterology: 'specialist', neurology: 'specialist', orthopedics: 'specialist', otolaryngology: 'specialist', obgyn: 'specialist', thoracic_pulmonology: 'specialist',
-    plastic_surgery: 'procedures', aesthetician: 'procedures', orthodontist: 'procedures',
+    cardiology: 'specialist', gastroenterology: 'specialist', neurology: 'specialist', orthopedics: 'specialist', otolaryngology: 'specialist', obgyn: 'specialist', thoracic_pulmonology: 'specialist', general_surgery: 'specialist',
+    plastic_surgery: 'procedures', aesthetician: 'procedures', orthodontist: 'procedures', bariatric_surgery: 'procedures',
     dentist: 'routine', optometry: 'routine', pediatrics: 'routine', general: 'routine', urgent_care: 'routine', telehealth: 'routine',
     mental_health: 'therapy', physical_therapy: 'therapy', massage: 'therapy',
     pharmacy: 'multi',
