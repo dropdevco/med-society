@@ -42,8 +42,11 @@ export interface FindQuery {
     smartSpecialties: readonly Specialty[];
 }
 
+/** What a marker, its preview card and a click on it need. */
 export interface FindPin extends Point {
     id: string;
+    /** 1-based place in the results. */
+    at: number;
     name: string;
     country: Provider['country'];
     city: string;
@@ -53,6 +56,9 @@ export interface FindPin extends Point {
     promoted: boolean;
     priceFromMxn: number | null;
     imageUrl: string | null;
+    googlePlaceId: string | null;
+    tier: Provider['tier'];
+    source: Provider['source'];
 }
 
 export interface FindFacets {
@@ -86,14 +92,17 @@ export interface FindEngine {
     home(): (Omit<DiscoverRow, 'providers'> & { providers: RawRow[] })[];
     /** The rows exactly as the database returned them, for the page's normalizeProvider. */
     rawOf(list: readonly Provider[]): RawRow[];
+    /** Rows by id, for providers a page names without listing them. Unknown ids are left out. */
+    byId(ids: readonly string[]): RawRow[];
 }
 
 const hasPosition = (p: Provider) => Number.isFinite(p.lat) && Number.isFinite(p.lng);
 
-const pinOf = (p: Provider): FindPin => ({
-    id: p.id, name: p.name, lat: p.lat, lng: p.lng, country: p.country, city: p.city, specialty: p.specialty,
+const pinOf = (p: Provider, at: number): FindPin => ({
+    id: p.id, at, name: p.name, lat: p.lat, lng: p.lng, country: p.country, city: p.city, specialty: p.specialty,
     rating: p.rating, reviewCount: p.reviewCount, promoted: p.promoted,
-    priceFromMxn: p.priceFromMxn ?? null, imageUrl: p.imageUrl ?? null,
+    priceFromMxn: p.priceFromMxn ?? null, imageUrl: p.imageUrl ?? null, googlePlaceId: p.googlePlaceId ?? null,
+    tier: p.tier, source: p.source,
 });
 
 /** Computes on first use, then keeps the answer. */
@@ -153,11 +162,11 @@ export function createFindEngine(
         frameOf: (q, matches) => (q.filters.mapArea ? null : framingBoxOf(matches)),
         pins(matches, limit, box = null) {
             const out: FindPin[] = [];
-            for (const p of matches) {
+            for (const [i, p] of matches.entries()) {
                 if (out.length >= limit) break;
                 if (!hasPosition(p)) continue;
                 if (box && (p.lat < box.south || p.lat > box.north || p.lng < box.west || p.lng > box.east)) continue;
-                out.push(pinOf(p));
+                out.push(pinOf(p, i + 1));
             }
             return out;
         },
@@ -189,5 +198,6 @@ export function createFindEngine(
         },
         home: () => homeRows().map((r) => ({ ...r, providers: rawOf(r.providers) })),
         rawOf,
+        byId: (ids) => ids.map((id) => raw.get(id)).filter((r) => r !== undefined),
     };
 }

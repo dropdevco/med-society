@@ -10,7 +10,7 @@ import { dotPin, pricePin, pillWidth, PILL_HEIGHT } from './pins';
 import { MapPreviewCard, PREVIEW_WIDTH, PREVIEW_HEIGHT } from './MapPreviewCard';
 import { darkMapStyles, lightMapStyles } from './mapStyles';
 import { REGIONS, DEFAULT_REGION, type RegionId } from '../../utils/region';
-import { boundsOf, framingBoxOf } from '../../utils/mapBounds';
+import { framingBoxOf } from '../../utils/mapBounds';
 
 /**
  * How far outside the region's frame (and its clinic footprint) a user may
@@ -51,11 +51,19 @@ const CAMERA_DEBOUNCE_MS = 250;
 
 interface MapViewProps {
     providers: Provider[];
+    /** How many results there are, when `providers` is only the first of them. */
+    total?: number;
+    /** The box that frames all the results; worked out from `providers` when not given. */
+    resultsFrame?: MapBox | null;
     /**
-     * The selected region's unfiltered set: with the region's own frame, it
-     * defines the pannable area, so filtering can't unlock the globe.
+     * The box around the selected region's unfiltered set: with the region's own
+     * frame, it defines the pannable area, so filtering can't unlock the globe.
      */
-    allProviders: Provider[];
+    regionBounds: MapBox | null;
+    /** A provider by id, for a hovered card that is not among `providers`. */
+    findProvider?: (id: string) => Provider | undefined;
+    /** The map settled on this box. */
+    onCamera?: (box: MapBox) => void;
     /** The border region being browsed: the initial frame and the pan limit. */
     region?: RegionId;
     onProviderSelect: (p: Provider) => void;
@@ -145,7 +153,7 @@ function pixelOf(map: google.maps.Map, lat: number, lng: number): { x: number; y
 }
 
 export function MapView({
-    providers, allProviders, region: regionId = DEFAULT_REGION, onProviderSelect, hoveredId = null,
+    providers, total = providers.length, resultsFrame, regionBounds, findProvider, onCamera, region: regionId = DEFAULT_REGION, onProviderSelect, hoveredId = null,
     onProviderFocus, onSearchArea, onBoundsChange, autoSearch = false, onAutoSearchChange,
     mapArea = null, fitKey,
     maxPins = DEFAULT_MAX_PINS, onVisibleCountChange, topNote,
@@ -183,6 +191,10 @@ export function MapView({
      */
     const providersRef = useRef<Provider[]>(providers);
     const maxPinsRef = useRef(maxPins);
+    const totalRef = useRef(total);
+    const resultsFrameRef = useRef(resultsFrame);
+    const findProviderRef = useRef(findProvider);
+    const onCameraRef = useRef(onCamera);
     const onVisibleCountChangeRef = useRef(onVisibleCountChange);
     /** Last (shown, total) reported, so an idle that changes nothing stays quiet. */
     const lastCountRef = useRef<{ shown: number; total: number; capped: boolean } | null>(null);
@@ -203,7 +215,7 @@ export function MapView({
     const frame = REGIONS[regionId];
     const region = useMemo((): MapBox => {
         const b = frame.bounds;
-        const held = boundsOf(allProviders);
+        const held = regionBounds;
         if (!held) return { ...b };
         return {
             north: Math.max(b.north, held.north),
@@ -211,13 +223,19 @@ export function MapView({
             east: Math.max(b.east, held.east),
             west: Math.min(b.west, held.west),
         };
-    }, [frame, allProviders]);
+    }, [frame, regionBounds]);
     /**
      * The camera the map is created with, read once so the init effect can
      * depend on nothing but `mapInstance`. A region change after mount is
      * handled by the pan-limit and fit effects, which move the existing map.
      */
     const initialFrameRef = useRef(frame);
+
+    /** Refs only, so it never changes and the listeners below can hold on to it. */
+    const lookup = useCallback(
+        (id: string) => providersByIdRef.current.get(id) ?? findProviderRef.current?.(id),
+        [],
+    );
 
     // ── Marker icon builder ────────────────────────────────────────────────
     /**
@@ -249,12 +267,12 @@ export function MapView({
     const restyle = useCallback((id: string | null) => {
         if (!id) return;
         const marker = markersRef.current.get('p' + id);
-        const provider = providersByIdRef.current.get(id);
+        const provider = lookup(id);
         if (!marker || !provider) return;
         const isHovered = hoveredIdRef.current === id;
         marker.setIcon(makeIcon(provider, isHovered));
         marker.setZIndex(zIndexOf(provider, isHovered));
-    }, [makeIcon, zIndexOf]);
+    }, [makeIcon, zIndexOf, lookup]);
 
     // ── Hover preview card ─────────────────────────────────────────────────
     const showPreview = useCallback((map: google.maps.Map, p: Provider) => {
@@ -278,12 +296,16 @@ export function MapView({
         providersByIdRef.current = providersById;
         providersRef.current = providers;
         maxPinsRef.current = maxPins;
+        totalRef.current = total;
+        resultsFrameRef.current = resultsFrame;
+        findProviderRef.current = findProvider;
+        onCameraRef.current = onCamera;
         onSelectRef.current = onProviderSelect;
         onFocusRef.current = onProviderFocus;
         onVisibleCountChangeRef.current = onVisibleCountChange;
         langRef.current = i18n.language;
     }, [
-        providersById, providers, maxPins, onProviderSelect, onProviderFocus,
+        providersById, providers, total, resultsFrame, findProvider, onCamera, maxPins, onProviderSelect, onProviderFocus,
         onVisibleCountChange, i18n.language,
     ]);
 
@@ -407,7 +429,7 @@ export function MapView({
         // A new frame is ours again until the user moves it.
         userMovedRef.current = false;
         const list = providersRef.current;
-        const box = framingBoxOf(list);
+        const box = resultsFrameRef.current === undefined ? framingBoxOf(list) : resultsFrameRef.current;
         if (!box) {
             // Nothing to frame (still loading, or an empty side such as San
             // Diego before its sweep): show the region rather than leave the
@@ -496,6 +518,7 @@ export function MapView({
             };
             // Offer "Search this area" against wherever the camera settled.
             setCameraBox((prev) => (prev && sameBox(prev, box) ? prev : box));
+            onCameraRef.current?.(box);
 
             const list = providersRef.current;
             const cap = Math.max(maxPinsRef.current, 1);
@@ -527,7 +550,7 @@ export function MapView({
             // it costs a draw pass and pays back nothing.
             {
                 const id = hoveredIdRef.current;
-                const pinned = id ? providersByIdRef.current.get(id) : undefined;
+                const pinned = id ? lookup(id) : undefined;
                 if (id && pinned && !drawn.some((p) => p.id === id)
                     && Number.isFinite(pinned.lat) && Number.isFinite(pinned.lng)
                     && bounds.contains(new google.maps.LatLng(pinned.lat, pinned.lng))) {
@@ -580,13 +603,13 @@ export function MapView({
                         const id = cellByKeyRef.current.get(key);
                         if (!id) return;
                         setPreview(null);
-                        const current = providersByIdRef.current.get(id);
+                        const current = lookup(id);
                         if (current) onSelectRef.current(current);
                     });
                     marker.addListener('mouseover', () => {
                         const id = cellByKeyRef.current.get(key);
                         if (!id) return;
-                        const current = providersByIdRef.current.get(id);
+                        const current = lookup(id);
                         if (!current) return;
                         // The pin answers the pointer itself, as well as via the
                         // list: pill inverts, grows, and comes to the front.
@@ -600,7 +623,7 @@ export function MapView({
                     });
                     marker.addListener('mouseout', () => {
                         const id = cellByKeyRef.current.get(key);
-                        const current = id ? providersByIdRef.current.get(id) : undefined;
+                        const current = id ? lookup(id) : undefined;
                         if (current) {
                             const listHover = hoveredIdRef.current === current.id;
                             pin.setIcon(makeIcon(current, listHover));
@@ -633,7 +656,7 @@ export function MapView({
             // nothing; only report a genuinely new pair or the page re-renders
             // its "showing N of M" line for no reason.
             const shown = drawn.length;
-            const total = list.length;
+            const total = totalRef.current;
             /**
              * Which limit bit matters to the reader, because the two point in
              * opposite directions. If the cap bound, a tighter view has fewer
@@ -654,7 +677,7 @@ export function MapView({
         // A moving camera leaves the card behind its pin.
         const moving = mapInstance.addListener('bounds_changed', () => setPreview(null));
         return () => { listener.remove(); moving.remove(); };
-    }, [mapInstance, makeIcon, zIndexOf, showPreview]);
+    }, [mapInstance, makeIcon, zIndexOf, showPreview, lookup]);
 
     /**
      * Is this provider inside the camera box right now?
@@ -670,11 +693,11 @@ export function MapView({
      */
     const isInView = useCallback((id: string | null): boolean => {
         if (!id || !mapInstance) return false;
-        const p = providersByIdRef.current.get(id);
+        const p = lookup(id);
         if (!p || !Number.isFinite(p.lat) || !Number.isFinite(p.lng)) return false;
         const bounds = mapInstance.getBounds();
         return bounds ? bounds.contains(new google.maps.LatLng(p.lat, p.lng)) : false;
-    }, [mapInstance]);
+    }, [mapInstance, lookup]);
 
     /**
      * A new result set usually moves the camera, and the resulting 'idle' would
@@ -684,7 +707,7 @@ export function MapView({
      */
     useEffect(() => {
         drawRef.current();
-    }, [providers, maxPins, mapInstance, i18n.language]);
+    }, [providers, total, maxPins, mapInstance, i18n.language]);
 
     // ── Hover styling ──────────────────────────────────────────────────────
     /**
@@ -855,14 +878,16 @@ export function MapView({
         );
     }
 
+    const previewed = preview ? providersById.get(preview.id) ?? findProvider?.(preview.id) : undefined;
+
     return (
         <div style={{ position: 'relative', width: '100%', height: '100%' }}>
             <div ref={containerRef} style={{ width: '100%', height: '100%' }} />
 
-            {preview && providersById.get(preview.id) && (
+            {previewed && preview && (
                 <MapPreviewCard
                     key={preview.id}
-                    provider={providersById.get(preview.id)!}
+                    provider={previewed}
                     left={preview.left}
                     top={preview.top}
                 />

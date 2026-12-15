@@ -463,6 +463,10 @@ check('directory loads by id (keyset), never by offset', calls.some((c) => c.inc
     snapshot = null;
     f = await find('pins', 'box=32.7,-117.2,32.8,-117.1');
     check('find pins: only results inside the camera box', f.b.pins.length === 1 && f.b.pins[0].id === U(6), f.b);
+    f = await find('results', 'spec=dentist&limit=50');
+    check('find pins carry their place in the results', f.b.pins.every((p: { id: string; at: number }) => f.b.rows[p.at - 1].id === p.id), f.b.pins);
+    f = await find('rows', `ids=${U(6)},${'0'.repeat(8)}-0000-0000-0000-${'0'.repeat(12)}`);
+    check('find rows: the providers asked for, unknown ids left out', f.b.rows.length === 1 && f.b.rows[0].id === U(6), f.b);
     const bad = await Promise.all([find('pins'), find('results', 'limit=500'), find('results', 'offset=-1'), find('results', 'near=22000&near_lat=abc&near_lng=1'), find('results', `q=${'a'.repeat(301)}`)]);
     check('find refuses a missing box, an oversized page, a negative offset, a bad point and an endless query', bad.every((x) => x.o.status === 400 && x.o.headers['cache-control'] === 'no-store'), bad.map((x) => x.o.status));
     check('find: unknown answers and regions are errors', (await find('nope')).o.status === 404 && (await get('route=find&region=mars&what=results')).status === 400);

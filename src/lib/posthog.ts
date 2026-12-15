@@ -84,6 +84,7 @@ export function capturePageview(props: Record<string, unknown>): void {
 /** Every custom event the app sends. Adding one here keeps the dashboard honest. */
 export type AppEvent =
     | 'search_performed'
+    | 'search_server_fallback'
     | 'provider_clicked'
     | 'provider_viewed'
     | 'provider_impressions'
