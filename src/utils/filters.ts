@@ -17,6 +17,7 @@ export const defaultFilters: ProviderFilters = {
     languages: [],
     orgs: [],
     verifiedOnly: false,
+    clinicsOnly: false,
     withPricing: false,
     maxPriceMxn: null,
     sort: 'relevance',
@@ -65,6 +66,7 @@ export function countActiveFilters(filters: ProviderFilters): number {
     if (filters.minRating > 0) n++;
     if (filters.postalCode) n++;
     if (filters.verifiedOnly) n++;
+    if (filters.clinicsOnly) n++;
     if (filters.withPricing) n++;
     return n;
 }
@@ -212,6 +214,9 @@ export function matchesFilters(
      * stays `verified=1` so existing links keep working.
      */
     if (!skipped('verifiedOnly') && filters.verifiedOnly && !p.licensed) return false;
+
+    // A practice with several doctors, as opposed to one doctor's own listing.
+    if (!skipped('clinicsOnly') && filters.clinicsOnly && p.kind !== 'clinic') return false;
 
     if (!skipped('withPricing') && filters.withPricing) {
         if (p.priceFromMxn == null) return false;

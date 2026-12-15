@@ -14,7 +14,8 @@
  *   npx tsx scripts/agent-selftest.ts
  */
 import handler, { __test } from '../api/agent';
-import { applyFilters, defaultFilters } from '../src/utils/filters';
+import { applyFilters, countActiveFilters, defaultFilters } from '../src/utils/filters';
+import { buildFacets } from '../src/utils/facets';
 import { badgeMatches as siteBadgeMatches, buildSearchIndex, scoreDoc as siteScoreDoc, tokenize as siteTokenize, expandTerm as siteExpand } from '../src/utils/search';
 import { ratingOf as siteRatingOf, shrunkScore as siteShrunk } from '../src/utils/rating';
 import { BORDER_CROSSINGS as SITE_CROSSINGS } from '../src/utils/borderCrossings';
@@ -48,7 +49,7 @@ const base = {
 };
 const LIST = [
     { ...base, id: U(1), name: 'Dr. Ana Lopez', specialty: ['dentist'], rating: 5, reviewCount: 2, licensed: true, priceFromMxn: 800, service_names: ['Limpieza dental', 'Dental cleaning'], languages: ['en', 'es'], languages_confirmed: true, imageUrl: '//cdn.example.com/a.jpg' },
-    { ...base, id: U(2), name: 'Clinica Sonrisa', specialty: ['dentist', 'orthodontist'], rating: 4.9, reviewCount: 800, insurances: ['GNP Seguros'], service_names: ['Ortodoncia'] },
+    { ...base, id: U(2), name: 'Clinica Sonrisa', kind: 'clinic', specialty: ['dentist', 'orthodontist'], rating: 4.9, reviewCount: 800, insurances: ['GNP Seguros'], service_names: ['Ortodoncia'] },
     { ...base, id: U(3), name: 'Dental Plus', specialty: ['dentist'], rating: 4.2, reviewCount: 40, tier: 'featured', promoted: true, verified: true },
     { ...base, id: U(4), name: 'Dr. Beto Ruiz', specialty: ['pediatrics'], rating: 0, reviewCount: 0 },
     { ...base, id: U(5), name: 'Hospital General', specialty: ['cardiology', 'dentist', 'pediatrics', 'neurology', 'orthopedics', 'urgent_care'], rating: 4.8, reviewCount: 900 },
@@ -216,6 +217,14 @@ check('tokenize / synonym expansion / scoring match src/utils/search.ts', parity
     check('a badge name alone makes a doctor findable ("angeles" finds Dra. Ibarra)', site('angeles').includes(U(41)));
     check('a generic word alone ("hospital") does not lift badged doctors over the hospital', site('hospital')[1] === U(40), site('hospital'));
     check('clinics never take the badge tier, even holding the badge', !siteBadgeMatches(index.get(U(43))!, ['angeles']));
+    // "Clinics only" (clinic=1): the site keeps kind 'clinic' and nothing else, counts as one filter, and its facet counts them.
+    const clinicsOn = { ...defaultFilters, region: 'sandiego-tijuana' as const, clinicsOnly: true };
+    const ctx0 = { index, terms: [], centre: null, prior: 4.5 };
+    const clinicIds = applyFilters(ps, clinicsOn, ctx0).map((p) => p.id).sort();
+    check('site "Clinics only" keeps only kind=clinic listings', JSON.stringify(clinicIds) === JSON.stringify([U(40), U(43)]), clinicIds);
+    check('"Clinics only" counts as one active filter', countActiveFilters(clinicsOn) === 1 && countActiveFilters({ ...clinicsOn, clinicsOnly: false }) === 0);
+    check('clinics facet counts the clinics with the toggle on or off', buildFacets(ps, clinicsOn, ctx0).clinics === 2 && buildFacets(ps, { ...clinicsOn, clinicsOnly: false }, ctx0).clinics === 2);
+    check('clinics facet respects the other filters (cardiology has no clinic)', buildFacets(ps, { ...clinicsOn, specialty: ['cardiology'] }, ctx0).clinics === 0);
     const pairs = ['hospital angeles', 'angeles', 'hospital', 'angeles tijuana', 'cardio'].flatMap((q) => ps.map((p) => [siteBadgeMatches(index.get(p.id)!, siteTokenize(q)), __test.badgeMatches(docs.get(p.id)!, __test.tokenize(q)), siteScoreDoc(index.get(p.id)!, siteTokenize(q)), __test.scoreDoc(docs.get(p.id)!, __test.tokenize(q))]));
     check('badge matching and badge-name scoring match src/utils/search.ts', pairs.every(([a, b, c, d]) => a === b && Math.abs((c as number) - (d as number)) < 1e-9));
 }
@@ -298,6 +307,8 @@ check('language filter only matches languages the clinic stated', (await rest('p
 check('insurance matches as a case-insensitive substring', (await rest('providers&insurance=gnp').then((x) => x.json().pagination.total)) === 1);
 check('priced_only + max_price_mxn', (await rest('providers&max_price_mxn=900').then((x) => x.json().data.map((p: { id: string }) => p.id).join())) === U(1));
 check('licensed_only', (await rest('providers&licensed_only=true').then((x) => x.json().pagination.total)) === 1);
+check('clinics_only keeps only kind=clinic (the site\'s clinic=1)', (await rest('providers&clinics_only=true').then((x) => x.json().data.map((p: { id: string }) => p.id).join())) === U(2));
+check('clinics_only=false changes nothing', (await rest('providers&clinics_only=false').then((x) => x.json().pagination.total)) === (await rest('providers').then((x) => x.json().pagination.total)));
 check('country=US', (await rest('providers&country=US').then((x) => x.json().data[0].id)) === U(6));
 check('paging: offset/next_offset', (await rest('providers&region=sandiego-tijuana&limit=2').then((x) => x.json().pagination.next_offset)) === 2);
 // Offset paging made the last page read ~9,000 rows; nine in parallel passed the 3 s anon limit (18 Nov 2026).

@@ -242,6 +242,11 @@ export interface ProviderFilters {
   /** Only providers whose credentials we verified. */
   verifiedOnly: boolean;
   /**
+   * Only clinics: listings with `kind === 'clinic'` (a practice with several
+   * doctors, migration 0049), not one doctor's own listing. URL `clinic=1`.
+   */
+  clinicsOnly: boolean;
+  /**
    * Only providers that publish prices. Roughly a third of the directory does,
    * so this hides a lot — it is opt-in, and it gates `maxPriceMxn` because a
    * price ceiling on its own would silently drop everyone we have no price for.

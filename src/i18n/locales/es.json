@@ -83,6 +83,7 @@
     "orgGroup": "Hospitales y organizaciones",
     "availabilityGroup": "Disponibilidad",
     "verified": "Cédula verificada",
+    "clinicsOnly": "Solo clínicas",
     "priceGroup": "Precio",
     "withPricing": "Publica precios",
     "priceAny": "Cualquiera",

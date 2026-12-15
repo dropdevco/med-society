@@ -201,6 +201,7 @@ function parseFilters(params: URLSearchParams): ProviderFilters {
         languages: params.getAll('lang'),
         orgs: params.getAll('org').filter((o) => /^[a-z0-9-]+$/.test(o)),
         verifiedOnly: params.get('verified') === '1',
+        clinicsOnly: params.get('clinic') === '1',
         withPricing: params.get('priced') === '1',
         maxPriceMxn: params.has('max') ? num('max', 0) : null,
         sort: sort && SORT_MODES.has(sort) ? sort : 'relevance',
@@ -263,6 +264,7 @@ function serializeFilters(f: ProviderFilters): URLSearchParams {
     if (f.country) p.set('country', f.country);
     if (f.minRating > 0) p.set('rating', String(f.minRating));
     if (f.verifiedOnly) p.set('verified', '1');
+    if (f.clinicsOnly) p.set('clinic', '1');
     if (f.withPricing) p.set('priced', '1');
     if (f.withPricing && f.maxPriceMxn != null) p.set('max', String(f.maxPriceMxn));
     if (f.sort !== 'relevance') p.set('sort', f.sort);
