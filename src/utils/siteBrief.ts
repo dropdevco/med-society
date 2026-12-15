@@ -12,8 +12,8 @@ export type ExtraKey = 'rooms' | 'amenities' | 'day' | 'packages' | 'conditions'
 export const ARCHETYPES: Archetype[] = ['stay', 'specialist', 'procedures', 'routine', 'therapy', 'multi'];
 
 export const ARCHETYPE_OF: Record<string, Archetype> = {
-    cardiology: 'specialist', gastroenterology: 'specialist', neurology: 'specialist', orthopedics: 'specialist', otolaryngology: 'specialist', obgyn: 'specialist', thoracic_pulmonology: 'specialist',
-    plastic_surgery: 'procedures', aesthetician: 'procedures', orthodontist: 'procedures',
+    cardiology: 'specialist', gastroenterology: 'specialist', neurology: 'specialist', orthopedics: 'specialist', otolaryngology: 'specialist', obgyn: 'specialist', thoracic_pulmonology: 'specialist', general_surgery: 'specialist',
+    plastic_surgery: 'procedures', aesthetician: 'procedures', orthodontist: 'procedures', bariatric_surgery: 'procedures',
     dentist: 'routine', optometry: 'routine', pediatrics: 'routine', general: 'routine', urgent_care: 'routine', telehealth: 'routine',
     mental_health: 'therapy', physical_therapy: 'therapy', massage: 'therapy',
     pharmacy: 'multi',

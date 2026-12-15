@@ -105,7 +105,7 @@ export function queryInfoMap(
  *   3. the first specific (non-generic) query in `foundVia` that has a specialty.
  *
  * In step 3, when that first query gives plain 'general' ('internal medicine
- * doctor', 'family medicine doctor', 'general surgeon'), a later specialist query
+ * doctor', 'family medicine doctor'), a later specialist query
  * that carries its own specialty ('cardiologist' → cardiology) is used instead
  * (never one of the searches that run in every town, such as 'pediatrician' or
  * 'urgent care', which family practices turn up in); failing
