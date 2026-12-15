@@ -1,0 +1,35 @@
+import { supabase } from './supabase';
+
+/**
+ * Asks api/appointment-notify to e-mail the patient the appointment saved for
+ * their question. Admins only (the function checks). Resolves to the masked
+ * address it went to, or throws with a sentence the admin can act on.
+ */
+export async function emailAppointment(inquiryId: string): Promise<string> {
+    if (!supabase) throw new Error('Supabase is not configured.');
+    const { data: { session } } = await supabase.auth.getSession();
+    if (!session) throw new Error('Sign in again, then retry.');
+    let res: Response;
+    try {
+        res = await fetch('/api/appointment-notify', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session.access_token}` },
+            body: JSON.stringify({ inquiryId }),
+        });
+    } catch {
+        throw new Error('Could not reach the server. Nothing was sent; try again.');
+    }
+    const body = (await res.json().catch(() => ({}))) as { sentTo?: string; error?: string };
+    if (res.ok && body.sentTo) return body.sentTo;
+    throw new Error(APPOINTMENT_ERRORS[body.error ?? ''] ?? `Not sent (HTTP ${res.status}). Try again.`);
+}
+
+const APPOINTMENT_ERRORS: Record<string, string> = {
+    no_date: 'Save a date first, then send.',
+    no_email: 'This patient left only a phone number and their account has no confirmed e-mail. Call or message them instead.',
+    admins_only: 'Only admins can send this.',
+    not_signed_in: 'Sign in again, then retry.',
+    not_found: 'This request no longer exists.',
+    not_configured: 'E-mail is not set up on the server (the GoHighLevel token is missing). Nothing was sent.',
+    send_failed: 'The e-mail service refused it. Nothing was sent; try again later.',
+};
