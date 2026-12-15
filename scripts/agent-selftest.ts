@@ -13,6 +13,7 @@
  *
  *   npx tsx scripts/agent-selftest.ts
  */
+import { getCache } from '@vercel/functions';
 import handler, { __test } from '../api/agent';
 import { applyFilters, defaultFilters, hasSpecialty as siteHasSpecialty, isFocusedOn as siteIsFocusedOn } from '../src/utils/filters';
 import { badgeMatches as siteBadgeMatches, buildSearchIndex, scoreDoc as siteScoreDoc, tokenize as siteTokenize, expandTerm as siteExpand } from '../src/utils/search';
@@ -85,6 +86,8 @@ const SHELL = '<!doctype html><html lang="en"><head><title>Old</title>\n<meta na
 let planStub: ((url: string, init?: RequestInit) => Response | null) | null = null;
 let failList = false;
 let calls: string[] = [];
+/** Parts are only answered once this settles: the database's API after a quiet spell. */
+let slowParts: Promise<void> | null = null;
 /** A snapshot part whose next read times out. */
 let failPartOnce: number | null = null;
 /** What /rest/v1/directory_snapshot returns; null = the table does not exist. */
@@ -102,6 +105,7 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     if (url.endsWith('/index.html')) return new Response(SHELL, { status: 200 });
     if (url.includes('/rest/v1/directory_snapshot')) {
         if (failPartOnce !== null && url.includes(`part=eq.${failPartOnce}`)) { failPartOnce = null; throw new Error('This operation was aborted'); }
+        if (slowParts && url.includes('part=eq.')) await slowParts;
         // null = migration 0057 not applied: PostgREST answers 404 for an unknown table.
         if (snapshot === null) return new Response('{"code":"42P01"}', { status: 404 });
         const part = /part=eq\.(\d)/.exec(url)?.[1];
@@ -337,14 +341,14 @@ check('directory loads by id (keyset), never by offset', calls.some((c) => c.inc
     let d = await dir();
     check('directory without the snapshot table (0057 not applied) pages provider_list as before', d.o.status === 200 && d.paged && d.b.rows.length === part0.length, { paged: d.paged, n: d.b.rows?.length });
 
-    snapshot = [{ rows: part0, row_count: part0.length, checked_at: fresh }];
+    snapshot = [{ rows: part0, row_count: part0.length, built_at: fresh, checked_at: fresh }];
     d = await dir();
     check('directory serves a fresh snapshot in one read, with no provider_list paging', d.o.status === 200 && !d.paged && JSON.stringify(d.b.rows) === JSON.stringify(part0) && d.b.generatedAt === fresh && d.b.parts === 8, { paged: d.paged });
     check('directory snapshot keeps the cache header', /s-maxage=300/.test(d.o.headers['cache-control'] ?? ''), d.o.headers);
 
-    snapshot = [{ rows: part0, row_count: part0.length, checked_at: new Date(Date.now() - 25 * 60_000).toISOString() }];
+    snapshot = [{ rows: part0, row_count: part0.length, built_at: fresh, checked_at: new Date(Date.now() - 25 * 60_000).toISOString() }];
     check('a snapshot the job stopped confirming (25 min) is ignored', (await dir()).paged);
-    snapshot = [{ rows: part0.slice(1), row_count: part0.length, checked_at: fresh }];
+    snapshot = [{ rows: part0.slice(1), row_count: part0.length, built_at: fresh, checked_at: fresh }];
     check('a snapshot whose rows disagree with its count is ignored', (await dir()).paged);
     snapshot = [];
     check('a part with no snapshot row is paged', (await dir()).paged);
@@ -406,6 +410,57 @@ check('directory loads by id (keyset), never by offset', calls.some((c) => c.inc
     f = await find('results', 'q=ortodoncia');
     check('find without the snapshot table pages provider_list', f.o.status === 200 && f.read.some((c) => c.includes('provider_list')) && f.b.total === 1 && /^p[0-9a-f]{12}$/.test(f.b.v), f.b.v);
 
+    // The copy in Vercel's Runtime Cache (in-memory here) outlives a deploy.
+    {
+        process.env.VERCEL = '1';
+        const cache = getCache();
+        const clear = () => Promise.all(Array.from({ length: 8 }, (_, part) => cache.delete(__test.storedKey('sandiego-tijuana', part))));
+        const deploy = () => __test.forgetRegions();
+        let wake = () => {};
+        const sleepDb = () => { slowParts = new Promise((r) => { wake = r; }); };
+        const part = async () => { calls = []; const t = performance.now(); const o = await get('route=directory&region=sandiego-tijuana&part=0'); return { o, rows: o.json().rows.length, ms: performance.now() - t }; };
+        await clear(); deploy();
+
+        const c1 = Date.now();
+        snapshot = job(LIST, c1);
+        await find('results'); await settle();
+        deploy();
+        sleepDb();
+        f = await find('results');
+        check('stored copy: a new instance answers from it, reading no rows from the database', f.b.total === LIST.length && f.b.v === String(c1) && !f.read.some((c) => c.includes('part=eq.')), f.read);
+
+        minutes(20);
+        const c2 = Date.now();
+        snapshot = job(LIST.slice(1), c2);
+        deploy();
+        const began = performance.now();
+        f = await find('results');
+        const waited = performance.now() - began;
+        check('stored copy: an old one still answers in about a second while the database is slow', f.b.v === String(c1) && waited > 900 && waited < 2500, waited);
+        const p = await part();
+        check('stored copy: a directory part does too, kept only briefly at the edge', p.rows === inPart(LIST, 0).length && p.ms < 2500 && /s-maxage=30,/.test(p.o.headers['cache-control'] ?? ''), [p.rows, p.ms]);
+        wake(); slowParts = null; await settle();
+        f = await find('results');
+        check('stored copy: the database answer takes over once it arrives', f.b.v === String(c2) && f.b.total === LIST.length - 1, f.b.v);
+        check('a directory part reads live rows when the database is awake', (await part()).rows === inPart(LIST.slice(1), 0).length);
+
+        // One part changed: only that one is read again.
+        minutes(6);
+        const changed = parseInt(LIST[1].id[0], 16) >> 1;
+        snapshot = job(LIST.slice(1), c2).map((s) => (s.part === changed ? { ...s, built_at: iso(Date.now()) } : s));
+        calls = []; await get('route=find&region=sandiego-tijuana&what=results'); await settle();
+        check('a refresh reads only the parts that changed', calls.filter((c) => c.includes('part=eq.')).length === 1, calls);
+
+        await cache.set(__test.storedKey('sandiego-tijuana', 2), { builtAt: 1, storedAt: 1, gz: 'not gzip' });
+        deploy();
+        f = await find('results');
+        check('stored copy: one unreadable part means none is used', f.o.status === 200 && f.b.total === LIST.length - 1 && f.read.some((c) => c.includes('part=eq.')), f.read.length);
+        await clear(); deploy();
+        delete process.env.VERCEL;
+    }
+
+    __test.forgetRegions();
+    snapshot = null;
     f = await find('pins', 'box=32.7,-117.2,32.8,-117.1');
     check('find pins: only results inside the camera box', f.b.pins.length === 1 && f.b.pins[0].id === U(6), f.b);
     const bad = await Promise.all([find('pins'), find('results', 'limit=500'), find('results', 'offset=-1'), find('results', 'near=22000&near_lat=abc&near_lng=1'), find('results', `q=${'a'.repeat(301)}`)]);
