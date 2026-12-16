@@ -4,6 +4,7 @@ import { useWindowVirtualizer } from '@tanstack/react-virtual';
 import { useTranslation } from 'react-i18next';
 import { useSearchFilters } from '../hooks/useProviders';
 import { useDirectory } from '../hooks/useDirectory';
+import { useWaitTime } from '../hooks/useWaitTime';
 import { useAiSearch, specialtiesOf } from '../hooks/useAiSearch';
 import { useOtherRegionMatches, type OtherRegionMatches } from '../hooks/useOtherRegionMatches';
 import { REGIONS } from '../utils/region';
@@ -26,6 +27,7 @@ import { LogoMark } from '../components/brand/Logo';
 import { IconSearch, IconMapPin, IconList, IconSliders } from '../components/icons/Icons';
 import { trackProviderClick, trackImpressions } from '../utils/analytics';
 import { track } from '../lib/posthog';
+import { searchEngine } from '../lib/searchEngine';
 import { distanceKm } from '../utils/geo';
 import { tokenize } from '../utils/search';
 import { matchSearchTerms } from '../utils/searchTerms';
@@ -102,6 +104,7 @@ export function SearchPage() {
         total, top, rowAt, needRows, positionOf, findProvider, fetchRows,
         facets, vocabulary, loading, settled, centre, postalPending, postalChoices,
     } = directory;
+    const waitMs = useWaitTime(filters, searching, settled);
     /** Nothing on screen is worth counting yet. */
     const waiting = loading || (!settled && total === 0);
 
@@ -185,10 +188,12 @@ export function SearchPage() {
                 region,
                 result_count: resultCount.current,
                 no_results: resultCount.current === 0,
+                engine: searchEngine(),
+                wait_ms: waitMs.current,
             });
         }, 1500);
         return () => window.clearTimeout(timer);
-    }, [searching, settled, filters.search, filters.smart, filters.specialty, filters.insurances.length, filters.languages, filters.verifiedOnly, activeCount, region]);
+    }, [searching, settled, filters.search, filters.smart, filters.specialty, filters.insurances.length, filters.languages, filters.verifiedOnly, activeCount, region, waitMs]);
 
     const [view, setView] = useState<'list' | 'map'>('list');
 
