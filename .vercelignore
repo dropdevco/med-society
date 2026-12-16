@@ -1,0 +1,3 @@
+# Vercel CLI uploads the working folder, gitignored files included.
+# Keep local env files (e.g. .env.uat.local used by scripts/uat-deploy.sh) off the upload.
+.env*.local

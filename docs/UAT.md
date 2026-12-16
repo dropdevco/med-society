@@ -39,7 +39,7 @@ scripts/uat-deploy.sh . -- <check command>
 ```
 
 The script:
-1. Refuses if your tree has uncommitted changes or untracked files (Vercel uploads every file in the folder, so a stray export or note would go up too) (use `--allow-dirty` only for a quick look, and say so in Discord).
+1. Refuses if your tree has uncommitted changes or untracked files (Vercel uploads every file in the folder, so a stray export or note would go up too) (use `--allow-dirty` only for a quick look, and say so in Discord). Gitignored files are not covered by that check, so `.vercelignore` keeps `.env*.local` (including `.env.uat.local`) off the upload.
 2. Refuses if `.vercel/project.json` is missing or if the UAT project id is the production one.
 3. Refuses if `.env.uat.local` contains production-only secrets (service role key, GHL, Resend, cron secret).
 4. Deploys the branch to the UAT project, waits for the address, and fails if Vercel's login is in front.
