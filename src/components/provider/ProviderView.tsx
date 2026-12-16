@@ -192,16 +192,16 @@ export function ProviderView({ provider, titleId }: { provider: Provider; titleI
                     />
                 </div>
 
-                {/* Languages — only ever a stated fact, never a guess. */}
-                <DetailRow
-                    icon={<IconLanguage size={17} />}
-                    text={provider.languagesConfirmed && provider.languages.length > 0
-                        ? provider.languages
+                {/* Languages: only a stated fact, never a guess, and never a "not specified" line.
+                    Spanish alone is the assumption everywhere here, so it is not worth a row either. */}
+                {provider.languagesConfirmed && provider.languages.some((l) => l !== 'es') && (
+                    <DetailRow
+                        icon={<IconLanguage size={17} />}
+                        text={provider.languages
                             .map((l) => languageName(l, i18n.language))
-                            .join(' · ')
-                        : t('drawer.languageUnknown')}
-                    muted={!provider.languagesConfirmed || provider.languages.length === 0}
-                />
+                            .join(' · ')}
+                    />
+                )}
 
                 <ProfileBadges badges={provider.badges} />
 
