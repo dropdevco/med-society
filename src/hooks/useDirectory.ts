@@ -5,6 +5,7 @@ import { giveUpOnServer, searchEngine } from '../lib/searchEngine';
 import { track } from '../lib/posthog';
 import { buildDiscoverRows, type DiscoverRow } from '../utils/discover';
 import type { FacetCounts, SuggestVocabulary } from '../utils/facets';
+import { hasSpecialty } from '../utils/filters';
 import { boundsOf } from '../utils/mapBounds';
 import type { PostalHit } from '../utils/postalGeocode';
 import type { RegionId } from '../utils/region';
@@ -67,7 +68,7 @@ function useInBrowser(filters: ProviderFilters, enabled: boolean, searching: boo
     const results = useMemo(() => {
         if (!filters.smart) return matched;
         return smartSpecialties.length
-            ? matched.filter((p) => p.specialty.some((s) => smartSpecialties.includes(s)))
+            ? matched.filter((p) => smartSpecialties.some((s) => hasSpecialty(p, s)))
             : NOTHING;
     }, [filters.smart, matched, smartSpecialties]);
 
