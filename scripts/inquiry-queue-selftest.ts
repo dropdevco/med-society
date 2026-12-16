@@ -5,7 +5,7 @@
  *
  *   npx tsx scripts/inquiry-queue-selftest.ts
  */
-import { awaitingReply, hoursLabel, inView, localToIso, overdue, queueCounts, replyHours, stageLine, stepArgs, undoSteps, type QueueRow } from '../src/utils/inquiryQueue';
+import { awaitingReply, clinicToday, currentVisit, hoursLabel, inView, localToIso, overdue, queueCounts, replyHours, stageLine, stepArgs, undoSteps, visitChoices, visitCounts, visitLine, visitUnmarked, type QueueRow } from '../src/utils/inquiryQueue';
 
 let failures = 0;
 const check = (label: string, ok: boolean, detail?: unknown) => {
@@ -144,6 +144,39 @@ const unContacted = { ...contactedLate, status: 'new', contacted_at: null };
 check('a withdrawn contact waits again and is late after 24 h', awaitingReply(unContacted) && overdue(unContacted, NOW) && !stageLine(unContacted, NOW).includes('contacted'), stageLine(unContacted, NOW));
 const unReplied = { ...repliedFast, status: 'contacted', replied_at: null, clinic_reply: null };
 check('a withdrawn reply waits again and leaves the 24-hour measure', awaitingReply(unReplied) && replyHours(unReplied) === null && queueCounts([unReplied], NOW).replied === 0);
+
+// The visit (migration 0080, admin_visit_mark). NOW is 2026-12-12 12:00 UTC, 05:00 in Mountain time.
+check('the clinics\' today is Mountain time', clinicToday(NOW) === '2026-12-12' && clinicToday(Date.parse('2026-12-13T05:00:00Z')) === '2026-12-12', clinicToday(Date.parse('2026-12-13T05:00:00Z')));
+const TODAY = clinicToday(NOW);
+const visitNames = (r: QueueRow) => visitChoices(r, TODAY).map((c) => `${c.step}${c.disabled ? '-' : '+'}`).join(',');
+const past = row({ status: 'contacted', appointment_on: '2026-12-10', appointment_set_at: ago(60), appointment_time: '09:30:00' });
+const future = row({ status: 'contacted', appointment_on: '2026-12-20', appointment_set_at: ago(20) });
+const went = { ...past, visit_outcome: 'attended', visit_outcome_at: '2026-12-11T18:00:00Z', visit_outcome_on: '2026-12-10' };
+check('no appointment date: no visit buttons and no visit line', visitNames(fresh) === '' && visitLine(fresh, TODAY) === '');
+check('before the day only Rescheduled can be pressed', visitNames(future) === 'attended-,no_show-,rescheduled+', visitNames(future));
+check('the reason a button is off is shown', visitChoices(future, TODAY)[0].disabled === 'The appointment is on 2026-12-20.');
+check('on the day itself Went and No-show can be pressed', visitNames({ ...future, appointment_on: TODAY }) === 'attended+,no_show+,rescheduled+');
+check('after the day everything can be pressed, nothing to clear', visitNames(past) === 'attended+,no_show+,rescheduled+', visitNames(past));
+check('once marked, the same button is off and Clear appears and asks first',
+    visitNames(went) === 'attended-,no_show+,rescheduled+,clear+' && !!visitChoices(went, TODAY).find((c) => c.step === 'clear')?.confirm, visitNames(went));
+check('the visit line shows the time and the mark', visitLine(went, TODAY) === 'appointment time 09:30 · patient went (marked 2026-12-11 18:00 UTC)', visitLine(went, TODAY));
+check('a passed appointment with no mark says so, and invents no outcome', visitLine(past, TODAY).endsWith('visit not marked yet') && !/went|no-show/.test(visitLine(past, TODAY)), visitLine(past, TODAY));
+check('a future appointment says when to mark it', visitLine(future, TODAY) === 'mark the visit on or after the day', visitLine(future, TODAY));
+// Rescheduled, then Trip requests saves the new date: the mark stays about the earlier date.
+const moved = { ...future, visit_outcome: 'rescheduled', visit_outcome_at: ago(5), visit_outcome_on: '2026-12-15', appointment_on: '2026-12-22' };
+check('a mark about an earlier date is not the current visit', currentVisit(moved) === null && visitLine(moved, TODAY).includes('the earlier date 2026-12-15 was marked rescheduled'), visitLine(moved, TODAY));
+check('a mark about an earlier date can still be cleared', visitNames(moved).endsWith('clear+'), visitNames(moved));
+const dateCleared2 = { ...went, appointment_on: null };
+check('a mark whose date was cleared in Trip requests offers only Clear', visitNames(dateCleared2) === 'clear+' && currentVisit(dateCleared2) === null, visitNames(dateCleared2));
+check('an unknown outcome value is ignored, not shown', currentVisit({ ...past, visit_outcome: 'maybe', visit_outcome_on: past.appointment_on }) === null);
+// What the rows look like once the database has cleared a mark (checked there by visit-outcome/exercise.sql).
+const cleared = { ...went, visit_outcome: null, visit_outcome_at: null, visit_outcome_on: null };
+check('a cleared mark is back to not marked', visitUnmarked(cleared, TODAY) && visitNames(cleared) === visitNames(past));
+check('rows from before 0080 (no visit columns) still work', visitLine(dated, TODAY).length > 0 && currentVisit(dated) === null);
+check('view "visit" lists passed appointments with no mark', [past, future, went, moved, fresh].filter((r) => inView(r, 'visit', NOW)).length === 1 && inView(past, 'visit', NOW));
+const vc = visitCounts([past, future, went, moved, fresh, cleared], NOW);
+check('visit counts', vc.attended === 1 && vc.noShow === 0 && vc.rescheduled === 0 && vc.unmarked === 2, vc);
+check('the queue counts are unchanged by visits', JSON.stringify(queueCounts([went], NOW)) === JSON.stringify(queueCounts([past], NOW)));
 
 console.log(failures ? `\n${failures} check(s) failed` : '\nall inquiry queue checks passed');
 process.exit(failures ? 1 : 0);

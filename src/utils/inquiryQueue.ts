@@ -10,9 +10,12 @@ export interface QueueRow {
     contacted_at: string | null; replied_at: string | null; clinic_reply: string | null; closed_at: string | null;
     /** The date the clinic gave, recorded in Admin → Trip requests (0065), and when it was recorded. */
     appointment_on: string | null; appointment_set_at: string | null;
+    /** From 0080 (absent before it is applied): the appointment's clock time, and whether the patient
+     *  went, when that was marked, and which appointment date the mark is about. */
+    appointment_time?: string | null; visit_outcome?: string | null; visit_outcome_at?: string | null; visit_outcome_on?: string | null;
 }
 
-export type QueueView = 'waiting' | 'late' | 'open' | 'older' | 'all';
+export type QueueView = 'waiting' | 'late' | 'visit' | 'open' | 'older' | 'all';
 
 const HOUR = 36e5;
 export const REPLY_TARGET_HOURS = 24;
@@ -79,7 +82,87 @@ export function inView(r: QueueRow, view: QueueView, now = Date.now()): boolean 
     if (view === 'open') return r.status !== 'closed';
     if (view === 'older') return untracked(r);
     if (view === 'late') return overdue(r, now);
+    if (view === 'visit') return visitUnmarked(r, clinicToday(now));
     return awaitingReply(r);
+}
+
+/* ─── The visit (migration 0080, admin_visit_mark) ──────────────────────── */
+
+export type VisitOutcome = 'attended' | 'no_show' | 'rescheduled';
+export type VisitStep = VisitOutcome | 'clear';
+type Visit = Pick<QueueRow, 'appointment_on' | 'appointment_time' | 'visit_outcome' | 'visit_outcome_at' | 'visit_outcome_on'>;
+
+const OUTCOMES: VisitOutcome[] = ['attended', 'no_show', 'rescheduled'];
+const isOutcome = (v: unknown): v is VisitOutcome => OUTCOMES.includes(v as VisitOutcome);
+export const VISIT_WORDS: Record<VisitOutcome, string> = { attended: 'went', no_show: 'did not go (no-show)', rescheduled: 'rescheduled' };
+
+/**
+ * Today's date in the clinics' clocks, as the database decides it: Mountain
+ * time (Ciudad Juárez/El Paso), the later of the two regions. Attended and
+ * no-show are refused before the appointment day.
+ */
+export function clinicToday(now = Date.now()): string {
+    return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Denver', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(now));
+}
+
+/** The mark about the appointment on record now, or null (none, or it is about an earlier date). */
+export function currentVisit(r: Visit): VisitOutcome | null {
+    if (!isOutcome(r.visit_outcome) || !r.appointment_on) return null;
+    return r.visit_outcome_on === r.appointment_on ? r.visit_outcome : null;
+}
+
+/** The appointment day has come and nobody has said whether the patient went. */
+export function visitUnmarked(r: Visit, today: string): boolean {
+    return !!r.appointment_on && r.appointment_on <= today && !currentVisit(r);
+}
+
+/** One line on the visit, or '' when there is no appointment and no mark. Never invents an outcome. */
+export function visitLine(r: Visit, today: string): string {
+    const parts: string[] = [];
+    // The date itself is already in stageLine; only the clock time is new here.
+    if (r.appointment_on && r.appointment_time) parts.push(`appointment time ${r.appointment_time.slice(0, 5)}`);
+    const now = currentVisit(r);
+    if (now) parts.push(`patient ${VISIT_WORDS[now]} (marked ${r.visit_outcome_at?.slice(0, 16).replace('T', ' ')} UTC)`);
+    else if (isOutcome(r.visit_outcome) && r.visit_outcome_on) {
+        parts.push(`the earlier date ${r.visit_outcome_on} was marked ${VISIT_WORDS[r.visit_outcome]}`);
+        if (r.appointment_on) parts.push(r.appointment_on <= today ? 'this date is not marked yet' : 'mark this date after it');
+    } else if (r.appointment_on) parts.push(r.appointment_on <= today ? 'visit not marked yet' : 'mark the visit on or after the day');
+    return parts.join(' · ');
+}
+
+/**
+ * The visit buttons for a row. None without an appointment date (the database
+ * refuses it too). Went and No-show wait for the day; Rescheduled can be
+ * pressed any time. Clear only when a mark exists, and it asks first.
+ */
+export function visitChoices(r: Visit, today: string): { step: VisitStep; label: string; disabled: string | null; confirm?: string }[] {
+    const out: { step: VisitStep; label: string; disabled: string | null; confirm?: string }[] = [];
+    if (r.appointment_on) {
+        const early = r.appointment_on > today ? `The appointment is on ${r.appointment_on}.` : null;
+        const on = currentVisit(r);
+        out.push({ step: 'attended', label: 'Patient went', disabled: on === 'attended' ? 'Already marked.' : early });
+        out.push({ step: 'no_show', label: 'No-show', disabled: on === 'no_show' ? 'Already marked.' : early });
+        out.push({ step: 'rescheduled', label: 'Rescheduled', disabled: on === 'rescheduled' ? 'Already marked.' : null });
+    }
+    if (isOutcome(r.visit_outcome)) out.push({
+        step: 'clear', label: 'Clear visit mark', disabled: null,
+        confirm: 'Clear the visit mark on this question? It goes back to not marked and leaves the visit count.',
+    });
+    return out;
+}
+
+/** Visits over the rows loaded: marked attended, no-show, rescheduled, and appointments passed with no mark. */
+export function visitCounts(rows: QueueRow[], now = Date.now()) {
+    const today = clinicToday(now);
+    let attended = 0, noShow = 0, rescheduled = 0, unmarked = 0;
+    for (const r of rows) {
+        const v = currentVisit(r);
+        if (v === 'attended') attended++;
+        else if (v === 'no_show') noShow++;
+        else if (v === 'rescheduled') rescheduled++;
+        if (visitUnmarked(r, today)) unmarked++;
+    }
+    return { attended, noShow, rescheduled, unmarked };
 }
 
 /** "5 h", "2 d 3 h": short and exact enough for a queue. */
