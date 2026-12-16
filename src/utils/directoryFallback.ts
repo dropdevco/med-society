@@ -75,14 +75,44 @@ export function loadRegion<Raw, Row>(o: RegionLoad<Raw, Row>): Promise<void> {
         });
 }
 
+/** What loading one provider came to. `failed`: the read itself went wrong, so "not found" would be untrue. */
+export interface ProviderOutcome<Row> {
+    provider: Row | null;
+    failed: boolean;
+}
+
 /**
  * One provider for its own page. The sample clinic with that id stands in
- * only under `vite dev`; on the live site a missing row or a failed read is
- * "not found" (null). Old links to sample ids (`ep-001`…) must not open a
- * made-up clinic.
+ * only under `vite dev`; on the live site a missing row is "not found"
+ * (null). Old links to sample ids (`ep-001`…) must not open a made-up clinic.
+ *
+ * A read that fails (offline, a timeout, HTTP 429 from the per-client
+ * throttle) is reported as `failed`, not as "not found": the listing may well
+ * exist, and the patient should be offered a retry rather than told it is gone.
+ * With no Supabase client configured there is nothing to retry, so that stays
+ * "not found".
  *
  * @param fetchRow the row read, or null when no Supabase client is configured
  */
+export function loadProviderOutcome<Raw, Row extends { id: string }>(
+    id: string,
+    fetchRow: ((id: string) => Promise<Raw | null>) | null,
+    normalize: (raw: Raw) => Row,
+    sample: readonly Row[],
+    dev: boolean,
+): Promise<ProviderOutcome<Row>> {
+    const fallback = (): Row | null => (dev ? sample.find((p) => p.id === id) ?? null : null);
+    if (!fetchRow) return Promise.resolve().then(() => ({ provider: fallback(), failed: false }));
+    return fetchRow(id)
+        .then((row) => ({ provider: row ? normalize(row) : fallback(), failed: false }))
+        .catch(() => {
+            // Under `vite dev` the sample clinic still stands in; otherwise say it failed.
+            const provider = fallback();
+            return { provider, failed: provider === null };
+        });
+}
+
+/** The provider alone, `null` for both "not found" and "failed". Kept for callers that don't tell them apart. */
 export function loadProvider<Raw, Row extends { id: string }>(
     id: string,
     fetchRow: ((id: string) => Promise<Raw | null>) | null,
@@ -90,9 +120,5 @@ export function loadProvider<Raw, Row extends { id: string }>(
     sample: readonly Row[],
     dev: boolean,
 ): Promise<Row | null> {
-    const fallback = (): Row | null => (dev ? sample.find((p) => p.id === id) ?? null : null);
-    if (!fetchRow) return Promise.resolve().then(fallback);
-    return fetchRow(id)
-        .then((row) => (row ? normalize(row) : fallback()))
-        .catch(fallback);
+    return loadProviderOutcome(id, fetchRow, normalize, sample, dev).then((o) => o.provider);
 }

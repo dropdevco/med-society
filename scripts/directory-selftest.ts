@@ -6,7 +6,8 @@
 import { randomUUID } from 'node:crypto';
 import { readAllByKeyset, sliceBounds, type KeysetPage } from '../src/utils/keysetPages';
 import { insurerSections, isUsPlan } from '../src/utils/insurers';
-import { loadProvider, loadRegion, rowsAfterLoadFailure } from '../src/utils/directoryFallback';
+import { loadProvider, loadProviderOutcome, loadRegion, rowsAfterLoadFailure } from '../src/utils/directoryFallback';
+import { PROFILE_LOAD_FAILED_TEXT, profileLoadLang } from '../src/utils/profileLoadText';
 
 let failures = 0;
 const check = (label: string, ok: boolean, detail?: unknown) => {
@@ -124,11 +125,44 @@ await (async () => {
     const fails = async (): Promise<{ id: string; name: string } | null> => { throw new Error('offline'); };
     const real = async (id: string) => ({ id, name: 'Real clinic' });
     check('provider page, live site, sample id not in the database: not found', (await loadProvider('ep-001', none, norm, sample, false)) === null);
-    check('provider page, live site, read fails: not found', (await loadProvider('ep-001', fails, norm, sample, false)) === null);
+    check('provider page, live site, read fails: no clinic (the page reads the outcome below)', (await loadProvider('ep-001', fails, norm, sample, false)) === null);
     check('provider page, live site, no client: not found', (await loadProvider('ep-001', null, norm, sample, false)) === null);
     check('provider page, live site, real row: shown', (await loadProvider('x-1', real, norm, sample, false))?.name === 'Real clinic');
     check('provider page, local dev, sample id: sample clinic', (await loadProvider('ep-001', none, norm, sample, true))?.name === 'Sample clinic');
     check('provider page, local dev, no client: sample clinic', (await loadProvider('ep-001', null, norm, sample, true))?.name === 'Sample clinic');
+
+    // What useProvider reads (loadProviderOutcome): a failed read is "couldn't
+    // load, try again", never "not found"; a missing row is still "not found".
+    const throttled = async (): Promise<{ id: string; name: string } | null> => { throw Object.assign(new Error('Too Many Requests'), { status: 429 }); };
+    type FetchRow = ((id: string) => Promise<{ id: string; name: string } | null>) | null;
+    const outcome = (fetchRow: FetchRow, dev = false, id = 'x-1') =>
+        loadProviderOutcome(id, fetchRow, norm, sample, dev);
+    let o = await outcome(fails);
+    check('provider outcome, live site, read fails: failed, not "not found"', o.failed === true && o.provider === null, o);
+    o = await outcome(throttled);
+    check('provider outcome, live site, throttled (429): failed', o.failed === true && o.provider === null, o);
+    o = await outcome(none);
+    check('provider outcome, live site, no such row: not found, not failed', o.failed === false && o.provider === null, o);
+    o = await outcome(null);
+    check('provider outcome, live site, no client: not found, not failed', o.failed === false && o.provider === null, o);
+    o = await outcome(real);
+    check('provider outcome, real row: shown, not failed', o.failed === false && o.provider?.name === 'Real clinic', o);
+    o = await outcome(fails, true, 'ep-001');
+    check('provider outcome, local dev, read fails, sample id: sample clinic, not failed', o.failed === false && o.provider?.name === 'Sample clinic', o);
+    const badNorm = await loadProviderOutcome('x-1', real, () => { throw new Error('bad row'); }, sample, false);
+    check('provider outcome, row that cannot be read: failed', badNorm.failed === true && badNorm.provider === null, badNorm);
+    // Retry: the same id asked again after a failure gets the row.
+    let calls = 0;
+    const flaky = async (id: string) => { calls++; if (calls === 1) throw new Error('offline'); return { id, name: 'Real clinic' }; };
+    const first = await outcome(flaky);
+    const second = await outcome(flaky);
+    check('provider outcome, retry after a failure: shown', first.failed && !second.failed && second.provider?.name === 'Real clinic', { first, second });
+
+    for (const [lang, text] of Object.entries(PROFILE_LOAD_FAILED_TEXT)) {
+        check(`profile load failed text, ${lang}: every string filled`, Object.values(text).every((s) => s.trim().length > 0), text);
+    }
+    check('profile load failed text: EN and ES differ', PROFILE_LOAD_FAILED_TEXT.en.title !== PROFILE_LOAD_FAILED_TEXT.es.title);
+    check('profile load lang: es-MX is Spanish, unknown is English', profileLoadLang('es-MX') === 'es' && profileLoadLang('fr') === 'en' && profileLoadLang(undefined) === 'en');
 })();
 
 console.log(failures ?`\n${failures} check(s) FAILED` : '\nall checks passed');

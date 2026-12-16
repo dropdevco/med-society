@@ -2,6 +2,7 @@ import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { useProvider } from '../hooks/useProvider';
 import { ProviderView } from '../components/provider/ProviderView';
+import { ProfileLoadFailed } from '../components/provider/ProfileLoadFailed';
 import { usePageMeta } from '../hooks/usePageMeta';
 import { LogoMark } from '../components/brand/Logo';
 import { IconChevronLeft } from '../components/icons/Icons';
@@ -18,7 +19,7 @@ const NAV_HEIGHT = 68;
 export function ProviderPage() {
     const { t } = useTranslation();
     const { providerId } = useParams<{ providerId: string }>();
-    const { provider, loading } = useProvider(providerId);
+    const { provider, loading, failed, retry } = useProvider(providerId);
     const navigate = useNavigate();
     const location = useLocation();
 
@@ -41,6 +42,14 @@ export function ProviderPage() {
                     <div className="skeleton" style={{ width: '60%', height: 28, borderRadius: 8, marginBottom: '0.75rem' }} />
                     <div className="skeleton" style={{ width: '40%', height: 18, borderRadius: 8 }} />
                 </div>
+            </main>
+        );
+    }
+
+    if (failed) {
+        return (
+            <main className="ms-page" id="main-content" style={{ paddingTop: NAV_HEIGHT }}>
+                <ProfileLoadFailed onRetry={retry} />
             </main>
         );
     }

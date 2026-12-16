@@ -4,6 +4,7 @@ import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { useProvider } from '../../hooks/useProvider';
 import { ProviderView } from './ProviderView';
+import { ProfileLoadFailed } from './ProfileLoadFailed';
 import { usePageMeta } from '../../hooks/usePageMeta';
 import { LogoMark } from '../brand/Logo';
 import { IconClose } from '../icons/Icons';
@@ -26,7 +27,7 @@ const FOCUSABLE =
 export function ProviderModal() {
     const { t } = useTranslation();
     const { providerId } = useParams<{ providerId: string }>();
-    const { provider, loading } = useProvider(providerId);
+    const { provider, loading, failed, retry } = useProvider(providerId);
     const navigate = useNavigate();
     const location = useLocation();
 
@@ -169,6 +170,8 @@ export function ProviderModal() {
                     <div className="ms-pm-content">
                         {loading ? (
                             <ModalSkeleton />
+                        ) : failed ? (
+                            <ProfileLoadFailed onRetry={retry} compact />
                         ) : !provider ? (
                             <div style={{ maxWidth: 420, margin: '2.5rem auto 1rem', textAlign: 'center' }}>
                                 <div style={{ display: 'flex', justifyContent: 'center', marginBottom: '1rem', color: 'var(--gray-500)' }}>
