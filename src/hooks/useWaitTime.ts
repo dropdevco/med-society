@@ -16,8 +16,8 @@ function isPageLoad(): boolean {
 /**
  * How long the visitor waited for the doctors on screen, in ms: from the last
  * change of the search until its results were in. Null while unknown, or when the
- * tab was in the background (browsers slow those down). A smart search counts
- * from the AI's answer, so this is the directory's time and not the AI's.
+ * tab was in the background (browsers slow those down). A smart search
+ * includes the AI's answer, as the visitor waits for both.
  *
  * The page a visit starts on is also reported once, as `directory_loaded`,
  * counted from the moment the browser began opening it.
@@ -43,7 +43,7 @@ export function useWaitTime(filters: ProviderFilters, searching: boolean, settle
         if (opening.current) {
             opening.current = false;
             if (waited.current !== null) {
-                track('directory_loaded', { what: searching ? 'search' : 'home', engine: searchEngine(), wait_ms: ms, region: filters.region });
+                track('directory_loaded', { what: !searching ? 'home' : filters.smart ? 'smart' : 'search', engine: searchEngine(), wait_ms: ms, region: filters.region });
             }
         }
     }, [filters, searching, settled]);

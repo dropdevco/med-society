@@ -104,7 +104,9 @@ export function SearchPage() {
         total, top, rowAt, needRows, positionOf, findProvider, fetchRows,
         facets, vocabulary, loading, settled, centre, postalPending, postalChoices,
     } = directory;
-    const waitMs = useWaitTime(filters, searching, settled);
+    /** A smart search has its results once the AI has answered; `settled` alone is also true before that. */
+    const answered = settled && !(filters.smart && smartAi.loading);
+    const waitMs = useWaitTime(filters, searching, answered);
     /** Nothing on screen is worth counting yet. */
     const waiting = loading || (!settled && total === 0);
 
@@ -158,8 +160,8 @@ export function SearchPage() {
     useEffect(() => { positionOfRef.current = positionOf; }, [positionOf]);
     const lastSearchSig = useRef('');
     useEffect(() => {
-        if (!searching || !settled) return;
-        const sig = JSON.stringify([filters.search.trim().toLowerCase(), filters.smart, filters.specialty, activeCount, region]);
+        if (!searching || !answered) return;
+        const sig = JSON.stringify([filters.search.trim().toLowerCase(), filters.smart, smartFailed, filters.specialty, activeCount, region]);
         if (sig === lastSearchSig.current) return;
         const timer = window.setTimeout(() => {
             lastSearchSig.current = sig;
@@ -187,13 +189,15 @@ export function SearchPage() {
                 verified_only: filters.verifiedOnly,
                 region,
                 result_count: resultCount.current,
-                no_results: resultCount.current === 0,
+                // A smart search that broke says nothing about whether anyone offers this.
+                no_results: resultCount.current === 0 && !smartFailed,
+                smart_failed: smartFailed,
                 engine: searchEngine(),
                 wait_ms: waitMs.current,
             });
         }, 1500);
         return () => window.clearTimeout(timer);
-    }, [searching, settled, filters.search, filters.smart, filters.specialty, filters.insurances.length, filters.languages, filters.verifiedOnly, activeCount, region, waitMs]);
+    }, [searching, answered, smartFailed, filters.search, filters.smart, filters.specialty, filters.insurances.length, filters.languages, filters.verifiedOnly, activeCount, region, waitMs]);
 
     const [view, setView] = useState<'list' | 'map'>('list');
 

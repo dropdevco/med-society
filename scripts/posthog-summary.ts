@@ -104,7 +104,12 @@ async function main() {
                 round(quantile(0.5)(toFloat(properties.wait_ms))), round(quantile(0.95)(toFloat(properties.wait_ms)))
          from events
          where ${since} and ${live} and event in ('directory_loaded','search_performed') and toFloat(properties.wait_ms) is not null
+           and toString(properties.smart_failed) != 'true'
          group by 1, 2 order by 1, 2`));
+
+    table('smart searches', ['searches', 'failed', 'no results'], await hogql(
+        `select count(), countIf(toString(properties.smart_failed) = 'true'), countIf(toString(properties.no_results) = 'true')
+         from events where ${since} and ${live} and event = 'search_performed' and toString(properties.mode) = 'smart'`));
 
     table('server search gave up (the page searched by itself)', ['reason', 'times', 'visitors'], await hogql(
         `select toString(properties.reason), count(), count(distinct distinct_id)
