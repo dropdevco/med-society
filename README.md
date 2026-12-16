@@ -1,3 +1,13 @@
+# Med Society marketplace
+
+Vite + React front end, Vercel serverless API in `api/`, Supabase.
+
+- Run locally: `npm install`, copy `.env.example` to `.env.local`, `npm run dev`
+- Pre-production (UAT): see [docs/UAT.md](docs/UAT.md) (draft, not set up yet)
+- Other docs: `docs/`
+
+---
+
 # React + TypeScript + Vite
 
 This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
