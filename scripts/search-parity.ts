@@ -278,6 +278,10 @@ async function selftest(): Promise<number> {
 
     const smart = answer(prep, byName('smart, no answer yet'));
     check('a smart search lists nothing before the AI answers', smart.total === 0);
+    // Dentist includes orthodontists in the filter, so it does when the AI names it too (the server is compared above).
+    const orthodontists = new Set(prep.providers.filter((p) => p.specialty.includes('orthodontist') && !p.specialty.includes('dentist')).map((p) => p.id));
+    check('a smart search for a dentist also lists orthodontists',
+        answer(prep, byName('smart + country=MX')).ids.some((id) => orthodontists.has(id)));
     const unknown = answer(prep, byName('near=00000 (unknown)'));
     check('an unknown postal code lists nothing', unknown.total === 0 && unknown.centre === null);
     // Doors at uneven distances along 1 km: which results count as equally near must not depend on
