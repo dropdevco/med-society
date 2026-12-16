@@ -20,7 +20,10 @@
 -- Undo: admin_visit_mark(id, 'clear') removes the current mark, its time and
 -- its date, so a wrong press (wrong question, too early) leaves the row as it
 -- was. It keeps visit_rescheduled_from: that move really happened, because the
--- date was saved again in Trip requests.
+-- date was saved again in Trip requests. For the same reason, clearing a
+-- 'rescheduled' mark about an earlier date (a new date was saved since) first
+-- copies that date to visit_rescheduled_from, as marking does. The app does not
+-- offer Clear in that case; this keeps the move even if it is called anyway.
 -- 'attended' and 'no_show' are refused before the appointment day. "Today" is
 -- the date in Mountain time (Ciudad Juárez/El Paso), which is an hour ahead of
 -- Pacific (Tijuana/San Diego). So in Tijuana the day starts at 11 pm Pacific
@@ -72,8 +75,13 @@ begin
         raise exception 'no such inquiry' using errcode = 'no_data_found';
     end if;
     if p_outcome = 'clear' then
+        -- A 'rescheduled' mark about an earlier date, with a new date saved since: that move
+        -- happened, so its date is kept before the mark goes (else clearing would erase it).
         update public.patient_inquiries
-           set visit_outcome = null, visit_outcome_at = null, visit_outcome_on = null
+           set visit_rescheduled_from = case
+                   when visit_outcome = 'rescheduled' and v_day is not null and visit_outcome_on <> v_day then visit_outcome_on
+                   else visit_rescheduled_from end,
+               visit_outcome = null, visit_outcome_at = null, visit_outcome_on = null
          where id = p_id;
         return;
     end if;

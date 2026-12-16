@@ -5,7 +5,7 @@
  *
  *   npx tsx scripts/inquiry-queue-selftest.ts
  */
-import { awaitingReply, clinicToday, currentVisit, hoursLabel, inView, localToIso, overdue, queueCounts, replyHours, stageLine, stepArgs, undoSteps, visitChoices, visitCounts, visitHint, visitLine, visitUnmarked, type QueueRow } from '../src/utils/inquiryQueue';
+import { awaitingReply, clinicToday, currentVisit, hoursLabel, inView, localToIso, overdue, queueCounts, replyHours, stageLine, stepArgs, undoSteps, visitChoices, visitCounts, visitHint, visitLine, visitUnmarked, wasRescheduled, type QueueRow } from '../src/utils/inquiryQueue';
 
 let failures = 0;
 const check = (label: string, ok: boolean, detail?: unknown) => {
@@ -165,7 +165,14 @@ check('a future appointment says when to mark it', visitLine(future, TODAY) === 
 // Rescheduled, then Trip requests saves the new date: the mark stays about the earlier date.
 const moved = { ...future, visit_outcome: 'rescheduled', visit_outcome_at: ago(5), visit_outcome_on: '2026-12-15', appointment_on: '2026-12-22' };
 check('a mark about an earlier date is not the current visit', currentVisit(moved) === null && visitLine(moved, TODAY).includes('the earlier date 2026-12-15 was marked rescheduled'), visitLine(moved, TODAY));
-check('a mark about an earlier date can still be cleared', visitNames(moved).endsWith('clear+'), visitNames(moved));
+// Review of #124 (round 2): clearing that old rescheduled mark would erase the only record of the move.
+check('an earlier date marked rescheduled, with a new date saved, offers no Clear', visitNames(moved) === 'attended-,no_show-,rescheduled+', visitNames(moved));
+check('it still counts and reads as moved', wasRescheduled(moved) && visitCounts([moved], NOW).rescheduled === 1 && visitLine(moved, TODAY).includes('was marked rescheduled'), visitLine(moved, TODAY));
+const wentThenMoved = { ...went, appointment_on: '2026-12-22' };
+check('a went or no-show mark about an earlier date can still be cleared', visitNames(wentThenMoved).endsWith('clear+'), visitNames(wentThenMoved));
+check('a rescheduled mark on the current date can still be cleared (a wrong press)',
+    visitNames({ ...moved, visit_outcome_on: moved.appointment_on }).endsWith('clear+'), visitNames({ ...moved, visit_outcome_on: moved.appointment_on }));
+check('a rescheduled mark whose date was cleared in Trip requests can still be cleared', visitNames({ ...moved, appointment_on: null }) === 'clear+', visitNames({ ...moved, appointment_on: null }));
 const dateCleared2 = { ...went, appointment_on: null };
 check('a mark whose date was cleared in Trip requests offers only Clear', visitNames(dateCleared2) === 'clear+' && currentVisit(dateCleared2) === null, visitNames(dateCleared2));
 check('an unknown outcome value is ignored, not shown', currentVisit({ ...past, visit_outcome: 'maybe', visit_outcome_on: past.appointment_on }) === null);

@@ -138,9 +138,20 @@ export function visitLine(r: Visit, today: string): string {
 }
 
 /**
+ * A 'rescheduled' mark about an earlier date, and a new date has been saved
+ * since: the move happened. It is the only record of that move, so it is not
+ * offered for clearing (admin_visit_mark keeps it as visit_rescheduled_from if
+ * cleared anyway). Marking the new date keeps it too.
+ */
+function movedAway(r: Visit): boolean {
+    return r.visit_outcome === 'rescheduled' && !!r.appointment_on && r.visit_outcome_on !== r.appointment_on;
+}
+
+/**
  * The visit buttons for a row. None without an appointment date (the database
  * refuses it too). Went and No-show wait for the day; Rescheduled can be
- * pressed any time. Clear only when a mark exists, and it asks first.
+ * pressed any time. Clear only when a mark exists, and it asks first; never on
+ * a rescheduled mark about an earlier date (see movedAway).
  */
 export function visitChoices(r: Visit, today: string): { step: VisitStep; label: string; disabled: string | null; confirm?: string }[] {
     const out: { step: VisitStep; label: string; disabled: string | null; confirm?: string }[] = [];
@@ -151,7 +162,7 @@ export function visitChoices(r: Visit, today: string): { step: VisitStep; label:
         out.push({ step: 'no_show', label: 'No-show', disabled: on === 'no_show' ? 'Already marked.' : early });
         out.push({ step: 'rescheduled', label: 'Rescheduled', disabled: on === 'rescheduled' ? 'Already marked.' : null });
     }
-    if (isOutcome(r.visit_outcome)) out.push({
+    if (isOutcome(r.visit_outcome) && !movedAway(r)) out.push({
         step: 'clear', label: 'Clear visit mark', disabled: null,
         confirm: 'Clear the visit mark on this question? It goes back to not marked and leaves the visit count.',
     });

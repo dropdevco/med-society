@@ -53,6 +53,12 @@ select public.admin_request_confirm('10000000-0000-0000-0000-00000000000b', curr
 select 'a moved date keeps the rescheduled mark, tied to the earlier date',
        (select visit_outcome = 'rescheduled' and visit_outcome_on = current_date + 10 and appointment_on = current_date + 17 from public.admin_inquiry_queue(10) where patient_name = 'Beto');
 
+-- Review of #124 (round 2): clearing that old rescheduled mark must not erase the move either.
+select public.admin_visit_mark('10000000-0000-0000-0000-00000000000b', 'clear');
+select 'clearing a rescheduled mark about an earlier date keeps the move',
+       (select visit_outcome is null and visit_outcome_on is null and visit_rescheduled_from = current_date + 10 and appointment_on = current_date + 17
+          from public.admin_inquiry_queue(10) where patient_name = 'Beto');
+
 -- Marking the new date later must not erase that the visit was moved.
 select public.admin_visit_mark('10000000-0000-0000-0000-00000000000a', 'rescheduled');
 select public.admin_request_confirm('10000000-0000-0000-0000-00000000000a', current_date - 1, null, null);
@@ -71,6 +77,10 @@ select public.admin_visit_mark('10000000-0000-0000-0000-00000000000d', 'reschedu
 select public.admin_visit_mark('10000000-0000-0000-0000-00000000000d', 'attended');
 select 'rescheduled then went on the same date records no move',
        (select visit_outcome = 'attended' and visit_rescheduled_from is null from public.admin_inquiry_queue(10) where patient_name = 'Dora');
+select public.admin_visit_mark('10000000-0000-0000-0000-00000000000d', 'rescheduled');
+select public.admin_visit_mark('10000000-0000-0000-0000-00000000000d', 'clear');
+select 'clearing a rescheduled mark on the current date records no move',
+       (select visit_outcome is null and visit_rescheduled_from is null from public.admin_inquiry_queue(10) where patient_name = 'Dora');
 reset role;
 
 -- The table refuses half a mark, even from the service role.
