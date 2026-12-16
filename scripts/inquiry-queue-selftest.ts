@@ -5,7 +5,7 @@
  *
  *   npx tsx scripts/inquiry-queue-selftest.ts
  */
-import { awaitingReply, clinicToday, currentVisit, hoursLabel, inView, localToIso, overdue, queueCounts, replyHours, stageLine, stepArgs, undoSteps, visitChoices, visitCounts, visitLine, visitUnmarked, type QueueRow } from '../src/utils/inquiryQueue';
+import { awaitingReply, clinicToday, currentVisit, hoursLabel, inView, localToIso, overdue, queueCounts, replyHours, stageLine, stepArgs, undoSteps, visitChoices, visitCounts, visitHint, visitLine, visitUnmarked, type QueueRow } from '../src/utils/inquiryQueue';
 
 let failures = 0;
 const check = (label: string, ok: boolean, detail?: unknown) => {
@@ -175,7 +175,23 @@ check('a cleared mark is back to not marked', visitUnmarked(cleared, TODAY) && v
 check('rows from before 0080 (no visit columns) still work', visitLine(dated, TODAY).length > 0 && currentVisit(dated) === null);
 check('view "visit" lists passed appointments with no mark', [past, future, went, moved, fresh].filter((r) => inView(r, 'visit', NOW)).length === 1 && inView(past, 'visit', NOW));
 const vc = visitCounts([past, future, went, moved, fresh, cleared], NOW);
-check('visit counts', vc.attended === 1 && vc.noShow === 0 && vc.rescheduled === 0 && vc.unmarked === 2, vc);
+// `moved` was marked rescheduled and the new date is saved (the normal next step): it is a reschedule.
+check('visit counts', vc.attended === 1 && vc.noShow === 0 && vc.rescheduled === 1 && vc.unmarked === 2, vc);
+// Review of #124: reschedules stay counted after the new date is saved, and after the new date is marked.
+const waitingForDate = { ...future, visit_outcome: 'rescheduled', visit_outcome_at: ago(5), visit_outcome_on: future.appointment_on };
+const wentAfterMove = { ...went, visit_rescheduled_from: '2026-12-05' };
+check('a reschedule still waiting for its new date is counted', visitCounts([waitingForDate], NOW).rescheduled === 1);
+check('a reschedule whose new date is saved is counted', visitCounts([moved], NOW).rescheduled === 1, visitCounts([moved], NOW));
+const vm = visitCounts([wentAfterMove], NOW);
+check('a visit that was moved and then marked went counts in both', vm.rescheduled === 1 && vm.attended === 1, vm);
+check('each question counts once as rescheduled', visitCounts([{ ...moved, visit_rescheduled_from: '2026-12-01' }], NOW).rescheduled === 1);
+check('a went mark corrected on the same date is not a reschedule', visitCounts([went], NOW).rescheduled === 0);
+check('the visit line keeps the earlier rescheduled date after the new date is marked',
+    visitLine(wentAfterMove, TODAY) === 'appointment time 09:30 · patient went (marked 2026-12-11 18:00 UTC) · moved from 2026-12-05 (marked rescheduled)', visitLine(wentAfterMove, TODAY));
+check('the visit line does not repeat a move the stale mark already shows',
+    (visitLine({ ...moved, visit_rescheduled_from: '2026-12-15' }, TODAY).match(/2026-12-15/g) ?? []).length === 1, visitLine({ ...moved, visit_rescheduled_from: '2026-12-15' }, TODAY));
+check('Clear stays off when only the earlier move is on record', !visitNames({ ...cleared, visit_rescheduled_from: '2026-12-05' }).includes('clear'));
+check('the reason Went is off is visible, not only in a tooltip', visitHint(future, TODAY) === 'Patient went and No-show can be marked from 2026-12-20 (Mountain time).' && visitHint(past, TODAY) === null && visitHint(fresh, TODAY) === null, visitHint(future, TODAY));
 check('the queue counts are unchanged by visits', JSON.stringify(queueCounts([went], NOW)) === JSON.stringify(queueCounts([past], NOW)));
 
 console.log(failures ? `\n${failures} check(s) failed` : '\nall inquiry queue checks passed');

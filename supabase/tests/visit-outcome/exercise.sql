@@ -6,7 +6,8 @@ insert into public.app_admins values ('admin@example.com');
 insert into public.patient_inquiries (id, created_at, provider_name, patient_name, contact, contact_kind, message, language, status) values
   ('10000000-0000-0000-0000-00000000000a', now() - interval '5 days', 'Clinica Uno', 'Ana', '+1 555 0100', 'phone', 'Walk-ins?', 'en', 'new'),
   ('10000000-0000-0000-0000-00000000000b', now() - interval '2 days', 'Clinica Dos', 'Beto', 'beto@example.com', 'email', 'Precio?', 'es', 'new'),
-  ('10000000-0000-0000-0000-00000000000c', now() - interval '1 day', 'Clinica Tres', 'Carla', '+1 555 0102', 'phone', 'No date yet', 'en', 'new');
+  ('10000000-0000-0000-0000-00000000000c', now() - interval '1 day', 'Clinica Tres', 'Carla', '+1 555 0102', 'phone', 'No date yet', 'en', 'new'),
+  ('10000000-0000-0000-0000-00000000000d', now() - interval '6 days', 'Clinica Cuatro', 'Dora', '+1 555 0103', 'phone', 'Lunes?', 'es', 'new');
 
 -- Signed out and a patient: refused.
 set role anon;
@@ -51,6 +52,25 @@ select public.admin_visit_mark('10000000-0000-0000-0000-00000000000b', 'reschedu
 select public.admin_request_confirm('10000000-0000-0000-0000-00000000000b', current_date + 17, null, null);
 select 'a moved date keeps the rescheduled mark, tied to the earlier date',
        (select visit_outcome = 'rescheduled' and visit_outcome_on = current_date + 10 and appointment_on = current_date + 17 from public.admin_inquiry_queue(10) where patient_name = 'Beto');
+
+-- Marking the new date later must not erase that the visit was moved.
+select public.admin_visit_mark('10000000-0000-0000-0000-00000000000a', 'rescheduled');
+select public.admin_request_confirm('10000000-0000-0000-0000-00000000000a', current_date - 1, null, null);
+select public.admin_visit_mark('10000000-0000-0000-0000-00000000000a', 'attended');
+select 'marking the new date keeps the earlier rescheduled date',
+       (select visit_outcome = 'attended' and visit_outcome_on = current_date - 1 and visit_rescheduled_from = current_date - 2
+          from public.admin_inquiry_queue(10) where patient_name = 'Ana');
+select public.admin_visit_mark('10000000-0000-0000-0000-00000000000a', 'no_show');
+select 'correcting the new date''s mark keeps the move', (select visit_outcome = 'no_show' and visit_rescheduled_from = current_date - 2 from public.admin_inquiry_queue(10) where patient_name = 'Ana');
+select public.admin_visit_mark('10000000-0000-0000-0000-00000000000a', 'clear');
+select 'clear removes the current mark and keeps the move',
+       (select visit_outcome is null and visit_rescheduled_from = current_date - 2 from public.admin_inquiry_queue(10) where patient_name = 'Ana');
+-- A rescheduled press corrected on the same date is a wrong press, not a move.
+select public.admin_request_confirm('10000000-0000-0000-0000-00000000000d', current_date - 3, null, null);
+select public.admin_visit_mark('10000000-0000-0000-0000-00000000000d', 'rescheduled');
+select public.admin_visit_mark('10000000-0000-0000-0000-00000000000d', 'attended');
+select 'rescheduled then went on the same date records no move',
+       (select visit_outcome = 'attended' and visit_rescheduled_from is null from public.admin_inquiry_queue(10) where patient_name = 'Dora');
 reset role;
 
 -- The table refuses half a mark, even from the service role.

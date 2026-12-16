@@ -9,15 +9,27 @@
 -- One mark per question, for one appointment date. visit_outcome_on keeps the
 -- date the mark was made for: when Trip requests moves the appointment to a new
 -- date, the old mark stays (the app shows it as being about the earlier date)
--- and the new date has no outcome until the team marks it. Nothing is lost when
--- a date moves, and no trigger is needed.
+-- and the new date has no outcome until the team marks it. No trigger is needed.
 --
--- Undo: admin_visit_mark(id, 'clear') removes the mark, its time and its date,
--- so a wrong press (wrong question, too early) leaves the row as it was.
--- 'attended' and 'no_show' are refused before the appointment day (in the
--- clinics' clocks: Mountain time, the later of the two regions, so Tijuana can
--- mark an hour early on the day, never a day early). 'rescheduled' is allowed
--- any time: a clinic can move a visit before it happens.
+-- When the new date is marked later, the earlier 'rescheduled' mark would be
+-- overwritten, so admin_visit_mark first copies its date to
+-- visit_rescheduled_from. The question then still shows that the visit was
+-- moved. The limit: only the most recent earlier date is kept, so a visit moved
+-- twice shows one move, not two.
+--
+-- Undo: admin_visit_mark(id, 'clear') removes the current mark, its time and
+-- its date, so a wrong press (wrong question, too early) leaves the row as it
+-- was. It keeps visit_rescheduled_from: that move really happened, because the
+-- date was saved again in Trip requests.
+-- 'attended' and 'no_show' are refused before the appointment day. "Today" is
+-- the date in Mountain time (Ciudad Juárez/El Paso), which is an hour ahead of
+-- Pacific (Tijuana/San Diego). So in Tijuana the day starts at 11 pm Pacific
+-- the night before: the team can mark from then, never a full day early.
+-- 'rescheduled' is allowed any time: a clinic can move a visit before it
+-- happens.
+--
+-- Rows changed when applied: none. The four new columns are added as null and no
+-- update runs; only admin_visit_mark writes them.
 --
 -- RLS on patient_inquiries is unchanged (enabled, no policies). Only admins,
 -- through these security-definer functions, read or write the mark. Nothing is
@@ -28,6 +40,8 @@
 alter table public.patient_inquiries add column if not exists visit_outcome    text;
 alter table public.patient_inquiries add column if not exists visit_outcome_at timestamptz;
 alter table public.patient_inquiries add column if not exists visit_outcome_on date;
+-- The most recent earlier appointment date that was marked 'rescheduled' and then replaced by a new date.
+alter table public.patient_inquiries add column if not exists visit_rescheduled_from date;
 
 alter table public.patient_inquiries drop constraint if exists patient_inquiries_visit_outcome_check;
 alter table public.patient_inquiries add constraint patient_inquiries_visit_outcome_check
@@ -72,8 +86,12 @@ begin
     if p_outcome in ('attended', 'no_show') and v_day > v_today then
         raise exception 'the appointment is not until %', v_day using errcode = 'invalid_parameter_value';
     end if;
+    -- A 'rescheduled' mark about an earlier date is about to be overwritten: keep that date.
     update public.patient_inquiries
-       set visit_outcome = p_outcome, visit_outcome_at = now(), visit_outcome_on = v_day
+       set visit_rescheduled_from = case
+               when visit_outcome = 'rescheduled' and visit_outcome_on is distinct from v_day then visit_outcome_on
+               else visit_rescheduled_from end,
+           visit_outcome = p_outcome, visit_outcome_at = now(), visit_outcome_on = v_day
      where id = p_id;
 end
 $$;
@@ -82,7 +100,7 @@ grant execute on function public.admin_visit_mark(uuid, text) to authenticated;
 
 /* ─── Read: the queue, now with the appointment time and the outcome ──── */
 
--- 0072's admin_inquiry_queue plus four columns at the end. The return type
+-- 0072's admin_inquiry_queue plus five columns at the end. The return type
 -- changes, so it is dropped and created again; callers that read by column
 -- name (src/lib/inquiryQueue.ts) are unaffected.
 drop function if exists public.admin_inquiry_queue(integer);
@@ -91,7 +109,8 @@ returns table (id uuid, created_at timestamptz, provider_id uuid, provider_name 
                language text, preferred_time text, message text, status text,
                contacted_at timestamptz, replied_at timestamptz, clinic_reply text, closed_at timestamptz,
                appointment_on date, appointment_set_at timestamptz,
-               appointment_time time, visit_outcome text, visit_outcome_at timestamptz, visit_outcome_on date)
+               appointment_time time, visit_outcome text, visit_outcome_at timestamptz, visit_outcome_on date,
+               visit_rescheduled_from date)
 language plpgsql
 stable
 security definer
@@ -106,7 +125,8 @@ begin
            i.language, i.preferred_time, i.message, i.status,
            i.contacted_at, i.replied_at, i.clinic_reply, i.closed_at,
            i.appointment_on, i.appointment_set_at,
-           i.appointment_time, i.visit_outcome, i.visit_outcome_at, i.visit_outcome_on
+           i.appointment_time, i.visit_outcome, i.visit_outcome_at, i.visit_outcome_on,
+           i.visit_rescheduled_from
       from public.patient_inquiries i
      order by i.created_at desc
      limit least(greatest(coalesce(p_limit, 200), 1), 500);
@@ -120,5 +140,5 @@ grant execute on function public.admin_inquiry_queue(integer) to authenticated;
 --   drop function if exists public.admin_visit_mark(uuid, text);
 --   alter table public.patient_inquiries drop constraint if exists patient_inquiries_visit_outcome_whole,
 --       drop constraint if exists patient_inquiries_visit_outcome_check;
---   alter table public.patient_inquiries drop column if exists visit_outcome_on, drop column if exists visit_outcome_at,
---       drop column if exists visit_outcome;
+--   alter table public.patient_inquiries drop column if exists visit_rescheduled_from, drop column if exists visit_outcome_on,
+--       drop column if exists visit_outcome_at, drop column if exists visit_outcome;

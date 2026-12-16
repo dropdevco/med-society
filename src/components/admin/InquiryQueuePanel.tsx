@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { fetchInquiryQueue, markInquiry, markVisit, type QueueStep, type VisitStep } from '../../lib/inquiryQueue';
-import { clinicToday, inView, overdue, queueCounts, stageLine, stepArgs, undoSteps, visitChoices, visitCounts, visitLine, type QueueRow, type QueueView } from '../../utils/inquiryQueue';
+import { clinicToday, inView, overdue, queueCounts, stageLine, stepArgs, undoSteps, visitChoices, visitCounts, visitHint, visitLine, type QueueRow, type QueueView } from '../../utils/inquiryQueue';
 import { Card } from './charts';
 import { Select } from '../form/Select';
 import { confirmDialog } from '../form/confirm';
@@ -37,7 +37,7 @@ export function InquiryQueuePanel({ onChanged }: { onChanged?: () => void }) {
                     </Select>
                 </label>
                 <span className="adm-empty">
-                    {rows ? `${c.waiting} waiting for the clinic, ${c.late} of them over 24 h. ${c.replied ? `${c.within24h} of ${c.replied} recorded replies came within 24 h.` : 'No clinic replies recorded yet.'} An appointment date from Trip requests counts as the reply.${c.older ? ` ${c.older} older question(s) were marked contacted before this queue, with no time recorded: they are not counted as waiting; close them or press Clinic contacted to track them.` : ''} Visits: ${v.attended} went, ${v.noShow} no-show, ${v.rescheduled} rescheduled, ${v.unmarked} appointment(s) passed and not marked. Counts cover the newest ${rows.length} questions.` : ''}
+                    {rows ? `${c.waiting} waiting for the clinic, ${c.late} of them over 24 h. ${c.replied ? `${c.within24h} of ${c.replied} recorded replies came within 24 h.` : 'No clinic replies recorded yet.'} An appointment date from Trip requests counts as the reply.${c.older ? ` ${c.older} older question(s) were marked contacted before this queue, with no time recorded: they are not counted as waiting; close them or press Clinic contacted to track them.` : ''} Visits: ${v.attended} went, ${v.noShow} no-show, ${v.unmarked} appointment(s) passed and not marked. ${v.rescheduled} question(s) had the appointment rescheduled at least once, with or without a new date yet (also counted in went or no-show once the new date is marked). Counts cover the newest ${rows.length} questions.` : ''}
                 </span>
             </div>
             <p className="adm-empty">Record each step when it happens, or give the real time if you record it later. This does not message the patient or the clinic.</p>
@@ -83,6 +83,8 @@ function QueueItem({ r, late, now, onSaved }: { r: QueueRow; late: boolean; now:
     const today = clinicToday(now);
     const vLine = visitLine(r, today);
     const choices = visitChoices(r, today);
+    const hint = visitHint(r, today);
+    const hintId = `visit-hint-${r.id}`;
     const closed = r.status === 'closed';
     return (
         <div className="adm-line">
@@ -98,8 +100,10 @@ function QueueItem({ r, late, now, onSaved }: { r: QueueRow; late: boolean; now:
                     {choices.map((ch) => (
                         <button key={ch.step} type="button" className={ch.step === 'clear' ? 'adm-link' : 'adm-btn ghost'}
                             disabled={busy || ch.disabled !== null} title={ch.disabled ?? undefined}
+                            aria-describedby={hint && (ch.step === 'attended' || ch.step === 'no_show') ? hintId : undefined}
                             onClick={() => void visit(ch.step, ch.confirm)}>{ch.label}</button>
                     ))}
+                    {hint && <span id={hintId}>{hint}</span>}
                 </span>
             )}
             <span className="adm-tools" style={{ margin: '8px 0 0', flexWrap: 'wrap', alignItems: 'flex-end' }}>
