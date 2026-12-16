@@ -25,6 +25,8 @@ insert into public.providers (id, name, specialty, source, "doctoraliaId", "goog
   ('00000000-0000-0000-0000-000000000007', 'Dr. Siete Cardiovascular',   '{cardiology}',         'doctoralia', 'd7', null, null),
   ('00000000-0000-0000-0000-000000000008', 'Dra. Ocho Neumóloga',        '{general,pediatrics}', 'doctoralia', 'd8', null, null),
   ('00000000-0000-0000-0000-000000000009', 'Dr. Nueve Neumólogo',        '{general}',            'doctoralia', 'd9', null, null),
+  -- Lung plus a specialization that is not lung: keeps general first (compare row 8)
+  ('00000000-0000-0000-0000-000000000010', 'Dra. Diez Neumopediatra',    '{general,pediatrics}', 'doctoralia', 'd10', null, null),
   -- Google, by name. 0049's backfill set kind = 'clinic' on every Google listing
   -- not linked to a doctor and not named Dr/Dra, so in production most of these
   -- are clinics. Row 11 stays null to cover listings imported as doctors.
@@ -35,6 +37,10 @@ insert into public.providers (id, name, specialty, source, "doctoraliaId", "goog
   ('00000000-0000-0000-0000-000000000015', 'Coastal Endoscopy Center',   '{general}',            'google', null, 'p15', 'clinic'),
   ('00000000-0000-0000-0000-000000000016', 'Hospital del Tórax',         '{urgent_care,general}','google', null, 'p16', 'clinic'),
   ('00000000-0000-0000-0000-000000000017', 'Casa de Recuperación Digestiva', '{general}',        'google', null, 'p17', 'stay'),
+  -- No specialty at all: gains a main specialty, so the preview must list it
+  ('00000000-0000-0000-0000-000000000018', 'Neumología Baja',            '{}',                   'google', null, 'p18', 'clinic'),
+  -- Primary care plus another specialty: rule 2 only appends, general stays first
+  ('00000000-0000-0000-0000-000000000019', 'Clínica Pulmón Infantil',    '{general,pediatrics}', 'google', null, 'p19', 'clinic'),
   -- Google, San Diego searches ("John Smith, MD" is not named Dr, so 0049 made it a clinic)
   ('00000000-0000-0000-0000-000000000021', 'John Smith, MD',             '{general}',            'google', null, 'p21', 'clinic'),
   ('00000000-0000-0000-0000-000000000022', 'Jane Roe, MD',               '{general}',            'google', null, 'p22', null),
@@ -56,7 +62,8 @@ insert into public.doctoralia_doctors (doctoralia_id, entity_type, specializatio
   ('d7', 'doctor',   '{"Cirujano cardiovascular y torácico"}', '{cirujano-cardiovascular-y-toracico}', '{cardiology}', '00000000-0000-0000-0000-000000000007'),
   ('d8', 'doctor',   '{Neumólogo}',                    '{neumologo}',            '{general,pediatrics}',  '00000000-0000-0000-0000-000000000008'),
   -- Listed under a general slug; only the specialization text says lung (rule 1's second branch)
-  ('d9', 'doctor',   '{Neumólogo}',                    '{medico-general}',       '{general}',             '00000000-0000-0000-0000-000000000009');
+  ('d9', 'doctor',   '{Neumólogo}',                    '{medico-general}',       '{general}',             '00000000-0000-0000-0000-000000000009'),
+  ('d10', 'doctor',  '{Neumólogo,Pediatra}',           '{neumologo-pediatra}',   '{general,pediatrics}',  '00000000-0000-0000-0000-000000000010');
 
 insert into public.google_places_san_diego (place_id, found_via) values
   ('p21', '{"internal medicine doctor in San Diego, CA","gastroenterologist in San Diego, CA"}'),

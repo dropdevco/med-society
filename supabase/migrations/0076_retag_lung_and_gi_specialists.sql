@@ -28,10 +28,18 @@
 -- link) are never touched: their owners chose their specialties.
 --
 -- Order is kept. specialty[1] is the listing's main specialty (icon, map pin,
--- schema.org type, clinic grouping, "focused" ranking), so the new key never
--- moves it: when 'general' is dropped the key takes its place (so a listing
--- that was only primary care leads with its specialty, as the importer files
--- it); otherwise the key goes at the end.
+-- schema.org type, clinic grouping, "focused" ranking). When 'general' is kept,
+-- the key goes at the end and the main specialty does not change. When
+-- 'general' is dropped, the key takes its place, so the main specialty changes
+-- wherever 'general' was first. That happens in two cases:
+--   - a listing that was only primary care (rules 1, 2 and 3) now leads with
+--     its specialty, as the importer files it;
+--   - a rule-1 doctor whose every Doctoralia specialization is lung or chest
+--     surgery, filed as primary care plus something else, also leads with the
+--     lung key: {general,pediatrics} becomes {thoracic_pulmonology,pediatrics}.
+--     Primary care was never true for them, so it does not stay first.
+-- A listing with no specialty at all that gains a key also gets a main
+-- specialty for the first time. The preview at the end lists all of these.
 --
 -- Every change is logged in specialty_retag_0076 (old and new values), so it
 -- can be undone exactly; see the rollback at the end. Safe to run twice: the
@@ -163,36 +171,55 @@ drop table retag_0076;
 drop function pg_temp.retag_merge_0076(text[], text[], boolean);
 
 -- Preview without changing anything (run before applying; read-only). It lists
--- every plain-'general' row the migration changes (rules 1, 2 and 3), so its
--- row count equals the rows specialty_retag_0076 will log with
--- old_specialty = '{general}'. Rows with other specialties only gain the key
--- at the end, so their first specialty does not change. Run preview A where
--- public.google_places_san_diego exists, preview B where it does not (B is A
--- without rule 3). supabase/tests/specialty-retag/run.sh runs both, exactly as
--- written here, and compares them with the log.
+-- every listing whose MAIN specialty (specialty[1]) the migration changes:
+--   - Google listings (rules 2 and 3) that were only primary care, or had no
+--     specialty and match by name;
+--   - Doctoralia-matched listings (rule 1) with no specialty, or that lead
+--     with 'general' and belong to a doctor whose every specialization is lung
+--     or chest surgery. This includes doctors filed as primary care plus
+--     another specialty: {general,pediatrics} -> {thoracic_pulmonology,pediatrics}.
+-- Its row count equals the rows specialty_retag_0076 will log with
+-- old_specialty[1] distinct from new_specialty[1]. Every other changed row
+-- only gains the key at the end, behind the main specialty it already had.
+-- Run preview A where public.google_places_san_diego exists, preview B where
+-- it does not (B is A without rule 3). supabase/tests/specialty-retag/run.sh
+-- runs both, exactly as written here, and compares them with the log.
 -- preview A begin
 --   select p.id, p.name, p.source, p.specialty from public.providers p
---   where p.specialty = array['general']::text[]
---     and (   (p.source = 'google' and p."doctoraliaId" is null and p.kind is distinct from 'stay'
---              and (   p.name ~* '(neum[oó]log|pulm[oó]n|\mlungs?\M|\mt[oó]rax\M|tor[aá]cic|thoracic surg|gastroenterol|\mgastro\M|digestiv|endosc[oó]p|colonosc[oó]p)'
---                   or p."googlePlaceId" in (select g.place_id from public.google_places_san_diego g
---                                            where exists (select 1 from unnest(g.found_via) q
---                                                          where q ~* '^(gastroenterologist|endoscopy center|pulmonologist) in '))))
+--   where (   (p.source = 'google' and p."doctoraliaId" is null and p.kind is distinct from 'stay'
+--              and (   (coalesce(cardinality(p.specialty), 0) = 0 or p.specialty = array['general']::text[])
+--                      and p.name ~* '(neum[oó]log|pulm[oó]n|\mlungs?\M|\mt[oó]rax\M|tor[aá]cic|thoracic surg|gastroenterol|\mgastro\M|digestiv|endosc[oó]p|colonosc[oó]p)'
+--                   or p.specialty = array['general']::text[]
+--                      and p."googlePlaceId" in (select g.place_id from public.google_places_san_diego g
+--                                               where exists (select 1 from unnest(g.found_via) q
+--                                                             where q ~* '^(gastroenterologist|endoscopy center|pulmonologist) in '))))
 --          or p.id in (select d.provider_id from public.doctoralia_doctors d
---                      where d.found_under_slugs && array['neumologo', 'neumologo-pediatra', 'cirujano-toracico', 'clinicas/neumologia']
---                         or exists (select 1 from unnest(d.specializations) s
---                                    where s ~* '(neum[oó]log|t[oó]rax|tor[aá]cic)' and s !~* 'cardiovascular')))
+--                      where (   d.found_under_slugs && array['neumologo', 'neumologo-pediatra', 'cirujano-toracico', 'clinicas/neumologia']
+--                             or exists (select 1 from unnest(d.specializations) s
+--                                        where s ~* '(neum[oó]log|t[oó]rax|tor[aá]cic)' and s !~* 'cardiovascular'))
+--                        and (   coalesce(cardinality(p.specialty), 0) = 0
+--                             or p.specialty[1] = 'general'
+--                                and d.entity_type = 'doctor'
+--                                and cardinality(d.specializations) > 0
+--                                and not exists (select 1 from unnest(d.specializations) s
+--                                                where not (s ~* '(neum[oó]log|t[oó]rax|tor[aá]cic)' and s !~* 'cardiovascular')))))
 --   order by p.name;
 -- preview A end
 -- preview B begin
 --   select p.id, p.name, p.source, p.specialty from public.providers p
---   where p.specialty = array['general']::text[]
---     and (   (p.source = 'google' and p."doctoraliaId" is null and p.kind is distinct from 'stay'
+--   where (   (p.source = 'google' and p."doctoraliaId" is null and p.kind is distinct from 'stay'
+--              and (coalesce(cardinality(p.specialty), 0) = 0 or p.specialty = array['general']::text[])
 --              and p.name ~* '(neum[oó]log|pulm[oó]n|\mlungs?\M|\mt[oó]rax\M|tor[aá]cic|thoracic surg|gastroenterol|\mgastro\M|digestiv|endosc[oó]p|colonosc[oó]p)')
 --          or p.id in (select d.provider_id from public.doctoralia_doctors d
---                      where d.found_under_slugs && array['neumologo', 'neumologo-pediatra', 'cirujano-toracico', 'clinicas/neumologia']
---                         or exists (select 1 from unnest(d.specializations) s
---                                    where s ~* '(neum[oó]log|t[oó]rax|tor[aá]cic)' and s !~* 'cardiovascular')))
+--                      where (   d.found_under_slugs && array['neumologo', 'neumologo-pediatra', 'cirujano-toracico', 'clinicas/neumologia']
+--                             or exists (select 1 from unnest(d.specializations) s
+--                                        where s ~* '(neum[oó]log|t[oó]rax|tor[aá]cic)' and s !~* 'cardiovascular'))
+--                        and (   coalesce(cardinality(p.specialty), 0) = 0
+--                             or p.specialty[1] = 'general'
+--                                and d.entity_type = 'doctor'
+--                                and cardinality(d.specializations) > 0
+--                                and not exists (select 1 from unnest(d.specializations) s
+--                                                where not (s ~* '(neum[oó]log|t[oó]rax|tor[aá]cic)' and s !~* 'cardiovascular')))))
 --   order by p.name;
 -- preview B end
 --
