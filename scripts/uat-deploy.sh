@@ -33,9 +33,9 @@ LINKED=$(python3 -c "import json,sys;print(json.load(open(sys.argv[1]))['project
 if [ "$LINKED" = "$UAT_PROJECT_ID" ]; then echo "UAT_PROJECT_ID is the production project; refusing"; exit 1; fi
 
 BRANCH=$(git -C "$DIR" rev-parse --abbrev-ref HEAD); SHA=$(git -C "$DIR" rev-parse --short HEAD)
-if [ -n "$(git -C "$DIR" status --porcelain --untracked-files=no)" ]; then
+if [ -n "$(git -C "$DIR" status --porcelain)" ]; then
   if [ "$ALLOW_DIRTY" = 1 ]; then echo "note: $BRANCH has uncommitted changes; they will be deployed too"
-  else echo "$BRANCH has uncommitted changes: commit first, or pass --allow-dirty"; exit 1; fi
+  else echo "$BRANCH has uncommitted or untracked files (Vercel would upload them): commit, ignore or remove them, or pass --allow-dirty"; exit 1; fi
 fi
 echo "deploying $BRANCH@$SHA from $DIR to UAT ($UAT_URL)"
 LOG=$(mktemp -t uat-deploy)
