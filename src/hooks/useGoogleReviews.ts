@@ -12,6 +12,8 @@ export interface GoogleReview {
     text: string;
     relative_time_description: string;
     profile_photo_url?: string;
+    /** Places gives the time as Unix seconds; kept in ms to match ReviewItem. */
+    published_ms?: number;
 }
 
 /**
@@ -119,6 +121,7 @@ export function useGoogleReviews(placeId?: string) {
                                         (r as any).relative_time_description ?? '',
                                     profile_photo_url:
                                         (r as any).profile_photo_url ?? undefined,
+                                    published_ms: typeof r.time === 'number' ? r.time * 1000 : undefined,
                                 }));
                             reviewCache.set(key, good);
                             setReviews(good);

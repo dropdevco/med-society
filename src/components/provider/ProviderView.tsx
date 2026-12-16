@@ -1,10 +1,11 @@
 import { ProfileBadges } from './OrgBadges';
-import { useEffect, useRef } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import type { Provider } from '../../types/provider';
 import { useGoogleReviews } from '../../hooks/useGoogleReviews';
 import { useStoredReviews } from '../../hooks/useStoredReviews';
+import { mergeReviews } from '../../utils/mergeReviews';
 import { usePortraitPhoto } from '../../hooks/usePortraitPhoto';
 import { useProviderTeam } from '../../hooks/useProviderTeam';
 import { ratingOf, ratingSource } from '../../utils/rating';
@@ -111,11 +112,13 @@ export function ProviderView({ provider, titleId }: { provider: Provider; titleI
             <InquiryForm provider={provider} doctors={isClinic ? team.practitioners : undefined} />
         </div>
     );
-    // Latest first, whatever the rating: a sample picked by stars would flatter the clinic.
+    // One list, latest first, whatever the rating and wherever it came from: a
+    // sample picked by stars would flatter the clinic, and the visitor wants
+    // reviews, not a tour of our sources.
+    const allReviews = useMemo(() => mergeReviews(storedReviews, reviews), [storedReviews, reviews]);
     const reviewBlock = (
-        <div data-section="reviews" style={{ display: 'flex', flexDirection: 'column', gap: '1.6rem' }}>
-            <ReviewCarousel reviews={storedReviews} loading={storedLoading} />
-            <ReviewCarousel reviews={reviews} loading={reviewsLoading} />
+        <div data-section="reviews">
+            <ReviewCarousel reviews={allReviews} loading={storedLoading || reviewsLoading} />
         </div>
     );
 

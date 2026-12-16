@@ -71,6 +71,7 @@ export function useStoredReviews(providerId?: string) {
                     rating: Math.min(5, Math.max(1, Math.round(Number(r.rating)))),
                     text,
                     relative_time_description: r.published_at ? timeAgo(r.published_at, i18n.language) : '',
+                    published_ms: r.published_at ? Date.parse(r.published_at) || undefined : undefined,
                     translated: text !== r.body && !!r.source_lang && r.source_lang !== lang,
                 };
             }),
