@@ -3,7 +3,8 @@
  * or both, with every difference logged ('compare'; the page shows the
  * browser's answer). docs/server-search-plan.md, section 8.
  *
- * VITE_SEARCH_ENGINE sets the default, `?engine=` overrides it for one visit
+ * The server searches unless VITE_SEARCH_ENGINE says otherwise; set it to
+ * `client` and redeploy to go back. `?engine=` overrides it for one visit
  * (this browser tab). It is never written into a search's URL, so a copied
  * link carries the search and not the switch.
  */
@@ -14,7 +15,7 @@ const isEngine = (v: unknown): v is SearchEngine => v === 'client' || v === 'ser
 
 function chosenEngine(): SearchEngine {
     const fromBuild: unknown = import.meta.env.VITE_SEARCH_ENGINE;
-    const fallback = isEngine(fromBuild) ? fromBuild : 'client';
+    const fallback = isEngine(fromBuild) ? fromBuild : 'server';
     try {
         const asked = new URLSearchParams(window.location.search).get('engine');
         if (isEngine(asked)) sessionStorage.setItem(KEY, asked);
