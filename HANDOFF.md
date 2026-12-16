@@ -130,7 +130,8 @@ docs/                        agent-integration, doctor-analytics, ghl-billing-wo
 
 ### Search and the region model
 
-By default `useClientDirectory` (hooks/useProviders.ts) loads **one region** from the lean view `provider_list` and keeps `?region=` in the URL.
+The server searches by default (`/api/find`, hooks/useServerDirectory.ts; docs/server-search-plan.md). When it fails, or with
+`VITE_SEARCH_ENGINE=client`, `useClientDirectory` (hooks/useProviders.ts) loads **one region** from the lean view `provider_list` and keeps `?region=` in the URL.
 Picking a place in the other region switches immediately. The rows arrive in 8 parts from `/api/directory/:region/:part`
 (Vercel's CDN cache, 5 minutes). On a cache miss the function reads `directory_snapshot`, a ready-made copy of each part
 that pg_cron rebuilds every 5 minutes (migration 0057), and pages `provider_list` only when that copy is missing or has

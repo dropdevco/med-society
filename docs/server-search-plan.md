@@ -1,8 +1,8 @@
 # Server-side directory search: plan
 
 Status: **approved 17 Nov 2026; phase 0 done** (section 14). The search logic moved to `shared/` on 15 Dec 2026, ahead
-of phase 1. **Phase 1 built 15 Dec 2026** (section 15). **Phase 2 built 15 Dec 2026** (section 16), off unless
-`?engine=server`. Phases 3–5 are not built yet.
+of phase 1. **Phase 1 built 15 Dec 2026** (section 15). **Phase 2 built 15 Dec 2026** (section 16).
+**Phase 3: the server searches by default since 16 Dec 2026** (section 17). Phases 4 and 5 are not built yet.
 Depends on PR 28 (`perf/directory-snapshot`, the cached `/api/directory/:region/:part` slices).
 
 ## 1. Goal
@@ -227,7 +227,7 @@ change. The engine switch (section 8) is never written into the URL.
 
 ## 8. Fallback and rollout switch
 
-- `VITE_SEARCH_ENGINE=client|server` sets the default; `?engine=client|server|compare` overrides it for one visit
+- `VITE_SEARCH_ENGINE=client|server` sets the default (`server` when unset); `?engine=client|server|compare` overrides it for one visit
   and is never written into shared URLs.
 - With `server`, if a request fails (error status, network failure, or no answer in 4 s), the page switches to the
   current path for the rest of the visit: load the region from the slices and search in the browser. Today's code is
@@ -426,3 +426,10 @@ The page must still keep today's whole-region loading as its fallback when the s
 
 Not built: keeping the region summary in IndexedDB (section 7). The edge answers it in about 0.3 s; revisit if phase 3
 shows the search box waiting for it.
+
+## 17. Phase 3: on for everyone (16 Dec 2026)
+
+- **Checked first on the live site** with `?engine=server` and `?engine=compare`: phone size (list, paging, map, filters,
+  suggestions, profile and back), Spanish (13 searches, same results) and real AI answers (4 questions, same results).
+- **The default** is in `src/lib/searchEngine.ts`. **To go back:** set `VITE_SEARCH_ENGINE=client` in Vercel and redeploy.
+- **Watch:** `search_server_fallback` in PostHog (with its reason), and errors and duration of `/api/find` in Vercel.
