@@ -13,6 +13,8 @@ Owning a listing means editing what patients read about a doctor and receiving t
 
 Documents live in the private `claim-documents` bucket. Only app admins can open them, through five-minute links in the Claims tab. Never download them to shared drives or forward them by email.
 
+**A clinic's first claimant becomes its admin, whatever their job** (Isaac, 16 Dec 2026; open question M27). An owner, an administrator or the front desk may claim it: approve when the checks below show the person is really at that clinic. The job title on the claim doesn't change the decision. Approval makes a "Manager / authorised staff" claim front desk, never owner, so if a manager claims a clinic that has no owner yet, choose Ask for more and have them resubmit as "Owner / legal representative" (any document in the clinic's name works). Only that first person claims: everyone else joins by the admin's invite (below).
+
 ## The three checks (the database refuses an approval without them)
 
 1. **The ID is genuine and shows the legal name.** Compare it with the name on the cédula, licence or business document.
@@ -59,7 +61,7 @@ The database computes these when a claim is submitted, and again when you open i
 - **Ask for more:** write what you need (for example "a clearer photo of your INE" or "we could not reach the clinic at 656…; when can we call?"). The claimant sees your message on /dashboard and /claim and answers there. Only a claim back in *To review* can be approved.
 - **Reject:** write the reason; the claimant reads it. They can submit a new claim after 30 days.
 
-If a listing already has an owner, approving a second claim adds a co-owner. Contact the existing owner first.
+**One claim per listing; the rest are invited** (Isaac, 16 Dec 2026). Once a listing has an owner, nobody else joins it by claiming: its owner (the admin) invites them from Dashboard → Team, as front desk or as another owner. Answer a later claim with **Ask for more**: "This listing is already managed. Ask its admin to invite you from their dashboard." Approve it only when an owner already on it has agreed (write who and how in the internal note), or when support has established that the first claimant was wrong. Nothing in the database enforces this yet: approving would add the person beside the owner.
 
 ## E-mails
 
