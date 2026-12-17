@@ -65,11 +65,18 @@ const TIME_ZONE: Record<string, string> = {
     'elpaso-juarez': 'America/Denver',
 };
 
-/** "+52 (664) 123-4567" → "tel:+526641234567"; null when it is not a dialable number (fewer than 7 digits). */
+/**
+ * "+52 (664) 123-4567" → "tel:+526641234567". The free-text field can carry an
+ * extension ("664 123 4567 ext. 12", "x12", ", 12", "#12"), so only the number
+ * before the first letter, `,`, `;` or `#` is dialled; the e-mail still shows
+ * the whole text. Null (shown without a link) when that part is not 7–15 digits,
+ * e.g. "Tel: 664…" or "ask at desk".
+ */
 export function telLink(phone: string): string | null {
-    const digits = phone.replace(/\D/g, '');
+    const number = phone.trim().split(/[\p{L},;#]/u)[0];
+    const digits = number.replace(/\D/g, '');
     if (digits.length < 7 || digits.length > 15) return null;
-    return `tel:${phone.trim().startsWith('+') ? '+' : ''}${digits}`;
+    return `tel:${number.startsWith('+') ? '+' : ''}${digits}`;
 }
 
 /**

@@ -105,7 +105,13 @@ async function main() {
     console.log('phone and calendar');
     check('tel link keeps the + and only digits', telLink('+52 (664) 123-4567') === 'tel:+526641234567' && telLink('915-555-0100') === 'tel:9155550100', [telLink('+52 (664) 123-4567'), telLink('915-555-0100')]);
     check('tel link: none for something that is not a number', telLink('ask at desk') === null && telLink('123') === null);
+    const ext = ['664 123 4567 ext. 12', '664 123 4567 x12', '+52 664 123 4567, 12', '664 123 4567; ext 12', '664 123 4567 #12', '664 123 4567 Ext 12'].map(telLink);
+    check('tel link: an extension is left off, not glued onto the number', ext[2] === 'tel:+526641234567' && ext.filter((_, i) => i !== 2).every((l) => l === 'tel:6641234567'), ext);
+    check('tel link: a number that does not come first gets no link', telLink('Tel: 664 123 4567') === null, telLink('Tel: 664 123 4567'));
+    check('tel link: none for more than 15 digits', telLink('1234567890123456') === null);
     const base = { patientName: 'Sam', clinic: 'Clínica Río', providerId: null, address: 'Blvd. Agua Caliente 123, Tijuana', day: '2027-01-06', time: '10:30:00', note: null, language: 'es' as const, region: 'sandiego-tijuana' };
+    const extMail = renderAppointmentEmail({ ...base, phone: '664 123 4567 ext. 12' });
+    check('e-mail: the extension stays in the shown text, the link dials the number only', extMail.html.includes('href="tel:6641234567"') && extMail.html.includes('664 123 4567 ext. 12') && !extMail.text.includes('664123456712'), extMail.html);
     const cal = new URL(calendarLink(base) ?? 'about:blank');
     check('calendar (Tijuana, 10:30): one hour, in Tijuana time, with title and address', cal.searchParams.get('dates') === '20270106T103000/20270106T113000' && cal.searchParams.get('ctz') === 'America/Tijuana' && cal.searchParams.get('text') === 'Cita en Clínica Río' && cal.searchParams.get('location') === base.address && cal.searchParams.get('action') === 'TEMPLATE', cal.href);
     const juarez = new URL(calendarLink({ ...base, region: 'elpaso-juarez', language: 'en' }) ?? 'about:blank');
