@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import type { Provider } from '../../types/provider';
 import { formatPrice } from '../../utils/currency';
 import { ServiceList } from './ServiceList';
+import { contactLocation, websiteHref } from '../../utils/contactLocation';
 import { IconMapPin, IconPhone, IconGlobe } from '../icons/Icons';
 import { SOCIAL_ICONS, SOCIAL_ORDER } from '../icons/socialMap';
 
@@ -17,11 +18,10 @@ const ProviderMap = lazy(() =>
  */
 export function ContactCard({ provider }: { provider: Provider }) {
     const { t, i18n } = useTranslation();
-    const hasCoords = Number.isFinite(provider.lat) && Number.isFinite(provider.lng);
-    const directionsUrl = hasCoords
-        ? `https://www.google.com/maps/dir/?api=1&destination=${provider.lat},${provider.lng}`
-            + (provider.googlePlaceId ? `&destination_place_id=${encodeURIComponent(provider.googlePlaceId)}` : '')
-        : `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(provider.address)}`;
+    // A city-centre fallback point is not where the doctor is: no map pin,
+    // and directions search for the place instead (see utils/contactLocation).
+    const { pin, directionsUrl } = contactLocation(provider);
+    const website = websiteHref(provider.website);
 
     return (
         <div
@@ -68,9 +68,9 @@ export function ContactCard({ provider }: { provider: Provider }) {
                 </a>
             )}
 
-            {provider.website && (
+            {website && (
                 <a
-                    href={provider.website}
+                    href={website}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="press"
@@ -119,21 +119,19 @@ export function ContactCard({ provider }: { provider: Provider }) {
                 </div>
             )}
 
-            <div data-section="map" style={{ height: 200, borderRadius: 'var(--radius)', overflow: 'hidden' }}>
-                {hasCoords ? (
+            {pin && (
+                <div data-section="map" style={{ height: 200, borderRadius: 'var(--radius)', overflow: 'hidden' }}>
                     <Suspense fallback={<MapPlaceholder />}>
                         <ProviderMap
-                            lat={provider.lat}
-                            lng={provider.lng}
+                            lat={pin.lat}
+                            lng={pin.lng}
                             name={provider.name}
                             address={provider.address}
                             directionsUrl={directionsUrl}
                         />
                     </Suspense>
-                ) : (
-                    <MapPlaceholder />
-                )}
-            </div>
+                </div>
+            )}
         </div>
     );
 }
