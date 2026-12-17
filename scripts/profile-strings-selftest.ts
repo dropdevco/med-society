@@ -10,7 +10,6 @@
  *   npx tsx scripts/profile-strings-selftest.ts
  */
 import { readFileSync, readdirSync } from 'node:fs';
-import { insuranceDisclaimer } from '../src/utils/insuranceCopy';
 
 let failures = 0;
 const check = (label: string, ok: boolean, detail?: unknown) => {
@@ -42,14 +41,15 @@ for (const file of readdirSync(DIR).filter((f) => f.endsWith('.tsx'))) {
 }
 check(`read some keys at all (${keys})`, keys > 50);
 
-const enNote = insuranceDisclaimer('en');
-const esNote = insuranceDisclaimer('es-MX');
-check('insurance note: English filled', enNote.trim().length > 20);
-check('insurance note: Spanish filled and not the English text', esNote.trim().length > 20 && esNote !== enNote);
-check('insurance note: unknown language falls back to English', insuranceDisclaimer(undefined) === enNote);
+const enNote = get(en, 'drawer.insuranceDisclaimer');
+const esNote = get(es, 'drawer.insuranceDisclaimer');
+check('insurance note: English filled', typeof enNote === 'string' && enNote.trim().length > 20);
+check('insurance note: Spanish filled and not the English text',
+    typeof esNote === 'string' && esNote.trim().length > 20 && esNote !== enNote);
 
 const list = readFileSync(`${DIR}/InsuranceList.tsx`, 'utf8');
-check('InsuranceList prints the bilingual note', /insuranceDisclaimer\(i18n\.language\)/.test(list));
+check('InsuranceList prints the note from the locale files', /\bt\('drawer\.insuranceDisclaimer'\)/.test(list));
+check('InsuranceList has no English-only fallback text', !/defaultValue/.test(list));
 
 if (failures) { console.log(`\n${failures} failed`); process.exit(1); }
 console.log('\nall passed');

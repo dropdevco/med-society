@@ -164,6 +164,7 @@
     "visitWebsite": "Visitar Sitio Web",
     "services": "Servicios y precios",
     "servicesMore": "+{{count}} más",
+    "insuranceDisclaimer": "La cobertura varía según el servicio y la sede. Confírmala con el médico o la clínica antes de tu visita.",
     "servicePriceFrom": "desde {{price}}",
     "servicePrice": "{{price}}",
     "serviceFree": "Gratis",

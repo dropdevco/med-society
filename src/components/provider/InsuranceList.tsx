@@ -1,6 +1,5 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { insuranceDisclaimer } from '../../utils/insuranceCopy';
 
 /** Show this many before collapsing behind a "+N more" toggle. */
 const VISIBLE = 6;
@@ -14,7 +13,7 @@ const VISIBLE = 6;
  * implying otherwise could cost a patient a covered appointment.
  */
 export function InsuranceList({ insurances }: { insurances: string[] }) {
-    const { t, i18n } = useTranslation();
+    const { t } = useTranslation();
     const [expanded, setExpanded] = useState(false);
 
     if (!insurances.length) return null;
@@ -67,7 +66,7 @@ export function InsuranceList({ insurances }: { insurances: string[] }) {
             </div>
 
             <p style={{ margin: '0.5rem 0 0', fontSize: '0.7rem', color: 'var(--gray-500)', lineHeight: 1.5 }}>
-                {insuranceDisclaimer(i18n.language)}
+                {t('drawer.insuranceDisclaimer')}
             </p>
         </section>
     );
