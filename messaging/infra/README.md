@@ -1,8 +1,8 @@
 # Messaging on AWS
 
-How the messaging database and API run on AWS for the pilot ([ADR 0023](../../docs/adr/0023-messaging-hosting-on-aws.md)): one CloudFormation stack in us-west-2 (Oregon) and a few scripts that use the AWS CLI. Nothing here holds a secret, and nothing is created in AWS until you run `stack.sh`.
+How the messaging database and API run on AWS for the pilot ([ADR 0023](../../docs/adr/0023-messaging-hosting-on-aws.md)): one CloudFormation stack in us-west-2 (Oregon), a small second one in us-east-1 for the outside health check and permission alerts, and a few scripts that use the AWS CLI. Nothing here holds a secret, and nothing is created in AWS until you run `stack.sh`.
 
-**Creating the stack starts paid services, about $28–31 a month while running and about $6 while stopped. Tell David before creating it.**
+**Creating the stack starts paid services, about $29–33 a month while running and about $6 while stopped. Tell David before creating it.**
 
 ## What it creates
 
@@ -15,6 +15,8 @@ How the messaging database and API run on AWS for the pilot ([ADR 0023](../../do
 | Threat detection | GuardDuty, with database sign-in monitoring | $2–5 |
 | Alerts | E-mail for GuardDuty findings and sensitive changes; a budget alert at 50% and 100% | $0 |
 | Settings | Parameter Store under `/medsociety/messaging/` (the GHL token encrypted) | $0 |
+| Monitoring | The API's log in CloudWatch, kept a year (request ids and routes, never text); alarms by e-mail for the server, its disk, the database's storage and CPU, failing deletions, failing or held-back alerts, and server errors; the server is moved to healthy hardware by itself if AWS's fails | about $0 (free allowance: 10 alarms, 5 GB of logs a month) |
+| Health check (us-east-1, `health.sh`) | Route 53 asks `https://<API address>/v1/health` over HTTPS every 30 seconds and e-mails if it stops answering; the same stack e-mails account-wide permission changes (users, keys, roles, policies, MFA) | $1–2 |
 
 The API signs in to the database with the server's AWS identity (no password on the server). Encryption uses AWS-managed keys.
 
@@ -41,7 +43,8 @@ Before any real patient data, accept the AWS Business Associate Addendum in AWS 
 5. `bash messaging/infra/migrate.sh`: applies `messaging/db/migrations` and the API's sign-in role (`rds-roles.sql`) through an encrypted tunnel. psql asks for the admin password. It applies the `.sql` files exactly as they are in the current commit (never the copies on disk), refuses uncommitted changes or untracked (including ignored) `.sql` files, asks you to type `yes` when the commit isn't on `origin/main` (merged after review), refuses when port 15432 is already in use (a tunnel left open) or is taken by anything but its own tunnel, has psql check the certificate is for this stack's database (`verify-full`, by its endpoint name), closes its tunnel when it ends (also on Ctrl-C or Ctrl-\) and warns if the port stays open, runs everything in one transaction (a failure changes nothing), and records each run in `messaging.applied_migrations` (file, SHA-256, commit), warning when a file already applied has changed. Once 0001 is on RDS, changes to its tables go in new migrations (0002 and on): `create table if not exists` never alters a table that exists.
 6. `bash messaging/infra/release.sh`: builds the API, uploads it and starts it.
 7. `bash messaging/infra/status.sh`: everything running, and the API answering 200 at `/v1/health`.
-8. In Vercel, set `VITE_MESSAGING_API_URL=https://<API address>` for the **Production** environment only (and `VITE_MESSAGING=on` when messaging is released). Preview deployments then have no messaging API and show messages as temporarily unavailable, so a preview never writes to the pilot's database. Development uses the local database (`npm run messaging:dev`). `vercel.json` already allows `https://messaging-api.medsociety.one` in the CSP; change both if the address differs.
+8. `bash messaging/infra/health.sh`: creates the outside health check and the permission alerts in us-east-1, once the API answers 200. Confirm the second subscription e-mail AWS sends (the first was for us-west-2).
+9. In Vercel, set `VITE_MESSAGING_API_URL=https://<API address>` for the **Production** environment only (and `VITE_MESSAGING=on` when messaging is released). Preview deployments then have no messaging API and show messages as temporarily unavailable, so a preview never writes to the pilot's database. Development uses the local database (`npm run messaging:dev`). `vercel.json` already allows `https://messaging-api.medsociety.one` in the CSP; change both if the address differs.
 
 From here on, every database change is a new numbered migration (ADR 0017): `0001_messaging.sql` is no longer edited in place.
 
@@ -49,24 +52,25 @@ From here on, every database change is a new numbered migration (ADR 0017): `000
 
 | Command | What it does |
 |---|---|
-| `bash messaging/infra/stop.sh` | Stops the server and the database between tests (while stopped, patients' deletions wait: they run at the next start), and keeps the database stopped (AWS starts a stopped database after 7 days; a daily schedule stops it again). The site shows messages as temporarily unavailable meanwhile. **Never during the pilot;** to stop messaging during the pilot, pause it |
-| `bash messaging/infra/start.sh` | Starts both (the database takes 5–10 minutes) and turns the keep-stopped schedule off. Starts paused if it was paused |
-| `bash messaging/infra/status.sh` | Database, server, schedule, the saved pause and alert settings (live or test mode; the API uses them from its next start), and what the API answers |
-| `bash messaging/infra/pause.sh` | Pauses messaging without stopping AWS: the site shows "Messages are temporarily unavailable", nothing is read or written, and the hourly sweeps keep running. For when something is wrong. Restarts the API (a few seconds) |
+| `bash messaging/infra/stop.sh` | Stops the server and the database between tests, and silences the alarms and the outside health check (security alerts stay on) (while stopped, patients' deletions wait: they run at the next start), and keeps the database stopped (AWS starts a stopped database after 7 days; a daily schedule stops it again). The site shows messages as temporarily unavailable meanwhile. **Never during the pilot;** to stop messaging during the pilot, pause it |
+| `bash messaging/infra/start.sh` | Starts both (the database takes 5–10 minutes), turns the keep-stopped schedule off, and turns the alarms and the health check back on once the API answers. Starts paused if it was paused |
+| `bash messaging/infra/status.sh` | Database, server, schedule, the saved pause and alert settings (live or test mode; the API uses them from its next start), what the API answers, which alarms are going off, and whether their e-mails are on |
+| `bash messaging/infra/pause.sh` | Pauses messaging without stopping AWS: the site shows "Messages are temporarily unavailable", nothing is read or written, and the hourly sweeps keep running. For when something is wrong. Restarts the API (a few seconds). The outside health check then alarms (the API answers 503), as a reminder that messaging is off |
 | `bash messaging/infra/resume.sh` | Turns messaging back on; the site notices within 30 seconds |
 | `bash messaging/infra/release.sh` | A new version of the API |
 | `bash messaging/infra/release.sh --restart` | Restarts the API (after `settings.sh`) |
 | `bash messaging/infra/stack.sh` | Applies changes to `messaging.yaml` (keeps the password and settings) |
+| `bash messaging/infra/health.sh` | Applies changes to `messaging-health.yaml` |
 
-To look at the server: `aws ssm start-session --region us-west-2 --target <ApiServerId>`. The API's log is `journalctl -u messaging-api`, and it holds request ids, never message text.
+To look at the server: `aws ssm start-session --region us-west-2 --target <ApiServerId>`. The API's log is `/var/log/messaging/api.log` on the server (a week, rotated daily) and the log group `/medsociety/messaging/api` in CloudWatch (a year); it holds request ids, routes and statuses, never message text or tokens. `journalctl -u messaging-api` shows only starts and stops.
 
 A stack update that brings a newer Amazon Linux image replaces the server. It holds no data, so run `release.sh` again afterwards.
 
 ## Security checks
 
 - **Monthly, and before the pilot,** run [Prowler](https://github.com/prowler-cloud/prowler) with read-only credentials: `prowler aws --region us-west-2 --compliance hipaa_aws`. Fix or record every high finding.
-- **Someone named reads the alert e-mails** (GuardDuty findings of medium severity or higher, any use of the root user in this region, and sensitive changes: network rules and routes, the database and its snapshots and exports, the audit trail, GuardDuty's settings, S3 access).
-- **What the alerts don't cover yet, and monitoring not set up,** are listed in the private review notes (ask Isaac). Protect the root user with MFA and keep its keys deleted.
+- **Someone named reads the alert e-mails** (GuardDuty findings of medium severity or higher, any use of the root user in this region, sensitive changes: network rules and routes, the database and its snapshots and exports, the audit trail, GuardDuty's settings, S3 access; account-wide permission changes; and the monitoring alarms: the API unreachable, the server, its disk, the database, failing deletions and alerts, server errors). Each alarm says what it watches; the API's log in CloudWatch says which requests, by request id. Creating or updating a stack sends a permission-change e-mail or two (it makes roles): that one is expected.
+- **What the alerts don't cover yet** is listed in the private review notes (ask Isaac). Protect the root user with MFA and keep its keys deleted.
 - Turn on MFA for every AWS sign-in, and don't use the root account day to day.
 
 ## If something exists already

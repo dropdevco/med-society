@@ -39,6 +39,34 @@ fi
 # A stack output by name, e.g. out ApiServerId
 out() { aws_ cloudformation describe-stacks --stack-name "$STACK" --query "Stacks[0].Outputs[?OutputKey=='$1'].OutputValue" --output text; }
 
+# The outside health check and the account-wide permission alerts live in us-east-1, where
+# Route 53 and IAM report (messaging-health.yaml, created by health.sh).
+HEALTH_STACK=${STACK}-health
+HEALTH_REGION=us-east-1
+health_aws() { aws --region "$HEALTH_REGION" "$@"; }
+health_exists() { health_aws cloudformation describe-stacks --stack-name "$HEALTH_STACK" >/dev/null 2>&1; }
+health_out() { health_aws cloudformation describe-stacks --stack-name "$HEALTH_STACK" --query "Stacks[0].Outputs[?OutputKey=='$1'].OutputValue" --output text; }
+
+# Turns the monitoring's e-mails off while everything is stopped on purpose (quiet), and back on
+# (watch): the alarms' actions in both regions, and the outside health check itself.
+monitoring() { # quiet | watch
+    local action names
+    [ "$1" = quiet ] && action=disable-alarm-actions || action=enable-alarm-actions
+    names=$(aws_ cloudwatch describe-alarms --alarm-name-prefix medsociety-messaging- --query 'MetricAlarms[].AlarmName' --output text)
+    if [ -n "$names" ] && [ "$names" != None ]; then
+        # shellcheck disable=SC2086 # one name per word: the names are ours and have no spaces
+        aws_ cloudwatch "$action" --alarm-names $names
+    fi
+    if health_exists; then
+        health_aws cloudwatch "$action" --alarm-names medsociety-messaging-api-unreachable
+        if [ "$1" = quiet ]; then
+            health_aws route53 update-health-check --health-check-id "$(health_out HealthCheckId)" --disabled >/dev/null
+        else
+            health_aws route53 update-health-check --health-check-id "$(health_out HealthCheckId)" --no-disabled >/dev/null
+        fi
+    fi
+}
+
 # A command on the API server, through Run Command (no SSH); prints its status and output.
 on_server() {
     local instance id; instance=$(out ApiServerId)

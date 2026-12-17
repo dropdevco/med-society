@@ -42,7 +42,7 @@ ADR 0017 put messages in their own Postgres on the company's AWS account, withou
 
 ## Consequences
 
-- **Cost:** about $28–31 a month running (about $25 core, $2–5 GuardDuty), about $6 stopped. Sign-up or Activate credits should cover the pilot. Paid services are flagged to David before the stack is created.
+- **Cost:** about $29–33 a month running (about $25 core, $2–5 GuardDuty, $1–2 for the outside HTTPS health check; CloudWatch logs and alarms fit the free allowance at pilot size), about $6 stopped. Sign-up or Activate credits should cover the pilot. Paid services are flagged to David before the stack is created.
 - **The AWS BAA is accepted before any real patient data is stored.** It moves the account to paid billing, so the budget alert goes on the same day.
 - **One server, one zone:** if either fails, messaging is down until it is restored (backups, or re-creating the server from the template). A standby database is about $14 a month more when the pilot justifies it.
 - **The API's origin is new to the site:** the site's CSP and the API's CORS list name it, and the API answers browsers from the site's address only.

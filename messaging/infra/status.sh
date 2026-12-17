@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Shows whether the database and the API server are running, whether messaging is paused,
-# and what the API answers ({"ok":true} 200, {"error":"paused"} 503, or unreachable).
+# what the API answers ({"ok":true} 200, {"error":"paused"} 503, or unreachable), and which
+# alarms are going off.
 #   bash messaging/infra/status.sh
 source "$(dirname "$0")/common.sh"
 printf 'database:  %s\n' "$(aws_ rds describe-db-instances --db-instance-identifier "$(out DatabaseId)" --query 'DBInstances[0].DBInstanceStatus' --output text)"
@@ -33,3 +34,19 @@ case "$alerts_send:$test_set" in
 esac
 printf 'alerts:    %s (saved)\n' "$alerts"
 printf 'api:       %s\n' "$(api_answer)"
+# Monitoring: which alarms are going off now, and whether their e-mails are on (stop.sh turns them off).
+alarming=$(aws_ cloudwatch describe-alarms --alarm-name-prefix medsociety-messaging- --state-value ALARM --query 'MetricAlarms[].AlarmName' --output text 2>/dev/null) || alarming="?"
+if health_exists; then
+    if [ "$(health_aws cloudwatch describe-alarms --alarm-names medsociety-messaging-api-unreachable --state-value ALARM --query 'length(MetricAlarms)' --output text 2>/dev/null)" = 1 ]; then
+        alarming="$alarming medsociety-messaging-api-unreachable"
+    fi
+    check=$(health_aws route53 get-health-check --health-check-id "$(health_out HealthCheckId)" --query 'HealthCheck.HealthCheckConfig.Disabled' --output text 2>/dev/null) || check="?"
+    case "$check" in True) check=off ;; False) check=on ;; *) check=unknown ;; esac
+else
+    check="not created (health.sh)"
+fi
+emails=$(aws_ cloudwatch describe-alarms --alarm-name-prefix medsociety-messaging- --query 'MetricAlarms[?ActionsEnabled==`false`] | length(@)' --output text 2>/dev/null) || emails="?"
+case "$emails" in 0) emails=on ;; \?) emails=unknown ;; *) emails="off for $emails alarm(s) (start.sh turns them on)" ;; esac
+alarming=$(printf '%s' "$alarming" | tr -s '[:space:]' ' ' | sed 's/^ //; s/ $//; s/^None$//')
+printf 'alarms:    %s\n' "${alarming:-none going off}"
+printf 'alarm e-mails: %s; outside health check: %s\n' "$emails" "$check"

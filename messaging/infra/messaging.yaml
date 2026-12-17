@@ -238,6 +238,20 @@ Resources:
                 Effect: Allow
                 Action: 's3:GetObject'
                 Resource: !Sub '${ReleaseBucket.Arn}/releases/*'
+              # The CloudWatch agent: the API's own log group, and metrics in its own namespace.
+              - Sid: ShipLog
+                Effect: Allow
+                Action: ['logs:CreateLogStream', 'logs:PutLogEvents', 'logs:DescribeLogStreams']
+                Resource: [!GetAtt LogGroup.Arn, !Sub '${LogGroup.Arn}:log-stream:*']
+              - Sid: FindLogGroup
+                Effect: Allow
+                Action: 'logs:DescribeLogGroups'
+                Resource: '*'
+              - Sid: DiskMetric
+                Effect: Allow
+                Action: 'cloudwatch:PutMetricData'
+                Resource: '*'
+                Condition: { StringEquals: { 'cloudwatch:namespace': MedSociety/Messaging } }
   ApiInstanceProfile:
     Type: AWS::IAM::InstanceProfile
     Properties: { Roles: [!Ref ApiRole] }
@@ -263,7 +277,7 @@ Resources:
           # Node.js and Caddy, writes the services, and waits for a release (release.sh).
           set -euo pipefail
           dnf -y update --security || true
-          dnf -y install tar xz gzip jq
+          dnf -y install tar xz gzip jq logrotate amazon-cloudwatch-agent
 
           NODE=v22.24.0
           NODE_SHA256=2c80687029b236cb3db838be270e061391b6cee0bf32ac9aa303a3f15c405152
@@ -359,6 +373,10 @@ Resources:
           Environment=MESSAGING_ALLOWED_ORIGINS=${SiteOrigins}
           Environment=HOME=/tmp
           ExecStart=/opt/messaging/run.sh
+          # To a file the CloudWatch agent ships (request ids and routes only, never text).
+          # systemd opens it, so the sandboxed API itself can't read or change it.
+          StandardOutput=append:/var/log/messaging/api.log
+          StandardError=append:/var/log/messaging/api.log
           Restart=on-failure
           RestartSec=5
           NoNewPrivileges=true
@@ -395,6 +413,41 @@ Resources:
           [Install]
           WantedBy=multi-user.target
           UNIT
+
+          # The API's log: a week on the server, a year in CloudWatch (LogGroup below).
+          install -d -m 750 -o root -g root /var/log/messaging
+          cat > /etc/logrotate.d/messaging <<'ROTATE'
+          /var/log/messaging/api.log {
+            daily
+            rotate 7
+            compress
+            missingok
+            notifempty
+            copytruncate
+          }
+          ROTATE
+          # The CloudWatch agent: ships that log, and reports how full the disk is.
+          cat > /opt/aws/amazon-cloudwatch-agent/etc/amazon-cloudwatch-agent.json <<'AGENT'
+          {
+            "agent": { "run_as_user": "root", "metrics_collection_interval": 300 },
+            "metrics": {
+              "namespace": "MedSociety/Messaging",
+              "append_dimensions": { "InstanceId": "${!aws:InstanceId}" },
+              "aggregation_dimensions": [["InstanceId"]],
+              "metrics_collected": { "disk": { "measurement": ["used_percent"], "resources": ["/"], "drop_device": true } }
+            },
+            "logs": {
+              "logs_collected": {
+                "files": { "collect_list": [
+                  { "file_path": "/var/log/messaging/api.log", "log_group_name": "${LogGroup}", "log_stream_name": "{instance_id}" }
+                ] }
+              }
+            }
+          }
+          AGENT
+          /opt/aws/amazon-cloudwatch-agent/bin/amazon-cloudwatch-agent-ctl -a fetch-config -m ec2 -s \
+            -c file:/opt/aws/amazon-cloudwatch-agent/etc/amazon-cloudwatch-agent.json
+          systemctl enable --now logrotate.timer || true
 
           systemctl daemon-reload
           systemctl enable --now caddy
@@ -497,7 +550,7 @@ Resources:
         Version: '2012-10-17'
         Statement:
           - Effect: Allow
-            Principal: { Service: [events.amazonaws.com, budgets.amazonaws.com] }
+            Principal: { Service: [events.amazonaws.com, budgets.amazonaws.com, cloudwatch.amazonaws.com] }
             Action: 'sns:Publish'
             Resource: !Ref AlertTopic
             Condition: { StringEquals: { 'aws:SourceAccount': !Ref AWS::AccountId } }
@@ -591,6 +644,181 @@ Resources:
         - Notification: { NotificationType: FORECASTED, ComparisonOperator: GREATER_THAN, Threshold: 100, ThresholdType: PERCENTAGE }
           Subscribers: [{ SubscriptionType: EMAIL, Address: !Ref AlertEmail }]
 
+  # ------------------------------------------------------------------ monitoring (CloudWatch)
+  # The API's log (request ids, routes and statuses; never a message, summary or token), kept a
+  # year. Alarms e-mail the alert address when the server, its disk or the database is in
+  # trouble, or the log says deletions or alerts keep failing. stop.sh silences them while
+  # everything is stopped on purpose, start.sh turns them back on. Within CloudWatch's free
+  # allowance at pilot size (10 alarms, 5 GB of logs a month). The outside HTTPS check of
+  # /v1/health is in messaging-health.yaml (us-east-1, where Route 53 reports).
+  LogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: /medsociety/messaging/api
+      RetentionInDays: 365
+  DeletionsFailingFilter:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: !Ref LogGroup
+      FilterPattern: '"due and failing"'
+      MetricTransformations: [{ MetricNamespace: MedSociety/Messaging, MetricName: DeletionsFailing, MetricValue: '1', DefaultValue: 0 }]
+  AlertFailuresFilter:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: !Ref LogGroup
+      FilterPattern: '?"alert not sent" ?"alert not recorded"'
+      MetricTransformations: [{ MetricNamespace: MedSociety/Messaging, MetricName: AlertFailures, MetricValue: '1', DefaultValue: 0 }]
+  AlertsHeldBackFilter:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: !Ref LogGroup
+      FilterPattern: '"alert held back"'
+      MetricTransformations: [{ MetricNamespace: MedSociety/Messaging, MetricName: AlertsHeldBack, MetricValue: '1', DefaultValue: 0 }]
+  ServerErrorsFilter:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: !Ref LogGroup
+      FilterPattern: '?"failed:" ?"request failed outside its handler"'
+      MetricTransformations: [{ MetricNamespace: MedSociety/Messaging, MetricName: ServerErrors, MetricValue: '1', DefaultValue: 0 }]
+
+  ApiServerAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: medsociety-messaging-api-server
+      AlarmDescription: The API server failed its status checks for 3 minutes (if the fault is AWS's, the recover alarm moves it to healthy hardware)
+      Namespace: AWS/EC2
+      MetricName: StatusCheckFailed
+      Dimensions: [{ Name: InstanceId, Value: !Ref ApiServer }]
+      Statistic: Maximum
+      Period: 60
+      EvaluationPeriods: 3
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlertTopic]
+      OKActions: [!Ref AlertTopic]
+  ApiServerRecover:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: medsociety-messaging-api-recover
+      AlarmDescription: AWS's hardware under the API server failed; the server is recovered onto healthy hardware (same address and disk)
+      Namespace: AWS/EC2
+      MetricName: StatusCheckFailed_System
+      Dimensions: [{ Name: InstanceId, Value: !Ref ApiServer }]
+      Statistic: Maximum
+      Period: 60
+      EvaluationPeriods: 2
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Sub 'arn:${AWS::Partition}:automate:${AWS::Region}:ec2:recover', !Ref AlertTopic]
+  ApiDiskAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: medsociety-messaging-api-disk
+      AlarmDescription: The API server's disk is over 80% full
+      Namespace: MedSociety/Messaging
+      MetricName: disk_used_percent
+      Dimensions: [{ Name: InstanceId, Value: !Ref ApiServer }]
+      Statistic: Maximum
+      Period: 300
+      EvaluationPeriods: 2
+      Threshold: 80
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlertTopic]
+      OKActions: [!Ref AlertTopic]
+  DatabaseStorageAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: medsociety-messaging-db-storage
+      AlarmDescription: The database has less than 2 GB of its 20 GB free
+      Namespace: AWS/RDS
+      MetricName: FreeStorageSpace
+      Dimensions: [{ Name: DBInstanceIdentifier, Value: !Ref Database }]
+      Statistic: Minimum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 2147483648
+      ComparisonOperator: LessThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlertTopic]
+      OKActions: [!Ref AlertTopic]
+  DatabaseCpuAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: medsociety-messaging-db-cpu
+      AlarmDescription: The database has been over 80% CPU for 15 minutes (lists slow down; see open question M18)
+      Namespace: AWS/RDS
+      MetricName: CPUUtilization
+      Dimensions: [{ Name: DBInstanceIdentifier, Value: !Ref Database }]
+      Statistic: Average
+      Period: 300
+      EvaluationPeriods: 3
+      Threshold: 80
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlertTopic]
+      OKActions: [!Ref AlertTopic]
+  DeletionsFailingAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: medsociety-messaging-deletions-failing
+      AlarmDescription: A patient's deletion request is due and keeps failing (messaging.erasure_requests, failed_tries and last_error)
+      Namespace: MedSociety/Messaging
+      MetricName: DeletionsFailing
+      Statistic: Sum
+      Period: 3600
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlertTopic]
+      OKActions: [!Ref AlertTopic]
+  AlertFailuresAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: medsociety-messaging-alerts-failing
+      AlarmDescription: 5 or more alerts in an hour were not sent or not recorded (GHL or Supabase unreachable?); clinics or patients may not know a message is waiting
+      Namespace: MedSociety/Messaging
+      MetricName: AlertFailures
+      Statistic: Sum
+      Period: 3600
+      EvaluationPeriods: 1
+      Threshold: 5
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlertTopic]
+  AlertsHeldBackAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: medsociety-messaging-alerts-held-back
+      AlarmDescription: An alert was held back by an hourly ceiling; at pilot size that suggests someone is flooding a clinic or a number (open question M29)
+      Namespace: MedSociety/Messaging
+      MetricName: AlertsHeldBack
+      Statistic: Sum
+      Period: 3600
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlertTopic]
+  ServerErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: medsociety-messaging-server-errors
+      AlarmDescription: 10 or more requests failed with a server error in 15 minutes (the log says which, by request id)
+      Namespace: MedSociety/Messaging
+      MetricName: ServerErrors
+      Statistic: Sum
+      Period: 900
+      EvaluationPeriods: 1
+      Threshold: 10
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlertTopic]
+      OKActions: [!Ref AlertTopic]
+
   # ------------------------------------------------------------------ staying stopped between tests
   # AWS starts a stopped database after 7 days. While the setup is "stopped" (stop.sh turns
   # this on, start.sh turns it off), this stops the database again every day. A day it is
@@ -645,3 +873,6 @@ Outputs:
     Value: !Ref TrailBucket
   AlertTopic:
     Value: !Ref AlertTopic
+  LogGroup:
+    Description: The API's log in CloudWatch (request ids and routes, never message text).
+    Value: !Ref LogGroup
