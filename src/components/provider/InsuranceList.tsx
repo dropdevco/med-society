@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { insuranceDisclaimer } from '../../utils/insuranceCopy';
 
 /** Show this many before collapsing behind a "+N more" toggle. */
 const VISIBLE = 6;
@@ -13,7 +14,7 @@ const VISIBLE = 6;
  * implying otherwise could cost a patient a covered appointment.
  */
 export function InsuranceList({ insurances }: { insurances: string[] }) {
-    const { t } = useTranslation();
+    const { t, i18n } = useTranslation();
     const [expanded, setExpanded] = useState(false);
 
     if (!insurances.length) return null;
@@ -30,7 +31,7 @@ export function InsuranceList({ insurances }: { insurances: string[] }) {
                     margin: '0 0 0.65rem',
                 }}
             >
-                {t('drawer.insurance', { defaultValue: 'Insurance accepted' })}
+                {t('filters.insuranceGroup')}
             </h3>
 
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.4rem' }}>
@@ -60,15 +61,13 @@ export function InsuranceList({ insurances }: { insurances: string[] }) {
                             color: 'var(--gray-500)', cursor: 'pointer',
                         }}
                     >
-                        {t('drawer.insuranceMore', { count: hidden, defaultValue: `+${hidden} more` })}
+                        {t('drawer.servicesMore', { count: hidden })}
                     </button>
                 )}
             </div>
 
             <p style={{ margin: '0.5rem 0 0', fontSize: '0.7rem', color: 'var(--gray-500)', lineHeight: 1.5 }}>
-                {t('drawer.insuranceDisclaimer', {
-                    defaultValue: 'Coverage varies by service and location — confirm with the provider before your visit.',
-                })}
+                {insuranceDisclaimer(i18n.language)}
             </p>
         </section>
     );
