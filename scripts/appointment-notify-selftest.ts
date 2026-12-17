@@ -6,7 +6,7 @@
  *
  *   npx tsx scripts/appointment-notify-selftest.ts
  */
-import handler, { formatDay, formatTime, maskEmail, recipientFor, renderAppointmentEmail } from '../api/appointment-notify';
+import handler, { calendarLink, formatDay, formatTime, maskEmail, recipientFor, renderAppointmentEmail, telLink } from '../api/appointment-notify';
 
 const ENV = {
     VITE_SUPABASE_URL: 'https://example.supabase.co',
@@ -34,7 +34,7 @@ let row: Record<string, unknown> | null = null;
 let account: Record<string, unknown> = { email: 'account@example.com', email_confirmed_at: '2026-10-01T00:00:00Z' };
 let sendStatus = 200;
 let upsertStatus = 200;
-const tijuanaClinic = () => ({ address: 'Blvd. Agua Caliente 123, Tijuana, B.C.', region: 'sandiego-tijuana' as string | null });
+const tijuanaClinic = () => ({ address: 'Blvd. Agua Caliente 123, Tijuana, B.C.', region: 'sandiego-tijuana' as string | null, phone: '+52 (664) 123-4567' as string | null });
 let provider = tijuanaClinic();
 
 const baseRow = () => ({
@@ -102,6 +102,23 @@ async function main() {
     const noTime = renderAppointmentEmail({ patientName: 'Sam', clinic: 'C', providerId: null, address: null, day: '2027-02-01', time: null, note: null, language: 'en' });
     check('no time, no address, no note: those lines are left out', !/Address|Note|local time/.test(noTime.text) && /Monday, February 1, 2027/.test(noTime.text), noTime.text);
 
+    console.log('phone and calendar');
+    check('tel link keeps the + and only digits', telLink('+52 (664) 123-4567') === 'tel:+526641234567' && telLink('915-555-0100') === 'tel:9155550100', [telLink('+52 (664) 123-4567'), telLink('915-555-0100')]);
+    check('tel link: none for something that is not a number', telLink('ask at desk') === null && telLink('123') === null);
+    const base = { patientName: 'Sam', clinic: 'Clínica Río', providerId: null, address: 'Blvd. Agua Caliente 123, Tijuana', day: '2027-01-06', time: '10:30:00', note: null, language: 'es' as const, region: 'sandiego-tijuana' };
+    const cal = new URL(calendarLink(base) ?? 'about:blank');
+    check('calendar (Tijuana, 10:30): one hour, in Tijuana time, with title and address', cal.searchParams.get('dates') === '20270106T103000/20270106T113000' && cal.searchParams.get('ctz') === 'America/Tijuana' && cal.searchParams.get('text') === 'Cita en Clínica Río' && cal.searchParams.get('location') === base.address && cal.searchParams.get('action') === 'TEMPLATE', cal.href);
+    const juarez = new URL(calendarLink({ ...base, region: 'elpaso-juarez', language: 'en' }) ?? 'about:blank');
+    check('calendar (Juárez): Mountain time with US daylight saving, English title', juarez.searchParams.get('ctz') === 'America/Denver' && juarez.searchParams.get('text') === 'Appointment at Clínica Río', juarez.href);
+    const late = new URL(calendarLink({ ...base, time: '23:30' }) ?? 'about:blank');
+    check('calendar: an 11:30 PM visit ends the next day', late.searchParams.get('dates') === '20270106T233000/20270107T003000', late.searchParams.get('dates'));
+    const allDay = new URL(calendarLink({ ...base, time: null, region: null }) ?? 'about:blank');
+    check('calendar: no time → an all-day event, no time zone needed', allDay.searchParams.get('dates') === '20270106/20270107' && !allDay.searchParams.has('ctz'), allDay.href);
+    check('calendar: a time but unknown region → no link (it could be an hour off)', calendarLink({ ...base, region: null }) === null && calendarLink({ ...base, region: 'mars' }) === null);
+    check('calendar: a bad date → no link', calendarLink({ ...base, day: 'soon' }) === null);
+    const plain = renderAppointmentEmail({ ...base, phone: '  ', region: null });
+    check('blank phone and no calendar link: neither line is shown', !/Teléfono|Calendar/.test(plain.text), plain.text);
+
     console.log('handler');
     reset();
     let r = await post({ method: 'GET' });
@@ -139,22 +156,26 @@ async function main() {
     check('the account e-mail is looked up (service role), to check it is confirmed', called('/auth/v1/admin/users/').length === 1);
 
     check('Tijuana clinic: the time is named as Tijuana / San Diego time', Boolean(m && /\(hora de Tijuana \/ San Diego\)/.test(m.text) && /hora de Tijuana \/ San Diego/.test(m.html)), m?.text);
-    check('provider region is read from the database', called('/rest/v1/providers?select=address,region&').length === 1, called('/rest/v1/providers').map((c) => c.url));
+    check('Spanish body: the clinic phone as a tap-to-call link', Boolean(m && /Teléfono de la clínica<\/td>.*>\+52 \(664\) 123-4567<\/a>/.test(m.text) && m.html.includes('href="tel:+526641234567"')), m?.text);
+    check('Spanish body: "Agregar a Google Calendar" in Tijuana time', Boolean(m && m.html.includes('>Agregar a Google Calendar</a>') && m.html.includes('calendar.google.com/calendar/render?action=TEMPLATE&amp;text=Cita+en+Cl') && m.html.includes('ctz=America%2FTijuana')), m?.html);
+    check('provider region is read from the database', called('/rest/v1/providers?select=address,region,phone&').length === 1, called('/rest/v1/providers').map((c) => c.url));
 
-    reset(); row = { ...baseRow(), provider_name: 'Clínica Juárez' }; provider = { address: 'Av. Tecnológico 1770, Cd. Juárez, Chih.', region: 'elpaso-juarez' };
+    reset(); row = { ...baseRow(), provider_name: 'Clínica Juárez' }; provider = { address: 'Av. Tecnológico 1770, Cd. Juárez, Chih.', region: 'elpaso-juarez', phone: null };
     r = await post();
     m = sentMail();
     check('Juárez clinic (es): time is named as Ciudad Juárez / El Paso time, never Tijuana', r.code === 200 && Boolean(m && /\(hora de Ciudad Juárez \/ El Paso\)/.test(m.text) && !/Tijuana/.test(m.text) && !/Tijuana/.test(m.html)), m?.text);
 
-    reset(); row = { ...baseRow(), language: 'en' }; provider = { address: '1700 N Stanton St, El Paso, TX', region: 'elpaso-juarez' };
+    reset(); row = { ...baseRow(), language: 'en' }; provider = { address: '1700 N Stanton St, El Paso, TX', region: 'elpaso-juarez', phone: '915-555-0100' };
     r = await post();
     m = sentMail();
     check('El Paso clinic (en): time is named as Ciudad Juárez / El Paso time', r.code === 200 && Boolean(m && /local time \(Ciudad Juárez \/ El Paso\)/.test(m.text) && !/Tijuana/.test(m.text)), m?.text);
+    check('English body: "Clinic\'s phone" and "Add to Google Calendar", in Mountain time, no Spanish', Boolean(m && /Clinic's phone<\/td>.*>915-555-0100<\/a>/.test(m.text) && m.html.includes('href="tel:9155550100"') && m.html.includes('>Add to Google Calendar</a>') && m.html.includes('ctz=America%2FDenver') && !/Teléfono|Agregar|Cita en/.test(m.text)), m?.text);
 
-    reset(); provider = { address: 'Calle 5 #12', region: null };
+    reset(); provider = { address: 'Calle 5 #12', region: null, phone: null };
     r = await post();
     m = sentMail();
     check('unknown region: "the clinic\'s time" with no city', r.code === 200 && Boolean(m && /La hora es la de la clínica\./.test(m.text) && !/Tijuana|Juárez|El Paso/.test(m.text)), m?.text);
+    check('unknown region with a time: no calendar link; no phone on the listing: no phone line', Boolean(m && !/Google Calendar|Teléfono/.test(m.text) && !m.html.includes('calendar.google.com') && !m.html.includes('tel:')), m?.text);
 
     reset(); row = { ...baseRow(), provider_id: null };
     r = await post();
