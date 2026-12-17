@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runs migration 0057 (directory snapshot) in a throwaway local Postgres 17 (never production) with made-up data.
+# Runs migrations 0057 and 0079 (directory snapshot) in a throwaway local Postgres 17 (never production) with made-up data.
 #   bash supabase/tests/directory-snapshot/run.sh
 # Plain Postgres has no pg_cron, so this checks the table, the refresh and the grants;
 # the schedule itself is checked in production with: select * from cron.job;

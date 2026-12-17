@@ -4,6 +4,7 @@ import { useWindowVirtualizer } from '@tanstack/react-virtual';
 import { useTranslation } from 'react-i18next';
 import { useSearchFilters } from '../hooks/useProviders';
 import { useDirectory } from '../hooks/useDirectory';
+import { useWaitTime } from '../hooks/useWaitTime';
 import { useAiSearch, specialtiesOf } from '../hooks/useAiSearch';
 import { useOtherRegionMatches, type OtherRegionMatches } from '../hooks/useOtherRegionMatches';
 import { REGIONS } from '../utils/region';
@@ -26,6 +27,7 @@ import { LogoMark } from '../components/brand/Logo';
 import { IconSearch, IconMapPin, IconList, IconSliders } from '../components/icons/Icons';
 import { trackProviderClick, trackImpressions } from '../utils/analytics';
 import { track } from '../lib/posthog';
+import { searchEngine } from '../lib/searchEngine';
 import { distanceKm } from '../utils/geo';
 import { tokenize } from '../utils/search';
 import { matchSearchTerms } from '../utils/searchTerms';
@@ -102,6 +104,9 @@ export function SearchPage() {
         total, top, rowAt, needRows, positionOf, findProvider, fetchRows,
         facets, vocabulary, loading, settled, centre, postalPending, postalChoices,
     } = directory;
+    /** A smart search has its results once the AI has answered; `settled` alone is also true before that. */
+    const answered = settled && !(filters.smart && smartAi.loading);
+    const waitMs = useWaitTime(filters, searching, answered);
     /** Nothing on screen is worth counting yet. */
     const waiting = loading || (!settled && total === 0);
 
@@ -155,8 +160,8 @@ export function SearchPage() {
     useEffect(() => { positionOfRef.current = positionOf; }, [positionOf]);
     const lastSearchSig = useRef('');
     useEffect(() => {
-        if (!searching || !settled) return;
-        const sig = JSON.stringify([filters.search.trim().toLowerCase(), filters.smart, filters.specialty, activeCount, region]);
+        if (!searching || !answered) return;
+        const sig = JSON.stringify([filters.search.trim().toLowerCase(), filters.smart, smartFailed, filters.specialty, activeCount, region]);
         if (sig === lastSearchSig.current) return;
         const timer = window.setTimeout(() => {
             lastSearchSig.current = sig;
@@ -184,11 +189,15 @@ export function SearchPage() {
                 verified_only: filters.verifiedOnly,
                 region,
                 result_count: resultCount.current,
-                no_results: resultCount.current === 0,
+                // A smart search that broke says nothing about whether anyone offers this.
+                no_results: resultCount.current === 0 && !smartFailed,
+                smart_failed: smartFailed,
+                engine: searchEngine(),
+                wait_ms: waitMs.current,
             });
         }, 1500);
         return () => window.clearTimeout(timer);
-    }, [searching, settled, filters.search, filters.smart, filters.specialty, filters.insurances.length, filters.languages, filters.verifiedOnly, activeCount, region]);
+    }, [searching, answered, smartFailed, filters.search, filters.smart, filters.specialty, filters.insurances.length, filters.languages, filters.verifiedOnly, activeCount, region, waitMs]);
 
     const [view, setView] = useState<'list' | 'map'>('list');
 

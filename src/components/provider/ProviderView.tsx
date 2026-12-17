@@ -1,10 +1,11 @@
 import { ProfileBadges } from './OrgBadges';
-import { useEffect, useRef } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import type { Provider } from '../../types/provider';
 import { useGoogleReviews } from '../../hooks/useGoogleReviews';
 import { useStoredReviews } from '../../hooks/useStoredReviews';
+import { mergeReviews } from '../../utils/mergeReviews';
 import { usePortraitPhoto } from '../../hooks/usePortraitPhoto';
 import { useProviderTeam } from '../../hooks/useProviderTeam';
 import { ratingOf, ratingSource } from '../../utils/rating';
@@ -115,11 +116,13 @@ export function ProviderView({ provider, titleId }: { provider: Provider; titleI
             />
         </div>
     );
-    // Latest first, whatever the rating: a sample picked by stars would flatter the clinic.
+    // One list, latest first, whatever the rating and wherever it came from: a
+    // sample picked by stars would flatter the clinic, and the visitor wants
+    // reviews, not a tour of our sources.
+    const allReviews = useMemo(() => mergeReviews(storedReviews, reviews), [storedReviews, reviews]);
     const reviewBlock = (
-        <div data-section="reviews" style={{ display: 'flex', flexDirection: 'column', gap: '1.6rem' }}>
-            <ReviewCarousel reviews={storedReviews} loading={storedLoading} />
-            <ReviewCarousel reviews={reviews} loading={reviewsLoading} />
+        <div data-section="reviews">
+            <ReviewCarousel reviews={allReviews} loading={storedLoading || reviewsLoading} />
         </div>
     );
 
@@ -196,16 +199,16 @@ export function ProviderView({ provider, titleId }: { provider: Provider; titleI
                     />
                 </div>
 
-                {/* Languages — only ever a stated fact, never a guess. */}
-                <DetailRow
-                    icon={<IconLanguage size={17} />}
-                    text={provider.languagesConfirmed && provider.languages.length > 0
-                        ? provider.languages
+                {/* Languages: only a stated fact, never a guess, and never a "not specified" line.
+                    Spanish alone is the assumption everywhere here, so it is not worth a row either. */}
+                {provider.languagesConfirmed && provider.languages.some((l) => l !== 'es') && (
+                    <DetailRow
+                        icon={<IconLanguage size={17} />}
+                        text={provider.languages
                             .map((l) => languageName(l, i18n.language))
-                            .join(' · ')
-                        : t('drawer.languageUnknown')}
-                    muted={!provider.languagesConfirmed || provider.languages.length === 0}
-                />
+                            .join(' · ')}
+                    />
+                )}
 
                 <ProfileBadges badges={provider.badges} />
 

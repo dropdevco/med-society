@@ -12,7 +12,7 @@
 import type { MapBox, Provider, ProviderFilters, SortMode, Specialty } from './provider.js';
 import { buildDiscoverRows, type DiscoverRow } from './discover.js';
 import { buildFacets, buildVocabulary, suggestNames, type SuggestVocabulary } from './facets.js';
-import { applyFilters, effectiveSort, type FilterContext } from './filters.js';
+import { applyFilters, effectiveSort, hasSpecialty, type FilterContext } from './filters.js';
 import { boundsOf, framingBoxOf } from './mapBounds.js';
 import { normalizeProvider } from './normalizeProvider.js';
 import { postalCentroidsOf } from './postalCentroids.js';
@@ -155,7 +155,7 @@ export function createFindEngine(
             const ctx = contextOf(q);
             const matched = applyFilters(providers, q.filters, ctx);
             const matches = q.filters.smart
-                ? matched.filter((p) => p.specialty.some((s) => q.smartSpecialties.includes(s)))
+                ? matched.filter((p) => q.smartSpecialties.some((s) => hasSpecialty(p, s)))
                 : matched;
             return { matches, sort: effectiveSort(q.filters, ctx), centre: ctx.centre };
         },
