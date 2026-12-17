@@ -14,7 +14,8 @@
 --   2. lists pending claims not yet judged      claim_auto_candidates (service role)
 --   3. records a verdict and, in "on" mode,
 --      grants ownership                         claim_auto_record     (service role)
---   4. lets an admin see, audit and undo it     admin_claim_auto, admin_claim_auto_summary,
+--   4. lists claims still waiting, for a daily team e-mail claim_pending_digest (service role)
+--   5. lets an admin see, audit and undo it     admin_claim_auto, admin_claim_auto_summary,
 --                                               admin_claim_audit_auto, admin_claim_undo_auto
 -- api/claim-notify.ts runs the rules when CLAIM_AUTO_APPROVE is "shadow" or
 -- "on". Unset (the default), nothing here is ever called and nothing changes.
@@ -286,6 +287,30 @@ begin
 end $$;
 revoke all on function public.claim_auto_record(uuid, timestamptz, text, text, text, jsonb, jsonb, jsonb, int) from public, anon, authenticated;
 grant execute on function public.claim_auto_record(uuid, timestamptz, text, text, text, jsonb, jsonb, jsonb, int) to service_role;
+
+-- ── Daily reminder: claims still waiting for a person ──────────────────────
+-- For api/claim-notify.ts ?job=pending (daily cron). Listing, name and how
+-- long it has waited; never an e-mail address, ID number or document.
+create or replace function public.claim_pending_digest()
+returns jsonb
+language sql stable security definer
+set search_path = public, pg_temp
+as $$
+    select jsonb_build_object(
+        'needs_info', (select count(*) from public.provider_claims where status = 'needs_info'),
+        'pending', coalesce((select jsonb_agg(jsonb_build_object(
+                'claim_id', c.id, 'provider_name', p.name, 'city', p.city, 'country', p.country,
+                'legal_name', c.legal_name, 'claimant_role', c.claimant_role, 'submitted_at', c.submitted_at,
+                'waiting_days', floor(extract(epoch from now() - coalesce(c.submitted_at, c.created_at)) / 86400)::int,
+                'rules', (select a.decision from public.claim_auto_decisions a
+                           where a.claim_id = c.id and a.submitted_at is not distinct from c.submitted_at
+                           order by a.decided_at desc limit 1))
+              order by c.submitted_at nulls last)
+            from public.provider_claims c join public.providers p on p.id = c.provider_id
+           where c.status = 'pending'), '[]'));
+$$;
+revoke all on function public.claim_pending_digest() from public, anon, authenticated;
+grant execute on function public.claim_pending_digest() to service_role;
 
 -- ── 4. Admin: see, audit, undo ──────────────────────────────────────────────
 create or replace function public.admin_claim_auto(p_claim uuid)

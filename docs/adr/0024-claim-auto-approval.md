@@ -24,7 +24,7 @@ Auto-approve a claim only when **all** of these hold. Anything else goes to the 
 | Rule | What must be true |
 |---|---|
 | doctor | The claimant says they are the doctor. Owner and staff claims always go to a person |
-| mexico | The listing is in Mexico. US claims go to a person until we hold NPI data |
+| mexico | The listing is in Mexico. No US doctors are used for now (17 Dec 2026), so a US claim always goes to a person |
 | registry | The listing is linked to exactly one doctor in our registry |
 | cedula | The claim's cédula is on file for that doctor, and for no other doctor |
 | name | Every word of the registry doctor's name is in the claim's legal name (accents, titles, word order ignored; at least two words) |

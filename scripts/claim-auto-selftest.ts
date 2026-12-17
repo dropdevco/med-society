@@ -137,6 +137,16 @@ async function apiChecks() {
     const team = api.renderEmail({ ...base, kind: 'team_auto_approved' }, 'https://medsociety.one');
     check('team notice: says it was automatic and links to the queue', team.subject.startsWith('Claim auto-approved') && team.html.includes('/admin?tab=claims') && team.html.includes('ADR 0024'));
 
+    console.log('daily pending reminder');
+    const digest = api.renderPendingDigest({ needs_info: 2, pending: [
+        { claim_id: 'c-1', provider_name: 'Dr. <b>Uno</b>', city: 'Juárez', country: 'MX', legal_name: 'Uno Ejemplo', claimant_role: 'doctor', submitted_at: null, waiting_days: 4, rules: 'hold' },
+        { claim_id: 'c-2', provider_name: 'Dra. Dos', city: 'Tijuana', country: 'MX', legal_name: null, claimant_role: 'doctor', submitted_at: null, waiting_days: 0, rules: null },
+    ] }, 'https://medsociety.one');
+    check('reminder: subject counts claims and the oldest wait', digest.subject === 'MedSociety: 2 claims waiting for review (oldest 4 days)', digest.subject);
+    check('reminder: one line per claim, with wait and rule verdict', digest.html.includes('waiting 4 days · rules: held') && digest.html.includes('waiting since today'));
+    check('reminder: mentions claims waiting on the claimant', digest.html.includes('Also 2 waiting on the claimant'));
+    check('reminder: links to the queue, escapes names', digest.html.includes('/admin?tab=claims') && !digest.html.includes('<b>Uno</b>'));
+
     // ── Stubbed network ─────────────────────────────────────────────────────
     console.log('auto-approve step');
     const calls: { url: string; body: Record<string, unknown> | null }[] = [];
@@ -144,6 +154,7 @@ async function apiChecks() {
     const factsById: Record<string, ClaimFacts | 'boom'> = {};
     let recordStatus = 'approved';
     let queue: unknown[] = [];
+    let pendingDigest: unknown = { needs_info: 0, pending: [] };
     globalThis.fetch = (async (input: string | URL, init?: RequestInit) => {
         const url = String(input);
         const body = init?.body ? JSON.parse(String(init.body)) as Record<string, unknown> : null;
@@ -154,6 +165,7 @@ async function apiChecks() {
             const f = factsById[String(body?.p_claim)];
             return f === 'boom' ? reply(500, { message: 'db down' }) : reply(200, f ?? null);
         }
+        if (url.endsWith('/rpc/claim_pending_digest')) return reply(200, pendingDigest);
         if (url.endsWith('/rpc/claim_auto_record')) return reply(200, { status: body?.p_decision === 'approve' ? recordStatus : 'recorded' });
         if (url.endsWith('/rpc/claim_emails_take')) { const q = queue; queue = []; return reply(200, q); }
         if (url.endsWith('/rpc/claim_emails_done')) return new Response(null, { status: 204 });
@@ -191,6 +203,25 @@ async function apiChecks() {
     recordStatus = 'not_applied';
     const capped = await api.autoApprove(api.config());
     check('on: a cap or race refusal is counted as not applied', capped.notApplied === 1 && capped.approved === 0, capped);
+
+    // job=pending: nothing waiting sends nothing; something waiting goes to the team.
+    calls.length = 0;
+    let pcode = 0; let pout: Record<string, unknown> | null = null;
+    const pres = { setHeader: () => undefined, status(c: number) { pcode = c; return pres; }, json(b: unknown) { pout = b as Record<string, unknown>; } };
+    await api.default({ method: 'GET', headers: { authorization: 'Bearer cron-secret' }, query: { job: 'pending' } } as never, pres as never);
+    check('pending job: nothing waiting, nothing sent', pcode === 200 && pout?.sent === 0 && !calls.some((c) => c.url.endsWith('/conversations/messages')), pout);
+    pendingDigest = { needs_info: 0, pending: [{ claim_id: 'c-1', provider_name: 'Dr. Uno', city: 'Juárez', country: 'MX', legal_name: 'Uno', claimant_role: 'doctor', submitted_at: null, waiting_days: 1, rules: null }] };
+    calls.length = 0;
+    await api.default({ method: 'GET', headers: { authorization: 'Bearer cron-secret' }, query: { job: 'pending' } } as never, pres as never);
+    check('pending job: sent to the team only', pcode === 200 && pout?.sent === 1
+        && JSON.stringify(calls.filter((c) => c.url.endsWith('/contacts/upsert')).map((c) => c.body?.email)) === '["team@example.com"]', pout);
+    check('pending job: does not judge or drain', !calls.some((c) => /claim_auto_|claim_emails_take/.test(c.url)));
+    await api.default({ method: 'GET', headers: {}, query: { job: 'pending' } } as never, pres as never);
+    check('pending job: cron secret required', pcode === 401);
+    process.env.CLAIM_NOTIFY_TO = '';
+    await api.default({ method: 'GET', headers: { authorization: 'Bearer cron-secret' }, query: { job: 'pending' } } as never, pres as never);
+    check('pending job: no team address is an error, not silence', pcode === 500, pout);
+    process.env.CLAIM_NOTIFY_TO = 'team@example.com';
 
     // The whole handler: judge first, then send what got queued.
     calls.length = 0;

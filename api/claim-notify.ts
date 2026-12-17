@@ -30,6 +30,9 @@
  *         queued, so a caller cannot make it mail anything else.
  *   GET   ?job=drain, the daily Vercel cron (Authorization: Bearer CRON_SECRET),
  *         for anything the POST missed.
+ *   GET   ?job=pending, the daily Vercel cron: one e-mail to CLAIM_NOTIFY_TO
+ *         listing every claim still waiting for a person, oldest first.
+ *         Nothing waiting, nothing sent. Reads claim_pending_digest (0081).
  *   GET   ?job=review, the daily Vercel cron: one e-mail to REVIEW_ALERT_TO
  *         listing the records the AI match scorer judged in the last day near
  *         the 80 auto-link bar (REVIEW_ALERT_BAND, default 70-89, either side)
@@ -443,6 +446,50 @@ export async function drain(cfg: Cfg): Promise<{ sent: number; failed: number; s
     return { sent, failed, skipped };
 }
 
+// ── Daily reminder: claims waiting for a person (migration 0081) ───────────
+
+export interface PendingDigest {
+    needs_info: number;
+    pending: { claim_id: string; provider_name: string; city: string | null; country: string | null; legal_name: string | null;
+        claimant_role: string | null; submitted_at: string | null; waiting_days: number; rules: 'approve' | 'hold' | null }[];
+}
+
+/** The daily team e-mail: every claim waiting for a person, oldest first. No addresses, ID numbers or documents. Exported for the self-test. */
+export function renderPendingDigest(d: PendingDigest, site: string): { subject: string; html: string } {
+    const n = d.pending.length;
+    const line = (c: PendingDigest['pending'][number]) =>
+        `${c.provider_name}${c.city ? ` (${c.city})` : ''} · ${c.legal_name || 'no name given'} · ${c.claimant_role ?? 'role not given'} · `
+        + `waiting ${c.waiting_days === 0 ? 'since today' : `${c.waiting_days} day${c.waiting_days === 1 ? '' : 's'}`}`
+        + (c.rules === 'approve' ? ' · rules: would approve' : c.rules === 'hold' ? ' · rules: held' : '');
+    const oldest = Math.max(0, ...d.pending.map((c) => c.waiting_days));
+    return {
+        subject: `MedSociety: ${n} claim${n === 1 ? '' : 's'} waiting for review${oldest >= 2 ? ` (oldest ${oldest} days)` : ''}`,
+        html: page([{
+            heading: `${n} listing claim${n === 1 ? '' : 's'} waiting for review`,
+            paragraphs: [
+                'Doctors who claimed their listing are waiting for us. Check the ID, the cédula and call the listing\'s phone, then decide in the Claims queue.',
+                ...d.pending.slice(0, 40).map(line),
+                ...(n > 40 ? [`…and ${n - 40} more in the queue.`] : []),
+                ...(d.needs_info ? [`Also ${d.needs_info} waiting on the claimant (we asked for more).`] : []),
+            ],
+            button: { label: 'Open the Claims queue', href: `${site}/admin?tab=claims` },
+        }]),
+    };
+}
+
+/** Sends the daily reminder to CLAIM_NOTIFY_TO. Nothing waiting, nothing sent. */
+export async function pendingReminder(cfg: Cfg): Promise<{ pending: number; sent: number; failed: number }> {
+    const d = await rpc<PendingDigest>(cfg, 'claim_pending_digest', {});
+    if (!d?.pending?.length) return { pending: 0, sent: 0, failed: 0 };
+    if (!cfg.team.length) throw new Error('CLAIM_NOTIFY_TO is not set');
+    const { subject, html } = renderPendingDigest(d, cfg.site);
+    let sent = 0, failed = 0;
+    for (const to of cfg.team) {
+        try { await sendEmail(cfg, to, null, subject, html); sent++; } catch (err) { failed++; console.error('claim-notify pending:', (err as Error).message); }
+    }
+    return { pending: d.pending.length, sent, failed };
+}
+
 // ── Auto-approval (ADR 0024, migration 0081) ────────────────────────────────
 
 export interface AutoOutcome { mode: AutoMode; evaluated: number; approved: number; held: number; notApplied: number; errors: number }
@@ -569,6 +616,16 @@ export default async function handler(req: Req, res: Res) {
     }
 
     const job = Array.isArray(req.query?.job) ? req.query?.job[0] : req.query?.job;
+    if (job === 'pending') {
+        if (req.method !== 'GET') return res.status(405).json({ error: 'method_not_allowed' });
+        try {
+            const out = await pendingReminder(cfg);
+            return res.status(out.failed && !out.sent ? 502 : 200).json(out);
+        } catch (err) {
+            console.error('claim-notify pending:', (err as Error).message);
+            return res.status(500).json({ error: 'pending_failed' });
+        }
+    }
     if (job === 'review') {
         if (req.method !== 'GET') return res.status(405).json({ error: 'method_not_allowed' });
         try {

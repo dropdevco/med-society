@@ -12,7 +12,7 @@
  * goes to a person exactly as it does today:
  *
  *   doctor     the claimant says they are the doctor (not owner or staff)
- *   mexico     the listing is in Mexico (we hold no NPI data for US listings)
+ *   mexico     the listing is in Mexico (no US doctors are used for now, AGENTS.md)
  *   registry   the listing is linked to exactly one doctor in our registry
  *   cedula     the claim's cédula is on file for that doctor, and on no other
  *   name       every word of that doctor's name appears in the claim's legal name
@@ -202,7 +202,7 @@ export function evaluateClaim(f: ClaimFacts): ClaimEvaluation {
 
     rule('pending', f.claim.status === 'pending' && f.listing.status === 'live', 'Claim is not pending, or the listing is not live');
     rule('doctor', f.claim.role === 'doctor', 'Claimant is not the doctor (owner or staff claims always go to a person)');
-    rule('mexico', (f.listing.country ?? '').toUpperCase() === 'MX', 'Not a Mexican listing: we hold no NPI registry data to check a US claim against');
+    rule('mexico', (f.listing.country ?? '').toUpperCase() === 'MX', 'Not a Mexican listing: no US doctors are used for now');
     rule('registry', f.registry.doctorsLinked === 1, f.registry.doctorsLinked === 0
         ? 'Listing is not linked to a doctor in our registry'
         : 'Listing is linked to more than one doctor in our registry');

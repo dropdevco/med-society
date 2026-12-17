@@ -6,6 +6,8 @@ Orientation for AI coding agents (and a quick map for people). The full engineer
 
 MedSociety (medsociety.one): a bilingual (EN/ES) directory and lead marketplace for cross-border medical care in two regions, El Paso–Ciudad Juárez (`elpaso-juarez`) and San Diego–Tijuana (`sandiego-tijuana`). React 19 + Vite + TypeScript, Supabase (Postgres, RLS, Auth, Storage), Vercel serverless functions in `api/`.
 
+**Doctors are Mexican, for now.** Patients come from the US; the doctors we work with are on the Mexican side (Juárez, Tijuana). No US doctors are used for now (decided 17 Dec 2026): build doctor-side work (claims, verification, onboarding, outreach, badges) for Mexican doctors only. The database still holds US listings; leave them in place unless someone asks.
+
 ## Where things are
 
 | Path | What |

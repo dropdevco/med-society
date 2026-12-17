@@ -96,11 +96,18 @@ select 'on: cap 0 never applies' as check,
 do $$ begin perform public.claim_auto_record('00000000-0000-4000-8000-0000000000c4', null, 'live', 'v', 'approve');
   raise exception 'bad mode accepted'; exception when invalid_parameter_value then raise notice 'ok: unknown mode refused'; end $$;
 
+select 'digest: pending claims, oldest first, with the rule verdict' as check,
+  jsonb_array_length(public.claim_pending_digest() -> 'pending') = 3
+  and public.claim_pending_digest() -> 'pending' -> 0 ->> 'provider_name' is not null
+  and not (public.claim_pending_digest()::text ~ '@|1234567') as ok;
+
 -- ── Who may call what ───────────────────────────────────────────────────────
 set role authenticated;
 select set_config('test.uid', '00000000-0000-4000-8000-0000000000a2', false);
 do $$ begin perform public.claim_auto_record('00000000-0000-4000-8000-0000000000c2', '2026-12-17 10:00:00+00', 'on', 'v', 'approve');
   raise exception 'a user granted themselves a listing'; exception when insufficient_privilege then raise notice 'ok: users cannot record verdicts'; end $$;
+do $$ begin perform public.claim_pending_digest();
+  raise exception 'a user read the digest'; exception when insufficient_privilege then raise notice 'ok: users cannot read the digest'; end $$;
 do $$ begin perform public.claim_auto_facts('00000000-0000-4000-8000-0000000000c1');
   raise exception 'a user read claim facts'; exception when insufficient_privilege then raise notice 'ok: users cannot read facts'; end $$;
 do $$ begin perform public.admin_claim_undo_auto('00000000-0000-4000-8000-0000000000c1', 'not an admin trying');

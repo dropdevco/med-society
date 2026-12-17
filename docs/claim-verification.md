@@ -53,6 +53,7 @@ Every step is e-mailed through GHL (`api/claim-notify.ts`, migration `0048_claim
 | same | Team (`CLAIM_NOTIFY_TO`) | A claim is waiting, with a link to /admin?tab=claims. Never the documents |
 | Ask for more | Claimant | Your message, and a link to answer and upload |
 | Approved (by a person or by the rules) | Claimant | Congratulations; links to the listing and the dashboard; first steps: photos, hours, services, plans |
+| Every day at 15:00 UTC, if any claim is waiting for review | Team (`CLAIM_NOTIFY_TO`) | Each waiting claim (listing, name, days waiting, the rules' verdict), oldest first; nothing is sent when the queue is empty |
 | Auto-approved | Team (`CLAIM_NOTIFY_TO`) | A claim was approved automatically; audit or undo it in /admin?tab=claims |
 | Rejected | Claimant | Your reason, and that they may try again after 30 days |
 
