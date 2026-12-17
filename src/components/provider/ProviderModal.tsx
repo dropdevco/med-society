@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
+import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { useProvider } from '../../hooks/useProvider';
 import { ProviderView } from './ProviderView';
+import { ProviderUnavailable } from './ProviderUnavailable';
 import { usePageMeta } from '../../hooks/usePageMeta';
-import { LogoMark } from '../brand/Logo';
 import { IconClose } from '../icons/Icons';
 
 /** Keep in sync with the `ms-pm-out` animation duration in index.css. */
@@ -26,7 +26,7 @@ const FOCUSABLE =
 export function ProviderModal() {
     const { t } = useTranslation();
     const { providerId } = useParams<{ providerId: string }>();
-    const { provider, loading } = useProvider(providerId);
+    const { provider, loading, failed, retry } = useProvider(providerId);
     const navigate = useNavigate();
     const location = useLocation();
 
@@ -170,29 +170,7 @@ export function ProviderModal() {
                         {loading ? (
                             <ModalSkeleton />
                         ) : !provider ? (
-                            <div style={{ maxWidth: 420, margin: '2.5rem auto 1rem', textAlign: 'center' }}>
-                                <div style={{ display: 'flex', justifyContent: 'center', marginBottom: '1rem', color: 'var(--gray-500)' }}>
-                                    <LogoMark size={36} />
-                                </div>
-                                <p style={{ fontSize: '1.05rem', fontWeight: 800, marginBottom: '0.5rem' }}>
-                                    {t('providerPage.notFoundTitle')}
-                                </p>
-                                <p style={{ fontSize: '0.9rem', color: 'var(--gray-400)', marginBottom: '1.5rem', lineHeight: 1.55 }}>
-                                    {t('providerPage.notFoundBody')}
-                                </p>
-                                <Link
-                                    to="/"
-                                    className="press"
-                                    style={{
-                                        display: 'inline-flex', padding: '0.7rem 1.4rem',
-                                        borderRadius: 'var(--radius-pill)', background: 'var(--brand)',
-                                        color: 'var(--on-brand)', fontWeight: 700, fontSize: '0.9rem',
-                                        textDecoration: 'none',
-                                    }}
-                                >
-                                    {t('providerPage.backToDirectory')}
-                                </Link>
-                            </div>
+                            <ProviderUnavailable failed={failed} onRetry={retry} compact />
                         ) : (
                             <ProviderView provider={provider} titleId="ms-pm-title" />
                         )}

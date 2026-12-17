@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import type { Provider } from '../types/provider';
 import { supabase } from '../lib/supabase';
 import { fetchProviderRow } from '../lib/providerRead';
@@ -8,8 +8,21 @@ import { loadProvider } from '../utils/directoryFallback';
 
 interface ProviderResult {
     id: string;
+    /** Which try this result belongs to; a retry bumps it so the page shows the skeleton again. */
+    attempt: number;
     /** null once the fetch has settled and found nothing — distinct from "not fetched yet". */
     provider: Provider | null;
+    /** The read failed (offline, throttled, server error): "try again", not "not found". */
+    failed: boolean;
+}
+
+export interface UseProvider {
+    provider: Provider | null;
+    loading: boolean;
+    /** True when the read failed and nothing could be shown; `provider` is null. */
+    failed: boolean;
+    /** Read the provider again (after `failed`). */
+    retry: () => void;
 }
 
 /**
@@ -29,8 +42,10 @@ interface ProviderResult {
  * deriving it sidesteps that entirely: state changes only ever happen inside
  * the `.then` callback below.
  */
-export function useProvider(id: string | undefined): { provider: Provider | null; loading: boolean } {
+export function useProvider(id: string | undefined): UseProvider {
     const [result, setResult] = useState<ProviderResult | null>(null);
+    const [attempt, setAttempt] = useState(0);
+    const retry = useCallback(() => setAttempt((n) => n + 1), []);
 
     useEffect(() => {
         if (!id) return;
@@ -43,14 +58,14 @@ export function useProvider(id: string | undefined): { provider: Provider | null
         // effect body. The sample clinic for an id stands in only under
         // `vite dev`; on the live site it is "not found".
         loadProvider(id, supabase ? fetchProviderRow : null, normalizeProvider, mockProviders, import.meta.env.DEV)
-            .then((provider) => {
-                if (live) setResult({ id, provider });
+            .then(({ provider, failed }) => {
+                if (live) setResult({ id, attempt, provider, failed });
             });
 
         return () => { live = false; };
-    }, [id]);
+    }, [id, attempt]);
 
-    const loading = !id ? false : result?.id !== id;
-    const provider = result && result.id === id ? result.provider : null;
-    return { provider, loading };
+    const current = result && result.id === id && result.attempt === attempt ? result : null;
+    const loading = !id ? false : current === null;
+    return { provider: current?.provider ?? null, loading, failed: current?.failed ?? false, retry };
 }

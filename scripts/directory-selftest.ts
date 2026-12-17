@@ -7,6 +7,7 @@ import { randomUUID } from 'node:crypto';
 import { readAllByKeyset, sliceBounds, type KeysetPage } from '../src/utils/keysetPages';
 import { insurerSections, isUsPlan } from '../src/utils/insurers';
 import { loadProvider, loadRegion, rowsAfterLoadFailure } from '../src/utils/directoryFallback';
+import { profileLoadFailedCopy } from '../src/utils/profileLoadCopy';
 
 let failures = 0;
 const check = (label: string, ok: boolean, detail?: unknown) => {
@@ -123,12 +124,38 @@ await (async () => {
     const none = async () => null;
     const fails = async (): Promise<{ id: string; name: string } | null> => { throw new Error('offline'); };
     const real = async (id: string) => ({ id, name: 'Real clinic' });
-    check('provider page, live site, sample id not in the database: not found', (await loadProvider('ep-001', none, norm, sample, false)) === null);
-    check('provider page, live site, read fails: not found', (await loadProvider('ep-001', fails, norm, sample, false)) === null);
-    check('provider page, live site, no client: not found', (await loadProvider('ep-001', null, norm, sample, false)) === null);
-    check('provider page, live site, real row: shown', (await loadProvider('x-1', real, norm, sample, false))?.name === 'Real clinic');
-    check('provider page, local dev, sample id: sample clinic', (await loadProvider('ep-001', none, norm, sample, true))?.name === 'Sample clinic');
-    check('provider page, local dev, no client: sample clinic', (await loadProvider('ep-001', null, norm, sample, true))?.name === 'Sample clinic');
+    const throttled = async (): Promise<{ id: string; name: string } | null> => { throw Object.assign(new Error('rate limited'), { status: 429 }); };
+    const notFound = (r: { provider: unknown; failed: boolean }) => r.provider === null && !r.failed;
+    const tryAgain = (r: { provider: unknown; failed: boolean }) => r.provider === null && r.failed;
+    check('provider page, live site, sample id not in the database: not found', notFound(await loadProvider('ep-001', none, norm, sample, false)));
+    check('provider page, live site, no client: not found', notFound(await loadProvider('ep-001', null, norm, sample, false)));
+    // A failed read is not proof the listing is gone: the page says "try
+    // again" with a retry button, never "not found" (and never a sample clinic).
+    check('provider page, live site, read fails: try again, not "not found"', tryAgain(await loadProvider('ep-001', fails, norm, sample, false)));
+    check('provider page, live site, throttled (429): try again', tryAgain(await loadProvider('x-1', throttled, norm, sample, false)));
+    let calls = 0;
+    const flaky = async (id: string) => { calls += 1; if (calls === 1) throw new Error('offline'); return { id, name: 'Real clinic' }; };
+    check('provider page, retry after a failure: first try fails', tryAgain(await loadProvider('x-1', flaky, norm, sample, false)));
+    const second = await loadProvider('x-1', flaky, norm, sample, false);
+    check('provider page, retry after a failure: second try shows the clinic', second.provider?.name === 'Real clinic' && !second.failed);
+    const shown = await loadProvider('x-1', real, norm, sample, false);
+    check('provider page, live site, real row: shown', shown.provider?.name === 'Real clinic' && !shown.failed);
+    check('provider page, local dev, sample id: sample clinic', (await loadProvider('ep-001', none, norm, sample, true)).provider?.name === 'Sample clinic');
+    check('provider page, local dev, no client: sample clinic', (await loadProvider('ep-001', null, norm, sample, true)).provider?.name === 'Sample clinic');
+    const devFails = await loadProvider('ep-001', fails, norm, sample, true);
+    check('provider page, local dev, read fails, sample id: sample clinic, no retry', devFails.provider?.name === 'Sample clinic' && !devFails.failed);
+    check('provider page, local dev, read fails, real id: try again', tryAgain(await loadProvider('x-1', fails, norm, sample, true)));
+})();
+
+(() => {
+    // The "couldn't load" words exist in both languages and are not the same text.
+    const en = profileLoadFailedCopy('en');
+    const es = profileLoadFailedCopy('es-MX');
+    const filled = (c: typeof en) => c.title.trim() !== '' && c.body.trim() !== '' && c.retry.trim() !== '';
+    check('profile load failure copy: English filled', filled(en));
+    check('profile load failure copy: Spanish filled', filled(es));
+    check('profile load failure copy: Spanish is not the English text', es.title !== en.title && es.retry !== en.retry);
+    check('profile load failure copy: unknown language falls back to English', profileLoadFailedCopy(undefined) === en);
 })();
 
 console.log(failures ?`\n${failures} check(s) FAILED` : '\nall checks passed');
