@@ -27,6 +27,8 @@ Why the third check matters: cédulas are public. Anyone can look up a doctor's 
 
 If the listing has no phone or email, or the number is dead, you may approve without check 3. You must then write an internal note (at least 20 characters) saying what you did instead, for example a video call with the doctor holding their cédula, or the clinic's website listing the claimant.
 
+**Not in effect yet.** Everything from here to the end of this section describes `0081_claims_and_contacts.sql`, which is written and tested but held (Isaac, 16 Dec 2026: claim review stays as it is for now). Until it is applied, claims are reviewed with the three checks above, and the review screen works as before.
+
 **When the listing's own contacts can't confirm a claim** (migration `0081_claims_and_contacts.sql`). The review screen warns, and the database refuses check 3 through them, when someone involved could answer those contacts:
 - the phone or email was set or changed by a user rather than our import (a clinic's "Create profile" copies the clinic's phone onto the new doctor listing);
 - the listing was self-listed;
