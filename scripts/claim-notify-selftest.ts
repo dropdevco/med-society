@@ -54,6 +54,10 @@ check('review note and listing name are escaped', !hostile.html.includes('<img s
 check('needs_info: shows the reviewer note', renderEmail({ ...base, kind: 'claimant_needs_info', review_note: 'Need a clearer INE' }, 'https://medsociety.one').html.includes('Need a clearer INE'));
 check('rejected: mentions the 30-day wait', renderEmail({ ...base, kind: 'claimant_rejected', review_note: 'x' }, 'https://medsociety.one').html.includes('30'));
 check('approved: links to the dashboard', renderEmail({ ...base, kind: 'claimant_approved' }, 'https://medsociety.one').html.includes('/dashboard'));
+const approved = renderEmail({ ...base, kind: 'claimant_approved' }, 'https://medsociety.one').html;
+check('approved: tells them to invite their team from the Team tab, in both languages, instead of more claims',
+    approved.includes('Invite them from the Team tab') && approved.includes('pestaña Equipo')
+    && approved.includes('a claim of their own') && approved.includes('su propia solicitud'));
 const team = renderEmail({ ...base, kind: 'team_new_claim' }, 'https://medsociety.one');
 check('team: links to the admin queue', team.html.includes('/admin?tab=claims'));
 check('no name: neutral greeting', renderEmail({ ...base, legal_name: null }, 'https://medsociety.one').html.includes('Hola:'));

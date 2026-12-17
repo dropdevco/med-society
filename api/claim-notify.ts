@@ -172,9 +172,12 @@ export function renderEmail(e: QueuedEmail, site: string): { subject: string; ht
             return {
                 subject: subj(`${listing} ya es tuyo en MedSociety`, `${listing} is now yours on MedSociety`),
                 html: page(pick(
-                    { heading: 'Solicitud aprobada', paragraphs: [hiEs, `Verificamos tu solicitud. Ya administras ${listing}: actualiza fotos, horarios, servicios y tu información de contacto desde tu panel.`],
+                    // One claim per listing (docs/claim-verification.md): everyone else joins by invite.
+                    { heading: 'Solicitud aprobada', paragraphs: [hiEs, `Verificamos tu solicitud. Ya administras ${listing}: actualiza fotos, horarios, servicios y tu información de contacto desde tu panel.`,
+                        '¿Alguien más de tu equipo necesita acceso, como recepción u otro administrador? Invítalo desde la pestaña Equipo de tu panel. No hace falta que envíe su propia solicitud.'],
                       button: { label: 'Ir a mi panel', href: `${site}/dashboard` } },
-                    { heading: 'Claim approved', paragraphs: [hiEn, `We verified your claim. You now manage ${listing}: update photos, hours, services and contact details from your dashboard.`],
+                    { heading: 'Claim approved', paragraphs: [hiEn, `We verified your claim. You now manage ${listing}: update photos, hours, services and contact details from your dashboard.`,
+                        'Does anyone else on your team need access, such as the front desk or another administrator? Invite them from the Team tab of your dashboard. They don\'t need to send a claim of their own.'],
                       button: { label: 'Go to my dashboard', href: `${site}/dashboard` } },
                 )),
             };
