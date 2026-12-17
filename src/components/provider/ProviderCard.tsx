@@ -6,6 +6,7 @@ import type { Provider } from '../../types/provider';
 import { hueOf } from '../../utils/images';
 import { usePortraitPhoto } from '../../hooks/usePortraitPhoto';
 import { ratingOf, ratingSource } from '../../utils/rating';
+import { noReviewsYet, unratedLabel } from '../../utils/unratedLabel';
 import { formatPrice } from '../../utils/currency';
 import {
     IconStar, IconMapPin, IconChevronRight, IconPromoted,
@@ -336,17 +337,18 @@ export function RatingBadge({ provider, size = 'compact' }: {
     provider: Provider;
     size?: 'compact' | 'full';
 }) {
-    const { t } = useTranslation();
+    const { t, i18n } = useTranslation();
     const rating = ratingOf(provider);
 
     if (rating === null) {
+        // "New" only for self-listed clinics; an unrated import is not new.
         return (
             <span style={{
                 display: 'flex', alignItems: 'center', gap: '0.28rem',
                 fontSize: '0.82rem', flexShrink: 0, color: 'var(--gray-400)',
                 fontWeight: 600,
             }}>
-                {t('card.unrated')}
+                {unratedLabel(provider) === 'new' ? t('card.unrated') : noReviewsYet(i18n.language)}
             </span>
         );
     }

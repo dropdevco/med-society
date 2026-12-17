@@ -2,6 +2,7 @@ import { useTranslation } from 'react-i18next';
 import { SaveButton } from './SaveButton';
 import type { Provider } from '../../types/provider';
 import { ratingOf } from '../../utils/rating';
+import { unratedLabel } from '../../utils/unratedLabel';
 import { hueOf } from '../../utils/images';
 import { usePortraitPhoto } from '../../hooks/usePortraitPhoto';
 import { formatPrice } from '../../utils/currency';
@@ -147,7 +148,9 @@ export function ProviderTile({ provider, onClick, priority = false }: ProviderTi
                             {provider.name}
                         </p>
                         {/* A tile is narrow enough that "New" is the whole badge,
-                            but printing 0.0 here was the same lie as on the card. */}
+                            but printing 0.0 here was the same lie as on the card.
+                            "New" only for self-listed clinics: an unrated import is
+                            not new, and the slot stays empty for it. */}
                         {rating !== null ? (
                             <span style={{
                                 display: 'flex', alignItems: 'center', gap: '0.22rem',
@@ -156,14 +159,14 @@ export function ProviderTile({ provider, onClick, priority = false }: ProviderTi
                                 <IconStar size={13} filled style={{ color: 'var(--star)' }} />
                                 <strong style={{ fontWeight: 700 }}>{rating.toFixed(1)}</strong>
                             </span>
-                        ) : (
+                        ) : unratedLabel(provider) === 'new' ? (
                             <span style={{
                                 fontSize: '0.74rem', flexShrink: 0, fontWeight: 700,
                                 color: 'var(--gray-500)',
                             }}>
                                 {t('card.new')}
                             </span>
-                        )}
+                        ) : null}
                     </div>
 
                     <p style={{
