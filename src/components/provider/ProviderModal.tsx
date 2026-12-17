@@ -26,7 +26,7 @@ const FOCUSABLE =
 export function ProviderModal() {
     const { t } = useTranslation();
     const { providerId } = useParams<{ providerId: string }>();
-    const { provider, loading, failed, retry } = useProvider(providerId);
+    const { provider, loading, failed, retry, retried } = useProvider(providerId);
     const navigate = useNavigate();
     const location = useLocation();
 
@@ -170,9 +170,9 @@ export function ProviderModal() {
                         {loading ? (
                             <ModalSkeleton />
                         ) : !provider ? (
-                            <ProviderUnavailable failed={failed} onRetry={retry} compact />
+                            <ProviderUnavailable failed={failed} onRetry={retry} compact focusRetry={retried} />
                         ) : (
-                            <ProviderView provider={provider} titleId="ms-pm-title" />
+                            <ProviderView provider={provider} titleId="ms-pm-title" focusTitle={retried} />
                         )}
                     </div>
                 </div>

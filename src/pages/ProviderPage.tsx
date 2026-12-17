@@ -18,7 +18,7 @@ const NAV_HEIGHT = 68;
 export function ProviderPage() {
     const { t } = useTranslation();
     const { providerId } = useParams<{ providerId: string }>();
-    const { provider, loading, failed, retry } = useProvider(providerId);
+    const { provider, loading, failed, retry, retried } = useProvider(providerId);
     const navigate = useNavigate();
     const location = useLocation();
 
@@ -48,7 +48,7 @@ export function ProviderPage() {
     if (!provider) {
         return (
             <main className="ms-page" id="main-content" style={{ paddingTop: NAV_HEIGHT }}>
-                <ProviderUnavailable failed={failed} onRetry={retry} />
+                <ProviderUnavailable failed={failed} onRetry={retry} focusRetry={retried} />
             </main>
         );
     }
@@ -67,7 +67,7 @@ export function ProviderPage() {
                 >
                     <IconChevronLeft size={16} weight={2} /> {t('providerPage.backToResults')}
                 </button>
-                <ProviderView provider={provider} />
+                <ProviderView provider={provider} focusTitle={retried} />
             </div>
         </main>
     );

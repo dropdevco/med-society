@@ -5,16 +5,7 @@ import { fetchProviderRow } from '../lib/providerRead';
 import { normalizeProvider } from '../utils/normalizeProvider';
 import { mockProviders } from '../data/providers';
 import { loadProvider } from '../utils/directoryFallback';
-
-interface ProviderResult {
-    id: string;
-    /** Which try this result belongs to; a retry bumps it so the page shows the skeleton again. */
-    attempt: number;
-    /** null once the fetch has settled and found nothing — distinct from "not fetched yet". */
-    provider: Provider | null;
-    /** The read failed (offline, throttled, server error): "try again", not "not found". */
-    failed: boolean;
-}
+import { providerLoadState, type SettledProvider } from '../utils/providerLoadState';
 
 export interface UseProvider {
     provider: Provider | null;
@@ -23,6 +14,8 @@ export interface UseProvider {
     failed: boolean;
     /** Read the provider again (after `failed`). */
     retry: () => void;
+    /** The settled result answers a Try again press for this id: move focus to it. */
+    retried: boolean;
 }
 
 /**
@@ -43,9 +36,13 @@ export interface UseProvider {
  * the `.then` callback below.
  */
 export function useProvider(id: string | undefined): UseProvider {
-    const [result, setResult] = useState<ProviderResult | null>(null);
+    const [result, setResult] = useState<SettledProvider | null>(null);
     const [attempt, setAttempt] = useState(0);
-    const retry = useCallback(() => setAttempt((n) => n + 1), []);
+    const [retriedId, setRetriedId] = useState<string | null>(null);
+    const retry = useCallback(() => {
+        setRetriedId(id ?? null);
+        setAttempt((n) => n + 1);
+    }, [id]);
 
     useEffect(() => {
         if (!id) return;
@@ -65,7 +62,5 @@ export function useProvider(id: string | undefined): UseProvider {
         return () => { live = false; };
     }, [id, attempt]);
 
-    const current = result && result.id === id && result.attempt === attempt ? result : null;
-    const loading = !id ? false : current === null;
-    return { provider: current?.provider ?? null, loading, failed: current?.failed ?? false, retry };
+    return { ...providerLoadState(id, attempt, result, retriedId), retry };
 }

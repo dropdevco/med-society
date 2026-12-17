@@ -8,6 +8,8 @@ import { readAllByKeyset, sliceBounds, type KeysetPage } from '../src/utils/keys
 import { insurerSections, isUsPlan } from '../src/utils/insurers';
 import { loadProvider, loadRegion, rowsAfterLoadFailure } from '../src/utils/directoryFallback';
 import { profileLoadFailedCopy } from '../src/utils/profileLoadCopy';
+import { providerLoadState } from '../src/utils/providerLoadState';
+import type { Provider } from '../src/types/provider';
 
 let failures = 0;
 const check = (label: string, ok: boolean, detail?: unknown) => {
@@ -145,6 +147,31 @@ await (async () => {
     const devFails = await loadProvider('ep-001', fails, norm, sample, true);
     check('provider page, local dev, read fails, sample id: sample clinic, no retry', devFails.provider?.name === 'Sample clinic' && !devFails.failed);
     check('provider page, local dev, read fails, real id: try again', tryAgain(await loadProvider('x-1', fails, norm, sample, true)));
+})();
+
+(() => {
+    // What useProvider returns (src/hooks/useProvider.ts spreads
+    // providerLoadState). `retried` is what moves focus after Try again: to
+    // the profile title on success, back to Try again on a second failure.
+    // Without it, the pressed button is unmounted and focus falls to <body>.
+    const doc = { id: 'x-1', name: 'Real clinic' } as unknown as Provider;
+    const failedFirst = { id: 'x-1', attempt: 0, provider: null, failed: true };
+    const s0 = providerLoadState('x-1', 0, failedFirst, null);
+    check('retry focus, first load fails: try again shown, focus left alone', s0.failed && !s0.loading && !s0.retried, s0);
+    // Try again pressed: attempt 1, retriedId 'x-1', old result is stale.
+    const s1 = providerLoadState('x-1', 1, failedFirst, 'x-1');
+    check('retry focus, while the retry loads: skeleton, nothing to focus yet', s1.loading && !s1.retried, s1);
+    const s2 = providerLoadState('x-1', 1, { id: 'x-1', attempt: 1, provider: doc, failed: false }, 'x-1');
+    check('retry focus, retry succeeds: profile shown, focus moves to it', s2.provider === doc && !s2.loading && s2.retried, s2);
+    const s3 = providerLoadState('x-1', 1, { id: 'x-1', attempt: 1, provider: null, failed: true }, 'x-1');
+    check('retry focus, retry fails again: try again shown, focus moves back to it', s3.failed && !s3.loading && s3.retried, s3);
+    // After a retry, opening another profile is a fresh load, not a retry.
+    const s4 = providerLoadState('y-2', 1, { id: 'y-2', attempt: 1, provider: doc, failed: false }, 'x-1');
+    check('retry focus, another profile opened after a retry: focus left alone', s4.provider === doc && !s4.retried, s4);
+    const s5 = providerLoadState('x-1', 0, { id: 'x-1', attempt: 0, provider: doc, failed: false }, null);
+    check('retry focus, plain load: focus left alone', s5.provider === doc && !s5.retried, s5);
+    const s6 = providerLoadState(undefined, 0, null, null);
+    check('retry focus, no id: not loading, nothing to focus', !s6.loading && !s6.retried && s6.provider === null, s6);
 })();
 
 (() => {
