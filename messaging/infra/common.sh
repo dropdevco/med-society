@@ -52,7 +52,20 @@ on_server() {
 set_paused() { # on | off
     aws_ ssm put-parameter --name /medsociety/messaging/MESSAGING_PAUSED --type String --value "$1" --overwrite >/dev/null
 }
-paused_setting() { aws_ ssm get-parameter --name /medsociety/messaging/MESSAGING_PAUSED --query Parameter.Value --output text 2>/dev/null || echo off; }
+# A plain setting's value: "off" when it isn't set, "unknown" when AWS refuses to say.
+# The error is kept apart from the value, so a warning the CLI prints never changes the answer.
+setting() { # name
+    local err value; err=$(mktemp)
+    if value=$(aws_ ssm get-parameter --name "/medsociety/messaging/$1" --query Parameter.Value --output text 2>"$err"); then
+        printf '%s\n' "$value"
+    elif grep -q ParameterNotFound "$err"; then
+        echo off
+    else
+        echo unknown
+    fi
+    rm -f "$err"
+}
+paused_setting() { setting MESSAGING_PAUSED; }
 api_answer() { # the health answer and its status, e.g. {"ok":true} 200; or unreachable
     local r
     if r=$(curl -s --max-time 5 -w ' %{http_code}' "https://$(out ApiDomain)/v1/health"); then printf '%s\n' "$r"; else echo unreachable; fi

@@ -92,6 +92,16 @@ export async function signInWithGoogle(redirectTo: string): Promise<AuthResult> 
     return { error: error?.message ?? null };
 }
 
+/**
+ * Signed in, but the email isn't confirmed yet. The message box (api/inquiry.ts) and messaging
+ * refuse such an account with the same 401 as a missing session, so screens use this to say
+ * "confirm your email" instead of sending someone already signed in back to sign in.
+ * Anonymous accounts don't count: they have no email to confirm.
+ */
+export function emailUnconfirmed(user: { email_confirmed_at?: string | null; is_anonymous?: boolean } | null | undefined): boolean {
+    return !!user && user.is_anonymous !== true && !user.email_confirmed_at;
+}
+
 /** Whether this browser can do a passkey ceremony at all. */
 export function supportsPasskeys(): boolean {
     return typeof window !== 'undefined' && 'PublicKeyCredential' in window && !isEmbeddedBrowser();

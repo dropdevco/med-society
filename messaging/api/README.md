@@ -78,9 +78,9 @@ The API runs in one of two modes, chosen when it starts. They never mix.
 
 **Normal mode, what the API checks.** It uses the person's own token and Supabase's public key, never the admin key, to read:
 
-1. The user, from Supabase sign-in. A rejected or expired token is a 401.
+1. The user, from Supabase sign-in. A rejected or expired token is a 401, and so is an anonymous sign-in or an account whose e-mail was never confirmed (as the site's own message box, `api/inquiry.ts`): they cost nothing to make, and would get round every per-person limit.
 2. The listings they run, as owner or front desk (`provider_owners`).
-3. Doctors' listings that one of their clinics manages (active, managed `clinic_practitioners` links).
+3. Doctors' listings that one of their clinics manages (active, managed `clinic_practitioners` links), only where the managing clinic is live and the managed listing is one doctor's own (not a clinic, no doctors of its own). Other managed links are ignored, whatever Supabase allowed when they were made.
 4. Which of the listings they own are doctors' listings, and the clinics those doctors are actively linked to.
 
 The answer is kept for up to 60 seconds per token, and never longer than the token itself lives. A team member or clinic link removed in Supabase therefore stops working within a minute. If Supabase cannot be reached, the request fails with 503; it is never answered with less checking.
@@ -128,7 +128,7 @@ In the demo data you can tell them apart at a glance: listing IDs start with `c1
 
 Tells you whether the API is running and can reach the messaging database. Use it to check a setup before anything else.
 
-**Parameters.** None. No sign-in needed.
+**Parameters.** None. No sign-in needed. The database's answer is remembered for 2 seconds (a failure isn't), so a flood of health checks can't take the connections real requests need.
 
 **Result.**
 
@@ -612,7 +612,7 @@ Clinic staff appear only as listing ids (`doctorListingId`), never by account or
 
 ### POST /v1/me/erasure
 
-**What it does.** Schedules the deletion `delayDays` (7) from now and answers like `GET /v1/me/erasure`. Asking again changes nothing. When it is due, the hourly sweep (`erase_due()`) deletes, for every clinic:
+**What it does.** Schedules the deletion `delayDays` (7) from now and answers like `GET /v1/me/erasure`. Asking again changes nothing. When it is due, the hourly sweep deletes (`erase_one()`, each request in a transaction of its own with a 5-minute limit, so a large one can't undo the others), for every clinic:
 
 - their conversations, with every message (team notes and taken-back texts included), care team, history, read marker and alert;
 - their summaries, with every entry and check;
@@ -1391,7 +1391,7 @@ Nobody else is told: a doctor hears only when mentioned or added, on the care te
 
 **How often.** One alert per conversation and recipient until they open it; writing again is not a second alert. Opening means marking it read, which the screen does once when a conversation is opened even with nothing unread, or answering in it. No alert while the one it is for has the conversation open in a tab that is in view: for the front desk, someone on the team; for a doctor, that doctor. The front desk looking doesn't stop a mentioned doctor from being told. Adding a doctor who is already on the care team tells nobody. An urgent mark is the exception: it is told at once when a message is newly marked, even with an alert already waiting and even while someone has the conversation open, since whoever is on call may not be the one looking. Once per conversation in 10 minutes: a second mark within them tells nobody again. Marking a message already marked tells nobody.
 
-**How many.** A first message to a listing alerts it, so an account may newly write to at most 10 listings a day (429 `rate_limited`); listings it already writes to are not counted. Whatever happens, one recipient gets at most 60 alerts an hour (urgent alerts are counted apart: at most 30 an hour to one recipient and once per conversation in 10 minutes, so a busy hour of other alerts never stops one); one phone number or e-mail address gets at most 90 an hour, whoever it is a contact for. Each alert is counted once however many of the recipient's contacts it went to; past that, alerts are not recorded until the hour has gone by, and the API logs that one was held back (by request id only). An alert that failed, or that a restart left unsent, doesn't count as already told, so the next message alerts again. Only the person whose action queued an alert records what became of it.
+**How many.** A first message to a listing alerts it, so an account may newly write to at most 10 listings a day (429 `rate_limited`); listings it already writes to are not counted. Whatever happens, one recipient gets at most 60 alerts an hour from one clinic's conversations (urgent alerts are counted apart: at most 30 an hour to one recipient and once per conversation in 10 minutes, so a busy hour of other alerts never stops one); one phone number or e-mail address, however it is written (+52 656…, 0052 656… and 656… are one number; case and a +tag make no other inbox), gets at most 90 an hour from one clinic's conversations, and 300 from all clinics together. The 90 is the clinic's own, so a clinic that types in another clinic's number uses up only its own; urgent alerts don't count against it, and may go on to 360 together, so the last 60 of the hour are kept for them. When a ceiling holds an alert back the API logs it, and says when nobody was told. A clinic's own contacts reaching a ceiling don't send its alerts on to its public listing's phone or e-mail: those are only for a listing that keeps no contacts. When Supabase can't give a listing's phone and e-mail at that moment, nothing is recorded and the API logs that the alert wasn't sent, so the next message tries again. A listing can't keep the same contact twice in two spellings (409 `already_added`). Until contacts are confirmed (open question M29), 300 an hour is the most anyone can be sent through us. Each alert is counted once however many of the recipient's contacts it went to; past that, alerts are not recorded until the hour has gone by, and the API logs that one was held back (by request id only). An alert that failed, or that a restart left unsent, doesn't count as already told, so the next message alerts again. Only the person whose action queued an alert records what became of it.
 
 ### GET /v1/listings/:id/alerts
 

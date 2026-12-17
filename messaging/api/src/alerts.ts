@@ -127,7 +127,8 @@ export async function addContact(
         row = (await tx.query<ContactRow>(
             `insert into messaging.alert_contacts (owner_kind, owner_id, channel, value, label, added_by)
              values ('listing', $1, $2, $3, $4, messaging.app_user())
-             on conflict (owner_kind, owner_id, channel, value) do nothing
+             -- Also the same number or inbox written another way (alert_contacts_one_per_key).
+             on conflict do nothing
              returning id, channel, value, label, urgent, created_at`,
             [listingId, input.channel, input.value, input.label],
         )).rows[0];
@@ -167,7 +168,11 @@ export async function removeContact(tx: Tx, ctx: RequestContext, requestId: stri
     return { ok: true };
 }
 
-interface Queued { status: 'queued' | 'waiting' | 'needs_listing' | 'nowhere' | 'nothing_new' | 'capped'; listingId: string; clinicId: string; alerts?: AlertToSend[] }
+interface Queued {
+    status: 'queued' | 'waiting' | 'needs_listing' | 'nowhere' | 'nothing_new' | 'capped'; listingId: string; clinicId: string; alerts?: AlertToSend[];
+    /** One or more places were held back by the clinic's hourly ceiling for one number or inbox. */
+    limited?: boolean;
+}
 
 type AlertApp = { db: Db; listings: ListingDirectory; doctors?: ClinicDoctors; presence: Presence; sender?: AlertSender | null; sendInline?: boolean };
 
@@ -199,11 +204,21 @@ export async function queueAlert(
             // The recipient keeps no alert contacts: their public listing's phone and e-mail,
             // and for a doctor with neither, the clinic's as the last resort.
             const onListing = await app.listings.contacts(out.listingId);
-            const onClinic = onListing.length === 0 && out.listingId !== out.clinicId ? await app.listings.contacts(out.clinicId) : null;
+            const onClinic = onListing?.length === 0 && out.listingId !== out.clinicId ? await app.listings.contacts(out.clinicId) : null;
+            // Supabase couldn't say where the listing's alerts go. Nothing is recorded, so the next
+            // message tries again, and the log says so (by request id only): never silently nowhere.
+            if (onListing === null || (onListing.length === 0 && out.listingId !== out.clinicId && onClinic === null)) {
+                console.warn(`[messaging] ${requestId} alert not sent: the listing's contacts couldn't be read from Supabase`);
+                return 'failed';
+            }
             out = await ask(onListing, onClinic);
         }
         // Held back by the hourly ceiling: said in the log (by request id only), so it is never silent.
         if (out.status === 'capped') console.warn(`[messaging] ${requestId} alert held back: 60 an hour already went to that recipient`);
+        if (out.limited) {
+            console.warn(`[messaging] ${requestId} alert held back for one or more numbers or inboxes: 90 an hour from this clinic already went there`
+                + (out.status === 'nowhere' ? '; nobody was told' : ''));
+        }
         // Sending takes a second or two with GHL, so the person who wrote is not kept
         // waiting for it (unless asked to, in tests).
         if (out.status === 'queued' && app.sender && out.alerts?.length) {

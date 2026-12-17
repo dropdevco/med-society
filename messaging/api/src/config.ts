@@ -61,6 +61,10 @@ export interface Config {
     } | null;
 }
 
+/** What a test recipient must look like (settings.sh checks the same before saving one). */
+const TEST_EMAIL = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
+const TEST_PHONE = /^\+?\d{8,15}$/;
+
 /** The MedSociety GHL sub-account, as the site's own functions default to it. */
 const GHL_LOCATION = 'HkBNfpRezC5hRkWJaeSx';
 
@@ -75,7 +79,10 @@ export function loadLocalEnv(path: string, only?: readonly string[], env: NodeJS
         const m = /^\s*([A-Z0-9_]+)\s*=\s*(.*?)\s*$/.exec(line);
         if (!m || (only && !only.includes(m[1]!))) continue;
         const value = m[2]!.replace(/^(['"])(.*)\1$/, '$2');
-        if (value && env[m[1]!] === undefined) env[m[1]!] = value;
+        // The two test-recipient keys are kept even when empty: present-but-unusable makes loadConfig
+        // refuse to start, while absent would mean "no test recipient" and send live alerts.
+        const keepEmpty = m[1] === 'MESSAGING_ALERTS_TEST_EMAIL' || m[1] === 'MESSAGING_ALERTS_TEST_PHONE';
+        if ((value || keepEmpty) && env[m[1]!] === undefined) env[m[1]!] = value;
     }
 }
 
@@ -111,6 +118,19 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     const send = text('MESSAGING_ALERTS_SEND') === 'on';
     const ghlToken = text('GHL_PIT_MEDSOCIETY');
     if (send && !ghlToken) throw new Error('MESSAGING_ALERTS_SEND=on needs GHL_PIT_MEDSOCIETY');
+    // A test recipient that is set but isn't a usable address or number must never read as "no
+    // test recipient": that would send every alert to real clinics and patients. Refuse to start.
+    const testEmail = text('MESSAGING_ALERTS_TEST_EMAIL')?.toLowerCase() ?? null;
+    const testPhone = text('MESSAGING_ALERTS_TEST_PHONE')?.replace(/[\s().-]/g, '') ?? null;
+    if (send) {
+        const set = (key: string) => env[key] !== undefined;
+        if (set('MESSAGING_ALERTS_TEST_EMAIL') && !(testEmail && TEST_EMAIL.test(testEmail))) {
+            throw new Error('MESSAGING_ALERTS_TEST_EMAIL is set but is not an e-mail address: fix it or remove it (bash messaging/infra/settings.sh)');
+        }
+        if (set('MESSAGING_ALERTS_TEST_PHONE') && !(testPhone && TEST_PHONE.test(testPhone))) {
+            throw new Error('MESSAGING_ALERTS_TEST_PHONE is set but is not a phone number (8 to 15 digits, with country code): fix it or remove it (bash messaging/infra/settings.sh)');
+        }
+    }
     // IAM sign-in sends a short-lived pass instead of a password: only over a connection whose
     // certificate is checked, so it can't be handed to anything but the real database.
     const iam = text('MESSAGING_DB_IAM') === 'on';
@@ -136,8 +156,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
         alerts: send && ghlToken ? {
             ghlToken,
             ghlLocation: text('GHL_LOCATION_MEDSOCIETY') ?? GHL_LOCATION,
-            testEmail: text('MESSAGING_ALERTS_TEST_EMAIL')?.toLowerCase() ?? null,
-            testPhone: text('MESSAGING_ALERTS_TEST_PHONE')?.replace(/[\s().-]/g, '') ?? null,
+            testEmail,
+            testPhone,
             whatsappTemplate: text('MESSAGING_ALERTS_WHATSAPP_TEMPLATE'),
             siteUrl: (text('MESSAGING_SITE_URL') ?? 'https://medsociety.one').replace(/\/+$/, ''),
         } : null,

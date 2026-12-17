@@ -5,6 +5,7 @@ import type { Provider } from '../../types/provider';
 import { sendInquiry } from '../../lib/inquiries';
 import { createDraftAutosave, loadDraft, saveDraft } from '../../lib/inquiryDraft';
 import { useSession } from '../../hooks/useSession';
+import { emailUnconfirmed } from '../../lib/auth';
 import { track } from '../../lib/posthog';
 import { providerProps } from '../../utils/analytics';
 import { hueOf, portraitUrlSized } from '../../utils/images';
@@ -22,7 +23,7 @@ const MAX_MESSAGE = 1000;
 /** The character count only appears when the limit is in sight; until then it is noise. */
 const COUNT_FROM = MAX_MESSAGE * 0.8;
 type Status = 'idle' | 'sending' | 'sent' | 'error';
-type ErrorKind = 'server' | 'network' | 'too_many' | 'auth';
+type ErrorKind = 'server' | 'network' | 'too_many' | 'auth' | 'unconfirmed';
 
 /**
  * One-tap openers, like the suggested replies in a messaging app. Each drops a
@@ -165,6 +166,9 @@ export function InquiryForm({ provider, onSent, doctors = [], clinics = [] }: {
     );
     const user = MESSAGING_DEMO ? demoUser : sessionUser;
     const checkingSession = MESSAGING_DEMO ? msg.loading : sessionLoading;
+    // Signed in but not confirmed: a 401 then means "confirm your email", not "sign in again".
+    const unconfirmed = !MESSAGING_DEMO && emailUnconfirmed(sessionUser);
+    const refused: ErrorKind = unconfirmed ? 'unconfirmed' : 'auth';
 
     // Messaging: who receives it. A doctor who works at a clinic is reached through its front desk.
     const [chosenClinic, setChosenClinic] = useState('');
@@ -351,7 +355,7 @@ export function InquiryForm({ provider, onSent, doctors = [], clinics = [] }: {
                 onSent?.();
             } catch (err) {
                 const e = err instanceof MessagingError ? err : new MessagingError(0, 'network');
-                setErrorKind(e.status === 0 ? 'network' : e.status === 401 ? 'auth' : e.status === 429 ? 'too_many' : 'server');
+                setErrorKind(e.status === 0 ? 'network' : e.status === 401 ? refused : e.status === 429 ? 'too_many' : 'server');
                 setStatus('error');
             } finally {
                 inFlight.current = false;
@@ -380,7 +384,7 @@ export function InquiryForm({ provider, onSent, doctors = [], clinics = [] }: {
         } else {
             track('inquiry_failed', { provider_id: provider.id, reason: result.error });
             setErrorKind(
-                result.error === 'network' ? 'network' : result.error === 'too_many' ? 'too_many' : result.error === 'auth' ? 'auth' : 'server',
+                result.error === 'network' ? 'network' : result.error === 'too_many' ? 'too_many' : result.error === 'auth' ? refused : 'server',
             );
             setStatus('error');
         }
@@ -440,7 +444,9 @@ export function InquiryForm({ provider, onSent, doctors = [], clinics = [] }: {
               ? t('inquiry.errorTooMany')
               : errorKind === 'auth'
                 ? t('inquiry.errorAuth')
-                : t('inquiry.errorGeneric');
+                : errorKind === 'unconfirmed'
+                  ? t('inquiry.errorUnconfirmed')
+                  : t('inquiry.errorGeneric');
 
     return (
         <form ref={formRef} className={`inq${noCapture}`} onSubmit={submit} noValidate aria-busy={sending}>

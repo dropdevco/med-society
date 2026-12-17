@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-    claimDocumentUrl, decideClaim, fetchClaimDetail, fetchClaimEmails, fetchClaimQueue,
-    type ClaimChecks, type ClaimEmail, type ClaimDetail, type ClaimQueue, type ClaimQueueItem, type ClaimStatus,
+    claimDocumentUrl, decideClaim, fetchClaimContactCheck, fetchClaimDetail, fetchClaimEmails, fetchClaimQueue,
+    type ClaimChecks, type ClaimContactCheck, type ClaimEmail, type ClaimDetail, type ClaimQueue, type ClaimQueueItem, type ClaimStatus,
 } from '../../lib/adminApi';
 import { Card, Kpi } from './charts';
 import { fmt } from './format';
@@ -126,9 +126,15 @@ function ClaimReview({ id, onDecided }: { id: string; onDecided: () => void }) {
     const [note, setNote] = useState('');
     const [busy, setBusy] = useState(false);
     const [emails, setEmails] = useState<ClaimEmail[] | null>(null);
+    const [contact, setContact] = useState<ClaimContactCheck | null>(null);
 
     useEffect(() => {
         fetchClaimEmails(id).then(setEmails).catch(() => setEmails(null));
+        fetchClaimContactCheck(id).then((x) => {
+            setContact(x);
+            // A contact check ticked before this arrived must not stay set, hidden, for a listing whose contacts can't confirm.
+            if (x && !x.contact_trusted) setChecks((ch) => ({ ...ch, contact_confirmed: false }));
+        }).catch((e: Error) => setError(`Could not load the contact check: ${e.message}. Reload before deciding.`));
         fetchClaimDetail(id).then((x) => { setD(x); setNote(x.claim.reviewer_note ?? ''); }).catch((e: Error) => setError(e.message));
     }, [id]);
 
@@ -149,7 +155,13 @@ function ClaimReview({ id, onDecided }: { id: string; onDecided: () => void }) {
             await decideClaim(id, decision, message, note, checks);
             onDecided();
         } catch (e) {
-            setError(friendly((e as Error).message));
+            const msg = (e as Error).message;
+            // The database knows the listing's contacts can't confirm: show the video-call check even if the screen didn't.
+            if (msg.includes('contact_untrusted')) {
+                setChecks((ch) => ({ ...ch, contact_confirmed: false }));
+                void fetchClaimContactCheck(id).then((x) => { if (x) setContact(x); }).catch(() => undefined);
+            }
+            setError(friendly(msg));
         } finally {
             setBusy(false);
         }
@@ -170,7 +182,7 @@ function ClaimReview({ id, onDecided }: { id: string; onDecided: () => void }) {
                         <div><dt>Address</dt><dd>{l.address ?? '–'}</dd></div>
                         <div><dt>Phone</dt><dd>{l.phone ? <a href={`tel:${l.phone}`}>{l.phone}</a> : <span className="adm-missing">none: confirm another way</span>}</dd></div>
                         <div><dt>Email</dt><dd>{l.email ? <a href={`mailto:${l.email}`}>{l.email}</a> : '–'}</dd></div>
-                        <div><dt>Website</dt><dd>{l.website ? <a href={l.website} target="_blank" rel="noreferrer">{l.website}</a> : '–'}</dd></div>
+                        <div><dt>Website</dt><dd>{l.website ? (webLink(l.website) ? <a href={webLink(l.website)!} target="_blank" rel="noreferrer">{l.website}</a> : l.website) : '–'}</dd></div>
                         <div><dt>Source</dt><dd>{l.source ?? '–'}</dd></div>
                         <div><dt>Registry doctor</dt><dd>{s.registry_doctor ?? '–'}{s.cedulas_on_file?.length ? ` (cédula ${s.cedulas_on_file.join(', ')})` : ''}</dd></div>
                         <div><dt>Owners now</dt><dd>{d.owners.length ? d.owners.map((o) => `${o.email ?? '?'} (${o.role})`).join('; ') : 'none'}</dd></div>
@@ -249,9 +261,22 @@ function ClaimReview({ id, onDecided }: { id: string; onDecided: () => void }) {
                     <h3>Decision</h3>
                     <label><input type="checkbox" checked={checks.id_matches_name} onChange={(e) => setChecks({ ...checks, id_matches_name: e.target.checked })} /> The photo ID is genuine and shows the legal name above</label>
                     <label><input type="checkbox" checked={checks.credential_verified} onChange={(e) => setChecks({ ...checks, credential_verified: e.target.checked })} /> {credentialLabel}</label>
-                    <label><input type="checkbox" checked={checks.contact_confirmed} onChange={(e) => setChecks({ ...checks, contact_confirmed: e.target.checked })} /> I reached the clinic through the phone or email <b>already on the listing</b> (not the claimant’s), and they confirmed this person</label>
+                    {contact && !contact.contact_trusted ? (
+                        <>
+                            <p className="adm-attn" style={{ color: 'var(--red)' }}>
+                                Don’t confirm through this listing’s phone or email: {contact.doubts.map((x) => DOUBT_LABEL[x] ?? x).join('; ')}.
+                                Someone involved in this claim could answer them. Confirm on a video call instead.
+                            </p>
+                            <label><input type="checkbox" checked={checks.video_call_verified ?? false} onChange={(e) => setChecks({ ...checks, video_call_verified: e.target.checked, contact_confirmed: false })} /> I confirmed this person on a <b>video call</b>, holding the ID and credential above to the camera (say when and how in the internal note)</label>
+                        </>
+                    ) : (
+                        <label><input type="checkbox" checked={checks.contact_confirmed} onChange={(e) => setChecks({ ...checks, contact_confirmed: e.target.checked })} /> I reached the clinic through the phone or email <b>already on the listing</b> (not the claimant’s), and they confirmed this person</label>
+                    )}
+                    {contact?.has_team && (
+                        <label><input type="checkbox" checked={checks.existing_owner_consent ?? false} onChange={(e) => setChecks({ ...checks, existing_owner_consent: e.target.checked })} /> This listing already has people on it (owners above), and <b>one of them agreed</b> to this person joining (say who and how in the internal note)</label>
+                    )}
                     <textarea className="adm-input adm-input-lg" rows={2} placeholder="Message to the claimant (required to reject or ask for more; shown to them)" value={message} onChange={(e) => setMessage(e.target.value)} />
-                    <textarea className="adm-input adm-input-lg" rows={2} placeholder="Internal note (never shown). Required, 20+ characters, to approve without the contact check." value={note} onChange={(e) => setNote(e.target.value)} />
+                    <textarea className="adm-input adm-input-lg" rows={2} placeholder="Internal note (never shown). 20+ characters, required to approve without the contact check, after a video call, or with an existing owner’s agreement: say what you did." value={note} onChange={(e) => setNote(e.target.value)} />
                     {error && <p className="adm-err" role="alert">{error}</p>}
                     <div className="adm-fb-acts">
                         <button type="button" className="adm-btn" disabled={busy || c.status !== 'pending'} onClick={() => void decide('approve')}>Approve</button>
@@ -266,11 +291,32 @@ function ClaimReview({ id, onDecided }: { id: string; onDecided: () => void }) {
     );
 }
 
+/** A listing's website as a link only when it is http(s): the listing's team types it, so never a javascript: or data: address. */
+function webLink(value: string): string | null {
+    try {
+        const url = new URL(value);
+        return url.protocol === 'https:' || url.protocol === 'http:' ? url.href : null;
+    } catch {
+        return null;
+    }
+}
+
 function Chip({ ok, label }: { ok: boolean; label: string }) {
     return <span className={`adm-chip ${ok ? 'yes' : 'no'}`}>{ok ? '✓' : '✗'} {label}</span>;
 }
 
+/** Why check 3 can't use the listing's own contacts (admin_claim_contact_check, 0081). */
+const DOUBT_LABEL: Record<string, string> = {
+    set_by_a_person: 'its phone or email was set or changed by a user, not by our import',
+    self_listed: 'it was listed by a user, not imported',
+    linked_to_a_clinic: 'it is linked to a clinic, whose staff could answer',
+    edited_before_tracking: 'a user edited it before we recorded who changes contacts',
+};
+
 function friendly(message: string): string {
+    if (message.includes('contact_untrusted')) return 'This listing’s phone and email can’t confirm the claim (see the warning). Untick the contact check and confirm on a video call.';
+    if (message.includes('video_call_required')) return 'Confirm this person on a video call, tick that box, and write an internal note (20+ characters) saying when and how.';
+    if (message.includes('owner_consent_required')) return 'This listing already has people on it. Get the agreement of one of them, tick that box, and write an internal note (20+ characters) saying who agreed and how.';
     if (message.includes('check_id_required')) return 'Tick the ID check before approving.';
     if (message.includes('check_credential_required')) return 'Tick the credential check before approving.';
     if (message.includes('contact_or_reason_required')) return 'Confirm with the clinic through the listing’s own phone or email, or write an internal note (20+ characters) explaining why that was not possible.';

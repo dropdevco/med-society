@@ -43,6 +43,9 @@ export interface PendingClinicLink {
 export function useMyClinic(userId: string | null) {
     const [owned, setOwned] = useState<Provider[]>([]);
     const [access, setAccess] = useState<Record<string, ListingAccess>>({});
+    // Doctor listings this user may change the phone and e-mail of as an owner of a clinic
+    // that manages them (0081: only owners change contacts, never front desk).
+    const [managedByOwner, setManagedByOwner] = useState<Set<string>>(new Set());
     const [pendingLinks, setPendingLinks] = useState<PendingClinicLink[]>([]);
     const [claims, setClaims] = useState<ClaimRow[]>([]);
     const [loading, setLoading] = useState(true);
@@ -51,6 +54,7 @@ export function useMyClinic(userId: string | null) {
         if (!supabase || !userId) {
             setOwned([]);
             setAccess({});
+            setManagedByOwner(new Set());
             setPendingLinks([]);
             setClaims([]);
             setLoading(false);
@@ -71,10 +75,11 @@ export function useMyClinic(userId: string | null) {
 
         const mine = Object.keys(next);
         let pending: PendingClinicLink[] = [];
+        const byOwner = new Set<string>();
         if (mine.length > 0) {
             const [managedRes, pendingRes] = await Promise.all([
                 // Doctors' listings one of this user's clinics may edit.
-                supabase.from('clinic_practitioners').select('practitioner_id')
+                supabase.from('clinic_practitioners').select('clinic_id, practitioner_id')
                     .in('clinic_id', mine).eq('status', 'active').eq('managed', true),
                 // Clinics asking to list one of this user's own listings.
                 supabase.from('clinic_practitioners')
@@ -84,6 +89,7 @@ export function useMyClinic(userId: string | null) {
             for (const l of managedRes.data ?? []) {
                 const id = l.practitioner_id as string;
                 if (!next[id]) next[id] = 'managed';
+                if (next[l.clinic_id as string] === 'owner') byOwner.add(id);
             }
             pending = (pendingRes.data ?? [])
                 // Only the doctor's own owners answer for the listing.
@@ -114,6 +120,7 @@ export function useMyClinic(userId: string | null) {
         }
 
         setAccess(next);
+        setManagedByOwner(byOwner);
         setPendingLinks(pending);
         setClaims((claimRes.data ?? []) as ClaimRow[]);
         setLoading(false);
@@ -124,5 +131,15 @@ export function useMyClinic(userId: string | null) {
     // The listings this user may sign forum posts with (public.speaks_as_provider).
     const speaksAs = useMemo(() => owned.filter((p) => access[p.id] === 'owner'), [owned, access]);
 
-    return { owned, access, speaksAs, pendingLinks, claims, loading, reload };
+    /**
+     * Whether this user may change a listing's phone and e-mail (0081): its owner, or an owner
+     * of a clinic that manages it. The database also refuses when a managed listing has an owner
+     * of its own, which the browser can't see; the form then says the doctor keeps them.
+     */
+    const canEditContact = useCallback(
+        (id: string) => access[id] === 'owner' || (access[id] === 'managed' && managedByOwner.has(id)),
+        [access, managedByOwner],
+    );
+
+    return { owned, access, canEditContact, speaksAs, pendingLinks, claims, loading, reload };
 }

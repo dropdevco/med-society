@@ -6,6 +6,7 @@ import {
     type Scope, type Thread,
 } from '../lib/messaging';
 import { useSession } from '../hooks/useSession';
+import { emailUnconfirmed } from '../lib/auth';
 import { ThreadList, type View } from '../components/messages/ThreadList';
 import { Conversation } from '../components/messages/Conversation';
 import { PatientPanel } from '../components/messages/PatientPanel';
@@ -29,7 +30,9 @@ export function MessagesPage() {
     const { threadId: fromPath = null } = useParams();
     const threadId = isUuid(fromPath) ? fromPath : null;
     const { me, loading, error } = useMessagingMe();
-    const { loading: sessionLoading } = useSession();
+    const { user: sessionUser, loading: sessionLoading } = useSession();
+    // Signed in but not confirmed: messaging refuses the account, so "sign in" would only loop back here.
+    const unconfirmed = !MESSAGING_DEMO && emailUnconfirmed(sessionUser);
     const [view, setView] = useState<View>('all');
     // A doctor at a clinic reads every patient there (ADR 0022): their inbox starts on their own.
     const [scope, setScope] = useState<Scope>('mine');
@@ -103,10 +106,12 @@ export function MessagesPage() {
                 <h1>{t('messaging.title')}</h1>
                 {error
                     ? <p className="ms-book-error" role="alert">{t('messaging.loadFailed')}</p>
-                    : <p className="ms-book-sub">{t('messaging.signInFirst')}</p>}
+                    : <p className="ms-book-sub">{t(unconfirmed ? 'messaging.confirmFirst' : 'messaging.signInFirst')}</p>}
                 {MESSAGING_DEMO
                     ? <button type="button" className="ms-mytrips-primary" onClick={openDemoPicker}>{t('messaging.demo.signInAs')}</button>
-                    : <Link className="ms-mytrips-primary msg-signin" to="/login?next=%2Fmessages">{t('nav.signIn')}</Link>}
+                    : unconfirmed
+                      ? null
+                      : <Link className="ms-mytrips-primary msg-signin" to="/login?next=%2Fmessages">{t('nav.signIn')}</Link>}
             </main>
         );
     }

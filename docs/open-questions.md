@@ -102,7 +102,7 @@ Doctors can mark summary entries checked on a patient's page. Should the Patient
 **Answer:** The list shows a doctor how many summary entries of each patient wait for their check, with a "To check" filter. Only what the front desk wrote needs a check; a doctor's entry doesn't. Checking itself stays on the patient's page. Built. (Isaac, 7 Dec.)
 
 ### M11 · Before alerts go live
-Alerts are being tried locally: every alert goes to a test recipient, and its link leads to the local demo. Before messaging is released, the alert settings need changing: remove the test recipients, let the link lead to the live site (`MESSAGING_SITE_URL` unset, or the live address), set the WhatsApp template id, and give the deployed API the GHL token. WhatsApp itself waits on a decision (Isaac is taking it to the team): the steps to turn it on are in the API reference under "Turning WhatsApp on". Who does this, and when?
+Alerts are being tried locally: every alert goes to a test recipient, and its link leads to the local demo. Before messaging is released, the alert settings need changing: remove the test recipients (on AWS, run `settings.sh`, leave both test answers blank and type `live` to confirm; `status.sh` shows test mode), let the link lead to the live site (`MESSAGING_SITE_URL` unset, or the live address), set the WhatsApp template id, and give the deployed API the GHL token. WhatsApp itself waits on a decision (Isaac is taking it to the team): the steps to turn it on are in the API reference under "Turning WhatsApp on". Who does this, and when?
 *Why it matters:* left as they are, real alerts would go to the test inbox, or link to a page that only exists on a developer's computer. *Since 7 Dec.*
 
 **Answer:** 
@@ -223,11 +223,28 @@ Since ADR 0022 a doctor at a clinic reads every patient there, assessments inclu
 
 **Answer:** Direction (David and Carlos, 15 Dec): the person who claims a clinic becomes its **admin**, not its owner, since it is often an administrator, not the owner, who signs in. An admin can make others admins, so a clinic can have several, and a doctor can be an admin too (likely at most clinics). Admin and doctor are separate roles: managing the team does not by itself make someone a doctor. If the wrong person claims a clinic, the right one asks through support, handled case by case. Next: a multi-agent evaluation of the roles (who manages, who reads what, including whether an admin who is not a doctor reads conversations), then the team decides. The Supabase migrations go to Carlos and Emilio for review and never straight to production.
 
+Related, from the 15 Dec security review: `supabase/migrations/0078_clinic_link_owner_only.sql` (written, not applied) makes accepting a clinic and "let the clinic edit my profile" owner-only, refuses it on a clinic's own listing or from a clinic that isn't live, makes adding a listing you run yourself as a doctor take a clinic owner, and on removal from a team takes away their listings as doctors and revokes their open team invites. See M29.
+
+What that leaves to this decision (re-test, 15 Dec): who adds a doctor still decides who reads every patient, and 0078 alone doesn't settle it. Suggested as part of this answer: a clinic owner (admin) adds, or confirms, every doctor at the clinic. The details are in the private review notes (ask Isaac).
+
 ### M28 · Patients sharing their data for research
 David (15 Dec) would like patients to be able to share their data for studies, by opting in (or out). Who may use it, is it de-identified first, and what does the notice say? Nothing is built; today nothing is used beyond the patient's care.
 *Why it matters:* health data is sensitive under the LFPDPPP and protected under HIPAA, and using it for research generally needs the person's express consent, so an opt-out is unlikely to be enough. For counsel. *Since 15 Dec.*
 
 **Answer:** 
+
+### M29 · After the 15 Dec security review
+Fixed in the code, then reviewed again the same day and fixed further: one clinic can't silence another's alerts with a few listings (each clinic has its own 90 an hour per number, all clinics together 300, the last 60 kept for urgent alerts; spellings of one number count as one); a large deletion no longer cancels everyone's; a clinic link counts in messaging only for live listings, and "let the clinic edit" only for a live clinic and one doctor's own listing. 0078 makes accepting a clinic, ticking "let it edit", adding your own listing as a doctor and changing a listing's kind owner-only, and removal from a team takes away a listing only that person runs as a doctor. Left to decide or do:
+1. Apply 0078 to production. Who reviews it (Carlos and Emilio, per M27), and when? Before applying, check `schema_migrations` for the number. Apply it before or with the release of these changes.
+2. After applying, someone runs the two queries at the end of 0078: managed links on listings with an owner (staff could tick the box before), and doctor links made by someone to a listing they run.
+2b. Apply `0081_claims_and_contacts.sql` with it (written and tested 15 Dec, not applied): only a listing's owner changes its phone and email; check 3 refused through contacts a user set, a self-listing or a clinic-linked listing (video call instead); a claim on an owned listing needs an existing owner's agreement; `verified_doctor()` defines a verified doctor. Admin → Claims shows the new checks. Before doctor access can follow `verified_doctor()`, owners of a listing (self-listed doctors, owners from before claim review) need a way to ask to be verified as its doctor: `claim_submit` answers "owner" for them today.
+3. Should a clinic confirm an alert contact (a code sent to it) before alerts go there? Contacts are typed in and not confirmed, so the hourly limits on unconfirmed numbers have to trade protecting a number from too many alerts against never holding back an urgent one. Confirming contacts removes that trade-off. The details are in the private review notes (ask Isaac).
+4. Should a clinic see in its alert settings when an alert was held back by the ceiling? Today only the API's log says so.
+5. Is "Confirm email" on, and anonymous sign-in off, in the production Supabase project? Messaging now refuses anonymous accounts and accounts whose e-mail isn't confirmed (as the site's message box does); with auto-confirm on, every new account counts as confirmed and that check stops nothing. Someone with access to Supabase's Auth settings checks (16 Dec).
+
+*Why it matters:* 1 and 2 close a path to every patient conversation at a clinic; 3 and 4 decide whether alerts can be misused or lost unseen. *Since 15 Dec.*
+
+**Answer:** 5: "Confirm email" is on in production (Isaac checked, 16 Dec). A count the same day found 20 accounts, none anonymous and none with an unconfirmed e-mail; 8 of the 10 e-mail accounts were confirmed through the link, not at sign-up. Whether anonymous sign-in is switched off wasn't checked, but no anonymous account exists. 1 to 4 are still open.
 
 ### M10 · What Clarity recorded
 Contentsquare and Microsoft Clarity were removed from the site on 7 Dec (they record the screen, and the site now shows conversations). What Clarity already recorded stays in its dashboard for a while. Is there anything in it worth writing down before it expires, and who closes the two accounts?

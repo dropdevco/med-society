@@ -114,7 +114,18 @@ function placePhotoDevMiddleware(mode: string): Plugin {
 // it off, there is no proxy, so the site on the network never passes requests to that API.
 const messagingOn = (mode: string) => loadEnv(mode, process.cwd(), 'VITE_').VITE_MESSAGING === 'on'
 
-export default defineConfig(({ mode }) => ({
+// The messaging demo (invented people, sign-in without Supabase) and development mode run only
+// through the dev server on this computer (messaging/demo.sh, dev.sh). A build with either switch
+// on is refused, so a setting left in Vercel can never ship them.
+function refuseLocalMessagingModes(command: string, mode: string) {
+    if (command !== 'build') return
+    const env = { ...loadEnv(mode, process.cwd(), 'VITE_'), ...process.env }
+    for (const name of ['VITE_MESSAGING_DEMO', 'VITE_MESSAGING_DEV']) {
+        if (env[name] === 'on') throw new Error(`${name}=on is for the local dev server only; a build refuses it.`)
+    }
+}
+
+export default defineConfig(({ mode, command }) => (refuseLocalMessagingModes(command, mode), {
     plugins: [react(), placePhotoDevMiddleware(mode)],
     define: {
         // Stamped into src/utils/providerCache.ts so every deploy invalidates

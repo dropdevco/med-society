@@ -13,8 +13,8 @@ export interface ListingContact { channel: 'phone' | 'email'; value: string }
 
 export interface ListingDirectory {
     check(listingId: string): Promise<ListingCheck>;
-    /** The phone and e-mail on the listing's public page; empty if it has neither or can't be read. */
-    contacts(listingId: string): Promise<ListingContact[]>;
+    /** The phone and e-mail on the listing's public page; empty if it has neither, null if it can't be read now. */
+    contacts(listingId: string): Promise<ListingContact[] | null>;
 }
 
 export function demoListings(): ListingDirectory {
@@ -49,13 +49,14 @@ export function supabaseListings(opts: { url: string; anonKey: string; fetch?: t
                     body: JSON.stringify({ p_id: id }),
                     signal: AbortSignal.timeout(5_000),
                 });
-                // Refused or throttled: no answer this time, and nothing remembered, so the next alert asks again.
-                if (!res.ok) return [];
+                // Refused or throttled: no answer this time (null, never "no contacts"), and nothing
+                // remembered, so the next alert asks again.
+                if (!res.ok) return null;
                 const row = (await res.json().catch(() => null)) as { phone?: unknown; email?: unknown } | null;
                 contacts = [usable('phone', row?.phone), usable('email', row?.email)].filter((c): c is ListingContact => c !== null);
             } catch {
-                // An alert is best effort: without Supabase it has nowhere to go, and the message itself is safe.
-                return [];
+                // Supabase unreachable: unknown, not "no contacts". The message itself is safe.
+                return null;
             }
             contactCache.set(id, { contacts, expires: Date.now() + ttlMs });
             if (contactCache.size > 20_000) contactCache.clear();

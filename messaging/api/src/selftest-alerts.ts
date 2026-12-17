@@ -176,6 +176,17 @@ export async function alertUnitChecks(check: Check): Promise<void> {
             loadLocalEnv(join(dir, 'missing'), undefined, some);
         } finally { rmSync(dir, { recursive: true }); }
     });
+    await check('settings: an empty test e-mail or phone in the local file stays set, so live alerts refuse to start instead of going out', () => {
+        const dir = mkdtempSync(join(tmpdir(), 'ms-messaging-env-'));
+        const file = join(dir, '.env.local');
+        writeFileSync(file, 'MESSAGING_ALERTS_TEST_EMAIL=\nMESSAGING_ALERTS_TEST_PHONE=""\nOTHER_KEY=\n');
+        try {
+            const env: NodeJS.ProcessEnv = {};
+            loadLocalEnv(file, undefined, env);
+            assert.deepEqual(env, { MESSAGING_ALERTS_TEST_EMAIL: '', MESSAGING_ALERTS_TEST_PHONE: '' }, 'both test keys set to empty, the other key absent');
+            assert.throws(() => loadConfig({ SUPABASE_URL: 'https://x.supabase.co', SUPABASE_ANON_KEY: 'k', MESSAGING_ALERTS_SEND: 'on', GHL_PIT_MEDSOCIETY: 't', ...env }), /MESSAGING_ALERTS_TEST_EMAIL/);
+        } finally { rmSync(dir, { recursive: true }); }
+    });
 }
 
 export async function alertChecks(db: Db, check: Check): Promise<void> {

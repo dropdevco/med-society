@@ -334,6 +334,40 @@ create table if not exists messaging.summary_entry_checks (
 );
 create index if not exists summary_entry_checks_entry_idx
     on messaging.summary_entry_checks (entry_id, checked_at desc);
+-- A message's erasure sets message_id to null in every entry citing it: without this each
+-- deleted message reads every entry there is, and a large erasure runs out of time.
+create index if not exists summary_entries_message_idx on messaging.summary_entries (message_id) where message_id is not null;
+
+-- One phone number or inbox, however it is written: what the alert ceilings count, and what
+-- keeps a listing from keeping the same contact twice in two spellings. Phones: the last ten
+-- digits, which is the number without its country code or trunk prefix in Mexico and the US
+-- (+52 656…, 52 1 656…, 00 52 656… and 656… are one). E-mail: lower case, without a +tag, and
+-- for Gmail without dots. Two different people never share a key in practice; when they do,
+-- the only effect is that their ceilings are shared.
+create or replace function messaging.destination_key(p_channel text, p_value text)
+returns text language plpgsql immutable strict set search_path = messaging, pg_temp
+as $$
+declare
+    v      text := lower(btrim(p_value));
+    at     int;
+    local  text;
+    domain text;
+    digits text;
+begin
+    if p_channel = 'phone' then
+        digits := regexp_replace(v, '\D', '', 'g');
+        return case when char_length(digits) > 10 then right(digits, 10) else digits end;
+    end if;
+    at := char_length(v) - strpos(reverse(v), '@') + 1;
+    if strpos(v, '@') = 0 then return v; end if;
+    local := split_part(left(v, at - 1), '+', 1);
+    domain := substr(v, at + 1);
+    if domain in ('gmail.com', 'googlemail.com') then
+        local := replace(local, '.', '');
+        domain := 'gmail.com';
+    end if;
+    return local || '@' || domain;
+end $$;
 
 -- Where an alert ("something is waiting for you") goes: phone numbers and e-mail
 -- addresses, kept by the people they belong to.
@@ -359,6 +393,22 @@ create table if not exists messaging.alert_contacts (
 );
 create unique index if not exists alert_contacts_one_per_patient
     on messaging.alert_contacts (owner_id) where owner_kind = 'patient';
+-- The same number or inbox once per owner, however it is written: ten spellings of one
+-- number would otherwise be ten contacts, each told of every alert. A database that already
+-- holds two spellings of one contact keeps the older (the index could not be made otherwise),
+-- marked urgent if either was, so no listing loses the contact it chose for urgent alerts.
+update messaging.alert_contacts c set urgent = true
+ where not c.urgent
+   and exists (select 1 from messaging.alert_contacts d
+                where d.owner_kind = c.owner_kind and d.owner_id = c.owner_id and d.channel = c.channel and d.urgent
+                  and messaging.destination_key(d.channel, d.value) = messaging.destination_key(c.channel, c.value));
+delete from messaging.alert_contacts c
+ using messaging.alert_contacts o
+ where o.owner_kind = c.owner_kind and o.owner_id = c.owner_id and o.channel = c.channel
+   and messaging.destination_key(o.channel, o.value) = messaging.destination_key(c.channel, c.value)
+   and (o.created_at, o.id) < (c.created_at, c.id);
+create unique index if not exists alert_contacts_one_per_key
+    on messaging.alert_contacts (owner_kind, owner_id, channel, messaging.destination_key(channel, value));
 
 -- One row per alert and place it goes. An alert says only that something is waiting:
 -- never a message, a summary, a name or who wrote. Written only by queue_alert(); cleared
@@ -393,8 +443,13 @@ create table if not exists messaging.alerts (
     -- Who did what this alert is about; only they record what became of it (alert_sent()).
     queued_by       uuid
 );
+-- destination, however it was written (destination_key()): what the per-clinic ceiling counts.
+alter table messaging.alerts add column if not exists destination_key text
+    generated always as (messaging.destination_key(channel, destination)) stored;
 create index if not exists alerts_waiting_idx
     on messaging.alerts (conversation_id, recipient_kind, recipient_id) where cleared_at is null;
+-- Erasing a patient's conversations deletes their alerts, cleared ones too.
+create index if not exists alerts_conversation_idx on messaging.alerts (conversation_id);
 create index if not exists alerts_recipient_idx
     on messaging.alerts (recipient_id, created_at desc);
 
@@ -482,7 +537,11 @@ create table if not exists messaging.audit_log (
 -- "Who looked at this patient's information" is the question the log is kept for. Other ways
 -- in (by person, by conversation) get an index when something reads the log that way.
 create index if not exists audit_log_patient_idx on messaging.audit_log (patient_user_id, at desc) where patient_user_id is not null;
-create index if not exists alerts_destination_idx on messaging.alerts (destination, created_at desc);
+-- For destination_has_room(): alerts from one clinic to one number or inbox in the last hour,
+-- and from every clinic together.
+drop index if exists messaging.alerts_destination_idx;
+create index if not exists alerts_destination_idx on messaging.alerts (provider_id, destination_key, created_at desc);
+create index if not exists alerts_destination_key_idx on messaging.alerts (destination_key, created_at desc);
 -- For audit_list(): has this person been shown this conversation in a list within the hour?
 -- Re-run safe: an earlier version of this index covered lists only.
 drop index if exists messaging.audit_log_list_idx;
@@ -1035,53 +1094,101 @@ create trigger conversations_wait_for_erasure
     before insert on messaging.conversations
     for each row execute function messaging.conversations_wait_for_erasure();
 
--- Deletion requests that are due and have failed at least once: the API's sweep reports
--- them, since a patient's deletion right must not fail quietly. A count only.
+-- Deletion requests that are due and either have failed at least once or are still open a
+-- day after they fell due: the API's sweep reports them, since a patient's deletion right
+-- must not fail quietly. The second half also counts one whose failure left no trace (the
+-- whole try cancelled, say), so the count can't read 0 while deletions pile up. A count only.
 create or replace function messaging.erasures_failing()
 returns integer language sql stable security definer set search_path = messaging, pg_temp
 as $$
     select count(*)::int from messaging.erasure_requests
-     where cancelled_at is null and completed_at is null and due_at <= now() and failed_tries > 0;
+     where cancelled_at is null and completed_at is null and due_at <= now()
+       and (failed_tries > 0 or due_at < now() - interval '1 day');
 $$;
 
--- Carries out the requests that are due (the API's sweep calls it every hour, as it does
--- close_quiet_conversations()). Only what each person asked for, and only once it is due;
--- returns how many requests it carried out. Their consent is withdrawn too, so writing again
--- asks them to agree again.
-create or replace function messaging.erase_due()
-returns integer language plpgsql security definer set search_path = messaging, pg_temp
+-- The deletion requests due now, oldest first. The API's sweep carries out each with
+-- erase_one() in a transaction of its own, so one large or failing deletion never takes the
+-- others down with it.
+create or replace function messaging.erasures_due()
+returns setof bigint language sql stable security definer set search_path = messaging, pg_temp
+as $$
+    select id from messaging.erasure_requests
+     where cancelled_at is null and completed_at is null and due_at <= now()
+     order by due_at, id;
+$$;
+
+-- Carries out one deletion request, if it is still open and due. Only what that person
+-- asked for: their summaries, their conversations (and with them every message, team note,
+-- taken-back text, care team, history, read marker and alert), their alert e-mail. Their
+-- consent is withdrawn too, so writing again asks them to agree again. Returns true when it
+-- was carried out; false when there is nothing to do (done, cancelled, not yet due, or being
+-- carried out by another sweep right now). A failure is recorded on the request; a try
+-- cancelled outright (too slow) can't record anything here, so the API records it with
+-- erasure_failed().
+create or replace function messaging.erase_one(p_id bigint)
+returns boolean language plpgsql security definer set search_path = messaging, pg_temp
 as $$
 declare
     r    messaging.erasure_requests%rowtype;
     last messaging.consents%rowtype;
-    n    integer := 0;
 begin
-    for r in select * from messaging.erasure_requests
-              where cancelled_at is null and completed_at is null and due_at <= now()
-              order by id for update skip locked loop
-        -- Each request on its own: one that fails is tried again at the next sweep, and the
-        -- others are still carried out. The warning names the request and the error code only.
-        begin
-            perform pg_advisory_xact_lock(messaging.erasure_lock(r.user_id));
-            -- Their summaries first (with their entries and checks): an entry that only cites a
-            -- message would refuse to lose that message. Then their conversations, and with them
-            -- every message, team note, taken-back text, care team, history, read marker and
-            -- alert, and any summary started meanwhile (it belongs to its conversation).
-            delete from messaging.patient_summaries where patient_user_id = r.user_id;
-            delete from messaging.conversations where patient_user_id = r.user_id;
-            delete from messaging.alert_contacts where owner_kind = 'patient' and owner_id = r.user_id;
-            select * into last from messaging.consents where user_id = r.user_id order by id desc limit 1;
-            if last.kind = 'given' then
-                insert into messaging.consents (user_id, kind, notice_version) values (r.user_id, 'withdrawn', last.notice_version);
-            end if;
-            update messaging.erasure_requests set completed_at = now() where id = r.id;
+    select * into r from messaging.erasure_requests
+     where id = p_id and cancelled_at is null and completed_at is null and due_at <= now()
+       for update skip locked;
+    if not found then
+        return false;
+    end if;
+    begin
+        perform pg_advisory_xact_lock(messaging.erasure_lock(r.user_id));
+        -- Their summaries first (with their entries and checks): an entry that only cites a
+        -- message would refuse to lose that message. Then their conversations, and with them
+        -- everything in them, and any summary started meanwhile (it belongs to its conversation).
+        delete from messaging.patient_summaries where patient_user_id = r.user_id;
+        delete from messaging.conversations where patient_user_id = r.user_id;
+        delete from messaging.alert_contacts where owner_kind = 'patient' and owner_id = r.user_id;
+        select * into last from messaging.consents where user_id = r.user_id order by id desc limit 1;
+        if last.kind = 'given' then
+            insert into messaging.consents (user_id, kind, notice_version) values (r.user_id, 'withdrawn', last.notice_version);
+        end if;
+        update messaging.erasure_requests set completed_at = now() where id = r.id;
+        return true;
+    exception when others then
+        -- Recorded on the request (the work above is undone), so a deletion that keeps failing
+        -- is seen: erasures_failing() counts it, and the API's sweep says so. The warning names
+        -- the request and the error code only.
+        update messaging.erasure_requests set failed_tries = failed_tries + 1, last_error = sqlstate where id = r.id;
+        raise warning 'messaging: deletion request % not carried out (SQLSTATE %); tried again at the next sweep', r.id, sqlstate;
+        return false;
+    end;
+end $$;
+
+-- A try at a deletion that ended without erase_one() being able to say so (cancelled for
+-- taking too long, the connection lost): the API records it here, in a transaction of its
+-- own, so it is counted and retried like any other failure. Only on a request that is open
+-- and due; the code is a SQLSTATE (anything else is kept as XX000), never anything from the data.
+create or replace function messaging.erasure_failed(p_id bigint, p_code text)
+returns void language sql security definer set search_path = messaging, pg_temp
+as $$
+    update messaging.erasure_requests
+       set failed_tries = failed_tries + 1,
+           last_error = case when p_code ~ '^[0-9A-Z]{5}$' then p_code else 'XX000' end
+     where id = p_id and cancelled_at is null and completed_at is null and due_at <= now();
+$$;
+
+-- Every request that is due, one after the other in this one call; returns how many were
+-- carried out. For a person at the console or a test: the API's sweep calls erase_one() per
+-- request instead, each in its own transaction with its own time limit.
+create or replace function messaging.erase_due()
+returns integer language plpgsql security definer set search_path = messaging, pg_temp
+as $$
+declare
+    req bigint;
+    n   integer := 0;
+begin
+    for req in select messaging.erasures_due() loop
+        if messaging.erase_one(req) then
             n := n + 1;
-        exception when others then
-            -- Recorded on the request (the work above is undone), so a deletion that keeps
-            -- failing is seen: erasures_failing() counts them, and the API's sweep says so.
-            update messaging.erasure_requests set failed_tries = failed_tries + 1, last_error = sqlstate where id = r.id;
-            raise warning 'messaging: deletion request % not carried out (SQLSTATE %); tried again at the next sweep', r.id, sqlstate;
-        end;
+        end if;
     end loop;
     return n;
 end $$;
@@ -1160,14 +1267,38 @@ $$;
 -- many contacts it went to).
 -- `alerts` are the rows just recorded, as [{id, channel, to, reason, threadId}], for the
 -- API to send; they go no further than the API (never to the person who triggered them).
--- One phone number or e-mail address gets at most 90 alerts an hour, however many listings or
--- doctors it is a contact for: contacts are typed in by clinics, not confirmed, so this keeps
--- MedSociety's sender from being pointed at someone and used to flood them.
-create or replace function messaging.destination_has_room(d text)
-returns boolean language sql stable security definer set search_path = messaging, pg_temp
+-- Two ceilings an hour on one phone number or inbox, however it is written (destination_key()).
+-- Contacts are typed in by clinics and not confirmed, so these keep MedSociety's sender from
+-- being pointed at someone and used to flood them, without letting one clinic silence another:
+--   - each clinic's conversations send it at most 90 (urgent alerts don't count, and always
+--     pass this one), so a clinic that types in another's number uses up only its own budget;
+--   - all clinics together send it at most 300, and urgent alerts up to 360, so the last 60
+--     are kept for urgent ones: filling them takes more than ordinary alerts can send.
+-- Until contacts are confirmed (docs/open-questions.md, M29), 300 is the most anyone can be
+-- sent through us in an hour, and a clinic can still be silenced by someone spending that
+-- whole budget on it; the per-clinic 90 means that takes several listings.
+-- Volatile, and takes turns per number until the transaction ends (queue_alert takes them all
+-- first, in order), so alerts queued at the same moment count each other.
+drop function if exists messaging.destination_has_room(text);
+drop function if exists messaging.destination_has_room(uuid, text, text);
+create or replace function messaging.destination_lock(k text)
+returns bigint language sql immutable set search_path = messaging, pg_temp
+as $$ select hashtextextended('messaging.destination:' || coalesce(k, ''), 0) $$;
+
+create or replace function messaging.destination_has_room(p_provider uuid, p_channel text, p_value text, p_urgent boolean)
+returns boolean language plpgsql volatile security definer set search_path = messaging, pg_temp
 as $$
-    select (select count(*) from messaging.alerts a where a.destination = d and a.created_at > now() - interval '1 hour') < 90;
-$$;
+declare
+    k text := messaging.destination_key(p_channel, p_value);
+begin
+    perform pg_advisory_xact_lock(messaging.destination_lock(k));
+    if not p_urgent and (select count(*) from messaging.alerts a
+             where a.provider_id = p_provider and a.destination_key = k and a.created_at > now() - interval '1 hour') >= 90 then
+        return false;
+    end if;
+    return (select count(*) from messaging.alerts a
+             where a.destination_key = k and a.created_at > now() - interval '1 hour') < case when p_urgent then 360 else 300 end;
+end $$;
 
 create or replace function messaging.queue_alert(p_conv uuid, p_reason text, p_listing jsonb default null, p_clinic jsonb default null, p_recipient uuid default null)
 returns jsonb language plpgsql security definer set search_path = messaging, pg_temp
@@ -1178,6 +1309,9 @@ declare
     kind   text := 'listing';
     rid    uuid;
     n      int;
+    m      int;
+    lk     bigint;
+    limited boolean := false;
 begin
     -- The row lock puts two alerts for the same conversation one after the other, so two
     -- messages sent at the same moment can't both find "nobody told yet".
@@ -1243,8 +1377,10 @@ begin
     -- Urgent alerts have a ceiling of their own (30 an hour to one recipient, besides once per
     -- conversation in 10 minutes), so a busy hour of other alerts never stops one, and no one
     -- flagging message after message can flood the clinic's urgent contacts either.
+    -- Counted per clinic: a doctor at two clinics can't be silenced at one by the other's alerts.
     if (select count(distinct (a.conversation_id, a.created_at)) from messaging.alerts a
-         where a.recipient_kind = kind and a.recipient_id = rid and a.created_at > now() - interval '1 hour'
+         where a.recipient_kind = kind and a.recipient_id = rid and a.provider_id = conv.provider_id
+           and a.created_at > now() - interval '1 hour'
            and (a.reason = 'urgent') = (p_reason = 'urgent'))
        >= (case when p_reason = 'urgent' then 30 else 60 end) then
         return jsonb_build_object('status', 'capped', 'listingId', rid, 'clinicId', conv.provider_id);
@@ -1258,43 +1394,83 @@ begin
         return jsonb_build_object('status', 'waiting', 'listingId', rid, 'clinicId', conv.provider_id);
     end if;
 
-    -- Urgent: the contacts marked for it, or all of them when none is marked.
+    -- Each step below records only the places with room under the hourly ceilings per number
+    -- or inbox (destination_has_room). `limited` says that one or more were held back, so the
+    -- API can say so instead of it going unnoticed. Every number this call might use is taken
+    -- in turn first, always in the same order, so two calls at the same moment wait for each
+    -- other instead of each holding one number the other needs. (A contact added in the instant
+    -- between this and the inserts below is taken there instead, out of order; at worst Postgres
+    -- ends one of two such calls as a deadlock, the API logs that alert as not recorded, and the
+    -- message itself is kept. Rare enough to leave.)
+    for lk in
+        select distinct messaging.destination_lock(messaging.destination_key(x.ch, x.v)) from (
+            select c.channel as ch, c.value as v from messaging.alert_contacts c where c.owner_kind = kind and c.owner_id = rid
+            union all
+            select c.channel, c.value from messaging.alert_contacts c
+             where kind = 'listing' and c.owner_kind = 'listing' and c.owner_id = conv.provider_id
+            union all
+            select f->>'channel', f->>'value' from jsonb_array_elements(coalesce(p_listing, '[]'::jsonb)) f
+            union all
+            select f->>'channel', f->>'value' from jsonb_array_elements(coalesce(p_clinic, '[]'::jsonb)) f
+        ) x where x.ch in ('phone', 'email') and x.v is not null
+        order by 1
+    loop
+        perform pg_advisory_xact_lock(lk);
+    end loop;
+
+    -- The recipient's own contacts. Urgent: the ones marked for it, or all when none is marked.
+    select count(*) into m from messaging.alert_contacts c where c.owner_kind = kind and c.owner_id = rid
+       and (p_reason <> 'urgent' or c.urgent
+            or not exists (select 1 from messaging.alert_contacts u where u.owner_kind = kind and u.owner_id = rid and u.urgent));
     insert into messaging.alerts (conversation_id, provider_id, recipient_kind, recipient_id, reason, channel, destination, source, queued_by)
     select p_conv, conv.provider_id, kind, rid, p_reason, c.channel, c.value, case when kind = 'patient' then 'account' else 'settings' end, me
       from messaging.alert_contacts c where c.owner_kind = kind and c.owner_id = rid
-       and messaging.destination_has_room(c.value)
        and (p_reason <> 'urgent' or c.urgent
-            or not exists (select 1 from messaging.alert_contacts u where u.owner_kind = kind and u.owner_id = rid and u.urgent));
+            or not exists (select 1 from messaging.alert_contacts u where u.owner_kind = kind and u.owner_id = rid and u.urgent))
+       and messaging.destination_has_room(conv.provider_id, c.channel, c.value, p_reason = 'urgent');
     get diagnostics n = row_count;
+    limited := n < m;
 
-    if n = 0 and kind = 'listing' then
+    -- Each fallback is for a recipient who keeps nothing there, not for one whose contacts the
+    -- ceiling held back: a clinic's chosen contacts reaching their ceiling doesn't send its
+    -- alerts on to numbers it didn't choose.
+    if m = 0 and kind = 'listing' then
         if p_listing is null then
             return jsonb_build_object('status', 'needs_listing', 'listingId', rid, 'clinicId', conv.provider_id);
         end if;
+        select count(*) into m from jsonb_array_elements(p_listing) f
+         where f->>'channel' in ('phone', 'email') and char_length(f->>'value') between 3 and 254;
         insert into messaging.alerts (conversation_id, provider_id, recipient_kind, recipient_id, reason, channel, destination, source, queued_by)
         select p_conv, conv.provider_id, kind, rid, p_reason, f->>'channel', f->>'value', 'listing', me
           from jsonb_array_elements(p_listing) f
          where f->>'channel' in ('phone', 'email') and char_length(f->>'value') between 3 and 254
-           and messaging.destination_has_room(f->>'value');
+           and messaging.destination_has_room(conv.provider_id, f->>'channel', f->>'value', p_reason = 'urgent');
         get diagnostics n = row_count;
+        limited := limited or n < m;
         -- A doctor with nothing of their own: the clinic hears instead, so the patient isn't left waiting.
-        if n = 0 and rid <> conv.provider_id then
+        if m = 0 and rid <> conv.provider_id then
+            select count(*) into m from messaging.alert_contacts c where c.owner_kind = 'listing' and c.owner_id = conv.provider_id;
             insert into messaging.alerts (conversation_id, provider_id, recipient_kind, recipient_id, reason, channel, destination, source, queued_by)
             select p_conv, conv.provider_id, kind, rid, p_reason, c.channel, c.value, 'clinic', me
               from messaging.alert_contacts c where c.owner_kind = 'listing' and c.owner_id = conv.provider_id
-               and messaging.destination_has_room(c.value);
+               and messaging.destination_has_room(conv.provider_id, c.channel, c.value, p_reason = 'urgent');
             get diagnostics n = row_count;
-            if n = 0 and p_clinic is not null then
+            limited := limited or n < m;
+            if m = 0 and p_clinic is not null then
+                select count(*) into m from jsonb_array_elements(p_clinic) f
+                 where f->>'channel' in ('phone', 'email') and char_length(f->>'value') between 3 and 254;
                 insert into messaging.alerts (conversation_id, provider_id, recipient_kind, recipient_id, reason, channel, destination, source, queued_by)
                 select p_conv, conv.provider_id, kind, rid, p_reason, f->>'channel', f->>'value', 'clinic', me
                   from jsonb_array_elements(p_clinic) f
                  where f->>'channel' in ('phone', 'email') and char_length(f->>'value') between 3 and 254
-                   and messaging.destination_has_room(f->>'value');
+                   and messaging.destination_has_room(conv.provider_id, f->>'channel', f->>'value', p_reason = 'urgent');
                 get diagnostics n = row_count;
+                limited := limited or n < m;
             end if;
         end if;
     end if;
     return jsonb_build_object('status', case when n > 0 then 'queued' else 'nowhere' end, 'listingId', rid, 'clinicId', conv.provider_id,
+        'limited', limited,
         'alerts', coalesce((
             select jsonb_agg(jsonb_build_object('id', a.id, 'channel', a.channel, 'to', a.destination, 'reason', a.reason, 'threadId', a.conversation_id))
               from messaging.alerts a
@@ -1465,8 +1641,8 @@ revoke all on function
     messaging.set_conversation_status(uuid, text, text), messaging.take_back_message(uuid),
     messaging.flag_message(uuid, boolean), messaging.set_contact_urgent(uuid, boolean), messaging.mark_asks_done(uuid, uuid),
     messaging.close_quiet_conversations(),
-    messaging.request_erasure(), messaging.cancel_erasure(), messaging.erase_due(), messaging.erasure_delay(),
-    messaging.erasure_lock(uuid), messaging.conversations_wait_for_erasure(), messaging.erasures_failing(), messaging.destination_has_room(text), messaging.summary_entries_hold_cited(), messaging.audit_list(uuid[], text, text),
+    messaging.request_erasure(), messaging.cancel_erasure(), messaging.erase_due(), messaging.erasures_due(), messaging.erase_one(bigint), messaging.erasure_failed(bigint, text), messaging.erasure_delay(),
+    messaging.erasure_lock(uuid), messaging.conversations_wait_for_erasure(), messaging.erasures_failing(), messaging.destination_has_room(uuid, text, text, boolean), messaging.destination_key(text, text), messaging.destination_lock(text), messaging.summary_entries_hold_cited(), messaging.audit_list(uuid[], text, text),
     messaging.current_notice(), messaging.has_consent(),
     messaging.give_consent(text, text), messaging.withdraw_consent()
     from public;
@@ -1768,8 +1944,8 @@ grant execute on function
     messaging.set_conversation_status(uuid, text, text), messaging.take_back_message(uuid),
     messaging.flag_message(uuid, boolean), messaging.set_contact_urgent(uuid, boolean), messaging.mark_asks_done(uuid, uuid),
     messaging.close_quiet_conversations(),
-    messaging.request_erasure(), messaging.cancel_erasure(), messaging.erase_due(), messaging.erasure_delay(),
-    messaging.erasure_lock(uuid), messaging.conversations_wait_for_erasure(), messaging.erasures_failing(), messaging.destination_has_room(text), messaging.summary_entries_hold_cited(), messaging.audit_list(uuid[], text, text),
+    messaging.request_erasure(), messaging.cancel_erasure(), messaging.erase_due(), messaging.erasures_due(), messaging.erase_one(bigint), messaging.erasure_failed(bigint, text), messaging.erasure_delay(),
+    messaging.erasure_lock(uuid), messaging.conversations_wait_for_erasure(), messaging.erasures_failing(), messaging.destination_has_room(uuid, text, text, boolean), messaging.destination_key(text, text), messaging.destination_lock(text), messaging.summary_entries_hold_cited(), messaging.audit_list(uuid[], text, text),
     messaging.manages_alerts(uuid), messaging.remember_patient_email(text, boolean), messaging.my_taken_back_texts(), messaging.forget_old_alerts(),
     messaging.queue_alert(uuid, text, jsonb, jsonb, uuid), messaging.alert_sent(uuid, text, boolean),
     messaging.current_notice(), messaging.has_consent(),

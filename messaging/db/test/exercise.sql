@@ -2572,4 +2572,157 @@ select 'an address that had 90 alerts this hour gets no more; the other contact 
    and ((:'capped_one')::jsonb->'alerts'->0->>'to') <> 'recepcion@clinica-demo.example';
 rollback;
 
+-- ============================================================ council audit: one clinic can't silence another; urgent always goes; one number however written
+select 'phones: +52 656, 52 1 656 and 0052 656 are one number', messaging.destination_key('phone', '+52 656 111 2222') = '6561112222'
+   and messaging.destination_key('phone', '52 1 656 111 2222') = '6561112222'
+   and messaging.destination_key('phone', '0052-656-111-2222') = '6561112222'
+   and messaging.destination_key('phone', '(656) 111.2222') = '6561112222';
+select 'e-mail: case and a +tag make no other inbox', messaging.destination_key('email', ' Recepcion+alerts@Clinica-Demo.example ') = 'recepcion@clinica-demo.example';
+select 'Gmail: dots make no other inbox; other domains keep them', messaging.destination_key('email', 'a.na.p+x@GoogleMail.com') = 'anap@gmail.com'
+   and messaging.destination_key('email', 'a.na@clinica-demo.example') = 'a.na@clinica-demo.example';
+
+begin;
+reset role;
+-- Another clinic (Clínica Demo 2, through Ana's conversation there) sends 90 alerts this hour to
+-- clinic 1's front-desk e-mail and phone, written other ways. Clinic 1's own alerts still go.
+insert into messaging.alerts (conversation_id, provider_id, recipient_kind, recipient_id, reason, channel, destination, source, created_at, cleared_at)
+select 'a0000000-0000-4000-8000-000000000002', 'c1000000-0000-4000-8000-000000000002', 'listing', 'c1000000-0000-4000-8000-000000000002', 'patient_wrote', ch, dest, 'settings',
+       now() - make_interval(secs => i), now()
+  from generate_series(1, 90) i, (values ('email', 'Recepcion+x@clinica-demo.example'), ('phone', '0012025550101')) d(ch, dest);
+set role messaging_app;
+select pg_temp.act_as('b1000000-0000-4000-8000-000000000001') \g /dev/null
+select pg_temp.wrote('a0000000-0000-4000-8000-000000000001') \g /dev/null
+select messaging.queue_alert('a0000000-0000-4000-8000-000000000001', 'patient_wrote') as other_clinic \gset
+select 'another clinic''s 90 alerts to this clinic''s numbers don''t hold back this clinic''s alert',
+       (:'other_clinic')::jsonb->>'status' = 'queued' and jsonb_array_length((:'other_clinic')::jsonb->'alerts') = 2
+   and not ((:'other_clinic')::jsonb->>'limited')::boolean;
+rollback;
+
+begin;
+reset role;
+-- This clinic itself sent 90 alerts this hour to both its contacts, written other ways (for a
+-- doctor who keeps none, so they came to the clinic's: the front desk's own ceiling stays clear).
+insert into messaging.alerts (conversation_id, provider_id, recipient_kind, recipient_id, reason, channel, destination, source, created_at, cleared_at)
+select 'a0000000-0000-4000-8000-000000000003', 'c1000000-0000-4000-8000-000000000001', 'listing', 'd1000000-0000-4000-8000-000000000002', 'mentioned', ch, dest, 'clinic',
+       now() - make_interval(secs => i), now()
+  from generate_series(1, 90) i, (values ('email', 'RECEPCION+y@clinica-demo.example'), ('phone', '1 (202) 555-0101')) d(ch, dest);
+set role messaging_app;
+select pg_temp.act_as('b1000000-0000-4000-8000-000000000001') \g /dev/null
+select pg_temp.wrote('a0000000-0000-4000-8000-000000000001') \g /dev/null
+select messaging.queue_alert('a0000000-0000-4000-8000-000000000001', 'patient_wrote',
+       '[{"channel": "phone", "value": "+526560000000"}]'::jsonb) as own_full \gset
+select 'the clinic''s own 90 alerts in other spellings fill its budget for those contacts; it says nobody was told, and why',
+       (:'own_full')::jsonb->>'status' = 'nowhere' and ((:'own_full')::jsonb->>'limited')::boolean;
+select 'and its alerts don''t spill over to the listing''s public numbers, which it didn''t choose',
+       not exists (select 1 from messaging.alerts where destination = '+526560000000');
+-- An urgent flag still reaches both contacts.
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000001', '{c1000000-0000-4000-8000-000000000001}') \g /dev/null
+select messaging.flag_message('9e000000-0000-4000-8000-000000000005', true) \g /dev/null
+select messaging.queue_alert('a0000000-0000-4000-8000-000000000001', 'urgent') as urgent_full \gset
+select 'an urgent alert goes even when the budget for those contacts is used up',
+       (:'urgent_full')::jsonb->>'status' = 'queued' and jsonb_array_length((:'urgent_full')::jsonb->'alerts') = 2;
+rollback;
+
+begin;
+reset role;
+-- Other clinics together sent 300 alerts this hour to clinic 1's front-desk e-mail (60 each, from five
+-- listings that typed it in): it gets no more ordinary alerts from anyone; its phone still does.
+insert into messaging.alerts (conversation_id, provider_id, recipient_kind, recipient_id, reason, channel, destination, source, created_at, cleared_at)
+select 'a0000000-0000-4000-8000-000000000002', ('c2000000-0000-4000-8000-00000000000' || p)::uuid, 'listing', 'c1000000-0000-4000-8000-000000000002', 'patient_wrote', 'email', 'recepcion@clinica-demo.example', 'settings',
+       now() - make_interval(secs => i), now()
+  from generate_series(1, 60) i, generate_series(1, 5) p;
+set role messaging_app;
+select pg_temp.act_as('b1000000-0000-4000-8000-000000000001') \g /dev/null
+select pg_temp.wrote('a0000000-0000-4000-8000-000000000001') \g /dev/null
+select messaging.queue_alert('a0000000-0000-4000-8000-000000000001', 'patient_wrote') as shared_full \gset
+select 'a number all clinics together sent 300 alerts this hour gets no more ordinary ones; the other contact does',
+       (:'shared_full')::jsonb->>'status' = 'queued' and jsonb_array_length((:'shared_full')::jsonb->'alerts') = 1
+   and ((:'shared_full')::jsonb->'alerts'->0->>'channel') = 'phone' and ((:'shared_full')::jsonb->>'limited')::boolean;
+-- The last 60 are kept for urgent alerts.
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000001', '{c1000000-0000-4000-8000-000000000001}') \g /dev/null
+select messaging.flag_message('9e000000-0000-4000-8000-000000000005', true) \g /dev/null
+select messaging.queue_alert('a0000000-0000-4000-8000-000000000001', 'urgent') as urgent_shared \gset
+select 'an urgent alert still reaches it: the last 60 of the hour are kept for urgent ones',
+       (select count(*) = 2 from jsonb_array_elements((:'urgent_shared')::jsonb->'alerts') a where a->>'reason' = 'urgent');
+rollback;
+
+begin;
+reset role;
+-- 360 to that e-mail this hour: then not even an urgent alert goes there (the phone still gets it).
+insert into messaging.alerts (conversation_id, provider_id, recipient_kind, recipient_id, reason, channel, destination, source, created_at, cleared_at)
+select 'a0000000-0000-4000-8000-000000000002', ('c2000000-0000-4000-8000-00000000000' || p)::uuid, 'listing', 'c1000000-0000-4000-8000-000000000002', 'patient_wrote', 'email', 'recepcion@clinica-demo.example', 'settings',
+       now() - make_interval(secs => i), now()
+  from generate_series(1, 60) i, generate_series(1, 6) p;
+set role messaging_app;
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000001', '{c1000000-0000-4000-8000-000000000001}') \g /dev/null
+select messaging.flag_message('9e000000-0000-4000-8000-000000000005', true) \g /dev/null
+select messaging.queue_alert('a0000000-0000-4000-8000-000000000001', 'urgent') as urgent_capped \gset
+select 'past 360 an hour to one number, even an urgent alert goes only to the clinic''s other contacts',
+       jsonb_array_length((:'urgent_capped')::jsonb->'alerts') = 1 and ((:'urgent_capped')::jsonb->'alerts'->0->>'channel') = 'phone';
+rollback;
+
+begin;
+reset role;
+-- Another clinic's conversations sent 60 alerts this hour to clinic 1's listing as a recipient:
+-- that doesn't use up clinic 1's own ceiling for it.
+insert into messaging.alerts (conversation_id, provider_id, recipient_kind, recipient_id, reason, channel, destination, source, created_at, cleared_at)
+select 'a0000000-0000-4000-8000-000000000002', 'c1000000-0000-4000-8000-000000000002', 'listing', 'c1000000-0000-4000-8000-000000000001', 'mentioned', 'email', 'elsewhere@clinica-demo.example', 'settings',
+       now() - make_interval(secs => i), now()
+  from generate_series(1, 60) i;
+set role messaging_app;
+select pg_temp.act_as('b1000000-0000-4000-8000-000000000001') \g /dev/null
+select pg_temp.wrote('a0000000-0000-4000-8000-000000000001') \g /dev/null
+select 'another clinic''s 60 alerts to a listing don''t use up this clinic''s ceiling for it',
+       messaging.queue_alert('a0000000-0000-4000-8000-000000000001', 'patient_wrote')->>'status' = 'queued';
+rollback;
+
+begin;
+set role messaging_app;
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000001', '{c1000000-0000-4000-8000-000000000001}') \g /dev/null
+select pg_temp.refused('a listing can''t keep its front-desk phone twice, written another way',
+    $q$insert into messaging.alert_contacts (owner_kind, owner_id, channel, value, added_by)
+       values ('listing', 'c1000000-0000-4000-8000-000000000001', 'phone', '0012025550101', 'f1000000-0000-4000-8000-000000000001')$q$);
+select pg_temp.refused('nor its e-mail with a +tag',
+    $q$insert into messaging.alert_contacts (owner_kind, owner_id, channel, value, added_by)
+       values ('listing', 'c1000000-0000-4000-8000-000000000001', 'email', 'recepcion+2@clinica-demo.example', 'f1000000-0000-4000-8000-000000000001')$q$);
+rollback;
+
+-- ============================================================ council audit: deletions one at a time; none fails unseen
+begin;
+reset role;
+select 'erasing reads summary entries by the message they cite (an index), not all of them',
+       exists (select 1 from pg_indexes where schemaname = 'messaging' and indexname = 'summary_entries_message_idx');
+select 'and alerts by conversation, cleared ones too', exists (select 1 from pg_indexes where schemaname = 'messaging' and indexname = 'alerts_conversation_idx');
+insert into messaging.erasure_requests (user_id, requested_at, due_at)
+values ('b1000000-0000-4000-8000-000000000001', now() - interval '9 days', now() - interval '2 days'),
+       ('b1000000-0000-4000-8000-000000000002', now() - interval '8 days', now() - interval '1 hour');
+select id as ana_req from messaging.erasure_requests where user_id = 'b1000000-0000-4000-8000-000000000001' \gset
+select id as luis_req from messaging.erasure_requests where user_id = 'b1000000-0000-4000-8000-000000000002' \gset
+set role messaging_app;
+select pg_temp.act_as('') \g /dev/null
+select 'the sweep sees both requests that are due, oldest first',
+       array(select messaging.erasures_due()) = array[:ana_req, :luis_req]::bigint[];
+select 'a request due two days ago and still open counts as failing, though no try recorded a failure',
+       messaging.erasures_failing() = 1;
+-- A try the database could not record (the API cancelled it for time): the API records it.
+select messaging.erasure_failed(:ana_req, '57014') \g /dev/null
+select messaging.erasure_failed(:luis_req, 'not a code') \g /dev/null
+reset role;
+select 'a try cancelled for time is recorded on the request, with its code',
+       (select failed_tries = 1 and last_error = '57014' from messaging.erasure_requests where id = :ana_req);
+select 'anything that isn''t a code is kept as XX000', (select last_error = 'XX000' from messaging.erasure_requests where id = :luis_req);
+set role messaging_app;
+select pg_temp.act_as('') \g /dev/null
+select 'one request carried out on its own', messaging.erase_one(:luis_req);
+select 'carrying out the same request again does nothing', not messaging.erase_one(:luis_req);
+select 'nor one that isn''t due', not messaging.erase_one(-1);
+select messaging.erasure_failed(:luis_req, '57014') \g /dev/null
+reset role;
+select 'carrying out one request leaves the other untouched',
+       (select count(*) = 2 from messaging.conversations where patient_user_id = 'b1000000-0000-4000-8000-000000000001')
+   and (select count(*) = 0 from messaging.conversations where patient_user_id = 'b1000000-0000-4000-8000-000000000002');
+select 'a failure recorded on a request already carried out changes nothing',
+       (select completed_at is not null and failed_tries = 1 and last_error = 'XX000' from messaging.erasure_requests where id = :luis_req);
+rollback;
+
 reset role;

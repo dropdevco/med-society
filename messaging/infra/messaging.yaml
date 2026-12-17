@@ -290,6 +290,8 @@ Resources:
           cat > /etc/caddy/Caddyfile <<'CADDY'
           {
             admin off
+            # Only Let's Encrypt (no fallback issuer), to match the domain's CAA record (README).
+            acme_ca https://acme-v02.api.letsencrypt.org/directory
           }
           ${ApiDomain} {
             reverse_proxy 127.0.0.1:5190
@@ -398,8 +400,14 @@ Resources:
           systemctl enable --now caddy
           systemctl enable messaging-api
   # A fixed address, so the DNS record survives stopping and starting ($3.65 a month either way).
+  # Kept when the stack is deleted or the address replaced: released to AWS while the DNS name
+  # still points at it, it could go to someone else, who could then get a certificate for the
+  # API's name and receive the site's sign-in tokens and messages. Release it by hand once the
+  # DNS record is gone (messaging/infra/README.md).
   ApiAddress:
     Type: AWS::EC2::EIP
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
     DependsOn: GatewayAttachment
     Properties:
       Domain: vpc

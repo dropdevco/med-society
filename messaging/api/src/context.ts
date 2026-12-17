@@ -4,10 +4,13 @@
 // From a Supabase sign-in, using only the person's own token and the public anon key:
 //   1. GET /auth/v1/user                       -> the user id (a bad or expired token is a 401)
 //   2. provider_owners, user_id = theirs        -> listings they run, as owner or front desk (staff)
-//   3. clinic_practitioners, active and managed -> doctors' listings one of their clinics manages
-//      (2 and 3 together are Supabase's manages_provider(): app.provider_ids)
+//   3. clinic_practitioners, active and managed -> doctors' listings one of their clinics manages,
+//      counted only for a live clinic and a listing that is one doctor's (managedDoctorListings)
+//      (2 and 3 together are app.provider_ids: Supabase's manages_provider(), minus the links
+//      that box was never meant to make)
 //   4. providers.kind for listings they own     -> which are doctors' listings (kind is null)
-//   5. clinic_practitioners, active, on those   -> app.doctor_links 'clinic:doctor', plus 'L:L'
+//   5. clinic_practitioners, active, on those   -> app.doctor_links 'clinic:doctor' (only while the
+//      doctor's listing and the clinic are both live), plus 'L:L'
 //      for each doctor's listing L they own, as owner. Front-desk staff on a doctor's listing
 //      get the listing (front desk) but not the doctor link, so they never see assessments.
 //      A listing that has doctors of its own (it is someone's clinic_id) is a clinic whatever
@@ -113,9 +116,47 @@ export function supabaseResolver(opts: SupabaseResolverOptions): ContextResolver
         Array.isArray(v) ? v.filter((r): r is Record<string, unknown> => !!r && typeof r === 'object') : [];
     const list = (ids: Iterable<string>) => `(${[...ids].join(',')})`;
 
+    /**
+     * The doctors' listings a clinic of theirs manages ("let the clinic edit my profile"), whose
+     * conversations its team then answers. A managed link only counts when it is what that box
+     * is for: a live clinic managing one doctor's own listing. Not a listing that is itself a
+     * clinic (its kind says so, or it has doctors of its own), and not from a clinic that is
+     * not live (a self-listing still waiting for review). Supabase has let any member of the
+     * doctor's listing tick the box; without this, a front-desk member could hand a whole
+     * clinic's conversations to a listing they made themselves, and keep them after leaving.
+     * The listings' status and kind are read with the person's own token: a pending clinic of
+     * theirs is visible to them as pending, and one they can't see counts as not live.
+     */
+    async function managedDoctorListings(links: Record<string, unknown>[], token: string): Promise<string[]> {
+        const pairs = links.filter((r) => isUuid(r.clinic_id) && isUuid(r.practitioner_id))
+            .map((r) => ({ clinic: r.clinic_id as string, doctor: r.practitioner_id as string }));
+        if (pairs.length === 0) return [];
+        const doctors = new Set(pairs.map((p) => p.doctor));
+        const ids = new Set([...doctors, ...pairs.map((p) => p.clinic)]);
+        const [listings, ownDoctors] = await Promise.all([
+            get(`/rest/v1/providers?select=id,kind,status&id=in.${list(ids)}`, token),
+            get(`/rest/v1/clinic_practitioners?select=clinic_id&clinic_id=in.${list(doctors)}&status=eq.active`, token),
+        ]);
+        const byId = new Map(rows(listings).filter((r) => isUuid(r.id)).map((r) => [r.id as string, r]));
+        const hasDoctors = new Set(rows(ownDoctors).map((r) => r.clinic_id).filter(isUuid));
+        return pairs
+            .filter(({ clinic, doctor }) => {
+                const c = byId.get(clinic);
+                const d = byId.get(doctor);
+                return c?.status === 'live' && d !== undefined && d.kind === null && !hasDoctors.has(doctor);
+            })
+            .map((p) => p.doctor);
+    }
+
     async function lookUp(token: string): Promise<RequestContext> {
-        const user = (await get('/auth/v1/user', token)) as { id?: unknown; email?: unknown; email_confirmed_at?: unknown; user_metadata?: Record<string, unknown> } | null;
+        const user = (await get('/auth/v1/user', token)) as {
+            id?: unknown; email?: unknown; email_confirmed_at?: unknown; is_anonymous?: unknown; user_metadata?: Record<string, unknown>;
+        } | null;
         if (!isUuid(user?.id)) throw unauthorized();
+        // Messaging needs a real account, as the site's own message box does (api/inquiry.ts,
+        // HANDOFF.md): an anonymous sign-in, or an account whose e-mail was never confirmed, costs
+        // nothing to make, so letting them in would let anyone get round every per-person limit.
+        if (user?.is_anonymous === true || !user?.email_confirmed_at) throw unauthorized();
         // Their own account name (the same fields the web app shows), for colleagues to see on messages.
         const meta = user?.user_metadata ?? {};
         const rawName = typeof meta.full_name === 'string' ? meta.full_name : typeof meta.name === 'string' ? meta.name : '';
@@ -138,9 +179,9 @@ export function supabaseResolver(opts: SupabaseResolverOptions): ContextResolver
         if (providerIds.size > 0) {
             const [kinds, managed, links, asClinic] = await Promise.all([
                 owned.length
-                    ? get(`/rest/v1/providers?select=id,kind&id=in.${list(owned)}`, token)
+                    ? get(`/rest/v1/providers?select=id,kind,status&id=in.${list(owned)}`, token)
                     : Promise.resolve([]),
-                get(`/rest/v1/clinic_practitioners?select=practitioner_id&clinic_id=in.${list(providerIds)}&status=eq.active&managed=eq.true`, token),
+                get(`/rest/v1/clinic_practitioners?select=clinic_id,practitioner_id&clinic_id=in.${list(providerIds)}&status=eq.active&managed=eq.true`, token),
                 owned.length
                     ? get(`/rest/v1/clinic_practitioners?select=clinic_id,practitioner_id&practitioner_id=in.${list(owned)}&status=eq.active`, token)
                     : Promise.resolve([]),
@@ -153,12 +194,23 @@ export function supabaseResolver(opts: SupabaseResolverOptions): ContextResolver
             const doctorListings = new Set(
                 rows(kinds).filter((r) => isUuid(r.id) && r.kind === null && !clinics.has(r.id)).map((r) => r.id as string),
             );
-            for (const r of rows(managed)) if (isUuid(r.practitioner_id)) providerIds.add(r.practitioner_id);
+            // A doctor at a clinic reads every patient there (ADR 0022), so a clinic link counts
+            // only while both listings are live: a doctor's listing taken down after review (or
+            // never approved) stops being a doctor at the clinic, and so does a clinic taken down.
+            const live = new Set(rows(kinds).filter((r) => isUuid(r.id) && r.status === 'live').map((r) => r.id as string));
+            const clinicLinks = rows(links).filter((r) => isUuid(r.clinic_id) && isUuid(r.practitioner_id)
+                && doctorListings.has(r.practitioner_id as string) && live.has(r.practitioner_id as string));
+            const [managedIds, liveClinics] = await Promise.all([
+                managedDoctorListings(rows(managed), token),
+                clinicLinks.length
+                    ? get(`/rest/v1/providers?select=id,status&id=in.${list(new Set(clinicLinks.map((r) => r.clinic_id as string)))}`, token)
+                        .then((v) => new Set(rows(v).filter((r) => isUuid(r.id) && r.status === 'live').map((r) => r.id as string)))
+                    : Promise.resolve(new Set<string>()),
+            ]);
+            for (const p of managedIds) providerIds.add(p);
             for (const l of doctorListings) doctorLinks.add(`${l}:${l}`);
-            for (const r of rows(links)) {
-                if (isUuid(r.clinic_id) && isUuid(r.practitioner_id) && doctorListings.has(r.practitioner_id)) {
-                    doctorLinks.add(`${r.clinic_id}:${r.practitioner_id}`);
-                }
+            for (const r of clinicLinks) {
+                if (liveClinics.has(r.clinic_id as string)) doctorLinks.add(`${r.clinic_id}:${r.practitioner_id}`);
             }
         }
         return {

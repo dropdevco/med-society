@@ -27,6 +27,22 @@ Why the third check matters: cédulas are public. Anyone can look up a doctor's 
 
 If the listing has no phone or email, or the number is dead, you may approve without check 3. You must then write an internal note (at least 20 characters) saying what you did instead, for example a video call with the doctor holding their cédula, or the clinic's website listing the claimant.
 
+**When the listing's own contacts can't confirm a claim** (migration `0081_claims_and_contacts.sql`). The review screen warns, and the database refuses check 3 through them, when someone involved could answer those contacts:
+- the phone or email was set or changed by a user rather than our import (a clinic's "Create profile" copies the clinic's phone onto the new doctor listing);
+- the listing was self-listed;
+- the listing has been a doctor at a clinic, whose staff could answer (it stays marked after the link is removed);
+- a user other than our admins had edited the listing when 0081 was applied, before contact changes were recorded.
+
+These marks are kept apart from the listing and nobody can clear them from the site. Then confirm the person on a **video call**, holding the ID and the cédula or licence to the camera, tick that box, and say when and how in the internal note. Clinics keep copies of their doctors' IDs, so a photo alone proves little here.
+
+The marks don't catch everything, especially history from before 0081. When you can't tell who would answer a listing's phone or email, use the video call. Mark clinics as clinics, so a claim on one isn't taken for a doctor's. The reviewers' checklist of what to watch for is in the private review notes (ask Isaac).
+
+**A listing that already has people on it.** Approving adds the claimant to its team, so the database refuses unless you tick that someone already on it (an owner) agreed and say in the internal note who agreed and how (`0081`). This applies whether the team has owners or front desk only. If nobody agrees, reject, or ask support to sort out who should own it.
+
+**Who changes a listing's phone and email** (`0081`). Only an owner of that listing, not its front desk; for a doctor profile a clinic manages and nobody has claimed yet, an owner of that clinic. Our admins and import jobs are not limited, and their changes add no mark. Every change by any other user is recorded, which is what the warning above reads.
+
+**"Verified doctor"** means a claim approved after review, as a doctor, with the credential checked, by someone who is still an owner of that listing, on one doctor's own listing, not a clinic's (`verified_doctor()` in 0081). Claims approved automatically before review existed (2026 onboarding, migration 0005) and owner or manager claims don't count. Nothing grants access by it yet: see the clinic-roles decisions (docs/open-questions.md, M27).
+
 ## Signals the queue shows
 
 The database computes these when a claim is submitted, and again when you open it. They are hints, not proof.

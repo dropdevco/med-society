@@ -14,7 +14,7 @@ import { createDb, doctorClinics, withContext } from './db.js';
 import { DEMO_PEOPLE } from './demo.js';
 import { HttpError } from './errors.js';
 import { demoDoctors } from './doctors.js';
-import { demoListings } from './listings.js';
+import { demoListings, supabaseListings } from './listings.js';
 import { doctorChecks } from './selftest-doctors.js';
 import { messageChecks } from './selftest-messages.js';
 import { patientChecks, standingChecks } from './selftest-patients.js';
@@ -46,12 +46,14 @@ async function rejectsWith(p: Promise<unknown>, status: number): Promise<void> {
 // ---------------------------------------------------------------- fake Supabase
 
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
-const USER = { patient: id(1), clinicOwner: id(2), doctor: id(3), doctorStaff: id(4), hotelOwner: id(5) };
-const L = { clinic: id(101), managedDoctor: id(102), doctor: id(103), otherClinic: id(104), hotel: id(105) };
+const USER = { patient: id(1), clinicOwner: id(2), doctor: id(3), doctorStaff: id(4), hotelOwner: id(5), insider: id(6), unconfirmed: id(7), anonymous: id(8) };
+const L = { clinic: id(101), managedDoctor: id(102), doctor: id(103), otherClinic: id(104), hotel: id(105), insiderListing: id(106) };
 
 interface World {
     owners: { user: string; provider_id: string; role: 'owner' | 'staff' }[];
     kinds: Record<string, string | null>;
+    /** providers.status; a listing not named here is live. */
+    statuses: Record<string, string>;
     links: { clinic_id: string; practitioner_id: string; status: 'active' | 'pending'; managed: boolean }[];
 }
 const world = (): World => ({
@@ -62,6 +64,7 @@ const world = (): World => ({
         { user: USER.hotelOwner, provider_id: L.hotel, role: 'owner' },
     ],
     kinds: { [L.clinic]: 'clinic', [L.managedDoctor]: null, [L.doctor]: null, [L.otherClinic]: 'clinic', [L.hotel]: 'stay' },
+    statuses: {},
     links: [
         { clinic_id: L.clinic, practitioner_id: L.managedDoctor, status: 'active', managed: true },
         { clinic_id: L.clinic, practitioner_id: L.doctor, status: 'active', managed: false },
@@ -90,13 +93,16 @@ function fakeSupabase(w: World, mode: 'ok' | 'reject' | 'down' | 'error' = 'ok',
         if (mode === 'reject' || !Object.values(USER).includes(user)) return new Response('{}', { status: 401 });
         const json = (v: unknown) => new Response(JSON.stringify(v), { status: 200 });
         switch (u.pathname) {
-            // A clinic owner has a name on their account; the patient here has none.
-            // The patient has confirmed their e-mail; the hotel owner signed up and never did.
+            // A clinic owner has a name on their account; the patient here has none, and is the one
+            // with an e-mail. Everyone has confirmed their account, except: one who signed up and
+            // never confirmed, and an anonymous sign-in (Supabase's is_anonymous).
             case '/auth/v1/user': return json({
                 id: user,
+                email_confirmed_at: user === USER.unconfirmed ? null : '2026-12-01T00:00:00Z',
                 user_metadata: user === USER.clinicOwner ? { full_name: '  Marta Clínica  ' } : {},
-                ...(user === USER.patient ? { email: 'paciente@correo-demo.example', email_confirmed_at: '2026-12-01T00:00:00Z' } : {}),
-                ...(user === USER.hotelOwner ? { email: 'sin-confirmar@correo-demo.example', email_confirmed_at: null } : {}),
+                ...(user === USER.patient ? { email: 'paciente@correo-demo.example' } : {}),
+                ...(user === USER.unconfirmed ? { email: 'sin-confirmar@correo-demo.example' } : {}),
+                ...(user === USER.anonymous ? { is_anonymous: true } : {}),
             });
             case '/rest/v1/provider_owners': {
                 // Row-level security: only your own rows (all rows when ownersOpen), then the
@@ -107,7 +113,7 @@ function fakeSupabase(w: World, mode: 'ok' | 'reject' | 'down' | 'error' = 'ok',
             }
             case '/rest/v1/providers': {
                 const ids = inList(u, 'id');
-                return json(ids.filter((i) => i in w.kinds).map((i) => ({ id: i, kind: w.kinds[i] })));
+                return json(ids.filter((i) => i in w.kinds).map((i) => ({ id: i, kind: w.kinds[i], status: w.statuses[i] ?? 'live' })));
             }
             case '/rest/v1/clinic_practitioners': {
                 let rows = w.links.filter((l) => l.status === 'active');
@@ -153,6 +159,47 @@ async function supabaseChecks(): Promise<void> {
         assert.deepEqual(ctx.doctorLinks, []);
         assert.equal(ctx.name, 'Marta Clínica', 'their account name, trimmed, for colleagues to see on messages');
     });
+    await check('a managed link from a clinic that is not live gives nothing (a self-listing waiting for review)', async () => {
+        const w = world();
+        w.statuses[L.clinic] = 'pending';
+        const ctx = await resolver(w).r.resolve(bearer(token(USER.clinicOwner)));
+        assert.deepEqual(ctx.providerIds, [L.clinic], 'a pending clinic picked up the doctor it "manages"');
+    });
+    await check('a managed link on a listing that is itself a clinic gives nothing', async () => {
+        const w = world();
+        w.kinds[L.managedDoctor] = 'clinic';
+        assert.deepEqual((await resolver(w).r.resolve(bearer(token(USER.clinicOwner)))).providerIds, [L.clinic]);
+        // Nor one called "one doctor" that has doctors of its own.
+        const v = world();
+        v.links.push({ clinic_id: L.managedDoctor, practitioner_id: L.doctor, status: 'active', managed: false });
+        assert.deepEqual((await resolver(v).r.resolve(bearer(token(USER.clinicOwner)))).providerIds, [L.clinic]);
+    });
+    await check('front desk that links a listing of their own to the clinic and ticks "let it edit" gets none of the clinic', async () => {
+        // The insider is on the clinic's front desk and owns a listing they made (pending, and a
+        // "clinic" since it asked for a doctor); from the clinic's side they accepted and ticked the box.
+        const w = world();
+        w.owners.push({ user: USER.insider, provider_id: L.insiderListing, role: 'owner' });
+        w.kinds[L.insiderListing] = 'clinic';
+        w.statuses[L.insiderListing] = 'pending';
+        w.links.push({ clinic_id: L.insiderListing, practitioner_id: L.clinic, status: 'active', managed: true });
+        const ctx = await resolver(w).r.resolve(bearer(token(USER.insider)));
+        assert.deepEqual(ctx.providerIds, [L.insiderListing], 'the insider got the clinic, and with it every patient conversation');
+        // Live, it still gets nothing: the clinic is not one doctor's listing.
+        w.statuses[L.insiderListing] = 'live';
+        assert.deepEqual((await resolver(w).r.resolve(bearer(token(USER.insider)))).providerIds, [L.insiderListing]);
+    });
+    await check('a clinic link stops counting once the doctor\'s listing is no longer live (taken down after review)', async () => {
+        const w = world();
+        w.statuses[L.doctor] = 'pending';
+        const ctx = await resolver(w).r.resolve(bearer(token(USER.doctor)));
+        assert.ok(!ctx.doctorLinks.includes(`${L.clinic}:${L.doctor}`), 'still a doctor at the clinic, reading every patient there');
+        assert.deepEqual(ctx.doctorLinks, [`${L.doctor}:${L.doctor}`], 'their own listing\'s conversations stay theirs');
+    });
+    await check('nor once the clinic is no longer live', async () => {
+        const w = world();
+        w.statuses[L.clinic] = 'hidden';
+        assert.deepEqual((await resolver(w).r.resolve(bearer(token(USER.doctor)))).doctorLinks, [`${L.doctor}:${L.doctor}`]);
+    });
     await check('a doctor gets their listing, its active clinic link and their own listing as doctor', async () => {
         const ctx = await resolver(world()).r.resolve(bearer(token(USER.doctor)));
         assert.deepEqual(ctx.providerIds, [L.doctor]);
@@ -168,10 +215,13 @@ async function supabaseChecks(): Promise<void> {
         w.links = [];
         assert.deepEqual((await resolver(w).r.resolve(bearer(token(USER.clinicOwner)))).doctorLinks, [`${L.clinic}:${L.clinic}`]);
     });
-    await check('the alert e-mail is the account\'s own, and only once it is confirmed', async () => {
+    await check('the alert e-mail is the account\'s own', async () => {
         assert.equal((await resolver(world()).r.resolve(bearer(token(USER.patient)))).email, 'paciente@correo-demo.example');
-        assert.equal((await resolver(world()).r.resolve(bearer(token(USER.hotelOwner)))).email, null, 'an unconfirmed address would send alerts to someone else');
-        assert.equal((await resolver(world()).r.resolve(bearer(token(USER.doctor)))).email, null);
+        assert.equal((await resolver(world()).r.resolve(bearer(token(USER.doctor)))).email, null, 'no e-mail on the account, none made up');
+    });
+    await check('an account whose e-mail was never confirmed, or an anonymous sign-in, is a 401 (as the site\'s message box answers)', async () => {
+        await rejectsWith(resolver(world()).r.resolve(bearer(token(USER.unconfirmed))), 401);
+        await rejectsWith(resolver(world()).r.resolve(bearer(token(USER.anonymous))), 401);
     });
     await check('a pending clinic link gives nothing', async () => {
         const ctx = await resolver(world()).r.resolve(bearer(token(USER.doctor)));
@@ -256,6 +306,21 @@ async function demoAndConfigChecks(): Promise<void> {
         for (const bad of ['http://medsociety.one', 'https://medsociety.one/', '*', 'medsociety.one']) {
             assert.throws(() => loadConfig({ ...base, MESSAGING_ALLOWED_ORIGINS: bad }), /MESSAGING_ALLOWED_ORIGINS/, bad);
         }
+    });
+    await check('alerts: a test recipient that is set but unusable stops the API, never sends live', () => {
+        const on = { SUPABASE_URL: 'https://x.supabase.co', SUPABASE_ANON_KEY: 'k', MESSAGING_ALERTS_SEND: 'on', GHL_PIT_MEDSOCIETY: 't' };
+        for (const bad of ['-', '.', '()', '( )', ' ', ' ', '1234567', '+1 555 01', 'n/a', '5550001x', '1234567890123456']) {
+            assert.throws(() => loadConfig({ ...on, MESSAGING_ALERTS_TEST_PHONE: bad }), /MESSAGING_ALERTS_TEST_PHONE/, JSON.stringify(bad));
+        }
+        for (const bad of ['', ' ', '\r', ' ', 'none', 'a@b', '@x.co', 'a b@x.co']) {
+            assert.throws(() => loadConfig({ ...on, MESSAGING_ALERTS_TEST_EMAIL: bad }), /MESSAGING_ALERTS_TEST_EMAIL/, JSON.stringify(bad));
+        }
+        const ok = loadConfig({ ...on, MESSAGING_ALERTS_TEST_PHONE: '+1 (555) 000-0001', MESSAGING_ALERTS_TEST_EMAIL: ' Tester@Example.org ' }).alerts!;
+        assert.equal(ok.testPhone, '+15550000001');
+        assert.equal(ok.testEmail, 'tester@example.org');
+        const live = loadConfig({ ...on }).alerts!;
+        assert.equal(live.testEmail, null); assert.equal(live.testPhone, null);
+        assert.doesNotThrow(() => loadConfig({ SUPABASE_URL: 'https://x.supabase.co', SUPABASE_ANON_KEY: 'k', MESSAGING_ALERTS_TEST_PHONE: '-' }), 'alerts off: not used');
     });
     await check('development mode runs only on this computer: loopback, a local database, not production, not with the demo', () => {
         const base = { SUPABASE_URL: 'https://x.supabase.co', SUPABASE_ANON_KEY: 'k', MESSAGING_DEV: '1' };
@@ -363,6 +428,34 @@ async function databaseChecks(): Promise<void> {
         const get = (path: string, t?: string) => fetch(base + path, t ? { headers: { authorization: `Bearer ${t}` } } : {});
         try {
             await check('server: /v1/health answers', async () => assert.equal((await get('/v1/health')).status, 200));
+            await check('server: health asks the database at most once in 2 seconds, so a flood of checks keeps no connection from real requests', async () => {
+                let asked = 0;
+                const counting = new Proxy(db, {
+                    get(target, prop) {
+                        if (prop === 'query') return (...args: Parameters<typeof db.query>) => { asked += 1; return (target.query as (...a: unknown[]) => unknown)(...args); };
+                        const v = Reflect.get(target, prop);
+                        return typeof v === 'function' ? v.bind(target) : v;
+                    },
+                });
+                const one = createApp({ db: counting, resolver: demo, listings: demoListings(), doctors: demoDoctors(), demo: true }).listen(0, '127.0.0.1');
+                await new Promise((ok) => one.once('listening', ok));
+                try {
+                    const at = `http://127.0.0.1:${(one.address() as AddressInfo).port}/v1/health`;
+                    for (let i = 0; i < 5; i++) assert.equal((await fetch(at)).status, 200);
+                    assert.equal(asked, 1);
+                } finally {
+                    one.close();
+                }
+            });
+            await check('listings: a listing whose contacts Supabase can\'t give now is unknown (null), never "no contacts"', async () => {
+                const answer = (status: number, body: unknown) => (async () => new Response(JSON.stringify(body), { status })) as unknown as typeof fetch;
+                const id = '00000000-0000-4000-8000-000000000001';
+                assert.equal(await supabaseListings({ url: 'https://x.invalid', anonKey: 'k', fetch: answer(429, {}) }).contacts(id), null);
+                assert.equal(await supabaseListings({ url: 'https://x.invalid', anonKey: 'k', fetch: (async () => { throw new Error('down'); }) as unknown as typeof fetch }).contacts(id), null);
+                assert.deepEqual(await supabaseListings({ url: 'https://x.invalid', anonKey: 'k', fetch: answer(200, { phone: null, email: null }) }).contacts(id), []);
+                assert.deepEqual(await supabaseListings({ url: 'https://x.invalid', anonKey: 'k', fetch: answer(200, { phone: '+52 656 111 2222', email: 'A@Clinica-Demo.example' }) }).contacts(id),
+                    [{ channel: 'phone', value: '+526561112222' }, { channel: 'email', value: 'a@clinica-demo.example' }]);
+            });
             await check('server: a request whose address can\'t be read is answered 400, and the server keeps running', async () => {
                 const port = (server.address() as AddressInfo).port;
                 for (const target of ['//a:b', '//a:b/v1/health', 'http://[', '//%5B']) {

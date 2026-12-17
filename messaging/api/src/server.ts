@@ -194,13 +194,20 @@ function pathId(r: Request, n = 0): string {
     return id.toLowerCase();
 }
 const threadId = (r: Request) => pathId(r, 0);
+/** Until when each database last answered /v1/health (per database, so separate servers don't share it). */
+const healthyUntil = new WeakMap<Db, number>();
 
 const routes: [method: string, pattern: RegExp, handler: Handler][] = [
     ['GET', /^\/v1\/health$/, async (app, r) => {
-        try {
-            await app.db.query('select 1');
-        } catch (err) {
-            throw isDatabaseDown(err) ? unavailable('database') : err;
+        // Anyone may ask, signed in or not: a database answer is remembered for 2 seconds, so a
+        // flood of health checks can't take the connections real requests need. A failure isn't.
+        if ((healthyUntil.get(app.db) ?? 0) <= Date.now()) {
+            try {
+                await app.db.query('select 1');
+            } catch (err) {
+                throw isDatabaseDown(err) ? unavailable('database') : err;
+            }
+            healthyUntil.set(app.db, Date.now() + 2_000);
         }
         return send(r.res, 200, { ok: true });
     }],
@@ -513,7 +520,7 @@ const routes: [method: string, pattern: RegExp, handler: Handler][] = [
         const listingId = pathId(r, 0);
         // The listing's own phone and e-mail are shown to the people who keep its alert contacts.
         const onListing = ctx.providerIds.includes(listingId) || ctx.doctorLinks.some((l) => l.split(':')[1] === listingId)
-            ? await app.listings.contacts(listingId) : [];
+            ? (await app.listings.contacts(listingId)) ?? [] : [];
         return send(r.res, 200, await withContext(app.db, ctx, (tx) => readAlerts(tx, ctx, r.requestId, listingId, onListing, app.sender ?? null)));
     }],
 
