@@ -36,7 +36,7 @@ function SendIcon() {
  * mention), who is then the one alerted. A writer can take a message back for 10 minutes.
  * New messages arrive by asking every few seconds for anything past the last seq.
  */
-export function Conversation({ threadId, me, names, onChanged, onPanelChanged, onThread, panelOpen, onTogglePanel, onCite }: {
+export function Conversation({ threadId, me, names, onChanged, onPanelChanged, onThread, panelOpen, onTogglePanel, onCite, onWriteNote }: {
     threadId: string;
     me: Me;
     names: Record<string, string>;
@@ -51,13 +51,13 @@ export function Conversation({ threadId, me, names, onChanged, onPanelChanged, o
     onTogglePanel?: () => void;
     /** Clinic side: add this message to the patient summary (the entry then links to it). */
     onCite?: (m: { id: string; body: string }) => void;
+    /** Clinic side: open the patient panel at its team-note box (notes aren't written in the reply box). */
+    onWriteNote?: () => void;
 }) {
     const { t, i18n } = useTranslation();
     const [loaded, setLoaded] = useState<Loaded | null>(null);
     const [failed, setFailed] = useState<{ threadId: string; code: string } | null>(null);
     const [draft, setDraft] = useState('');
-    // Clinic side: writing a note for the team instead of a reply to the patient.
-    const [teamNote, setTeamNote] = useState(false);
     // The people asked in the next message (listing ids: the listing itself is its front desk).
     const [asking, setAsking] = useState<string[]>([]);
     const [pending, setPending] = useState<Failed[]>([]);
@@ -276,7 +276,8 @@ export function Conversation({ threadId, me, names, onChanged, onPanelChanged, o
         if (role === 'patient' && !(await ensureConsent())) return;
         setDraft('');
         setAsking([]);
-        void send(text, newClientId(), { teamOnly: clinicSide && teamNote, mentions: asked });
+        // This box only ever writes to the patient: team notes are written in the patient panel (M21).
+        void send(text, newClientId(), { teamOnly: false, mentions: asked });
     }
 
     /** Try a message that didn't go again (a patient's may have been waiting on their agreement). */
@@ -346,6 +347,39 @@ export function Conversation({ threadId, me, names, onChanged, onPanelChanged, o
         }
     }
 
+    /**
+     * The urgent matter is handled: every urgent flag in the conversation comes off at once
+     * (each is still in the history). The patient was never told it was urgent, nor is told now.
+     */
+    async function resolveUrgent() {
+        const ok = await confirmDialog(t('messaging.urgent.resolveConfirm', { patient: thread.patient.name }), { confirm: t('messaging.urgent.resolve') });
+        if (!ok) return;
+        setActionError(null);
+        try {
+            const out = await messagingApi<{ cleared: string[]; thread: Thread }>('POST', `/threads/${threadId}/urgent/resolve`);
+            const at = new Date().toISOString();
+            setLoaded((cur) => (cur && cur.threadId === threadId
+                ? {
+                    ...cur,
+                    thread: out.thread,
+                    messages: cur.messages.map((x) => (out.cleared.includes(x.id) ? { ...x, flaggedAt: null } : x)),
+                    events: [...cur.events, ...out.cleared.map((messageId) => ({ kind: 'unflagged' as const, at, byMe: true, doctorId: null, messageId }))],
+                }
+                : cur));
+            onChanged();
+        } catch {
+            setActionError({ threadId, text: t('messaging.actionFailed') });
+        }
+    }
+
+    /** Take the reader to a message in the conversation, and make it flash once. */
+    function goToMessage(id: string) {
+        const el = document.getElementById(messageAnchor(id));
+        el?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+        el?.classList.remove('is-flash');
+        window.requestAnimationFrame(() => el?.classList.add('is-flash'));
+    }
+
     /** Mark done what was asked of `listingId` here: the person asked, or whoever asked. */
     async function markDone(listingId: string) {
         setActionError(null);
@@ -362,7 +396,6 @@ export function Conversation({ threadId, me, names, onChanged, onPanelChanged, o
 
     /** "Follow up": a friendly draft to the patient, to edit before sending. */
     function followUp() {
-        setTeamNote(false);
         setDraft(t('messaging.quick.followUpDraft', { name: thread.patient.name.split(' ')[0] }));
         window.setTimeout(() => document.getElementById(`msg-${threadId}`)?.focus(), 0);
     }
@@ -425,9 +458,9 @@ export function Conversation({ threadId, me, names, onChanged, onPanelChanged, o
     const waitingLong = answers && thread.needsReply && waited >= 3;
     const waitingOn = thread.waitingOn.map((id) => askName(id)).join(', ');
     const title = threadTitle(thread, names, t);
-    const placeholder = role === 'patient' ? t('messaging.writeTo', { who: listing })
-        : teamNote ? t('messaging.note.placeholder', { patient: thread.patient.name })
-            : t('messaging.replyTo', { who: thread.patient.name });
+    // The patient's messages flagged urgent and not taken back, oldest first (the clinic side only ever has these).
+    const flagged = view.messages.filter((m) => m.side === 'patient' && m.flaggedAt && !m.takenBack);
+    const placeholder = role === 'patient' ? t('messaging.writeTo', { who: listing }) : t('messaging.replyTo', { who: thread.patient.name });
 
     let lastDay = '';
     return (
@@ -463,6 +496,20 @@ export function Conversation({ threadId, me, names, onChanged, onPanelChanged, o
                 </div>
             </header>
             {actionError?.threadId === threadId && <p className="ms-book-error msg-action-error" role="alert">{actionError.text}</p>}
+
+            {/* Clinic side: what is urgent here, until someone marks it resolved. The patient never sees it. */}
+            {answers && thread.urgent && flagged.length > 0 && (
+                <div className="msg-urgent-bar" role="status">
+                    <span className="msg-urgent-bar-text">
+                        <b>{t('messaging.urgent.tag')}</b>{' '}
+                        {t('messaging.urgent.bar', { count: flagged.length, patient: thread.patient.name, time: timeOf(flagged[0].createdAt) })}
+                    </span>
+                    <span className="msg-urgent-bar-actions">
+                        <button type="button" className="inq-link inq-link-inline" onClick={() => goToMessage(flagged[flagged.length - 1].id)}>{t('messaging.urgent.goTo')}</button>
+                        <button type="button" className="msg-urgent-resolve" onClick={() => void resolveUrgent()}>{t('messaging.urgent.resolve')}</button>
+                    </span>
+                </div>
+            )}
 
             {/* Who reads it: said to the patient, because more than one person does. */}
             {role === 'patient' && <p className="msg-private"><IconLock size={13} /> {t('messaging.whoReads')}</p>}
@@ -571,17 +618,7 @@ export function Conversation({ threadId, me, names, onChanged, onPanelChanged, o
             )}
 
             {thread.me.canReply ? (
-                <form className={`msg-compose${clinicSide && teamNote ? ' is-note' : ''}`} onSubmit={(e) => void submit(e)}>
-                    {clinicSide && (
-                        <div className="msg-compose-mode" role="radiogroup" aria-label={t('messaging.note.modeLabel')}>
-                            <button type="button" role="radio" aria-checked={!teamNote} className={teamNote ? '' : 'is-on'} onClick={() => setTeamNote(false)}>
-                                {t('messaging.note.reply', { patient: thread.patient.name })}
-                            </button>
-                            <button type="button" role="radio" aria-checked={teamNote} className={teamNote ? 'is-on' : ''} onClick={() => setTeamNote(true)}>
-                                <IconLock size={12} /> {t('messaging.note.team')}
-                            </button>
-                        </div>
-                    )}
+                <form className="msg-compose" onSubmit={(e) => void submit(e)}>
                     {offerAsk && (
                         <div className="msg-ask" role="group" aria-label={t('messaging.ask.label')}>
                             <span className="msg-ask-label">{t('messaging.ask.label')}</span>
@@ -610,15 +647,19 @@ export function Conversation({ threadId, me, names, onChanged, onPanelChanged, o
                                 onKeyDown={(e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) void submit(); }}
                             />
                         </div>
-                        <button type="submit" className="msg-send press" disabled={!draft.trim()} aria-label={teamNote && clinicSide ? t('messaging.note.send') : t('messaging.send')}><SendIcon /></button>
+                        <button type="submit" className="msg-send press" disabled={!draft.trim()} aria-label={t('messaging.send')}><SendIcon /></button>
                     </div>
                     {/* Every time a patient writes: this is not where emergencies go. */}
                     {role === 'patient' && <p className="msg-emergency">{t('messaging.emergency')}</p>}
                     <p className="inq-privacy msg-compose-note">
-                        {role === 'patient' ? t('messaging.composeNotePatient')
-                            : teamNote ? t('messaging.note.composeNote', { patient: thread.patient.name })
-                                : t('messaging.composeNoteClinic', { patient: thread.patient.name })}
+                        {role === 'patient' ? t('messaging.composeNotePatient') : t('messaging.composeNoteClinic', { patient: thread.patient.name })}
                         {asked.length > 0 && ` ${t('messaging.ask.alerted', { names: asked.map(askName).join(', ') })}`}
+                        {/* Notes for colleagues have their own box in the patient panel, so one never goes to the patient by mistake. */}
+                        {clinicSide && onWriteNote && (
+                            <> <button type="button" className="inq-link inq-link-inline msg-note-link" onClick={onWriteNote}>
+                                <IconLock size={11} /> {t('messaging.note.writeOne')}
+                            </button></>
+                        )}
                     </p>
                 </form>
             ) : (

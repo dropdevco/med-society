@@ -567,6 +567,36 @@ export async function workflowChecks(db: Db, check: Check): Promise<void> {
             assert.equal((await thread(P.desk, T.luisDesk)).urgent, false);
             assert.equal((await patients(L.juarez, P.desk, '?filter=urgent')).json.total, 0);
         });
+        await check('urgent: "Mark resolved" clears every flag in the conversation at once, for the clinic side only; again changes nothing', async () => {
+            await settle();
+            const resolve = (who: string | undefined) => call('POST', `/v1/threads/${T.luisDesk}/urgent/resolve`, who);
+            const a = await luisWrites('It hurts a lot');
+            const b = await luisWrites('Now it is swelling too');
+            await flag(P.desk, a, true);
+            await flag(P.desk, b, true);
+            assert.equal((await thread(P.desk, T.luisDesk)).urgent, true);
+            const patientTry = await resolve(P.luis);
+            assert.deepEqual([patientTry.status, patientTry.json], [403, { error: 'cannot_flag' }], 'the patient resolved it');
+            assert.equal((await resolve(P.tijuana)).status, 404, 'another clinic');
+            assert.equal((await resolve(P.ana)).status, 404, 'another patient');
+            assert.equal((await resolve(undefined)).status, 401);
+            assert.equal((await call('POST', `/v1/threads/${randomUUID()}/urgent/resolve`, P.desk)).status, 404);
+            assert.equal((await thread(P.desk, T.luisDesk)).urgent, true, 'a refused try changed something');
+            const was = await audited('message.flag');
+            // Any doctor at the clinic answers the conversation, so may resolve it (ADR 0022).
+            const r = await resolve(P.ruiz);
+            assert.equal(r.status, 200);
+            assert.ok(r.json.cleared.includes(a) && r.json.cleared.includes(b), JSON.stringify(r.json.cleared));
+            assert.equal(r.json.thread.urgent, false);
+            assert.equal(await audited('message.flag'), was + r.json.cleared.length);
+            for (const m of [a, b]) assert.deepEqual(await flagEvents(P.desk, T.luisDesk, m), ['flagged', 'unflagged'], m);
+            const msgs = (await open(P.desk, T.luisDesk)).json.messages as Msg[];
+            assert.ok(msgs.every((m) => m.flaggedAt === null), 'a flag is left');
+            assert.equal((await patients(L.juarez, P.desk, '?filter=urgent')).json.total, 0);
+            const again = await resolve(P.desk);
+            assert.deepEqual([again.status, again.json.cleared], [200, []]);
+            assert.equal(await audited('message.flag'), was + r.json.cleared.length, 'resolving again was audited');
+        });
         await check('urgent: the flag never carries words: the conversation list and the patients list hold no message text', async () => {
             const m = await luisWrites('Secret symptom words');
             await flag(P.desk, m, true);

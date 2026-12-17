@@ -4,7 +4,7 @@ Steps 1 to 4 of the build (who is signed in; conversations and messages; the car
 
 ## Overview
 
-The messaging API has 30 endpoints today. Step 1 answers who is signed in. Step 2 lets patients and clinics list their conversations, read them, write, and keep track of what is unread. Step 3 lets the clinic add doctors to a patient's care team and take them off, close and reopen conversations, mark colleagues' asks done, flag a patient's message urgent, and see where each patient stands. Step 4 is the patient summary: reading it, adding entries and corrections, and doctors marking entries checked.
+The messaging API has 31 endpoints today. Step 1 answers who is signed in. Step 2 lets patients and clinics list their conversations, read them, write, and keep track of what is unread. Step 3 lets the clinic add doctors to a patient's care team and take them off, close and reopen conversations, mark colleagues' asks done, flag a patient's message urgent and mark the urgent matter resolved, and see where each patient stands. Step 4 is the patient summary: reading it, adding entries and corrections, and doctors marking entries checked.
 
 A patient has **one conversation with each listing**. The clinic team (owner and front desk) and every doctor at the clinic read and write in it; the patient's care team says which doctors are on the patient (whose "My patients" it is, whom the patient can mention, who is told). The clinic side can also write team notes, which the patient never sees, and mention the front desk or a doctor to ask for them. The API and its paths call a conversation a thread.
 
@@ -38,6 +38,7 @@ The API sits between the web app and the messaging database, a separate Postgres
 | `POST /v1/threads/:id/status` | Yes | Close (with a reason) or reopen |
 | `POST /v1/threads/:id/asks/done` | Yes | Mark done what was asked of a colleague (the person asked, or whoever asked) |
 | `POST /v1/messages/:id/flag` | Yes | Mark a patient's message urgent, or clear the mark; the clinic's urgent contacts are alerted at once |
+| `POST /v1/threads/:id/urgent/resolve` | Yes | The urgent matter is handled: clear every urgent mark in the conversation at once |
 | `POST /v1/messages/:id/take-back` | Yes | Take your own message back, within 10 minutes |
 | `GET /v1/listings/:id/patients` | Yes | The clinic's patients, one row each, with where things stand (its team; a doctor there sees theirs) |
 | `GET /v1/listings/:id/patients/:userId` | Yes | One patient at one listing: the conversation, care team, where it stands, and the activity |
@@ -991,6 +992,29 @@ curl -s -H 'authorization: Bearer demo:f1000000-0000-4000-8000-000000000001' -H 
 **How to read it.** Outline the message in red when `flaggedAt` is set, and show **Urgent** on the conversation while `urgent` is true. The mark stays until someone clears it, or until the patient takes the message back. Clearing it adds an `unflagged` event and sends nothing. The alerts appear in the listing's `recent` alerts with `reason: "urgent"`.
 
 **Errors.** 403 `cannot_flag` (you see the message but may not mark it: the patient, a clinic message, a message taken back); 404 (no such message for you: another clinic's, a doctor who left the clinic, a team note for the patient); 400 `invalid_request` with `field: "urgent"` (missing, or not true or false); 401; 503.
+
+## POST /v1/threads/:id/urgent/resolve
+
+The urgent matter is handled: clears every urgent mark on the patient's messages in this conversation at once, so nobody has to find each marked message (Isaac, 17 Dec). Each is cleared as `POST /v1/messages/:id/flag` with `{"urgent": false}` would: an `unflagged` event with its `messageId` and an audit record each. Nothing is sent, and the patient is never told.
+
+**Who may.** The same as marking: whoever answers the conversation for the clinic (the clinic team, or any doctor at the clinic).
+
+**Parameters.** `:id` is the conversation. No body.
+
+**Result.** `{cleared, thread}`: the ids of the messages it cleared (empty when none was marked; asking again changes nothing), and the conversation with `urgent: false`.
+
+**Example.**
+
+```bash
+curl -s -X POST -H 'authorization: Bearer demo:f1000000-0000-4000-8000-000000000001' \
+  http://127.0.0.1:5190/v1/threads/a0000000-0000-4000-8000-000000000001/urgent/resolve
+```
+
+```json
+{ "cleared": ["9e000000-0000-4000-8000-000000000005"], "thread": { "id": "a0000000-0000-4000-8000-000000000001", "urgent": false, "...": "…" } }
+```
+
+**Errors.** 403 `cannot_flag` (the patient); 404 (a conversation you can't see); 401; 503.
 
 ## GET /v1/listings/:id/patients
 

@@ -4,11 +4,12 @@ import type { Me, Thread } from '../../lib/messaging';
 import { IconArrowRight, IconClose } from '../icons/Icons';
 import { CareTeam } from './CareTeam';
 import { SummaryBlock } from './SummaryBlock';
+import { TeamNote } from './TeamNote';
 import type { CiteRequest } from './cite';
 
 /**
  * Beside a conversation, for the clinic side: the patient's care team (adding a doctor at
- * the top), and the patient summary the front desk and the doctors keep together.
+ * the top), team notes, and the patient summary the front desk and the doctors keep together.
  */
 export function PatientPanel({ me, thread, names, version, onChanged, onClose, cite = null, onCiteDone }: {
     me: Me;
@@ -49,6 +50,9 @@ export function PatientPanel({ me, thread, names, version, onChanged, onClose, c
                     onChanged={onChanged}
                 />
             </section>
+
+            {/* Notes for colleagues are written here, away from the reply to the patient (M21). */}
+            <TeamNote me={me} thread={thread} names={names} onChanged={onChanged} />
 
             <SummaryBlock listing={listing} patient={patient} version={version} threadId={thread.id} cite={cite} onCiteDone={onCiteDone} beforeGoTo={onClose} />
         </aside>

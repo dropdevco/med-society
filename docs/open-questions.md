@@ -178,7 +178,7 @@ The first audit of Supabase ([supabase-health-data-audit.md](supabase-health-dat
 Carlos (12 Dec): "Note to team" is right beside "Message to the patient", so a note about a patient could be sent to the patient by mistake. He suggests moving team notes to the summary panel. Another option is a clearer switch, with a confirmation the first time a note is written. Taking a message back within 10 minutes is the safety net today.
 *Why it matters:* a note meant for colleagues that reaches the patient can't be unseen once read. *Since 12 Dec.*
 
-**Answer:** 
+**Answer:** Moved (Isaac, 17 Dec). The reply box only ever writes to the patient; the Message / Team note switch is gone. Team notes are written in their own box in the patient panel beside the conversation, and on the patient's page, with their own Notify. "Write a team note" under the reply box opens the panel at it. Notes still show in the conversation, marked as notes. Carlos to confirm it answers his concern.
 
 ### M22 · Editing a message
 David (12 Dec): people should be able to edit and delete their messages the way other chat apps allow. Today a message can be taken back within 10 minutes, but not edited. If editing comes: how long after sending, does the other side see that it was edited, and are earlier versions kept for the record (like taken-back text, M17)?
@@ -247,6 +247,12 @@ Fixed in the code, then reviewed again the same day and fixed further: one clini
 *Why it matters:* 1 and 2 close a path to every patient conversation at a clinic; 3 and 4 decide whether alerts can be misused or lost unseen. *Since 15 Dec.*
 
 **Answer:** 5: "Confirm email" is on in production (Isaac checked, 16 Dec). A count the same day found 20 accounts, none anonymous and none with an unconfirmed e-mail; 8 of the 10 e-mail accounts were confirmed through the link, not at sign-up. Whether anonymous sign-in is switched off wasn't checked, but no anonymous account exists. 1 to 4 are still open.
+
+### M30 · Closing a conversation while something is urgent
+Found rehearsing the demo (16 Dec): a conversation can be closed ("care finished") while a patient message in it is marked urgent and nobody has answered. Closing hides the urgent mark from the lists, and it comes back if the patient writes again. Since 17 Dec there is **Mark resolved** for the whole conversation. Should closing ask to resolve first, resolve on its own, or be refused while something is urgent?
+*Why it matters:* a worrying message could be filed away unanswered. *Since 17 Dec.*
+
+**Answer:** 
 
 ### M10 · What Clarity recorded
 Contentsquare and Microsoft Clarity were removed from the site on 7 Dec (they record the screen, and the site now shows conversations). What Clarity already recorded stays in its dashboard for a while. Is there anything in it worth writing down before it expires, and who closes the two accounts?

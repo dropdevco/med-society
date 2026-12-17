@@ -578,6 +578,9 @@ export function useVisibleInterval(fn: () => void, ms: number, enabled = true) {
 export const SUMMARY_EVENT = 'ms-messaging-summary';
 export const summaryChanged = () => window.dispatchEvent(new Event(SUMMARY_EVENT));
 
+/** A team note was added from the patient panel: the open conversation shows it at once, the same way. */
+export const noteAdded = () => window.dispatchEvent(new Event(SUMMARY_EVENT));
+
 /**
  * How many conversations hold something unread for this person, for the site menu.
  * Asked on load, every half minute while the page is in view, when the person comes

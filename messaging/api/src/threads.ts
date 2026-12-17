@@ -827,6 +827,35 @@ export async function flagMessage(tx: Tx, ctx: RequestContext, requestId: string
     return { changed, conversationId: msg.conversation_id, listingId: thread.provider_id, body: { message: messageJson(row, true), thread: threadJson(thread, ctx) } };
 }
 
+/**
+ * The urgent matter is handled: clear every urgent flag on the patient's messages in this
+ * conversation at once, each as clearing it alone would (its history line, its audit record).
+ * Whoever answers the conversation for the clinic. `cleared` lists the messages it cleared,
+ * empty when none was flagged. 403 for anyone else who reads it (the patient); 404 for a
+ * conversation this person can't see.
+ */
+export async function resolveUrgent(tx: Tx, ctx: RequestContext, requestId: string, id: string) {
+    const place = await loadPlace(tx, id);
+    if (!place.can_read) throw notFound();
+    if (!(await tx.query<{ r: boolean }>('select messaging.answers_thread($1) as r', [id])).rows[0]?.r) throw forbidden('cannot_flag');
+    const flagged = (await tx.query<{ id: string }>(
+        `select m.id from messaging.messages m
+          where m.conversation_id = $1 and m.sender_side = 'patient' and m.flagged_at is not null and m.taken_back_at is null
+          order by m.seq`, [id],
+    )).rows.map((m) => m.id);
+    const cleared: string[] = [];
+    for (const messageId of flagged) {
+        try {
+            if ((await tx.query<{ r: boolean }>('select messaging.flag_message($1, false) as r', [messageId])).rows[0]?.r) cleared.push(messageId);
+        } catch (err) {
+            if (isRefusal(err)) throw forbidden('cannot_flag');
+            throw err;
+        }
+        await audit(tx, ctx, requestId, 'message.flag', { conversationId: id, messageId, providerId: place.provider_id });
+    }
+    return { cleared, thread: threadJson(await loadThread(tx, id), ctx) };
+}
+
 // ---------------------------------------------------------------- asks marked done
 
 /**

@@ -427,12 +427,25 @@ a.msg-pp-row:hover { background: var(--surface-hover); }
 @keyframes msg-flash { 0%, 30% { box-shadow: 0 0 0 3px var(--brand); } 100% { box-shadow: 0 0 0 3px transparent; } }
 @media (prefers-reduced-motion: reduce) { .msg-line.is-flash .inq-bubble { animation: none; box-shadow: 0 0 0 3px var(--brand); } }
 
+/* Team notes are written in the patient panel, away from the reply to the patient (M21). */
 .msg-compose.is-note { background: rgba(181, 118, 10, 0.07); }
 .msg-compose.is-note .inq-textarea { border-style: dashed; border-color: rgba(181, 118, 10, 0.6); }
-.msg-compose-mode { display: inline-flex; align-self: flex-start; padding: 3px; gap: 2px; border: 1px solid var(--border); border-radius: 100px; background: var(--surface); }
-.msg-compose-mode button { display: inline-flex; align-items: center; gap: 0.3rem; min-height: 32px; padding: 0 0.85rem; border: 0; border-radius: 100px; background: transparent; color: var(--gray-400); font: inherit; font-size: 0.8rem; cursor: pointer; }
-.msg-compose-mode button.is-on { background: var(--brand); color: var(--on-brand); font-weight: 600; }
-.msg-compose.is-note .msg-compose-mode button.is-on { background: #8a5a08; color: #fff; }
+.msg-note-form { padding: 0.75rem; border: 1px dashed rgba(181, 118, 10, 0.55); border-radius: var(--radius); }
+.msg-note-form .inq-textarea { width: 100%; box-sizing: border-box; min-height: 4.5rem; }
+.msg-note-actions { display: flex; justify-content: flex-end; }
+.msg-note-send { display: inline-flex; align-items: center; gap: 0.35rem; min-height: 36px; padding: 0 0.95rem; border: 0; border-radius: 100px; background: #8a5a08; color: #fff; font: inherit; font-size: 0.84rem; font-weight: 600; cursor: pointer; }
+.msg-note-send:disabled { opacity: 0.45; cursor: default; }
+.msg-note-link { display: inline-flex; align-items: center; gap: 0.25rem; white-space: nowrap; }
+
+/* Urgent until someone marks it resolved: the clinic side only (ADR 0021). */
+.msg-urgent-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.35rem 0.8rem; margin: 0; padding: 0.55rem 1.25rem; font-size: 0.84rem; color: var(--red); background: rgba(169, 47, 40, 0.08); border-bottom: 1px solid rgba(169, 47, 40, 0.25); }
+.msg-urgent-bar b { text-transform: uppercase; letter-spacing: 0.04em; font-size: 0.74rem; font-weight: 800; }
+.msg-urgent-bar-text { color: var(--white); }
+.msg-urgent-bar-text b { color: var(--red); }
+.msg-urgent-bar-actions { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 0.8rem; }
+.msg-urgent-resolve { min-height: 34px; padding: 0 0.9rem; border: 1px solid var(--red); border-radius: 100px; background: transparent; color: var(--red); font: inherit; font-size: 0.82rem; font-weight: 700; cursor: pointer; }
+.msg-urgent-resolve:hover, .msg-urgent-resolve:focus-visible { background: var(--red); color: #fff; }
+@media (max-width: 760px) { .msg-urgent-bar { padding-left: 0.75rem; padding-right: 0.75rem; } }
 .msg-ask { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem; font-size: 0.8rem; }
 .msg-ask-label { color: var(--gray-500); }
 .msg-ask-chip { min-height: 30px; padding: 0 0.7rem; border: 1px solid var(--border); border-radius: 100px; background: transparent; color: var(--gray-400); font: inherit; font-size: 0.8rem; cursor: pointer; }
@@ -448,11 +461,7 @@ a.msg-pp-row:hover { background: var(--surface-hover); }
 .msg-cite-quote { margin: 0 0 0.6rem; padding: 0.5rem 0.75rem; border-left: 3px solid var(--brand); background: var(--surface); border-radius: 4px; font-size: 0.88rem; max-height: 8rem; overflow: auto; }
 
 @media (pointer: coarse), (max-width: 760px) {
-    .msg-compose-mode button, .msg-ask-chip { min-height: 38px; }
-}
-@media (max-width: 480px) {
-    .msg-compose-mode { align-self: stretch; }
-    .msg-compose-mode button { flex: 1; justify-content: center; }
+    .msg-ask-chip, .msg-note-send, .msg-urgent-resolve { min-height: 40px; }
 }
 
 /* Status from what happens and urgent flags (ADR 0021). */

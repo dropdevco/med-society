@@ -2278,8 +2278,8 @@
       "closed_no_response": "Closed by itself: no answer from the patient in 30 days",
       "flagged": "A message was marked urgent",
       "flagged_byYou": "You marked a message urgent",
-      "unflagged": "An urgent flag was cleared",
-      "unflagged_byYou": "You cleared an urgent flag",
+      "unflagged": "An urgent message was marked resolved",
+      "unflagged_byYou": "You marked an urgent message resolved",
       "ask_done": "Marked done: what was asked of {{who}}",
       "ask_done_byYou": "You marked done what was asked of {{who}}"
     },
@@ -2298,12 +2298,13 @@
     "note": {
       "tag": "Team note · {{patient}} doesn't see this",
       "short": "Team note",
-      "modeLabel": "Who this is for",
-      "reply": "Message to {{patient}}",
-      "team": "Team note",
+      "panelHead": "Team notes",
+      "writeOne": "Write a team note",
       "placeholder": "Note for your team. {{patient}} won't see it.",
       "send": "Add the note",
-      "composeNote": "Only the clinic team and the doctors on the care team see notes. {{patient}} is not told."
+      "composeNote": "Only the clinic team and its doctors see notes. {{patient}} is not told.",
+      "added": "Note added. It shows in the conversation, marked as a team note.",
+      "failed": "The note wasn't added. Try again."
     },
     "ask": {
       "label": "Notify:",
@@ -2339,7 +2340,12 @@
       "tag": "Urgent",
       "do": "Mark urgent",
       "clear": "Clear urgent",
-      "confirm": "Mark this message from {{patient}} as urgent? The clinic's urgent contacts are told right away (the alert never includes the message). {{patient}} isn't told."
+      "confirm": "Mark this message from {{patient}} as urgent? The clinic's urgent contacts are told right away (the alert never includes the message). {{patient}} isn't told.",
+      "bar_one": "{{patient}}'s message from {{time}} is marked urgent.",
+      "bar_other": "{{count}} of {{patient}}'s messages are marked urgent, the first from {{time}}.",
+      "goTo": "Go to the message",
+      "resolve": "Mark resolved",
+      "resolveConfirm": "Mark the urgent matter with {{patient}} resolved? The urgent mark comes off every message here and the conversation leaves the top of the lists. It stays in the history. {{patient}} isn't told."
     },
     "asked": {
       "byDoctor": "{{doctor}} asked you here · {{hours}} h",
@@ -2640,8 +2646,8 @@
       "closed_no_response": "{{patient}}'s conversation closed by itself: no answer in 30 days",
       "flagged": "A message from {{patient}} was marked urgent",
       "flaggedByYou": "You marked a message from {{patient}} urgent",
-      "unflagged": "An urgent flag on {{patient}}'s message was cleared",
-      "unflaggedByYou": "You cleared an urgent flag on {{patient}}'s message",
+      "unflagged": "An urgent message from {{patient}} was marked resolved",
+      "unflaggedByYou": "You marked an urgent message from {{patient}} resolved",
       "ask_done": "What was asked of {{who}} about {{patient}} was marked done",
       "ask_doneByYou": "You marked done what was asked of {{who}} about {{patient}}"
     }

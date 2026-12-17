@@ -21,6 +21,7 @@
 //   POST /v1/threads/:id/care-team/remove   take a doctor off it (or step off yourself)
 //   POST /v1/threads/:id/status         close (with a reason) or reopen
 //   POST /v1/messages/:id/flag          flag a patient's message urgent, or clear it (the clinic's urgent contacts are told)
+//   POST /v1/threads/:id/urgent/resolve the urgent matter is handled: clear every urgent flag in the conversation
 //   POST /v1/threads/:id/asks/done      mark done what was asked of a colleague here (the person asked, or whoever asked)
 //   POST /v1/messages/:id/take-back     take your own message back, within 10 minutes
 //   GET  /v1/listings/:id/doctors       the clinic's doctors, for "add a doctor"
@@ -56,7 +57,7 @@ import { CONSENT_LANGUAGES, giveConsent, readConsent, requireConsent, withdrawCo
 import { cancelErasure, exportData, readErasure, requestErasure } from './rights.js';
 import { PATIENT_FILTERS, PATIENT_SORTS, listPatients, patientOverview } from './patients.js';
 import {
-    CLOSE_REASONS, STATUSES, THREAD_VIEWS, addDoctor, flagMessage, listThreads, markAsksDone, markRead, messagesSince, noteTyping, openThread, removeDoctor,
+    CLOSE_REASONS, STATUSES, THREAD_VIEWS, addDoctor, flagMessage, listThreads, markAsksDone, markRead, messagesSince, noteTyping, openThread, removeDoctor, resolveUrgent,
     sendMessage, setStatus, startThread, takeBack, threadPlace, unreadCount,
 } from './threads.js';
 
@@ -466,6 +467,12 @@ const routes: [method: string, pattern: RegExp, handler: Handler][] = [
         // A new flag tells the clinic's urgent contacts at once (never what the message says).
         if (out.changed && urgent) await queueAlert(app, ctx, r.requestId, out.conversationId, 'urgent', out.listingId);
         return send(r.res, 200, out.body);
+    }],
+
+    ['POST', /^\/v1\/threads\/([^/]+)\/urgent\/resolve$/, async (app, r) => {
+        const ctx = await signedIn(app, r);
+        const id = threadId(r);
+        return send(r.res, 200, await withContext(app.db, ctx, (tx) => resolveUrgent(tx, ctx, r.requestId, id)));
     }],
 
     ['GET', /^\/v1\/listings\/([^/]+)\/doctors$/, async (app, r) => {

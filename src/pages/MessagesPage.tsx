@@ -10,7 +10,7 @@ import { emailUnconfirmed } from '../lib/auth';
 import { ThreadList, type View } from '../components/messages/ThreadList';
 import { Conversation } from '../components/messages/Conversation';
 import { PatientPanel } from '../components/messages/PatientPanel';
-import type { CiteRequest } from '../components/messages/cite';
+import { noteBoxId, type CiteRequest } from '../components/messages/cite';
 import '../components/messages/messages.css';
 
 const LIST_REFRESH_MS = 10_000;
@@ -138,6 +138,15 @@ export function MessagesPage() {
                         panelOpen={panelOpen}
                         onTogglePanel={clinicSide && !wide ? () => setPanelOpen((v) => !v) : undefined}
                         onCite={clinicSide ? (m) => { setPanelOpen(true); setCite({ nonce: Date.now(), messageId: m.id, body: m.body, userId: me.userId, threadId }); } : undefined}
+                        // Team notes are written in the patient panel, never in the reply box (M21): open it at the note.
+                        onWriteNote={clinicSide ? () => {
+                            setPanelOpen(true);
+                            window.setTimeout(() => {
+                                const box = document.getElementById(noteBoxId(threadId));
+                                box?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+                                box?.focus({ preventScroll: true });
+                            }, 50);
+                        } : undefined}
                     />
                     {clinicSide && selected && panelOpen && (
                         <PatientPanel onClose={wide ? undefined : () => setPanelOpen(false)} key={`panel:${me.userId}:${selected.id}`} me={me} thread={selected} names={names} version={version} onChanged={panelChanged}

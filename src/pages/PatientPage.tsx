@@ -11,6 +11,7 @@ import { CareTeam } from '../components/messages/CareTeam';
 import { Menu, type MenuItem } from '../components/messages/Menu';
 import { confirmDialog } from '../components/form/confirm';
 import { SummaryBlock } from '../components/messages/SummaryBlock';
+import { TeamNote } from '../components/messages/TeamNote';
 import { standingText } from '../components/messages/threadTitle';
 import { changeStatus, statusItems } from '../components/messages/status';
 import { IconCheck, IconChevronLeft } from '../components/icons/Icons';
@@ -206,6 +207,12 @@ export function PatientPage() {
                         <h2 id="msg-pd-team" className="msg-panel-head">{t('messaging.patients.careTeam')}</h2>
                         <CareTeam me={me} thread={own} patientName={name} names={names} onChanged={changed} />
                     </section>
+
+                    {own && own.me.canReply && own.me.role !== 'patient' && (
+                        <div className="msg-pd-card">
+                            <TeamNote me={me} thread={own} names={names} onChanged={changed} />
+                        </div>
+                    )}
 
                     <section className="msg-pd-card msg-pd-activity" aria-labelledby="msg-pd-activity">
                         <h2 id="msg-pd-activity" className="msg-panel-head">{t('messaging.patients.activity')}</h2>

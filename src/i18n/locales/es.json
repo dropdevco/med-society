@@ -2278,8 +2278,8 @@
       "closed_no_response": "Se cerró sola: el paciente no respondió en 30 días",
       "flagged": "Se marcó un mensaje como urgente",
       "flagged_byYou": "Marcaste un mensaje como urgente",
-      "unflagged": "Se quitó una marca de urgente",
-      "unflagged_byYou": "Quitaste una marca de urgente",
+      "unflagged": "Un mensaje urgente se marcó como resuelto",
+      "unflagged_byYou": "Marcaste como resuelto un mensaje urgente",
       "ask_done": "Marcado como hecho: lo que se le pidió a {{who}}",
       "ask_done_byYou": "Marcaste como hecho lo que se le pidió a {{who}}"
     },
@@ -2298,12 +2298,13 @@
     "note": {
       "tag": "Nota del equipo · {{patient}} no la ve",
       "short": "Nota del equipo",
-      "modeLabel": "Para quién es",
-      "reply": "Mensaje a {{patient}}",
-      "team": "Nota del equipo",
+      "panelHead": "Notas del equipo",
+      "writeOne": "Escribir una nota del equipo",
       "placeholder": "Nota para tu equipo. {{patient}} no la verá.",
       "send": "Agregar la nota",
-      "composeNote": "Solo el equipo de la clínica y los médicos del equipo de atención ven las notas. {{patient}} no recibe aviso."
+      "composeNote": "Solo el equipo de la clínica y sus médicos ven las notas. {{patient}} no recibe aviso.",
+      "added": "Nota agregada. Aparece en la conversación, marcada como nota del equipo.",
+      "failed": "La nota no se agregó. Inténtalo de nuevo."
     },
     "ask": {
       "label": "Avisar a:",
@@ -2339,7 +2340,12 @@
       "tag": "Urgente",
       "do": "Marcar urgente",
       "clear": "Quitar urgente",
-      "confirm": "¿Marcar este mensaje de {{patient}} como urgente? Los contactos de urgencia de la clínica reciben aviso de inmediato (el aviso nunca incluye el mensaje). {{patient}} no recibe aviso."
+      "confirm": "¿Marcar este mensaje de {{patient}} como urgente? Los contactos de urgencia de la clínica reciben aviso de inmediato (el aviso nunca incluye el mensaje). {{patient}} no recibe aviso.",
+      "bar_one": "El mensaje de {{patient}} de las {{time}} está marcado como urgente.",
+      "bar_other": "{{count}} mensajes de {{patient}} están marcados como urgentes, el primero de las {{time}}.",
+      "goTo": "Ir al mensaje",
+      "resolve": "Marcar resuelto",
+      "resolveConfirm": "¿Marcar como resuelto lo urgente con {{patient}}? La marca de urgente se quita de todos los mensajes aquí y la conversación deja de ir primero en las listas. Queda en el historial. {{patient}} no recibe aviso."
     },
     "asked": {
       "byDoctor": "{{doctor}} te pidió aquí · {{hours}} h",
@@ -2640,8 +2646,8 @@
       "closed_no_response": "La conversación de {{patient}} se cerró sola: sin respuesta en 30 días",
       "flagged": "Se marcó como urgente un mensaje de {{patient}}",
       "flaggedByYou": "Marcaste como urgente un mensaje de {{patient}}",
-      "unflagged": "Se quitó la marca de urgente de un mensaje de {{patient}}",
-      "unflaggedByYou": "Quitaste la marca de urgente de un mensaje de {{patient}}",
+      "unflagged": "Un mensaje urgente de {{patient}} se marcó como resuelto",
+      "unflaggedByYou": "Marcaste como resuelto un mensaje urgente de {{patient}}",
       "ask_done": "Se marcó como hecho lo que se le pidió a {{who}} sobre {{patient}}",
       "ask_doneByYou": "Marcaste como hecho lo que se le pidió a {{who}} sobre {{patient}}"
     }
