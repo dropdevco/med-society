@@ -1,0 +1,391 @@
+-- Claim auto-approval: approve the strongest claims without a person, keep a
+-- record of why, and let an admin audit or undo each one. ADR 0024.
+--
+-- WHY. Every claim waits for a person (0047): ID, cédula at SEP, and a call to
+-- the listing's phone. With ~12,000 doctors to invite, that queue becomes the
+-- bottleneck. Most of the strongest claims show the same thing a call would:
+-- the claimant controls a channel already on the listing.
+--
+-- HOW. The rules are not here. They live in shared/claimRules.ts, a pure
+-- function over "facts" keyed on the sign-in e-mail, the cédula and the
+-- listing id, so they carry over when sign-in moves off Supabase Auth.
+-- This file only:
+--   1. reads the facts for one claim           claim_auto_facts      (service role)
+--   2. lists pending claims not yet judged      claim_auto_candidates (service role)
+--   3. records a verdict and, in "on" mode,
+--      grants ownership                         claim_auto_record     (service role)
+--   4. lets an admin see, audit and undo it     admin_claim_auto, admin_claim_auto_summary,
+--                                               admin_claim_audit_auto, admin_claim_undo_auto
+-- api/claim-notify.ts runs the rules when CLAIM_AUTO_APPROVE is "shadow" or
+-- "on". Unset (the default), nothing here is ever called and nothing changes.
+--
+-- The 0048 outbox gains one kind, team_auto_approved, and an undo (approved →
+-- pending) tells the team, not the claimant.
+--
+-- Run in: Supabase dashboard -> SQL editor (or apply_migration). Check
+-- production's schema_migrations and open PRs for the number first.
+
+begin;
+
+-- ── The audit record ────────────────────────────────────────────────────────
+create table if not exists public.claim_auto_decisions (
+    id                 uuid primary key default gen_random_uuid(),
+    claim_id           uuid not null references public.provider_claims (id) on delete cascade,
+    provider_id        uuid not null,
+    -- Which submission was judged. A resubmission is judged again.
+    submitted_at       timestamptz,
+    mode               text not null check (mode in ('shadow', 'on')),
+    rule_version       text not null check (char_length(rule_version) <= 40),
+    decision           text not null check (decision in ('approve', 'hold')),
+    -- True only when this row granted ownership.
+    applied            boolean not null default false,
+    -- Why an "approve" in "on" mode was not applied (daily cap, claim changed).
+    not_applied_reason text check (char_length(not_applied_reason) <= 200),
+    passed             jsonb not null default '[]',
+    reasons            jsonb not null default '[]',
+    -- Booleans and public facts only. Never an ID number or a document.
+    evidence           jsonb not null default '{}',
+    decided_at         timestamptz not null default now(),
+    audited_at         timestamptz,
+    audited_by         uuid references auth.users (id),
+    undone_at          timestamptz,
+    undone_by          uuid references auth.users (id),
+    undo_reason        text check (char_length(undo_reason) <= 1000),
+    unique (claim_id, submitted_at, mode)
+);
+create index if not exists claim_auto_decisions_claim_idx on public.claim_auto_decisions (claim_id);
+create index if not exists claim_auto_decisions_applied_idx on public.claim_auto_decisions (decided_at) where applied;
+
+alter table public.claim_auto_decisions enable row level security;
+revoke all on public.claim_auto_decisions from anon, authenticated;
+grant all on public.claim_auto_decisions to service_role;
+
+-- ── Outbox: one more kind ───────────────────────────────────────────────────
+alter table public.claim_emails drop constraint if exists claim_emails_kind_check;
+alter table public.claim_emails add constraint claim_emails_kind_check
+    check (kind in ('claimant_received', 'team_new_claim', 'claimant_needs_info',
+                    'claimant_approved', 'claimant_rejected', 'team_auto_approved'));
+
+-- Same as 0048, except a claim put back in the queue by an undo (approved →
+-- pending) tells the team only: "we received your claim" would confuse the
+-- claimant, who was told it was approved.
+create or replace function public.claim_emails_enqueue()
+returns trigger
+language plpgsql security definer
+set search_path = public, pg_temp
+as $$
+declare v_old text := case when tg_op = 'UPDATE' then old.status end;
+begin
+    if new.status is not distinct from v_old then return new; end if;
+    if new.status = 'pending' and v_old = 'approved' then
+        insert into public.claim_emails (claim_id, kind) values (new.id, 'team_new_claim');
+    elsif new.status = 'pending' then
+        insert into public.claim_emails (claim_id, kind) values (new.id, 'claimant_received'), (new.id, 'team_new_claim');
+    elsif new.status in ('needs_info', 'approved', 'rejected') then
+        insert into public.claim_emails (claim_id, kind) values (new.id, 'claimant_' || new.status);
+    end if;
+    return new;
+end $$;
+revoke execute on function public.claim_emails_enqueue() from public, anon, authenticated;
+
+-- ── Helpers ─────────────────────────────────────────────────────────────────
+-- "https://www.Clinica.mx/x" → "clinica.mx". Same as websiteHost() in shared/claimRules.ts.
+create or replace function public._site_host(t text)
+returns text
+language sql immutable
+set search_path = pg_temp
+as $$
+    select nullif(regexp_replace(
+        regexp_replace(regexp_replace(lower(btrim(coalesce(t, ''))), '^[a-z][a-z0-9+.-]*://', ''), '^[^@/?#]*@', ''),
+        '^(www\.)?([^/:?#[:space:]]*).*$', '\2'), '');
+$$;
+revoke all on function public._site_host(text) from public, anon, authenticated;
+
+-- ── 1. Facts for one claim ──────────────────────────────────────────────────
+-- The only Supabase-specific part: the sign-in e-mail comes from auth.users.
+-- The shape matches ClaimFacts in shared/claimRules.ts.
+create or replace function public.claim_auto_facts(p_claim uuid)
+returns jsonb
+language plpgsql stable security definer
+set search_path = public, auth, pg_temp
+as $$
+declare
+    c         public.provider_claims%rowtype;
+    p         public.providers%rowtype;
+    v_email   text;
+    v_conf    boolean;
+    v_created timestamptz;
+    v_linked  int;
+    v_doctor  uuid;
+    v_dname   jsonb;
+    v_onfile  text[] := '{}';
+    v_other   boolean := false;
+    v_host    text;
+    v_eshared int := 0;
+    v_hshared int := 0;
+    v_docs    text[];
+begin
+    select * into c from public.provider_claims where id = p_claim;
+    if not found then return null; end if;
+    select * into p from public.providers where id = c.provider_id;
+    select lower(email), email_confirmed_at is not null, created_at into v_email, v_conf, v_created
+      from auth.users where id = c.user_id;
+
+    select count(*) into v_linked from public.doctor_listings where provider_id = c.provider_id;
+    if v_linked = 1 then
+        select d.id, jsonb_build_object('display', d.display_name, 'given', d.given_names,
+                                        'surname1', d.surname1, 'surname2', d.surname2)
+          into v_doctor, v_dname
+          from public.doctor_listings dl join public.doctors d on d.id = dl.doctor_id
+         where dl.provider_id = c.provider_id;
+        select coalesce(array_agg(cedula order by cedula), '{}') into v_onfile
+          from public.doctor_cedulas where doctor_id = v_doctor;
+    end if;
+    if c.cedula is not null then
+        v_other := exists (select 1 from public.doctor_cedulas dc
+                            where dc.cedula = c.cedula and dc.doctor_id is distinct from v_doctor);
+    end if;
+
+    -- How many live listings share this e-mail or website host. Counts only:
+    -- no other listing's contact data leaves this function.
+    if nullif(btrim(p.email), '') is not null then
+        select count(*) into v_eshared from public.providers
+         where status = 'live' and lower(btrim(email)) = lower(btrim(p.email));
+    end if;
+    v_host := public._site_host(p.website);
+    if v_host is not null then
+        select count(*) into v_hshared from public.providers
+         where status = 'live' and website is not null and public._site_host(website) = v_host;
+    end if;
+
+    select coalesce(array_agg(distinct kind), '{}') into v_docs from public.claim_documents where claim_id = c.id;
+
+    return jsonb_build_object(
+        'claim', jsonb_build_object(
+            'id', c.id, 'status', c.status, 'role', c.claimant_role, 'legalName', c.legal_name,
+            'cedula', c.cedula, 'npi', c.npi, 'submittedAt', c.submitted_at, 'documents', to_jsonb(v_docs),
+            'previouslyUndone', exists (select 1 from public.claim_auto_decisions a
+                                         where a.claim_id = c.id and a.undone_at is not null)),
+        'account', jsonb_build_object('email', v_email, 'emailConfirmed', coalesce(v_conf, false), 'createdAt', v_created),
+        'listing', jsonb_build_object(
+            'id', p.id, 'status', p.status, 'country', p.country, 'email', p.email, 'website', p.website,
+            'emailShared', v_eshared, 'websiteShared', v_hshared),
+        'registry', jsonb_build_object(
+            'doctorsLinked', v_linked, 'doctorName', v_dname, 'cedulasOnFile', to_jsonb(v_onfile),
+            'cedulaBelongsToOther', v_other),
+        'context', jsonb_build_object(
+            'listingOwners', (select count(*) from public.provider_owners where provider_id = c.provider_id),
+            'rivalOpenClaims', (select count(*) from public.provider_claims
+                                 where provider_id = c.provider_id and user_id <> c.user_id
+                                   and status in ('incomplete', 'pending', 'needs_info')),
+            'claimantOpenClaims', (select count(*) from public.provider_claims
+                                    where user_id = c.user_id and id <> c.id and status in ('incomplete', 'pending', 'needs_info')),
+            'claimantRejectedClaims', (select count(*) from public.provider_claims
+                                        where user_id = c.user_id and id <> c.id and status = 'rejected'))
+    );
+end $$;
+revoke all on function public.claim_auto_facts(uuid) from public, anon, authenticated;
+grant execute on function public.claim_auto_facts(uuid) to service_role;
+
+-- ── 2. Pending claims not yet judged in this mode ───────────────────────────
+create or replace function public.claim_auto_candidates(p_mode text, p_limit int default 20)
+returns table (claim_id uuid, submitted_at timestamptz)
+language sql stable security definer
+set search_path = public, pg_temp
+as $$
+    select c.id, c.submitted_at
+      from public.provider_claims c
+     where c.status = 'pending'
+       and not exists (select 1 from public.claim_auto_decisions a
+                        where a.claim_id = c.id and a.mode = p_mode
+                          and a.submitted_at is not distinct from c.submitted_at)
+     order by c.submitted_at nulls last
+     limit greatest(1, least(coalesce(p_limit, 20), 50));
+$$;
+revoke all on function public.claim_auto_candidates(text, int) from public, anon, authenticated;
+grant execute on function public.claim_auto_candidates(text, int) to service_role;
+
+-- ── 3. Record a verdict; in "on" mode, apply an approval ────────────────────
+-- Re-checks what could have changed since the facts were read (status, a new
+-- submission, a new owner) and the rolling 24-hour cap, in one transaction.
+create or replace function public.claim_auto_record(
+    p_claim        uuid,
+    p_submitted_at timestamptz,
+    p_mode         text,
+    p_rule_version text,
+    p_decision     text,
+    p_passed       jsonb default '[]',
+    p_reasons      jsonb default '[]',
+    p_evidence     jsonb default '{}',
+    p_cap          int   default 10
+)
+returns jsonb
+language plpgsql volatile security definer
+set search_path = public, pg_temp
+as $$
+declare
+    c       public.provider_claims%rowtype;
+    v_id    uuid;
+    v_apply boolean := false;
+    v_why   text;
+begin
+    if p_mode not in ('shadow', 'on') then raise exception 'bad_mode' using errcode = '22023'; end if;
+    if p_decision not in ('approve', 'hold') then raise exception 'bad_decision' using errcode = '22023'; end if;
+
+    -- One auto-approval at a time, so the cap cannot be overrun by a race.
+    perform pg_advisory_xact_lock(hashtext('claim_auto_record'));
+    select * into c from public.provider_claims where id = p_claim for update;
+    if not found then raise exception 'claim_not_found' using errcode = 'P0002'; end if;
+
+    if p_mode = 'on' and p_decision = 'approve' then
+        if c.status <> 'pending' or c.submitted_at is distinct from p_submitted_at then
+            v_why := 'claim changed after it was evaluated';
+        elsif exists (select 1 from public.provider_owners where provider_id = c.provider_id) then
+            v_why := 'listing gained an owner after it was evaluated';
+        elsif (select count(*) from public.claim_auto_decisions
+                where applied and decided_at > now() - interval '24 hours') >= greatest(coalesce(p_cap, 0), 0) then
+            v_why := 'daily auto-approval cap reached';
+        else
+            v_apply := true;
+        end if;
+    end if;
+
+    insert into public.claim_auto_decisions
+        (claim_id, provider_id, submitted_at, mode, rule_version, decision, applied, not_applied_reason, passed, reasons, evidence)
+    values (p_claim, c.provider_id, p_submitted_at, p_mode, left(p_rule_version, 40), p_decision, v_apply, v_why,
+            coalesce(p_passed, '[]'), coalesce(p_reasons, '[]'), coalesce(p_evidence, '{}'))
+    on conflict (claim_id, submitted_at, mode) do nothing
+    returning id into v_id;
+    if v_id is null then
+        return jsonb_build_object('status', 'already_recorded', 'claim_id', p_claim);
+    end if;
+
+    if v_apply then
+        insert into public.provider_owners (provider_id, user_id, role)
+        values (c.provider_id, c.user_id, 'owner')
+        on conflict do nothing;
+        -- The 0048 trigger queues claimant_approved.
+        update public.provider_claims set
+            status          = 'approved',
+            review_note     = null,
+            reviewer_checks = jsonb_build_object('auto', true, 'rule_version', p_rule_version,
+                                                 'decision_id', v_id, 'decided_at', now()),
+            reviewed_by     = null,
+            reviewed_at     = now(),
+            history         = public._claim_history(history, 'auto', 'auto_approved', 'approved', p_rule_version)
+        where id = p_claim;
+        -- "We received it, a person will call" is wrong now; the team gets the
+        -- audit notice instead of "a claim is waiting".
+        delete from public.claim_emails
+         where claim_id = p_claim and sent_at is null and kind in ('claimant_received', 'team_new_claim');
+        insert into public.claim_emails (claim_id, kind) values (p_claim, 'team_auto_approved');
+    end if;
+
+    return jsonb_build_object('status', case when v_apply then 'approved' when v_why is not null then 'not_applied' else 'recorded' end,
+                              'claim_id', p_claim, 'decision_id', v_id, 'reason', v_why);
+end $$;
+revoke all on function public.claim_auto_record(uuid, timestamptz, text, text, text, jsonb, jsonb, jsonb, int) from public, anon, authenticated;
+grant execute on function public.claim_auto_record(uuid, timestamptz, text, text, text, jsonb, jsonb, jsonb, int) to service_role;
+
+-- ── 4. Admin: see, audit, undo ──────────────────────────────────────────────
+create or replace function public.admin_claim_auto(p_claim uuid)
+returns jsonb
+language plpgsql stable security definer
+set search_path = public, pg_temp
+as $$
+begin
+    perform public._admin_guard();
+    return coalesce((select jsonb_agg(jsonb_build_object(
+                'id', id, 'mode', mode, 'rule_version', rule_version, 'decision', decision, 'applied', applied,
+                'not_applied_reason', not_applied_reason, 'passed', passed, 'reasons', reasons, 'evidence', evidence,
+                'submitted_at', submitted_at, 'decided_at', decided_at, 'audited_at', audited_at,
+                'undone_at', undone_at, 'undo_reason', undo_reason) order by decided_at desc)
+            from public.claim_auto_decisions where claim_id = p_claim), '[]');
+end $$;
+
+-- For the queue: which claims were approved automatically and not yet looked
+-- at, and whether claim e-mails are failing (they failed silently before).
+create or replace function public.admin_claim_auto_summary()
+returns jsonb
+language plpgsql stable security definer
+set search_path = public, pg_temp
+as $$
+begin
+    perform public._admin_guard();
+    return jsonb_build_object(
+        'auto_applied', coalesce((select jsonb_agg(jsonb_build_object('claim_id', claim_id, 'decided_at', decided_at,
+                                                                       'audited', audited_at is not null, 'undone', undone_at is not null))
+                                    from public.claim_auto_decisions where applied), '[]'),
+        'shadow_would_approve', (select count(*) from public.claim_auto_decisions where mode = 'shadow' and decision = 'approve'),
+        'shadow_held', (select count(*) from public.claim_auto_decisions where mode = 'shadow' and decision = 'hold'),
+        'email_failures', (select count(*) from public.claim_emails where sent_at is null and last_error is not null),
+        'email_parked', (select count(*) from public.claim_emails where sent_at is null and attempts >= 5),
+        'email_last_error', (select left(last_error, 200) from public.claim_emails
+                              where sent_at is null and last_error is not null order by created_at desc limit 1)
+    );
+end $$;
+
+create or replace function public.admin_claim_audit_auto(p_claim uuid)
+returns jsonb
+language plpgsql volatile security definer
+set search_path = public, pg_temp
+as $$
+declare v_id uuid;
+begin
+    perform public._admin_guard();
+    update public.claim_auto_decisions set audited_at = now(), audited_by = auth.uid()
+     where id = (select id from public.claim_auto_decisions
+                  where claim_id = p_claim and applied and audited_at is null and undone_at is null
+                  order by decided_at desc limit 1)
+    returning id into v_id;
+    if v_id is null then raise exception 'nothing_to_audit' using errcode = 'P0002'; end if;
+    return jsonb_build_object('status', 'audited', 'decision_id', v_id);
+end $$;
+
+-- Undo: removes the ownership the rule granted and puts the claim back in the
+-- human queue as pending. The claimant is not e-mailed by the undo itself;
+-- the reviewer's next decision (ask for more, reject) tells them.
+create or replace function public.admin_claim_undo_auto(p_claim uuid, p_reason text)
+returns jsonb
+language plpgsql volatile security definer
+set search_path = public, pg_temp
+as $$
+declare
+    c      public.provider_claims%rowtype;
+    v_id   uuid;
+    v_why  text := nullif(btrim(left(coalesce(p_reason, ''), 1000)), '');
+begin
+    perform public._admin_guard();
+    if coalesce(char_length(v_why), 0) < 10 then raise exception 'reason_required' using errcode = '22023'; end if;
+    select * into c from public.provider_claims where id = p_claim for update;
+    if not found then raise exception 'claim_not_found' using errcode = 'P0002'; end if;
+    if c.status <> 'approved' or coalesce((c.reviewer_checks ->> 'auto')::boolean, false) is not true then
+        raise exception 'not_auto_approved' using errcode = '55000';
+    end if;
+    select id into v_id from public.claim_auto_decisions
+     where claim_id = p_claim and applied and undone_at is null order by decided_at desc limit 1;
+    if v_id is null then raise exception 'not_auto_approved' using errcode = '55000'; end if;
+
+    delete from public.provider_owners where provider_id = c.provider_id and user_id = c.user_id;
+    update public.claim_auto_decisions set undone_at = now(), undone_by = auth.uid(), undo_reason = v_why where id = v_id;
+    update public.provider_claims set
+        status          = 'pending',
+        reviewed_at     = null,
+        reviewed_by     = null,
+        reviewer_checks = null,
+        reviewer_note   = left(concat_ws(E'\n', reviewer_note, 'Auto-approval undone: ' || v_why), 2000),
+        history         = public._claim_history(history, 'reviewer', 'auto_approval_undone', 'pending', v_why)
+    where id = p_claim;
+    return jsonb_build_object('status', 'pending', 'claim_id', p_claim, 'decision_id', v_id);
+end $$;
+
+revoke all on function public.admin_claim_auto(uuid) from public, anon;
+revoke all on function public.admin_claim_auto_summary() from public, anon;
+revoke all on function public.admin_claim_audit_auto(uuid) from public, anon;
+revoke all on function public.admin_claim_undo_auto(uuid, text) from public, anon;
+grant execute on function public.admin_claim_auto(uuid) to authenticated;
+grant execute on function public.admin_claim_auto_summary() to authenticated;
+grant execute on function public.admin_claim_audit_auto(uuid) to authenticated;
+grant execute on function public.admin_claim_undo_auto(uuid, text) to authenticated;
+
+commit;

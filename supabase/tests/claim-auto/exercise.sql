@@ -1,0 +1,149 @@
+\set ON_ERROR_STOP on
+-- Each check prints t; refused actions print a NOTICE. Made-up people only.
+\set U1 '''00000000-0000-4000-8000-0000000000a1'''
+\set U2 '''00000000-0000-4000-8000-0000000000a2'''
+\set U3 '''00000000-0000-4000-8000-0000000000a3'''
+\set U4 '''00000000-0000-4000-8000-0000000000a4'''
+\set ADM '''00000000-0000-4000-8000-0000000000ad'''
+\set P1 '''00000000-0000-4000-8000-0000000000b1'''
+\set P2 '''00000000-0000-4000-8000-0000000000b2'''
+\set P3 '''00000000-0000-4000-8000-0000000000b3'''
+\set P4 '''00000000-0000-4000-8000-0000000000b4'''
+\set T '''2026-12-17 10:00:00+00'''
+
+insert into auth.users (id, email, email_confirmed_at) values
+  (:U1, 'contacto@clinicaejemplo.mx', now()), (:U2, 'dr@otro.mx', now()), (:U3, 'dr@tercero.mx', now()),
+  (:U4, 'dr@cuarto.mx', now()), (:ADM, 'admin@medsociety.test', now());
+insert into public.app_admins values (:ADM);
+insert into public.providers (id, name, country, status, email, website) values
+  (:P1, 'Consultorio Dra. Ejemplo', 'MX', 'live', 'citas@clinicaejemplo.mx', 'https://www.ClinicaEjemplo.mx/doctores'),
+  (:P2, 'Dr. Otro', 'MX', 'live', null, 'https://otro.mx'),
+  (:P3, 'Dr. Tercero', 'MX', 'live', null, 'tercero.mx/contacto'),
+  (:P4, 'Dr. Cuarto', 'MX', 'live', null, 'https://cuarto.mx');
+-- A hospital domain on four listings: shared.
+insert into public.providers (name, country, status, website)
+  select 'Hospital ' || g, 'MX', 'live', 'https://www.hospital.mx/medico-' || g from generate_series(1, 4) g;
+insert into public.doctors (id, display_name, given_names, surname1) values
+  ('00000000-0000-4000-8000-0000000000d1', 'Dra. María Ejemplo', 'María', 'Ejemplo'),
+  ('00000000-0000-4000-8000-0000000000d2', 'Dr. Otro Uno', null, null);
+insert into public.doctor_cedulas (cedula, doctor_id, first_source, verified_by) values
+  ('1234567', '00000000-0000-4000-8000-0000000000d1', 'doctoralia', 'source_published'),
+  ('7654321', '00000000-0000-4000-8000-0000000000d2', 'doctoralia', 'source_published');
+insert into public.doctor_listings (provider_id, doctor_id, method) values (:P1, '00000000-0000-4000-8000-0000000000d1', 'doctoralia_link');
+
+-- Submitted claims (the 0048 trigger queues "received" and the team alert).
+insert into public.provider_claims (id, provider_id, user_id, status, claimant_role, legal_name, cedula, submitted_at) values
+  ('00000000-0000-4000-8000-0000000000c1', :P1, :U1, 'pending', 'doctor', 'María Fernanda Ejemplo Ruiz', '7654321', :T),
+  ('00000000-0000-4000-8000-0000000000c2', :P2, :U2, 'pending', 'doctor', 'Otro Uno', null, :T),
+  ('00000000-0000-4000-8000-0000000000c3', :P3, :U3, 'pending', 'doctor', 'Tercero', null, :T),
+  ('00000000-0000-4000-8000-0000000000c4', :P4, :U4, 'pending', 'doctor', 'Cuarto', null, :T);
+insert into public.claim_documents (claim_id, user_id, kind, storage_path) values
+  ('00000000-0000-4000-8000-0000000000c1', :U1, 'government_id', 'u1/p1/id.jpg'),
+  ('00000000-0000-4000-8000-0000000000c1', :U1, 'cedula', 'u1/p1/ced.jpg');
+
+-- ── Facts ───────────────────────────────────────────────────────────────────
+select 'host helper matches shared/claimRules.ts websiteHost' as check,
+  public._site_host('https://www.Clinica.MX/a?b') = 'clinica.mx' and public._site_host('clinica.mx/contacto') = 'clinica.mx'
+  and public._site_host('') is null and public._site_host(null) is null and public._site_host('http://user@www.x.mx:8080/') = 'x.mx' as ok;
+select public.claim_auto_facts('00000000-0000-4000-8000-0000000000c1') as f \gset
+select 'facts: account, listing and counts' as check,
+  (:'f'::jsonb #>> '{account,email}') = 'contacto@clinicaejemplo.mx' and (:'f'::jsonb #>> '{account,emailConfirmed}')::boolean
+  and (:'f'::jsonb #>> '{listing,websiteShared}')::int = 1 and (:'f'::jsonb #>> '{listing,emailShared}')::int = 1 as ok;
+select 'facts: registry doctor, cédulas on file' as check,
+  (:'f'::jsonb #>> '{registry,doctorsLinked}')::int = 1 and (:'f'::jsonb #> '{registry,cedulasOnFile}') = '["1234567"]'::jsonb
+  and (:'f'::jsonb #>> '{registry,doctorName,given}') = 'María' as ok;
+select 'facts: a cédula of another doctor is flagged' as check, (:'f'::jsonb #>> '{registry,cedulaBelongsToOther}')::boolean as ok;
+update public.provider_claims set cedula = '1234567' where id = '00000000-0000-4000-8000-0000000000c1';
+select 'facts: the right cédula is not flagged; documents listed' as check,
+  not (public.claim_auto_facts('00000000-0000-4000-8000-0000000000c1') #>> '{registry,cedulaBelongsToOther}')::boolean
+  and (public.claim_auto_facts('00000000-0000-4000-8000-0000000000c1') #> '{claim,documents}') = '["cedula", "government_id"]'::jsonb as ok;
+update public.providers set website = 'https://www.hospital.mx/medico-x' where id = :P2;
+select 'facts: a shared hospital domain counts every listing on it' as check,
+  (public.claim_auto_facts('00000000-0000-4000-8000-0000000000c2') #>> '{listing,websiteShared}')::int = 5 as ok;
+
+-- ── Shadow, then on ─────────────────────────────────────────────────────────
+select 'candidates: all four pending claims' as check, (select count(*) from public.claim_auto_candidates('shadow', 20)) = 4 as ok;
+select 'shadow: recorded, nothing applied' as check,
+  public.claim_auto_record('00000000-0000-4000-8000-0000000000c1', :T, 'shadow', 'claim-auto-v1', 'approve', '["doctor"]', '[]', '{"channel":"website_domain"}', 10) ->> 'status' = 'recorded'
+  and (select status from public.provider_claims where id = '00000000-0000-4000-8000-0000000000c1') = 'pending'
+  and not exists (select 1 from public.provider_owners where provider_id = :P1) as ok;
+select 'shadow: judged once per submission; "on" still to do' as check,
+  (select count(*) from public.claim_auto_candidates('shadow', 20)) = 3 and (select count(*) from public.claim_auto_candidates('on', 20)) = 4 as ok;
+select 'on: approved' as check,
+  public.claim_auto_record('00000000-0000-4000-8000-0000000000c1', :T, 'on', 'claim-auto-v1', 'approve', '["doctor"]', '[]', '{"channel":"website_domain"}', 10) ->> 'status' = 'approved' as ok;
+select 'on: owner granted, claim approved and marked automatic' as check,
+  exists (select 1 from public.provider_owners where provider_id = :P1 and user_id = :U1 and role = 'owner')
+  and (select status = 'approved' and (reviewer_checks ->> 'auto')::boolean and reviewed_by is null
+            and history -> -1 ->> 'event' = 'auto_approved' and history -> -1 ->> 'by' = 'auto'
+         from public.provider_claims where id = '00000000-0000-4000-8000-0000000000c1') as ok;
+select 'on: "received" and "waiting" e-mails dropped; approval and team notice queued' as check,
+  (select array_agg(kind order by kind) from public.claim_emails where claim_id = '00000000-0000-4000-8000-0000000000c1')
+    = array['claimant_approved', 'team_auto_approved'] as ok;
+select 'on: the same submission is not judged twice' as check,
+  public.claim_auto_record('00000000-0000-4000-8000-0000000000c1', :T, 'on', 'claim-auto-v1', 'approve', '[]', '[]', '{}', 10) ->> 'status' = 'already_recorded' as ok;
+select 'on: a hold changes nothing' as check,
+  public.claim_auto_record('00000000-0000-4000-8000-0000000000c3', :T, 'on', 'claim-auto-v1', 'hold', '[]', '["Not linked"]', '{}', 10) ->> 'status' = 'recorded'
+  and (select status from public.provider_claims where id = '00000000-0000-4000-8000-0000000000c3') = 'pending' as ok;
+select 'on: refused when the claim changed since it was read' as check,
+  public.claim_auto_record('00000000-0000-4000-8000-0000000000c4', '2026-12-17 09:00:00+00', 'on', 'claim-auto-v1', 'approve', '[]', '[]', '{}', 10) ->> 'reason' = 'claim changed after it was evaluated'
+  and (select status from public.provider_claims where id = '00000000-0000-4000-8000-0000000000c4') = 'pending' as ok;
+select 'on: refused at the daily cap, left for a person' as check,
+  public.claim_auto_record('00000000-0000-4000-8000-0000000000c2', :T, 'on', 'claim-auto-v1', 'approve', '[]', '[]', '{}', 1) ->> 'reason' = 'daily auto-approval cap reached'
+  and (select status from public.provider_claims where id = '00000000-0000-4000-8000-0000000000c2') = 'pending'
+  and not exists (select 1 from public.provider_owners where provider_id = :P2) as ok;
+select 'on: cap 0 never applies' as check,
+  public.claim_auto_record('00000000-0000-4000-8000-0000000000c4', :T, 'shadow', 'claim-auto-v1', 'approve', '[]', '[]', '{}', 0) ->> 'status' = 'recorded' as ok;
+do $$ begin perform public.claim_auto_record('00000000-0000-4000-8000-0000000000c4', null, 'live', 'v', 'approve');
+  raise exception 'bad mode accepted'; exception when invalid_parameter_value then raise notice 'ok: unknown mode refused'; end $$;
+
+-- ── Who may call what ───────────────────────────────────────────────────────
+set role authenticated;
+select set_config('test.uid', '00000000-0000-4000-8000-0000000000a2', false);
+do $$ begin perform public.claim_auto_record('00000000-0000-4000-8000-0000000000c2', '2026-12-17 10:00:00+00', 'on', 'v', 'approve');
+  raise exception 'a user granted themselves a listing'; exception when insufficient_privilege then raise notice 'ok: users cannot record verdicts'; end $$;
+do $$ begin perform public.claim_auto_facts('00000000-0000-4000-8000-0000000000c1');
+  raise exception 'a user read claim facts'; exception when insufficient_privilege then raise notice 'ok: users cannot read facts'; end $$;
+do $$ begin perform public.admin_claim_undo_auto('00000000-0000-4000-8000-0000000000c1', 'not an admin trying');
+  raise exception 'non-admin undid'; exception when insufficient_privilege then raise notice 'ok: only admins undo'; end $$;
+do $$ begin perform public.admin_claim_auto_summary();
+  raise exception 'non-admin read summary'; exception when insufficient_privilege then raise notice 'ok: only admins read the summary'; end $$;
+
+-- ── Admin: see, undo, audit ─────────────────────────────────────────────────
+select set_config('test.uid', '00000000-0000-4000-8000-0000000000ad', false);
+select 'admin sees the decisions, newest first' as check,
+  jsonb_array_length(public.admin_claim_auto('00000000-0000-4000-8000-0000000000c1')) = 2
+  and public.admin_claim_auto('00000000-0000-4000-8000-0000000000c1') -> 0 ->> 'mode' = 'on' as ok;
+select 'summary lists the auto-approval, unaudited' as check,
+  (public.admin_claim_auto_summary() -> 'auto_applied' -> 0 ->> 'audited')::boolean = false
+  and (public.admin_claim_auto_summary() ->> 'shadow_would_approve')::int = 2 as ok;
+do $$ begin perform public.admin_claim_undo_auto('00000000-0000-4000-8000-0000000000c1', 'short');
+  raise exception 'undo without a reason'; exception when invalid_parameter_value then raise notice 'ok: undo needs a reason'; end $$;
+do $$ begin perform public.admin_claim_undo_auto('00000000-0000-4000-8000-0000000000c3', 'this one was never approved');
+  raise exception 'undid a claim that was not auto-approved'; exception when object_not_in_prerequisite_state then raise notice 'ok: only auto-approvals are undone'; end $$;
+select 'undo: back to pending' as check,
+  public.admin_claim_undo_auto('00000000-0000-4000-8000-0000000000c1', 'ID photo does not match the legal name') ->> 'status' = 'pending' as ok;
+reset role;
+select 'undo: ownership removed, decision marked, history and note kept' as check,
+  not exists (select 1 from public.provider_owners where provider_id = :P1)
+  and (select undone_at is not null and undone_by = :ADM from public.claim_auto_decisions
+        where claim_id = '00000000-0000-4000-8000-0000000000c1' and applied)
+  and (select status = 'pending' and reviewer_checks is null and history -> -1 ->> 'event' = 'auto_approval_undone'
+            and reviewer_note like '%ID photo does not match%' from public.provider_claims where id = '00000000-0000-4000-8000-0000000000c1') as ok;
+select 'undo: the team is told, the claimant is not re-sent "received"' as check,
+  (select count(*) from public.claim_emails where claim_id = '00000000-0000-4000-8000-0000000000c1' and kind = 'team_new_claim') = 1
+  and (select count(*) from public.claim_emails where claim_id = '00000000-0000-4000-8000-0000000000c1' and kind = 'claimant_received') = 0 as ok;
+select 'undo: the facts remember it, so the rules hold it next time' as check,
+  (public.claim_auto_facts('00000000-0000-4000-8000-0000000000c1') #>> '{claim,previouslyUndone}')::boolean
+  and (select count(*) from public.claim_auto_candidates('on', 20) where claim_id = '00000000-0000-4000-8000-0000000000c1') = 0 as ok;
+
+-- Audit: approve P4's claim on a fresh submission, then mark it audited.
+update public.provider_claims set submitted_at = '2026-12-17 11:00:00+00' where id = '00000000-0000-4000-8000-0000000000c4';
+select 'a resubmission is judged again' as check,
+  public.claim_auto_record('00000000-0000-4000-8000-0000000000c4', '2026-12-17 11:00:00+00', 'on', 'claim-auto-v1', 'approve', '[]', '[]', '{}', 10) ->> 'status' = 'approved' as ok;
+set role authenticated;
+select 'audit: marked' as check, public.admin_claim_audit_auto('00000000-0000-4000-8000-0000000000c4') ->> 'status' = 'audited' as ok;
+do $$ begin perform public.admin_claim_audit_auto('00000000-0000-4000-8000-0000000000c4');
+  raise exception 'audited twice'; exception when no_data_found then raise notice 'ok: nothing left to audit'; end $$;
+do $$ begin perform public.admin_claim_audit_auto('00000000-0000-4000-8000-0000000000c1');
+  raise exception 'audited an undone approval'; exception when no_data_found then raise notice 'ok: an undone approval is not audited'; end $$;
+reset role;

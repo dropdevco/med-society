@@ -279,6 +279,27 @@ export async function decideClaim(id: string, decision: 'approve' | 'reject' | '
 }
 export interface ClaimEmail { kind: string; created_at: string; sent_at: string | null; attempts: number; last_error: string | null }
 export const fetchClaimEmails = (id: string) => rpc<ClaimEmail[]>('admin_claim_emails', { p_claim: id });
+// ── Claim auto-approval (migration 0081, ADR 0024) ──────────────────────────
+export interface ClaimAutoDecision {
+    id: string; mode: 'shadow' | 'on'; rule_version: string; decision: 'approve' | 'hold'; applied: boolean;
+    not_applied_reason: string | null; passed: string[]; reasons: string[];
+    evidence: { channel?: 'listing_email' | 'website_domain' | null; emailDomain?: string | null; websiteHost?: string | null;
+        nameTokensMatched?: number; nameTokensNeeded?: number; cedulaOnFile?: boolean; documents?: string[] };
+    submitted_at: string | null; decided_at: string; audited_at: string | null; undone_at: string | null; undo_reason: string | null;
+}
+export interface ClaimAutoSummary {
+    auto_applied: { claim_id: string; decided_at: string; audited: boolean; undone: boolean }[];
+    shadow_would_approve: number; shadow_held: number;
+    email_failures: number; email_parked: number; email_last_error: string | null;
+}
+export const fetchClaimAuto = (id: string) => rpc<ClaimAutoDecision[]>('admin_claim_auto', { p_claim: id });
+export const fetchClaimAutoSummary = () => rpc<ClaimAutoSummary>('admin_claim_auto_summary');
+export const auditAutoClaim = (id: string) => rpc<{ status: string }>('admin_claim_audit_auto', { p_claim: id });
+export async function undoAutoClaim(id: string, reason: string) {
+    const out = await rpc<{ status: ClaimStatus }>('admin_claim_undo_auto', { p_claim: id, p_reason: reason });
+    void pingClaimEmails();
+    return out;
+}
 /** A short-lived link to one uploaded document (the bucket is private; admins may read it). */
 export async function claimDocumentUrl(path: string): Promise<string> {
     if (!supabase) throw new Error('Supabase is not configured');

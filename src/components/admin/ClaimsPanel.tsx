@@ -1,15 +1,18 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-    claimDocumentUrl, decideClaim, fetchClaimDetail, fetchClaimEmails, fetchClaimQueue,
-    type ClaimChecks, type ClaimEmail, type ClaimDetail, type ClaimQueue, type ClaimQueueItem, type ClaimStatus,
+    auditAutoClaim, claimDocumentUrl, decideClaim, fetchClaimAuto, fetchClaimAutoSummary, fetchClaimDetail, fetchClaimEmails, fetchClaimQueue, undoAutoClaim,
+    type ClaimAutoDecision, type ClaimAutoSummary, type ClaimChecks, type ClaimEmail, type ClaimDetail, type ClaimQueue, type ClaimQueueItem, type ClaimStatus,
 } from '../../lib/adminApi';
+import { confirmDialog } from '../form/confirm';
 import { Card, Kpi } from './charts';
 import { fmt } from './format';
 import { pretty, regionName } from './labels';
 
-type Filter = 'review' | 'waiting' | 'incomplete' | 'decided' | 'all';
+type Filter = 'review' | 'audit' | 'waiting' | 'incomplete' | 'decided' | 'all';
 const FILTERS: [Filter, string, (s: ClaimStatus) => boolean][] = [
     ['review', 'To review', (s) => s === 'pending'],
+    // Approved by the rules (ADR 0024) and not yet looked at by a person.
+    ['audit', 'Auto-approved, to audit', (s) => s === 'approved'],
     ['waiting', 'Waiting on claimant', (s) => s === 'needs_info'],
     ['incomplete', 'Started, not submitted', (s) => s === 'incomplete'],
     ['decided', 'Decided', (s) => s === 'approved' || s === 'rejected'],
@@ -46,16 +49,22 @@ export function ClaimsPanel({ onChanged }: { onChanged?: () => void }) {
     const [error, setError] = useState<string | null>(null);
     const [filter, setFilter] = useState<Filter>('review');
     const [open, setOpen] = useState<string | null>(null);
+    // null until loaded, or when migration 0081 is not applied.
+    const [auto, setAuto] = useState<ClaimAutoSummary | null>(null);
 
     const load = useCallback(() => {
         fetchClaimQueue().then((q) => { setData(q); setError(null); }).catch((e: Error) => setError(e.message));
+        fetchClaimAutoSummary().then(setAuto).catch(() => setAuto(null));
     }, []);
     useEffect(load, [load]);
 
+    const toAudit = useMemo(() => new Set((auto?.auto_applied ?? []).filter((a) => !a.audited && !a.undone).map((a) => a.claim_id)), [auto]);
+    const autoIds = useMemo(() => new Set((auto?.auto_applied ?? []).filter((a) => !a.undone).map((a) => a.claim_id)), [auto]);
+
     const items = useMemo(() => {
         const test = FILTERS.find(([k]) => k === filter)![2];
-        return data ? data.items.filter((i) => test(i.status)) : [];
-    }, [data, filter]);
+        return data ? data.items.filter((i) => test(i.status) && (filter !== 'audit' || toAudit.has(i.id))) : [];
+    }, [data, filter, toAudit]);
 
     if (error) {
         return <p className="adm-err" role="alert">Could not load claims: {error}. If this is the first time, apply supabase/migrations/0047_claim_verification.sql.</p>;
@@ -64,8 +73,18 @@ export function ClaimsPanel({ onChanged }: { onChanged?: () => void }) {
 
     return (
         <div className="adm-stack">
+            {auto && auto.email_failures > 0 && (
+                <p className="adm-err" role="alert">
+                    {fmt(auto.email_failures)} claim e-mail(s) failed to send{auto.email_parked ? ` (${fmt(auto.email_parked)} gave up after 5 tries)` : ''}.
+                    {auto.email_last_error ? ` Latest error: ${auto.email_last_error}` : ''} Claimants and the team are not being told; check GHL_PIT_MEDSOCIETY and CLAIM_NOTIFY_TO in Vercel.
+                </p>
+            )}
             <div className="adm-kpis">
                 <Kpi label="To review" value={fmt(data.counts.pending)} tone={data.counts.pending ? 'warn' : 'good'} sub="submitted with documents" />
+                {auto && (auto.auto_applied.length > 0 || auto.shadow_would_approve + auto.shadow_held > 0) && (
+                    <Kpi label="Auto-approved, to audit" value={fmt(toAudit.size)} tone={toAudit.size ? 'warn' : 'good'}
+                        sub={auto.auto_applied.length ? `${fmt(auto.auto_applied.length)} auto-approved in all` : `shadow: ${fmt(auto.shadow_would_approve)} would pass, ${fmt(auto.shadow_held)} held`} />
+                )}
                 <Kpi label="Waiting on claimant" value={fmt(data.counts.needs_info)} sub="we asked for more" />
                 <Kpi label="Started, not submitted" value={fmt(data.counts.incomplete)} sub="from the survey" />
                 <Kpi label="Decided, 30 days" value={`${fmt(data.counts.approved_30d)} / ${fmt(data.counts.rejected_30d)}`} sub="approved / rejected" />
@@ -80,7 +99,7 @@ export function ClaimsPanel({ onChanged }: { onChanged?: () => void }) {
                 {items.length === 0 && <p className="adm-empty">Nothing here.</p>}
                 {items.map((c) => (
                     <ClaimRow
-                        key={c.id} c={c} open={open === c.id}
+                        key={c.id} c={c} open={open === c.id} auto={autoIds.has(c.id)}
                         toggle={() => setOpen(open === c.id ? null : c.id)}
                         onDecided={() => { setOpen(null); load(); onChanged?.(); }}
                     />
@@ -90,12 +109,13 @@ export function ClaimsPanel({ onChanged }: { onChanged?: () => void }) {
     );
 }
 
-function ClaimRow({ c, open, toggle, onDecided }: { c: ClaimQueueItem; open: boolean; toggle: () => void; onDecided: () => void }) {
+function ClaimRow({ c, open, auto, toggle, onDecided }: { c: ClaimQueueItem; open: boolean; auto: boolean; toggle: () => void; onDecided: () => void }) {
     const ced = c.cedula_check ? CEDULA_LABEL[c.cedula_check] : null;
     return (
         <article className="adm-fb">
             <div className="adm-fb-top">
                 <span className={`adm-badge ${c.status === 'pending' ? 'warn' : c.status === 'approved' ? 'ok' : c.status === 'rejected' ? 'bad' : ''}`}>{pretty(c.status)}</span>
+                {auto && <span className="adm-badge warn">Auto-approved</span>}
                 <b style={{ color: 'var(--white)', fontSize: 14 }}>{c.provider_name}</b>
                 <span>{[c.city, c.region ? regionName(c.region) : null, c.country].filter(Boolean).join(' · ')}</span>
             </div>
@@ -126,9 +146,11 @@ function ClaimReview({ id, onDecided }: { id: string; onDecided: () => void }) {
     const [note, setNote] = useState('');
     const [busy, setBusy] = useState(false);
     const [emails, setEmails] = useState<ClaimEmail[] | null>(null);
+    const [auto, setAuto] = useState<ClaimAutoDecision[] | null>(null);
 
     useEffect(() => {
         fetchClaimEmails(id).then(setEmails).catch(() => setEmails(null));
+        fetchClaimAuto(id).then(setAuto).catch(() => setAuto(null));
         fetchClaimDetail(id).then((x) => { setD(x); setNote(x.claim.reviewer_note ?? ''); }).catch((e: Error) => setError(e.message));
     }, [id]);
 
@@ -226,6 +248,8 @@ function ClaimReview({ id, onDecided }: { id: string; onDecided: () => void }) {
                 </section>
             )}
 
+            {auto && auto.length > 0 && <AutoSection id={id} decisions={auto} status={c.status} onChanged={onDecided} />}
+
             <section>
                 <h3>History</h3>
                 {c.history.map((h, i) => (
@@ -266,6 +290,70 @@ function ClaimReview({ id, onDecided }: { id: string; onDecided: () => void }) {
     );
 }
 
+const RULE_LABEL: Record<string, string> = {
+    pending: 'Pending, listing live', doctor: 'Claimant is the doctor', mexico: 'Mexican listing',
+    registry: 'Listing linked to one registry doctor', cedula: 'Cédula on file for that doctor, no one else',
+    name: 'Legal name contains the registry name', channel: 'Sign-in e-mail is the listing’s channel',
+    documents: 'Photo ID and cédula uploaded', clean: 'No owner, rival or earlier rejection',
+};
+
+/**
+ * What the auto-approval rules decided (ADR 0024), on what evidence, and the
+ * two things an admin does with an approval: mark it audited after looking at
+ * the ID, or undo it (the claim goes back to To review, ownership removed).
+ */
+function AutoSection({ id, decisions, status, onChanged }: { id: string; decisions: ClaimAutoDecision[]; status: ClaimStatus; onChanged: () => void }) {
+    const [reason, setReason] = useState('');
+    const [busy, setBusy] = useState(false);
+    const [error, setError] = useState<string | null>(null);
+    const live = decisions.find((d) => d.applied && !d.undone_at);
+    const run = async (f: () => Promise<unknown>) => {
+        setBusy(true); setError(null);
+        try { await f(); onChanged(); } catch (e) { setError(friendly((e as Error).message)); } finally { setBusy(false); }
+    };
+    const undo = async () => {
+        if (reason.trim().length < 10) { setError('Write why (10+ characters). It goes in the internal note.'); return; }
+        if (!(await confirmDialog('Undo this auto-approval? The claimant loses access to the listing now and the claim goes back to To review. Edits they already made stay.', { confirm: 'Undo approval', danger: true }))) return;
+        await run(() => undoAutoClaim(id, reason.trim()));
+    };
+    return (
+        <section>
+            <h3>Auto-approval rules</h3>
+            {decisions.map((d) => (
+                <div key={d.id} className="adm-fb-why">
+                    <p className="adm-fb-why">
+                        {d.decided_at.slice(0, 16).replace('T', ' ')} · {d.rule_version} · {d.mode === 'shadow' ? 'shadow (nothing applied)' : 'live'} ·{' '}
+                        <b>{d.decision === 'approve' ? (d.applied ? 'approved' : `would approve, not applied: ${d.not_applied_reason ?? '-'}`) : 'held for a person'}</b>
+                        {d.audited_at ? ` · audited ${d.audited_at.slice(0, 10)}` : ''}
+                        {d.undone_at ? ` · undone ${d.undone_at.slice(0, 10)}: “${d.undo_reason ?? ''}”` : ''}
+                    </p>
+                    <div className="adm-fb-top">
+                        {d.passed.map((r) => <Chip key={r} ok label={RULE_LABEL[r] ?? r} />)}
+                        {d.reasons.map((r) => <span key={r} className="adm-badge bad">{r}</span>)}
+                    </div>
+                    {d.evidence.channel && (
+                        <p className="adm-fb-why">
+                            Channel: {d.evidence.channel === 'listing_email' ? 'sign-in e-mail is the listing’s e-mail' : `sign-in e-mail on @${d.evidence.emailDomain ?? '?'}, the website ${d.evidence.websiteHost ?? '?'}`}
+                            {' '}· name words {d.evidence.nameTokensMatched ?? 0}/{d.evidence.nameTokensNeeded ?? 0}
+                        </p>
+                    )}
+                </div>
+            ))}
+            {live && status === 'approved' && (
+                <div className="adm-decide">
+                    <p className="adm-fb-why">No person has checked the photo ID on this claim. Open the documents above, then mark it audited, or undo it.</p>
+                    <textarea className="adm-input adm-input-lg" rows={2} placeholder="Why you are undoing it (internal, required to undo)" value={reason} onChange={(e) => setReason(e.target.value)} />
+                    {error && <p className="adm-err" role="alert">{error}</p>}
+                    <div className="adm-fb-acts">
+                        <button type="button" className="adm-btn" disabled={busy || !!live.audited_at} onClick={() => void run(() => auditAutoClaim(id))}>{live.audited_at ? 'Audited' : 'Mark audited'}</button>
+                        <button type="button" className="adm-btn ghost" disabled={busy} onClick={() => void undo()}>Undo approval</button>
+                    </div>
+                </div>
+            )}
+        </section>
+    );
+}
+
 function Chip({ ok, label }: { ok: boolean; label: string }) {
     return <span className={`adm-chip ${ok ? 'yes' : 'no'}`}>{ok ? '✓' : '✗'} {label}</span>;
 }
@@ -277,5 +365,8 @@ function friendly(message: string): string {
     if (message.includes('message_required')) return 'Write a message to the claimant (10+ characters) saying why, or what you need.';
     if (message.includes('approve_only_pending')) return 'This claim is waiting on the claimant; it can be approved once they respond.';
     if (message.includes('claim_not_open')) return 'This claim was already decided. Refresh the list.';
+    if (message.includes('reason_required')) return 'Write why you are undoing it (10+ characters).';
+    if (message.includes('not_auto_approved')) return 'This claim is not an active auto-approval any more. Refresh the list.';
+    if (message.includes('nothing_to_audit')) return 'Already audited. Refresh the list.';
     return message;
 }

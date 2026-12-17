@@ -1,6 +1,6 @@
 # Claim verification: how we decide who owns a listing
 
-Owning a listing means editing what patients read about a doctor and receiving their messages. A wrong approval hands that to an impostor, so every claim is reviewed by a person in **/admin → Claims**. Nothing is granted automatically (migration `0047_claim_verification.sql`).
+Owning a listing means editing what patients read about a doctor and receiving their messages. A wrong approval hands that to an impostor, so every claim is reviewed by a person in **/admin → Claims**. Nothing is granted automatically (migration `0047_claim_verification.sql`), unless auto-approval is switched on: see [Auto-approval](#auto-approval-proposed-off) below.
 
 ## What the claimant sends
 
@@ -52,10 +52,27 @@ Every step is e-mailed through GHL (`api/claim-notify.ts`, migration `0048_claim
 | Claim submitted (or answered after "ask for more") | Claimant | We received it; we check your ID, your credential at the registry, and call the clinic at the listing's phone; 1–3 business days; link to the claim's status |
 | same | Team (`CLAIM_NOTIFY_TO`) | A claim is waiting, with a link to /admin?tab=claims. Never the documents |
 | Ask for more | Claimant | Your message, and a link to answer and upload |
-| Approved | Claimant | The listing is theirs, with a link to the dashboard |
+| Approved (by a person or by the rules) | Claimant | Congratulations; links to the listing and the dashboard; first steps: photos, hours, services, plans |
+| Auto-approved | Team (`CLAIM_NOTIFY_TO`) | A claim was approved automatically; audit or undo it in /admin?tab=claims |
 | Rejected | Claimant | Your reason, and that they may try again after 30 days |
 
 The database queues each e-mail in the same transaction as the decision, so none is lost. The page sends it right away, and a daily cron sends anything left over. Each claim's **E-mails** section in the queue shows what was sent and any GHL error.
+
+## Auto-approval (proposed, off)
+
+[ADR 0024](adr/0024-claim-auto-approval.md), migration `0081_claim_auto_approval.sql` (not applied), rules in `shared/claimRules.ts`.
+
+When every rule passes, the claim is approved without a person: a Mexican doctor's claim whose cédula is the one on file for the listing's registry doctor (and no one else's), whose legal name contains that doctor's full name, and whose confirmed sign-in e-mail **is** the listing's e-mail or is on the listing website's own domain (not Gmail and the like, not Doctoralia or Facebook, not an address or domain shared by more than three listings). Owner and staff claims, US claims and any claim with a red flag always come here.
+
+| `CLAIM_AUTO_APPROVE` | What happens |
+|---|---|
+| unset or `off` (default) | Nothing. Every claim waits for a person |
+| `shadow` | Each submitted claim is judged and the verdict recorded; nothing is granted. The claim shows what the rules would have done |
+| `on` | Claims that pass are approved at once, up to `CLAIM_AUTO_DAILY_CAP` (default 10) a day; the rest wait here |
+
+For an auto-approved claim the team gets a "Claim auto-approved" e-mail and the claim appears under **Auto-approved, to audit**. Open it, look at the photo ID, then **Mark audited**, or **Undo approval** with a reason. Undo removes the claimant's access and puts the claim back in *To review*; it is never auto-approved again, and the claimant hears from you only when you decide it.
+
+Tests: `npx tsx scripts/claim-auto-selftest.ts` (no network) and `bash supabase/tests/claim-auto/run.sh` (throwaway Postgres).
 
 ## Not built yet
 
