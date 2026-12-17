@@ -94,13 +94,23 @@ export function loadProvider<Raw, Row extends { id: string }>(
     if (!fetchRow) return Promise.resolve().then(() => ({ provider: fallback(), failed: false }));
     return fetchRow(id)
         .then((row) => ({ provider: row ? normalize(row) : fallback(), failed: false }))
-        .catch(() => {
+        .catch((err: unknown) => {
             const provider = fallback();
+            // `provider_public(p_id uuid)`: an id that is not a uuid (an old
+            // sample link like `ep-001`, a mistyped address) is rejected by
+            // Postgres before the function runs. That is an answer, not a
+            // failure: no listing can have that id, and retrying never helps.
+            if (isNotAUuidError(err)) return { provider, failed: false };
             // The read itself failed (offline, throttled with HTTP 429, a
             // server error): we do not know whether the listing exists, so
             // the page must offer a retry instead of saying "not found".
             return { provider, failed: provider === null };
         });
+}
+
+/** Postgres `invalid_text_representation` (22P02), as PostgREST passes it on: the id is not a uuid. */
+function isNotAUuidError(err: unknown): boolean {
+    return typeof err === 'object' && err !== null && (err as { code?: unknown }).code === '22P02';
 }
 
 /**

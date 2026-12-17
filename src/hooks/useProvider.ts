@@ -1,11 +1,11 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Provider } from '../types/provider';
 import { supabase } from '../lib/supabase';
 import { fetchProviderRow } from '../lib/providerRead';
 import { normalizeProvider } from '../utils/normalizeProvider';
 import { mockProviders } from '../data/providers';
 import { loadProvider } from '../utils/directoryFallback';
-import { providerLoadState, type SettledProvider } from '../utils/providerLoadState';
+import { providerFetch, providerLoadState, type ProviderFetch, type SettledProvider } from '../utils/providerLoadState';
 
 export interface UseProvider {
     provider: Provider | null;
@@ -38,15 +38,16 @@ export interface UseProvider {
 export function useProvider(id: string | undefined): UseProvider {
     const [result, setResult] = useState<SettledProvider | null>(null);
     const [attempt, setAttempt] = useState(0);
-    const [retriedId, setRetriedId] = useState<string | null>(null);
-    const retry = useCallback(() => {
-        setRetriedId(id ?? null);
-        setAttempt((n) => n + 1);
-    }, [id]);
+    const retry = useCallback(() => setAttempt((n) => n + 1), []);
+    // The read before this one, so a read can tell a Try again press (same
+    // id, attempt went up) from a navigation (id changed). See providerFetch.
+    const lastFetch = useRef<ProviderFetch | null>(null);
 
     useEffect(() => {
         if (!id) return;
         let live = true;
+        const read = providerFetch(lastFetch.current, id, attempt);
+        lastFetch.current = read;
 
         // Contact columns are not readable from the browser's table grant
         // (migration 0032), so the full row comes through a function: one
@@ -56,11 +57,11 @@ export function useProvider(id: string | undefined): UseProvider {
         // `vite dev`; on the live site it is "not found".
         loadProvider(id, supabase ? fetchProviderRow : null, normalizeProvider, mockProviders, import.meta.env.DEV)
             .then(({ provider, failed }) => {
-                if (live) setResult({ id, attempt, provider, failed });
+                if (live) setResult({ id, attempt, provider, failed, retry: read.retry });
             });
 
         return () => { live = false; };
     }, [id, attempt]);
 
-    return { ...providerLoadState(id, attempt, result, retriedId), retry };
+    return { ...providerLoadState(id, attempt, result), retry };
 }

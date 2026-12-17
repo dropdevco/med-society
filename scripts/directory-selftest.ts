@@ -8,7 +8,7 @@ import { readAllByKeyset, sliceBounds, type KeysetPage } from '../src/utils/keys
 import { insurerSections, isUsPlan } from '../src/utils/insurers';
 import { loadProvider, loadRegion, rowsAfterLoadFailure } from '../src/utils/directoryFallback';
 import { profileLoadFailedCopy } from '../src/utils/profileLoadCopy';
-import { providerLoadState } from '../src/utils/providerLoadState';
+import { providerFetch, providerLoadState, type ProviderFetch, type SettledProvider } from '../src/utils/providerLoadState';
 import type { Provider } from '../src/types/provider';
 
 let failures = 0;
@@ -133,7 +133,16 @@ await (async () => {
     check('provider page, live site, no client: not found', notFound(await loadProvider('ep-001', null, norm, sample, false)));
     // A failed read is not proof the listing is gone: the page says "try
     // again" with a retry button, never "not found" (and never a sample clinic).
-    check('provider page, live site, read fails: try again, not "not found"', tryAgain(await loadProvider('ep-001', fails, norm, sample, false)));
+    check('provider page, live site, read fails: try again, not "not found"', tryAgain(await loadProvider('x-1', fails, norm, sample, false)));
+    // provider_public takes p_id uuid: Postgres rejects any other id before the
+    // function runs (22P02). That is the database saying "no such listing", so
+    // old sample links and mangled ids are "not found", not "try again".
+    const badUuid = async (id: string): Promise<{ id: string; name: string } | null> => {
+        throw Object.assign(new Error(`invalid input syntax for type uuid: "${id}"`), { code: '22P02' });
+    };
+    check('provider page, live site, old sample id (not a uuid): not found', notFound(await loadProvider('ep-001', badUuid, norm, sample, false)));
+    check('provider page, live site, mangled id (not a uuid): not found', notFound(await loadProvider('does-not-exist', badUuid, norm, sample, false)));
+    check('provider page, local dev, sample id rejected as not a uuid: sample clinic', (await loadProvider('ep-001', badUuid, norm, sample, true)).provider?.name === 'Sample clinic');
     check('provider page, live site, throttled (429): try again', tryAgain(await loadProvider('x-1', throttled, norm, sample, false)));
     let calls = 0;
     const flaky = async (id: string) => { calls += 1; if (calls === 1) throw new Error('offline'); return { id, name: 'Real clinic' }; };
@@ -154,23 +163,73 @@ await (async () => {
     // providerLoadState). `retried` is what moves focus after Try again: to
     // the profile title on success, back to Try again on a second failure.
     // Without it, the pressed button is unmounted and focus falls to <body>.
+    // The page and modal stay mounted while the id changes, so one hook
+    // instance sees every navigation. This drives the hook's state the way
+    // useProvider does: the effect runs providerFetch on [id, attempt], the
+    // settled read is stored with its retry flag, providerLoadState reads it.
     const doc = { id: 'x-1', name: 'Real clinic' } as unknown as Provider;
-    const failedFirst = { id: 'x-1', attempt: 0, provider: null, failed: true };
-    const s0 = providerLoadState('x-1', 0, failedFirst, null);
+    const hook = () => {
+        let last: ProviderFetch | null = null;
+        let attempt = 0;
+        let result: SettledProvider | null = null;
+        let id: string | undefined;
+        const view = () => providerLoadState(id, attempt, result);
+        return {
+            /** Effect runs (id or attempt changed); returns the loading view. */
+            start(next: string, doubleRun = false) {
+                id = next;
+                last = providerFetch(last, id, attempt);
+                if (doubleRun) last = providerFetch(last, id, attempt);
+                return view();
+            },
+            /** The read started last settles. */
+            settle(answer: { provider: Provider | null; failed: boolean }) {
+                result = { id: id!, attempt, ...answer, retry: last!.retry };
+                return view();
+            },
+            pressRetry(doubleRun = false) { attempt += 1; return this.start(id!, doubleRun); },
+        };
+    };
+    const ok = { provider: doc, failed: false };
+    const down = { provider: null, failed: true };
+
+    const h = hook();
+    h.start('x-1');
+    const s0 = h.settle(down);
     check('retry focus, first load fails: try again shown, focus left alone', s0.failed && !s0.loading && !s0.retried, s0);
-    // Try again pressed: attempt 1, retriedId 'x-1', old result is stale.
-    const s1 = providerLoadState('x-1', 1, failedFirst, 'x-1');
+    const s1 = h.pressRetry();
     check('retry focus, while the retry loads: skeleton, nothing to focus yet', s1.loading && !s1.retried, s1);
-    const s2 = providerLoadState('x-1', 1, { id: 'x-1', attempt: 1, provider: doc, failed: false }, 'x-1');
-    check('retry focus, retry succeeds: profile shown, focus moves to it', s2.provider === doc && !s2.loading && s2.retried, s2);
-    const s3 = providerLoadState('x-1', 1, { id: 'x-1', attempt: 1, provider: null, failed: true }, 'x-1');
+    const s3 = h.settle(down);
     check('retry focus, retry fails again: try again shown, focus moves back to it', s3.failed && !s3.loading && s3.retried, s3);
+    h.pressRetry();
+    const s2 = h.settle(ok);
+    check('retry focus, retry succeeds: profile shown, focus moves to it', s2.provider === doc && !s2.loading && s2.retried, s2);
     // After a retry, opening another profile is a fresh load, not a retry.
-    const s4 = providerLoadState('y-2', 1, { id: 'y-2', attempt: 1, provider: doc, failed: false }, 'x-1');
+    h.start('y-2');
+    const s4 = h.settle(ok);
     check('retry focus, another profile opened after a retry: focus left alone', s4.provider === doc && !s4.retried, s4);
-    const s5 = providerLoadState('x-1', 0, { id: 'x-1', attempt: 0, provider: doc, failed: false }, null);
+    // A retried, B opened, back to A (Back, or a "practises at" link): attempt
+    // still has the value the retry gave it, but this is a plain navigation.
+    h.start('x-1');
+    const s7 = h.settle(ok);
+    check('retry focus, A retried, B opened, back to A: focus left alone', s7.provider === doc && !s7.retried, s7);
+    // A retry on B after all that still counts as a retry.
+    h.start('y-2');
+    h.settle(down);
+    h.pressRetry();
+    const s8 = h.settle(ok);
+    check('retry focus, retry on B after A → B → A → B: focus moves', s8.provider === doc && s8.retried, s8);
+
+    const plain = hook();
+    plain.start('x-1', true); // React dev runs the effect twice on mount
+    const s5 = plain.settle(ok);
     check('retry focus, plain load: focus left alone', s5.provider === doc && !s5.retried, s5);
-    const s6 = providerLoadState(undefined, 0, null, null);
+    plain.start('y-2');
+    plain.settle(down);
+    plain.pressRetry(true); // the effect runs twice for the retry too
+    const s9 = plain.settle(ok);
+    check('retry focus, effect run twice for a retry: still a retry', s9.provider === doc && s9.retried, s9);
+    const s6 = providerLoadState(undefined, 0, null);
     check('retry focus, no id: not loading, nothing to focus', !s6.loading && !s6.retried && s6.provider === null, s6);
 })();
 
