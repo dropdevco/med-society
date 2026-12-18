@@ -8,7 +8,8 @@ import { useStoredReviews } from '../../hooks/useStoredReviews';
 import { mergeReviews } from '../../utils/mergeReviews';
 import { usePortraitPhoto } from '../../hooks/usePortraitPhoto';
 import { useProviderTeam } from '../../hooks/useProviderTeam';
-import { ratingOf, ratingSource } from '../../utils/rating';
+import { ratingSource } from '../../utils/rating';
+import { profileRating } from '../../utils/profileRating';
 import { ReviewCarousel } from './ReviewCarousel';
 import { ClinicPhotos } from './ClinicPhotos';
 import { InsuranceList } from './InsuranceList';
@@ -63,7 +64,7 @@ export function ProviderView({ provider, titleId, focusTitle = false }: {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     useEffect(() => { if (focusTitle) titleRef.current?.focus(); }, []);
     const ownerPhotos = useOwnerPhotos(provider.id);
-    const { reviews, loading: reviewsLoading } = useGoogleReviews(provider.googlePlaceId);
+    const { reviews, rating: liveRating, loading: reviewsLoading } = useGoogleReviews(provider.googlePlaceId);
     // The reviews we hold ourselves. Always asked for: the server links them to
     // the listing itself, and gating on `doctoraliaId` hid them on listings
     // that have reviews but no such id.
@@ -91,7 +92,9 @@ export function ProviderView({ provider, titleId, focusTitle = false }: {
     // Which parts of the profile were reached; see the data-section marks below.
     useSectionViews(provider);
 
-    const rating = ratingOf(provider);
+    // A Google-only listing shows Google's live figure once Google answers,
+    // not the copy stored at import (utils/profileRating.ts, issue #79).
+    const { rating, count: reviewCount } = profileRating(provider, liveRating);
     const specialtyLabel = (s: string) => t(`specialties.${s}`, { defaultValue: s });
     const accent = provider.country === 'MX' ? 'var(--mx)' : 'var(--us)';
     const accentSoft = provider.country === 'MX' ? 'var(--mx-soft)' : 'var(--us-soft)';
@@ -205,7 +208,7 @@ export function ProviderView({ provider, titleId, focusTitle = false }: {
                     <Divider />
                     <StatBox
                         icon={<IconReviews size={19} style={{ color: 'var(--gray-500)' }} />}
-                        value={provider.reviewCount.toLocaleString()}
+                        value={reviewCount.toLocaleString()}
                         label={t(`drawer.reviewsOn.${ratingSource(provider)}`)}
                     />
                 </div>
