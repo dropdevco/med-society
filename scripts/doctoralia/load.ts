@@ -27,6 +27,8 @@ import type { DoctoraliaProfile } from './types';
 const argv = process.argv.slice(2);
 const phase = argv.find((a) => !a.startsWith('--')) ?? 'stage';
 const commit = argv.includes('--commit');
+/** `--only=<doctoralia id>` limits stage/match/promote/details to one entity (one.ts uses it). */
+const only = argv.find((a) => a.startsWith('--only='))?.split('=')[1];
 
 // The scripts in this repo each parse .env.local themselves (no dotenv dep).
 function loadEnv() {
@@ -97,7 +99,7 @@ function readProfiles(): DoctoraliaProfile[] {
       // half-written line from an interrupted run
     }
   }
-  return [...byId.values()];
+  return [...byId.values()].filter((p) => !only || p.doctoraliaId === only);
 }
 
 // ── normalisation ────────────────────────────────────────────────────────────
@@ -180,7 +182,7 @@ const inBorderRegion = (a: { lat: number | null; lng: number | null }) =>
   a.lng >= REGION.box.minLng &&
   a.lng <= REGION.box.maxLng;
 
-function primaryAddress(p: DoctoraliaProfile) {
+export function primaryAddress(p: DoctoraliaProfile) {
   return (
     // Coordinates first: the `city` string is often missing or spelled
     // differently, and matching on it silently selected out-of-region practices.
@@ -192,7 +194,7 @@ function primaryAddress(p: DoctoraliaProfile) {
   );
 }
 
-function formatAddress(p: DoctoraliaProfile): string | null {
+export function formatAddress(p: DoctoraliaProfile): string | null {
   const a = primaryAddress(p);
   if (!a) return null;
   return [a.street, a.district, a.postalCode, a.city, a.province, a.countryCode === 'MX' ? 'México' : a.countryCode]
@@ -665,7 +667,7 @@ const LANGUAGE_CODES: Record<string, string> = {
   español: 'es', inglés: 'en', francés: 'fr', italiano: 'it', alemán: 'de', portugués: 'pt',
   ruso: 'ru', catalán: 'ca', japonés: 'ja', chino: 'zh', coreano: 'ko', árabe: 'ar', hebreo: 'he',
 };
-function languageCodes(names: string[]): string[] {
+export function languageCodes(names: string[]): string[] {
   return [...new Set(names.map((n) => LANGUAGE_CODES[n.trim().toLowerCase()] ?? n.trim().toLowerCase()))];
 }
 
@@ -690,13 +692,13 @@ function readSiteEmails(): Map<string, EmailRecord> {
  * wins; then their website, preferring an address on the site's own domain
  * (info@clinic.com) over a free-mail one, in page order otherwise.
  */
-function bestEmail(p: DoctoraliaProfile, site: EmailRecord | undefined): string | null {
+export function bestEmail(p: DoctoraliaProfile, site: EmailRecord | undefined): string | null {
   if (p.emails?.length) return p.emails[0].email;
   const found = site?.emails ?? [];
   return (found.find((e) => e.onSiteDomain) ?? found[0])?.email ?? null;
 }
 
-function detailsRow(providerId: string, p: DoctoraliaProfile) {
+export function detailsRow(providerId: string, p: DoctoraliaProfile) {
   return {
     provider_id: providerId,
     doctoralia_id: p.doctoraliaId,
@@ -720,7 +722,22 @@ function detailsRow(providerId: string, p: DoctoraliaProfile) {
   };
 }
 
-const isPlaceholder = (url: string | null) => !url || /open-graph|\/og\.png/i.test(url);
+/**
+ * A doctor's own website. Google often lists the Doctoralia profile (or a
+ * social page) as the website; that is a directory or a profile, not a site of
+ * theirs, and linking a patient to a competitor's page helps nobody.
+ */
+const NOT_A_SITE = /(^|\.)(doctoralia|docplanner|topdoctors|google|goo\.gl|facebook|fb\.com|instagram|tiktok|youtube|wa\.me|whatsapp|linktr\.ee)\b/i;
+export function ownWebsite(url: string | null | undefined): url is string {
+  if (!url) return false;
+  try {
+    return !NOT_A_SITE.test(new URL(url).hostname);
+  } catch {
+    return false;
+  }
+}
+
+export const isPlaceholder = (url: string | null) => !url || /open-graph|\/og\.png/i.test(url);
 
 /**
  * For providers rows that already exist (Juárez, or anything promoted earlier):

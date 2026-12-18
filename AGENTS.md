@@ -25,6 +25,7 @@ MedSociety (medsociety.one): a bilingual (EN/ES) directory and lead marketplace 
 | `docs/clinics.md` | Clinics: teams, adding doctors, invites, the clinic page |
 | `docs/add-doctor.md` | /add-doctor (admins): create or find a doctor's profile, check it, send the doctor its link |
 | `docs/add-doctor-claude.md` | The same by telling Claude: per-admin keys, `/mcp/admin`, limits |
+| `scripts/doctoralia/one.ts` | Fill one hand-made listing (photo, address, phone, services, insurers, reviews) from its Doctoralia profile and Google; see `docs/add-doctor.md` |
 | `docs/hotels.md` | Hotels near the clinics: the Google Places finder, curation, where they show |
 | `docs/open-questions.md` | Decisions and checks waiting on someone. Add to it whenever work raises a question that is not answered right away |
 | `docs/wallet-passes.md` | What it takes to add a reservation to Apple, Google or Samsung Wallet (researched, not built) |
@@ -42,6 +43,7 @@ MedSociety (medsociety.one): a bilingual (EN/ES) directory and lead marketplace 
 - **Search, rating and filter rules live in `shared/`.** Change them there, then run `npx tsx scripts/agent-selftest.ts`. Files in `shared/` use no browser or Node API and import only each other, and every import in or of `shared/` from `api/` ends in `.js` (without it the function crashes on Vercel). What `api/agent.ts` still copies (specialty names, languages, badges, JSON-LD): change one copy, change the other.
 - **Use our own controls, not the browser's:** `Select`, `BirthDateField` and `confirmDialog` in `src/components/form/` instead of `<select>`, date-of-birth pickers and `window.confirm`; `FormNotices` replaces the browser's validation bubbles. Show US-dollar prices with `usd()` from `src/utils/money.ts`, so the currency is named.
 - **Every specialty icon is a 3D render, never a line drawing.** Wherever a specialty is pictured (category rail, filter chips, search suggestions, cards, covers), use `SpecialtyIcon` or `SPECIALTY_ART` in `src/components/icons/categoryArt.ts`; there is no green or line-art fallback. `SPECIALTY_ART` is a complete `Record<Specialty, string>`, so a new `Specialty` without a render fails the build. Make missing renders with `scripts/icons3d/render.py` (clay style, 256px WebP, same look as `src/assets/icons3d/`); never draw an SVG for one.
+- **A listing added by hand is filled right away.** After `/add-doctor`, the Claude connector or an SQL insert, run `npx tsx scripts/doctoralia/one.ts <provider-id> <doctoralia-link>` (dry run, then `--commit`) so the claim link opens on a full page. Without a Doctoralia link it still looks the doctor up on Google. Reading a Doctoralia profile is the owner's call each time; the page and the connector themselves read nothing from it.
 - **Stage named paths only** (never `git add -A`); `docs/proposals/` holds third-party logos and screenshots and must not be committed.
 - **Every claim in a PR description is checked, and says how.** Each statement about behavior ("the patient now gets an e-mail", "the 500 is gone", "nothing else changes") must be checked by running the code (a self-test, the dev server, a script) or by reading the code path end to end, and must name how it was checked, e.g. "checked: `npx tsx scripts/inquiry-selftest.ts`" or "checked by reading `api/inquiry.ts` → `sendReceipt()`". Remove or reword any claim that was not checked; if it matters, say plainly that it is not verified.
 - **A decision that contradicts an ADR or the delegation plan is raised, not made quietly.** Open conflict today: what "Verified" means ([ADR 0005](docs/adr/0005-meaning-of-verified.md)).
@@ -55,6 +57,7 @@ npm run lint                 # has known errors, see HANDOFF.md section 10
 npx tsx scripts/run-selftests.ts   # every self-test in one go; CI runs this plus `npx tsc -b` on every pull request
 npm run sources:selftest     # source pipeline checks, no network
 npm run badges:selftest      # organization badges: links, card layout, API, both languages
+npx tsx scripts/doctoralia/selftest.ts  # importer helpers, incl. what counts as a doctor's own website
 npm run add-doctor-connector:selftest   # add a doctor by telling Claude, no network
 bash supabase/tests/add-doctor-connector/run.sh  # its migration in a throwaway Postgres (Docker)
 npx tsx scripts/bookings-selftest.ts   # reservations: record rules, e-mail, calendar file, no network
