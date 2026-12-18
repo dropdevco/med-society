@@ -1,0 +1,31 @@
+name: Self-tests
+
+# Runs every self-test in scripts/ (no network, no secrets) and the type check,
+# on each pull request and each push to main. A failing one blocks the green tick.
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: selftests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  selftests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Type check
+        run: npx tsc -b
+      - name: Self-tests
+        run: npx tsx scripts/run-selftests.ts

@@ -2,11 +2,12 @@
  * Reviews from Google are credited to Google on the profile, in both
  * languages, and our own reviews are not. Renders the real ReviewCarousel the
  * profile page uses (ProviderView passes it the merged list).
- *   npx tsx --tsconfig tsconfig.app.json scripts/google-attribution-selftest.ts
- * (the app tsconfig gives tsx the same JSX setting Vite uses).
+ *   npx tsx scripts/google-attribution-selftest.ts
+ * Plain tsx compiles JSX the old way (it needs `React` in scope), unlike Vite, so
+ * React is put in global scope below before the component is loaded.
  */
 import { register } from 'node:module';
-import { createElement } from 'react';
+import React, { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import i18n from 'i18next';
 import { initReactI18next } from 'react-i18next';
@@ -23,6 +24,7 @@ register('data:text/javascript,' + encodeURIComponent(
     + ' if (/\\.(webp|png|jpe?g|svg|gif|css)$/.test(url)) return { format: "module", source: "export default \\"\\"", shortCircuit: true };'
     + ' return next(url, ctx); }',
 ));
+(globalThis as { React?: typeof React }).React = React;
 const { ReviewCarousel } = await import('../src/components/provider/ReviewCarousel');
 
 let failures = 0;
