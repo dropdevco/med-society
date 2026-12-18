@@ -71,6 +71,8 @@ When every rule passes, the claim is approved without a person: a Mexican doctor
 | `shadow` | Each submitted claim is judged and the verdict recorded; nothing is granted. The claim shows what the rules would have done |
 | `on` | Claims that pass are approved at once, up to `CLAIM_AUTO_DAILY_CAP` (default 10) a day; the rest wait here |
 
+`CLAIM_DOC_READ=on` (separate flag, off) also has Claude read the photo ID and cédula document of a claim that passes every other rule, and holds the claim unless the registry doctor's name is on both, the cédula number matches, and the ID looks like an unedited, unexpired original. Only booleans are kept. It sends ID photos to Anthropic, so the claim form's privacy sentence and the privacy notice must change first (open question E10). Needs `ANTHROPIC_API_KEY`. Details in the ADR.
+
 For an auto-approved claim the team gets a "Claim auto-approved" e-mail and the claim appears under **Auto-approved, to audit**. Open it, look at the photo ID, then **Mark audited**, or **Undo approval** with a reason. Undo removes the claimant's access and puts the claim back in *To review*; it is never auto-approved again, and the claimant hears from you only when you decide it.
 
 Tests: `npx tsx scripts/claim-auto-selftest.ts` (no network) and `bash supabase/tests/claim-auto/run.sh` (throwaway Postgres).

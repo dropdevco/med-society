@@ -31,6 +31,7 @@ Auto-approve a claim only when **all** of these hold. Anything else goes to the 
 | channel | The confirmed sign-in e-mail **is** the listing's e-mail, or is on the listing website's own domain. Free mail (Gmail, Hotmail…) never counts for the domain test. Platform hosts (Doctoralia, Facebook, Wix…) never count. An address or domain on more than three live listings never counts (agency inboxes, hospital domains) |
 | documents | A photo ID and a cédula document were uploaded (already required to submit) |
 | clean | The listing has no owner, no one else is claiming it, the account has no other open or rejected claim, and no admin has undone an auto-approval of this claim |
+| idcheck | Only with `CLAIM_DOC_READ=on` (below): Claude read the photo ID and the cédula document, the registry doctor's full name is on both, the claim's cédula number is on the cédula document, and the ID is an original that is not expired and shows no sign of editing |
 
 `channel` does the job of the reviewer's call: it shows the claimant controls something already on the listing. `cedula` and `name` stop someone who controls a channel (a clinic's shared inbox, a colleague at the same domain) from taking a listing that is not theirs.
 
@@ -42,11 +43,24 @@ How it runs:
 - **Audited and undoable.** The team gets an e-mail for each auto-approval. In /admin → Claims, an auto-approved claim shows its evidence, **Mark audited** (after an admin has looked at the ID), and **Undo approval**, which removes the ownership, puts the claim back in *To review*, and is never auto-approved again.
 - **Independent of the sign-in provider.** The rules are one pure function in `shared/claimRules.ts` over facts keyed on the sign-in e-mail, the cédula and the listing id. Only `claim_auto_facts` (Postgres) reads `auth.users`; moving to Cognito replaces that one function.
 
+### Reading the documents (its own flag, off)
+
+`CLAIM_DOC_READ=on` adds the `idcheck` rule. For a claim that already passes every other rule, `api/_claimDocs.ts` downloads the photo ID and cédula files from the private bucket and sends each one, alone, to Claude (Anthropic API, `claude-opus-5-5`, structured outputs). Claude only reads: document type, the name and cédula number printed, and whether it looks expired, edited or not an original. The comparison is `checkDocuments` in `shared/claimRules.ts`. What Claude read is never stored, logged or e-mailed; the evidence keeps six booleans. HEIC photos, files over the API's 5 MB image limit, anything whose first bytes are not JPEG, PNG, WebP, GIF or PDF, a refusal and any API error all mean the claim goes to a person. A missing `ANTHROPIC_API_KEY` holds every claim.
+
+The call goes straight to Anthropic rather than through OpenRouter (which the site uses for other AI calls), so one company, not two, receives ID photos.
+
+What it adds: a check that the person behind the claim holds an ID in the doctor's name, which `cedula` and `name` (both public facts) cannot give. What it does not: it cannot tell the doctor's own ID from a photo of it someone else has, and it is not a forgery lab. It narrows risk 2 below; it does not replace the audit.
+
+Before turning it on:
+
+- **Privacy.** ID photos would go to a third party. The claim form today says documents go to "a private store that only our verification team can open" (`account.claimDocsPrivacy`); that sentence and the privacy notice must change first (LFPDPPP), and someone must check Anthropic's commercial terms on data use and retention, and whether zero data retention is available to us. Open question E10.
+- **Cost.** One request per file, two per claim, only for claims that pass every other rule.
+
 The approval e-mail (bilingual, with the listing, the dashboard and four first steps) goes out the same way whether a person or the rules approved the claim.
 
 ## Risk accepted
 
-1. **No person sees the photo ID before ownership is granted.** An auto-approved owner could hold a listing for up to a day before an admin audits it. Mitigated by the team e-mail, the audit list, undo, and the daily cap.
+1. **No person sees the photo ID before ownership is granted.** With `CLAIM_DOC_READ=on` an AI has read it and the name matched, but no person has looked. An auto-approved owner could hold a listing for up to a day before an admin audits it. Mitigated by the team e-mail, the audit list, undo, and the daily cap.
 2. **Whoever controls the listing's published e-mail, or a mailbox on its own domain, and knows the doctor's public cédula and full name, gets the listing.** This is the case `0047` closed. The new rule narrows it (the cédula and name must also agree, shared inboxes and domains are excluded) but does not remove it. A former receptionist with the clinic's inbox is the realistic case.
 3. **A brand-new account is not held for its age.** Real doctors sign up and claim in the same session (all three pending claims on 17 Dec did). The channel rule carries the weight instead.
 4. **Edits made before an undo stay on the listing.** Undo removes access, not what was changed.
@@ -66,7 +80,7 @@ The step that would move most claims off the queue is a **one-time code sent to 
 
 ## Consequences
 
-- Migration `0081_claim_auto_approval.sql`: the audit table, the facts, record and admin functions, one more outbox kind (`team_auto_approved`), and an undo that tells the team but not the claimant. Not applied.
-- `api/claim-notify.ts` judges pending claims before it sends e-mails, on the browser's ping after a submission and on the daily cron.
+- Migration `0081_claim_auto_approval.sql`: the audit table, the facts, documents, record and admin functions, one more outbox kind (`team_auto_approved`), and an undo that tells the team but not the claimant. Not applied.
+- `api/claim-notify.ts` judges pending claims before it sends e-mails, on the browser's ping after a submission and on the daily cron. With `CLAIM_DOC_READ=on` it reads documents through `api/_claimDocs.ts`, which adds `@anthropic-ai/sdk` as a dependency and needs `ANTHROPIC_API_KEY` in Vercel.
 - `docs/claim-verification.md` describes both paths.
 - Supersedes nothing yet. If accepted, the "nothing is instant" sentence in `0047` and `claim-verification.md` is read as "nothing is instant unless ADR 0024's rule passes".

@@ -57,6 +57,12 @@ update public.provider_claims set cedula = '1234567' where id = '00000000-0000-4
 select 'facts: the right cédula is not flagged; documents listed' as check,
   not (public.claim_auto_facts('00000000-0000-4000-8000-0000000000c1') #>> '{registry,cedulaBelongsToOther}')::boolean
   and (public.claim_auto_facts('00000000-0000-4000-8000-0000000000c1') #> '{claim,documents}') = '["cedula", "government_id"]'::jsonb as ok;
+insert into public.claim_documents (claim_id, user_id, kind, storage_path) values
+  ('00000000-0000-4000-8000-0000000000c1', :U1, 'other', 'u1/p1/other.pdf');
+select 'documents: only photo ID and cédula paths of a pending claim' as check,
+  (select count(*) from public.claim_auto_documents('00000000-0000-4000-8000-0000000000c1')) = 2
+  and (select bool_and(kind in ('government_id', 'cedula')) from public.claim_auto_documents('00000000-0000-4000-8000-0000000000c1'))
+  and (select count(*) from public.claim_auto_documents('00000000-0000-4000-8000-0000000000c2')) = 0 as ok;
 update public.providers set website = 'https://www.hospital.mx/medico-x' where id = :P2;
 select 'facts: a shared hospital domain counts every listing on it' as check,
   (public.claim_auto_facts('00000000-0000-4000-8000-0000000000c2') #>> '{listing,websiteShared}')::int = 5 as ok;
@@ -110,6 +116,8 @@ do $$ begin perform public.claim_pending_digest();
   raise exception 'a user read the digest'; exception when insufficient_privilege then raise notice 'ok: users cannot read the digest'; end $$;
 do $$ begin perform public.claim_auto_facts('00000000-0000-4000-8000-0000000000c1');
   raise exception 'a user read claim facts'; exception when insufficient_privilege then raise notice 'ok: users cannot read facts'; end $$;
+do $$ begin perform public.claim_auto_documents('00000000-0000-4000-8000-0000000000c1');
+  raise exception 'a user read document paths'; exception when insufficient_privilege then raise notice 'ok: users cannot list document paths'; end $$;
 do $$ begin perform public.admin_claim_undo_auto('00000000-0000-4000-8000-0000000000c1', 'not an admin trying');
   raise exception 'non-admin undid'; exception when insufficient_privilege then raise notice 'ok: only admins undo'; end $$;
 do $$ begin perform public.admin_claim_auto_summary();

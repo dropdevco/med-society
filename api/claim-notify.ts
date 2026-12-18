@@ -54,12 +54,17 @@
  *   CRON_SECRET              for the daily drain
  *   CLAIM_AUTO_APPROVE       off (default) | shadow | on. ADR 0024
  *   CLAIM_AUTO_DAILY_CAP     auto-approvals per rolling 24 h, default 10
+ *   CLAIM_DOC_READ           off (default) | on: Claude reads the ID and cédula
+ *                            document (api/_claimDocs.ts). Privacy decision first
+ *   ANTHROPIC_API_KEY        needed when CLAIM_DOC_READ is on
+ *   CLAIM_DOC_MODEL          default claude-opus-5-5
  *
  * GHL API versions are per endpoint: contacts/upsert 2021-07-28,
  * conversations/messages 2021-04-15.
  */
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { autoMode, dailyCap, evaluateClaim, type AutoMode, type ClaimEvaluation, type ClaimFacts } from '../shared/claimRules.js';
+import { autoMode, dailyCap, docReadMode, evaluateClaim, type AutoMode, type ClaimEvaluation, type ClaimFacts } from '../shared/claimRules.js';
+import { DEFAULT_DOC_MODEL, readClaimDocuments } from './_claimDocs.js';
 
 type Req = IncomingMessage & { body?: unknown; query?: Record<string, string | string[]> };
 type Res = ServerResponse & { status: (code: number) => Res; json: (body: unknown) => void };
@@ -100,6 +105,10 @@ interface Cfg {
     auto: AutoMode;
     /** CLAIM_AUTO_DAILY_CAP: auto-approvals per rolling 24 hours. */
     autoCap: number;
+    /** CLAIM_DOC_READ: "on" has Claude read the ID and cédula document (api/_claimDocs.ts). */
+    docRead: 'off' | 'on';
+    anthropicKey: string;
+    docModel: string;
 }
 
 export function config(): Cfg {
@@ -116,6 +125,9 @@ export function config(): Cfg {
         site: (process.env.PUBLIC_SITE_URL || 'https://medsociety.one').replace(/\/$/, ''),
         auto: autoMode(process.env.CLAIM_AUTO_APPROVE),
         autoCap: dailyCap(process.env.CLAIM_AUTO_DAILY_CAP),
+        docRead: docReadMode(process.env.CLAIM_DOC_READ),
+        anthropicKey: process.env.ANTHROPIC_API_KEY || '',
+        docModel: (process.env.CLAIM_DOC_MODEL || '').trim() || DEFAULT_DOC_MODEL,
     };
 }
 
@@ -492,7 +504,7 @@ export async function pendingReminder(cfg: Cfg): Promise<{ pending: number; sent
 
 // ── Auto-approval (ADR 0024, migration 0081) ────────────────────────────────
 
-export interface AutoOutcome { mode: AutoMode; evaluated: number; approved: number; held: number; notApplied: number; errors: number }
+export interface AutoOutcome { mode: AutoMode; evaluated: number; approved: number; held: number; notApplied: number; errors: number; documentsRead?: number }
 
 /**
  * Judges pending claims not yet judged in this mode with the rules in
@@ -500,6 +512,11 @@ export interface AutoOutcome { mode: AutoMode; evaluated: number; approved: numb
  * applies an approval (re-checking state and the daily cap) and queues the
  * approval e-mail, which the drain right after sends. Off: does nothing.
  * Never throws for one bad claim; the next run picks it up again.
+ *
+ * With CLAIM_DOC_READ=on the `idcheck` rule applies too. The documents are
+ * read only for a claim that passes every other rule; any other claim is held
+ * with "Documents were not read", and so is every claim if ANTHROPIC_API_KEY
+ * is missing.
  */
 export async function autoApprove(cfg: Cfg): Promise<AutoOutcome> {
     const out: AutoOutcome = { mode: cfg.auto, evaluated: 0, approved: 0, held: 0, notApplied: 0, errors: 0 };
@@ -509,7 +526,16 @@ export async function autoApprove(cfg: Cfg): Promise<AutoOutcome> {
         try {
             const facts = await rpc<ClaimFacts | null>(cfg, 'claim_auto_facts', { p_claim: row.claim_id });
             if (!facts) continue;
-            const v: ClaimEvaluation = evaluateClaim(facts);
+            let v: ClaimEvaluation = evaluateClaim(facts);
+            if (cfg.docRead === 'on') {
+                let documents = null;
+                if (v.decision === 'approve' && cfg.anthropicKey) {
+                    const files = await rpc<{ kind: string; path: string }[]>(cfg, 'claim_auto_documents', { p_claim: row.claim_id });
+                    documents = await readClaimDocuments({ url: cfg.url, key: cfg.key, anthropicKey: cfg.anthropicKey, model: cfg.docModel }, files ?? []);
+                    out.documentsRead = (out.documentsRead ?? 0) + documents.length;
+                }
+                v = evaluateClaim(facts, { requireDocumentRead: true, documents });
+            }
             const r = await rpc<{ status: string }>(cfg, 'claim_auto_record', {
                 p_claim: row.claim_id, p_submitted_at: row.submitted_at, p_mode: cfg.auto,
                 p_rule_version: v.ruleVersion, p_decision: v.decision,

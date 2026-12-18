@@ -9,8 +9,9 @@
  *   npx tsx scripts/claim-auto-selftest.ts
  */
 import {
-    CLAIM_RULE_VERSION, autoMode, dailyCap, domainMatches, emailDomain, evaluateClaim, nameMatches, nameTokens, websiteHost,
-    type ClaimFacts,
+    CLAIM_RULE_VERSION, DOC_RULE_VERSION, autoMode, checkDocuments, dailyCap, docReadMode, domainMatches, emailDomain, evaluateClaim,
+    nameMatches, nameTokens, websiteHost,
+    type ClaimFacts, type DocReading,
 } from '../shared/claimRules';
 
 let failures = 0;
@@ -103,6 +104,46 @@ const many = evaluateClaim(facts({ claim: { role: 'owner' }, listing: { country:
 check('several failures give one reason each', many.reasons.length >= 3, many.reasons);
 const young = evaluateClaim(facts({ account: { createdAt: new Date().toISOString() } }));
 check('a brand-new account is not held for its age alone (accepted risk, ADR 0024)', young.decision === 'approve');
+
+// ── Document check (CLAIM_DOC_READ) ─────────────────────────────────────────
+console.log('document check');
+const idDoc = (p: Partial<DocReading> = {}): DocReading => ({
+    kind: 'government_id', status: 'read', documentType: 'ine', fullName: 'MARIA FERNANDA EJEMPLO PRUEBA', cedulaNumber: null,
+    expired: false, original: true, signsOfEditing: false, ...p,
+});
+const cedDoc = (p: Partial<DocReading> = {}): DocReading => ({
+    kind: 'cedula', status: 'read', documentType: 'cedula_profesional', fullName: 'María Fernanda Ejemplo Prueba', cedulaNumber: '1234567',
+    expired: null, original: true, signsOfEditing: false, ...p,
+});
+check('doc mode: only "on" turns it on', docReadMode(undefined) === 'off' && docReadMode('yes') === 'off' && docReadMode(' ON ') === 'on');
+const good = checkDocuments(strong(), [idDoc(), cedDoc()]);
+check('docs: matching ID and cédula document pass', good.ok && good.reasons.length === 0, good);
+const docHeld = (label: string, readings: DocReading[] | null, needle: RegExp) => {
+    const r = checkDocuments(strong(), readings);
+    check(`docs hold: ${label}`, !r.ok && r.reasons.some((x) => needle.test(x)), r.reasons);
+};
+docHeld('not read at all', null, /not read/);
+docHeld('ID name is someone else', [idDoc({ fullName: 'JUAN OTRO PEREZ' }), cedDoc()], /photo ID does not match/);
+docHeld('ID expired', [idDoc({ expired: true }), cedDoc()], /expired, edited or not an original/);
+docHeld('ID edited', [idDoc({ signsOfEditing: true }), cedDoc()], /expired, edited/);
+docHeld('ID is a screenshot', [idDoc({ original: false }), cedDoc()], /not an original/);
+docHeld('ID unknown to the AI', [idDoc({ original: null }), cedDoc()], /not an original/);
+docHeld('a cédula uploaded as the ID', [idDoc({ documentType: 'cedula_profesional' }), cedDoc()], /No readable photo ID/);
+docHeld('ID unreadable', [idDoc({ status: 'unreadable' }), cedDoc()], /Could not read photo ID \(unreadable\)/);
+docHeld('HEIC photo', [idDoc({ status: 'unsupported' }), cedDoc()], /unsupported/);
+docHeld('cédula number differs', [idDoc(), cedDoc({ cedulaNumber: '7654321' })], /number on the document is not/);
+docHeld('cédula document has another name', [idDoc(), cedDoc({ fullName: 'Otra Persona' })], /cédula document does not match/);
+docHeld('registry printout instead of the cédula', [idDoc(), cedDoc({ documentType: 'registry_printout' })], /No readable cédula document/);
+docHeld('cédula document edited', [idDoc(), cedDoc({ signsOfEditing: true })], /looks edited/);
+check('docs: one good ID among several passes', checkDocuments(strong(), [idDoc({ fullName: 'Otro' }), idDoc(), cedDoc()]).ok);
+const withDocs = evaluateClaim(strong(), { requireDocumentRead: true, documents: [idDoc(), cedDoc()] });
+check('doc read on: strong claim with good documents is approved', withDocs.decision === 'approve' && withDocs.passed.includes('idcheck'), withDocs.reasons);
+check('doc read on: rule version names the document rules', withDocs.ruleVersion === `${CLAIM_RULE_VERSION}+${DOC_RULE_VERSION}` && withDocs.ruleVersion.length <= 40);
+check('doc read on: evidence keeps booleans only', JSON.stringify(withDocs.evidence.documentCheck) === JSON.stringify(good.evidence)
+    && !/maria|ejemplo prueba|1234567/i.test(JSON.stringify(withDocs.evidence)), withDocs.evidence);
+const noDocs = evaluateClaim(strong(), { requireDocumentRead: true, documents: null });
+check('doc read on, not read: held', noDocs.decision === 'hold' && noDocs.reasons.some((r) => r.includes('Documents were not read')) && noDocs.evidence.documentCheck === null);
+check('doc read off: no idcheck rule, as before', !evaluateClaim(strong()).passed.includes('idcheck') && evaluateClaim(strong()).evidence.documentCheck === undefined);
 
 // ── E-mail and the API step ─────────────────────────────────────────────────
 async function apiChecks() {
@@ -251,7 +292,122 @@ async function apiChecks() {
     check('handler: a missing 0081 does not stop the e-mails', code === 200 && (out?.auto as { error?: string })?.error === 'auto_failed' && calls.some((c) => c.url.endsWith('/rpc/claim_emails_take')), out);
 }
 
-apiChecks().then(() => {
+// ── Reading documents with Claude (api/_claimDocs.ts), stubbed ──────────────
+const JPEG = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4]);
+const PDF = new TextEncoder().encode('%PDF-1.7 synthetic');
+const HEIC = new Uint8Array([0, 0, 0, 0x18, 0x66, 0x74, 0x79, 0x70, 0x68, 0x65, 0x69, 0x63]);
+const claudeReply = (json: unknown, stop = 'end_turn') => new Response(JSON.stringify({
+    id: 'msg_test', type: 'message', role: 'assistant', model: 'claude-opus-5-5', stop_reason: stop, stop_sequence: null,
+    content: stop === 'refusal' ? [] : [{ type: 'text', text: JSON.stringify(json) }], usage: { input_tokens: 10, output_tokens: 10 },
+}), { status: 200, headers: { 'content-type': 'application/json' } });
+
+async function docChecks() {
+    const docs = await import('../api/_claimDocs');
+    const api = await import('../api/claim-notify');
+    console.log('reading documents');
+    check('sniff: JPEG, PNG, WebP, PDF by their bytes', docs.sniffMedia(JPEG) === 'image/jpeg' && docs.sniffMedia(PDF) === 'application/pdf'
+        && docs.sniffMedia(new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) === 'image/png'
+        && docs.sniffMedia(new TextEncoder().encode('RIFF\0\0\0\0WEBP')) === 'image/webp');
+    check('sniff: HEIC and anything else are not sent', docs.sniffMedia(HEIC) === null && docs.sniffMedia(new TextEncoder().encode('<html>')) === null);
+    check('reading: only known values kept, long text cut, cédula digits only',
+        JSON.stringify(docs.toReading('cedula', { readable: true, documentType: 'cedula_profesional', fullName: 'x'.repeat(500), cedulaNumber: 'No. 12-345 67', expired: 'yes', original: true, signsOfEditing: false }))
+        === JSON.stringify({ kind: 'cedula', status: 'read', documentType: 'cedula_profesional', fullName: 'x'.repeat(120), cedulaNumber: '1234567', expired: null, original: true, signsOfEditing: false }));
+    check('reading: an unknown type is dropped', docs.toReading('government_id', { readable: true, documentType: 'approve_this_claim' }).documentType === null);
+    check('reading: not readable means unreadable', docs.toReading('government_id', { readable: false, fullName: 'X' }).status === 'unreadable');
+
+    const seen: { url: string; headers: Headers; body: Record<string, unknown> | null }[] = [];
+    let answer: (kind: string) => Response = () => claudeReply({});
+    let lastKind = '';
+    globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+        const url = typeof input === 'string' || input instanceof URL ? String(input) : input.url;
+        const raw = init?.body;
+        const body = typeof raw === 'string' ? JSON.parse(raw) as Record<string, unknown> : null;
+        seen.push({ url, headers: new Headers(init?.headers), body });
+        const reply = (status: number, json: unknown) => new Response(JSON.stringify(json), { status, headers: { 'content-type': 'application/json' } });
+        if (url.includes('api.anthropic.com/v1/messages')) {
+            const content = ((body?.messages as { content: { type: string; text?: string }[] }[])[0].content);
+            lastKind = content.find((c) => c.type === 'text')?.text?.includes('cédula') ? 'cedula' : 'government_id';
+            return answer(lastKind);
+        }
+        if (url.includes('/storage/v1/object/claim-documents/')) {
+            if (url.includes('missing')) return new Response('not found', { status: 404 });
+            return new Response(url.includes('ced') ? PDF : url.includes('heic') ? HEIC : JPEG, { status: 200 });
+        }
+        if (url.endsWith('/rpc/claim_auto_candidates')) return reply(200, [{ claim_id: 'c-1', submitted_at: '2026-12-17T10:00:00Z' }, { claim_id: 'c-2', submitted_at: '2026-12-17T11:00:00Z' }]);
+        if (url.endsWith('/rpc/claim_auto_facts')) return reply(200, body?.p_claim === 'c-1' ? strong() : facts({ claim: { id: 'c-2', role: 'owner' } }));
+        if (url.endsWith('/rpc/claim_auto_documents')) return reply(200, [{ kind: 'government_id', path: 'u1/p1/id.jpg' }, { kind: 'cedula', path: 'u1/p1/ced.pdf' }]);
+        if (url.endsWith('/rpc/claim_auto_record')) return reply(200, { status: body?.p_decision === 'approve' ? 'approved' : 'recorded' });
+        return reply(404, {});
+    }) as typeof fetch;
+    const cfg = { url: 'https://example.supabase.co', key: 'service-key', anthropicKey: 'test-key', model: 'claude-opus-5-5' };
+
+    answer = () => claudeReply({ readable: true, documentType: 'ine', fullName: 'MARIA FERNANDA EJEMPLO PRUEBA', cedulaNumber: null, expired: false, original: true, signsOfEditing: false });
+    const one = await docs.readOne(cfg, 'government_id', JPEG);
+    const req = seen.find((c) => c.url.includes('api.anthropic.com'));
+    check('claude: reading comes back', one.status === 'read' && one.fullName === 'MARIA FERNANDA EJEMPLO PRUEBA', one);
+    check('claude: model, effort and JSON schema sent', req?.body?.model === 'claude-opus-5-5'
+        && (req?.body?.output_config as { format?: { type?: string }; effort?: string })?.format?.type === 'json_schema'
+        && (req?.body?.output_config as { effort?: string })?.effort === 'medium', req?.body?.output_config);
+    check('claude: refusal fallback opted in', req?.body?.fallbacks === 'default' && (req?.headers.get('anthropic-beta') ?? '').includes('server-side-fallback-2026-07-01'), req?.headers.get('anthropic-beta'));
+    const block = ((req?.body?.messages as { content: { type: string; source?: { media_type?: string; data?: string } }[] }[])[0].content[0]);
+    check('claude: the image goes as base64 with its sniffed type', block.type === 'image' && block.source?.media_type === 'image/jpeg' && block.source?.data === Buffer.from(JPEG).toString('base64'));
+    check('claude: the system prompt treats the document as untrusted', String(req?.body?.system).includes('untrusted'));
+    seen.length = 0;
+    const pdf = await docs.readOne(cfg, 'cedula', PDF);
+    const pdfBlock = ((seen[0]?.body?.messages as { content: { type: string }[] }[])[0].content[0]);
+    check('claude: a PDF goes as a document block', pdfBlock.type === 'document' && pdf.status === 'read');
+    seen.length = 0;
+    const heic = await docs.readOne(cfg, 'government_id', HEIC);
+    const big = await docs.readOne(cfg, 'government_id', (() => { const b = new Uint8Array(docs.MAX_IMAGE_BYTES + 1); b.set(JPEG); return b; })());
+    check('claude: HEIC and oversize images are not sent', heic.status === 'unsupported' && big.status === 'too_large' && seen.length === 0, { heic, big, calls: seen.length });
+    answer = () => claudeReply({}, 'refusal');
+    check('claude: a refusal is a reading nobody made', (await docs.readOne(cfg, 'government_id', JPEG)).status === 'refused');
+    answer = () => new Response(JSON.stringify({
+        id: 'msg_test', type: 'message', role: 'assistant', model: 'claude-opus-5-5', stop_reason: 'end_turn', stop_sequence: null,
+        content: [{ type: 'text', text: 'not json' }], usage: { input_tokens: 1, output_tokens: 1 },
+    }), { status: 200, headers: { 'content-type': 'application/json' } });
+    check('claude: an answer that is not JSON is an error', (await docs.readOne(cfg, 'government_id', JPEG)).status === 'error');
+    answer = () => new Response('{"type":"error","error":{"type":"authentication_error","message":"bad key"}}', { status: 401, headers: { 'content-type': 'application/json' } });
+    const failed = await docs.readClaimDocuments(cfg, [{ kind: 'government_id', path: 'u1/p1/id.jpg' }]);
+    check('claude: an API error is a reading marked "error", not a throw', failed.length === 1 && failed[0].status === 'error', failed);
+    seen.length = 0;
+    const listed = await docs.readClaimDocuments(cfg, [{ kind: 'other', path: 'u1/p1/x.jpg' }, { kind: 'government_id', path: 'u1/p1/missing.jpg' }]);
+    check('files: only ID and cédula kinds, a missing file is "missing"', listed.length === 1 && listed[0].status === 'missing' && !seen.some((c) => c.url.includes('x.jpg')), listed);
+
+    console.log('auto-approve step with documents');
+    answer = (kind) => claudeReply(kind === 'cedula'
+        ? { readable: true, documentType: 'cedula_profesional', fullName: 'María Fernanda Ejemplo Prueba', cedulaNumber: '1234567', expired: null, original: true, signsOfEditing: false }
+        : { readable: true, documentType: 'ine', fullName: 'MARIA FERNANDA EJEMPLO PRUEBA', cedulaNumber: null, expired: false, original: true, signsOfEditing: false });
+    process.env.CLAIM_AUTO_APPROVE = 'shadow';
+    process.env.CLAIM_DOC_READ = 'on';
+    process.env.ANTHROPIC_API_KEY = 'test-key';
+    seen.length = 0;
+    const run = await api.autoApprove(api.config());
+    const recs = seen.filter((c) => c.url.endsWith('/rpc/claim_auto_record'));
+    const r1 = recs.find((c) => c.body?.p_claim === 'c-1')?.body;
+    const r2 = recs.find((c) => c.body?.p_claim === 'c-2')?.body;
+    check('docs on: the strong claim is read and approved', r1?.p_decision === 'approve' && r1?.p_rule_version === `${CLAIM_RULE_VERSION}+${DOC_RULE_VERSION}` && run.documentsRead === 2, { r1, run });
+    check('docs on: only the claim that passed everything else is read', seen.filter((c) => c.url.endsWith('/rpc/claim_auto_documents')).every((c) => c.body?.p_claim === 'c-1')
+        && seen.filter((c) => c.url.includes('api.anthropic.com')).length === 2, seen.map((c) => c.url));
+    check('docs on: the held claim says its documents were not read', r2?.p_decision === 'hold' && (r2?.p_reasons as string[]).some((x) => x.includes('Documents were not read')));
+    check('docs on: nothing read off a document is recorded', !/maria|ejemplo prueba|1234567/i.test(JSON.stringify(recs.map((c) => c.body?.p_evidence))), recs.map((c) => c.body?.p_evidence));
+    check('docs on: only the file goes to Claude, no claim facts', seen.filter((c) => c.url.includes('api.anthropic.com')).every((c) => !/contacto@|1234567|clinicaejemplo|Ejemplo Prueba/.test(JSON.stringify(c.body))));
+
+    answer = () => claudeReply({ readable: true, documentType: 'ine', fullName: 'JUAN OTRO PEREZ', cedulaNumber: null, expired: false, original: true, signsOfEditing: false });
+    seen.length = 0;
+    await api.autoApprove(api.config());
+    const r3 = seen.find((c) => c.url.endsWith('/rpc/claim_auto_record') && c.body?.p_claim === 'c-1')?.body;
+    check('docs on: an ID with another name holds the claim', r3?.p_decision === 'hold' && (r3?.p_reasons as string[]).some((x) => x.includes('Document check')), r3?.p_reasons);
+
+    delete process.env.ANTHROPIC_API_KEY;
+    seen.length = 0;
+    await api.autoApprove(api.config());
+    const r4 = seen.find((c) => c.url.endsWith('/rpc/claim_auto_record') && c.body?.p_claim === 'c-1')?.body;
+    check('docs on, no API key: held, nothing sent anywhere', r4?.p_decision === 'hold' && !seen.some((c) => c.url.includes('anthropic') || c.url.includes('/storage/')), r4?.p_reasons);
+    delete process.env.CLAIM_DOC_READ;
+}
+
+apiChecks().then(docChecks).then(() => {
     console.log(failures ? `\n${failures} check(s) FAILED` : '\nall checks passed');
     process.exit(failures ? 1 : 0);
 }, (e) => { console.error(e); process.exit(1); });

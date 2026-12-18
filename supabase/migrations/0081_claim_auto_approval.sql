@@ -188,6 +188,26 @@ end $$;
 revoke all on function public.claim_auto_facts(uuid) from public, anon, authenticated;
 grant execute on function public.claim_auto_facts(uuid) to service_role;
 
+-- The photo ID and cédula files of one pending claim, newest first, for the
+-- document check (CLAIM_DOC_READ, api/_claimDocs.ts). Paths only: the files
+-- stay in the private bucket and are fetched with the service key.
+create or replace function public.claim_auto_documents(p_claim uuid)
+returns table (kind text, path text)
+language sql stable security definer
+set search_path = public, pg_temp
+as $$
+    select d.kind, d.storage_path
+      from public.claim_documents d
+      join public.provider_claims c on c.id = d.claim_id
+     where d.claim_id = p_claim
+       and c.status = 'pending'
+       and d.kind in ('government_id', 'cedula')
+     order by d.created_at desc
+     limit 4;
+$$;
+revoke all on function public.claim_auto_documents(uuid) from public, anon, authenticated;
+grant execute on function public.claim_auto_documents(uuid) to service_role;
+
 -- ── 2. Pending claims not yet judged in this mode ───────────────────────────
 create or replace function public.claim_auto_candidates(p_mode text, p_limit int default 20)
 returns table (claim_id uuid, submitted_at timestamptz)

@@ -22,6 +22,11 @@
  *   documents  a photo ID and a cédula document were uploaded
  *   clean      no owner yet, no rival claim, no other open or rejected claim by
  *              this account, never auto-approved and undone before
+ *   idcheck    only when CLAIM_DOC_READ is on: an AI read the uploaded photo ID
+ *              and cédula document, and `checkDocuments` found the registry
+ *              doctor's name on both, the claim's cédula number on the cédula
+ *              document, and no sign the ID is expired, edited or not a photo
+ *              of a real card. The AI only reads; this file decides.
  *
  * `channel` is what stands in for the reviewer's phone call to the clinic: it
  * shows the claimant controls a channel already on the listing. `cedula` and
@@ -32,6 +37,9 @@
  */
 
 export const CLAIM_RULE_VERSION = 'claim-auto-v1';
+
+/** Appended to the rule version when the documents were read: `claim-auto-v1+claim-docs-v1`. */
+export const DOC_RULE_VERSION = 'claim-docs-v1';
 
 /** How many listings may share one e-mail address or website domain before it stops counting. */
 export const MAX_SHARED_CHANNEL = 3;
@@ -48,6 +56,48 @@ export function autoMode(v: string | undefined | null): AutoMode {
 export function dailyCap(v: string | undefined | null): number {
     const n = Number((v ?? '').trim());
     return Number.isInteger(n) && n >= 0 && n <= 200 && (v ?? '').trim() !== '' ? n : 10;
+}
+
+/** CLAIM_DOC_READ: "on" has an AI read the uploaded ID and cédula document; anything else is off. */
+export function docReadMode(v: string | undefined | null): 'off' | 'on' {
+    return (v ?? '').trim().toLowerCase() === 'on' ? 'on' : 'off';
+}
+
+export const ID_DOCUMENT_TYPES = ['ine', 'passport', 'drivers_license', 'other_id'] as const;
+export const CEDULA_DOCUMENT_TYPES = ['cedula_profesional', 'titulo'] as const;
+export const DOCUMENT_TYPES = [...ID_DOCUMENT_TYPES, ...CEDULA_DOCUMENT_TYPES, 'registry_printout', 'not_a_document', 'other'] as const;
+export type DocumentType = typeof DOCUMENT_TYPES[number];
+
+/**
+ * What the AI read off one uploaded document. Untrusted input: it is only
+ * compared here, never shown, sent on or stored (the evidence keeps booleans).
+ * `status` other than 'read' means nobody could read it, and the claim goes to
+ * a person.
+ */
+export interface DocReading {
+    kind: 'government_id' | 'cedula';
+    status: 'read' | 'unreadable' | 'unsupported' | 'too_large' | 'missing' | 'refused' | 'error';
+    documentType: DocumentType | null;
+    /** The full name printed on the document. */
+    fullName: string | null;
+    /** The cédula profesional number printed on it, if any. */
+    cedulaNumber: string | null;
+    /** The document shows an expiry date that has passed. */
+    expired: boolean | null;
+    /** A photo or scan of a physical card or an official PDF, not a screenshot of a web page or a picture of a screen. */
+    original: boolean | null;
+    /** Anything suggests the image was edited: mismatched fonts, pasted text or photo, cut-out areas. */
+    signsOfEditing: boolean | null;
+}
+
+/** Booleans only: what the document check found. */
+export interface DocumentEvidence {
+    idRead: boolean;
+    idNameMatches: boolean;
+    idValid: boolean;
+    cedulaDocRead: boolean;
+    cedulaNumberMatches: boolean;
+    cedulaNameMatches: boolean;
 }
 
 export interface ClaimFacts {
@@ -115,6 +165,8 @@ export interface ClaimEvaluation {
         nameTokensNeeded: number;
         cedulaOnFile: boolean;
         documents: string[];
+        /** Only when the documents were read (CLAIM_DOC_READ=on). */
+        documentCheck?: DocumentEvidence | null;
     };
 }
 
@@ -192,7 +244,60 @@ export function nameMatches(
     return { ok: want.length >= 2 && matched === want.length, matched, needed: want.length };
 }
 
-export function evaluateClaim(f: ClaimFacts): ClaimEvaluation {
+const digits = (s: string | null | undefined) => (s ?? '').replace(/\D/g, '');
+
+/**
+ * Compares what the AI read with the claim and the registry. Passes when one
+ * photo ID shows every word of the registry doctor's name, is an original, not
+ * expired and not edited; and one cédula document shows the claim's cédula
+ * number and the same name, and is not edited. A printout of a public registry
+ * search does not count: anyone can make one.
+ */
+export function checkDocuments(f: ClaimFacts, readings: DocReading[] | null | undefined): { ok: boolean; reasons: string[]; evidence: DocumentEvidence } {
+    const list = readings ?? [];
+    const read = (r: DocReading) => r.status === 'read';
+    const named = (r: DocReading) => nameMatches(r.fullName, f.registry.doctorName).ok;
+    const ids = list.filter((r) => r.kind === 'government_id' && read(r) && (ID_DOCUMENT_TYPES as readonly string[]).includes(r.documentType ?? ''));
+    const ceds = list.filter((r) => r.kind === 'cedula' && read(r) && (CEDULA_DOCUMENT_TYPES as readonly string[]).includes(r.documentType ?? ''));
+    const valid = (r: DocReading) => r.original === true && r.expired !== true && r.signsOfEditing !== true;
+    const claimCedula = digits(f.claim.cedula);
+    const numberOk = (r: DocReading) => !!claimCedula && digits(r.cedulaNumber) === claimCedula;
+
+    const evidence: DocumentEvidence = {
+        idRead: ids.length > 0,
+        idNameMatches: ids.some(named),
+        idValid: ids.some((r) => named(r) && valid(r)),
+        cedulaDocRead: ceds.length > 0,
+        cedulaNumberMatches: ceds.some(numberOk),
+        cedulaNameMatches: ceds.some(named),
+    };
+    const idOk = evidence.idValid;
+    const cedOk = ceds.some((r) => numberOk(r) && named(r) && r.signsOfEditing !== true);
+
+    const reasons: string[] = [];
+    if (!list.length) reasons.push('Documents were not read');
+    else {
+        const failed = list.filter((r) => !read(r));
+        if (failed.length) reasons.push(`Could not read ${failed.map((r) => `${r.kind === 'cedula' ? 'cédula document' : 'photo ID'} (${r.status})`).join(', ')}`);
+        if (!idOk) reasons.push(!evidence.idRead ? 'No readable photo ID'
+            : !evidence.idNameMatches ? 'Name on the photo ID does not match the registry doctor'
+                : 'Photo ID looks expired, edited or not an original');
+        if (!cedOk) reasons.push(!evidence.cedulaDocRead ? 'No readable cédula document'
+            : !evidence.cedulaNumberMatches ? 'Cédula number on the document is not the claim\'s'
+                : !evidence.cedulaNameMatches ? 'Name on the cédula document does not match the registry doctor'
+                    : 'Cédula document looks edited');
+    }
+    return { ok: idOk && cedOk, reasons, evidence };
+}
+
+export interface EvaluateOptions {
+    /** CLAIM_DOC_READ is on: the `idcheck` rule applies. */
+    requireDocumentRead?: boolean;
+    /** What the AI read; null or missing when the documents were not read. */
+    documents?: DocReading[] | null;
+}
+
+export function evaluateClaim(f: ClaimFacts, opts: EvaluateOptions = {}): ClaimEvaluation {
     const passed: string[] = [];
     const reasons: string[] = [];
     const rule = (name: string, ok: boolean, why: string) => { if (ok) passed.push(name); else reasons.push(why); };
@@ -240,8 +345,11 @@ export function evaluateClaim(f: ClaimFacts): ClaimEvaluation {
     if (f.claim.previouslyUndone) blockers.push('an admin undid an earlier auto-approval of this claim');
     rule('clean', blockers.length === 0, `Needs a person: ${blockers.join('; ')}`);
 
+    const docCheck = opts.requireDocumentRead ? checkDocuments(f, opts.documents) : null;
+    if (docCheck) rule('idcheck', docCheck.ok, `Document check: ${docCheck.reasons.join('; ')}`);
+
     return {
-        ruleVersion: CLAIM_RULE_VERSION,
+        ruleVersion: opts.requireDocumentRead ? `${CLAIM_RULE_VERSION}+${DOC_RULE_VERSION}` : CLAIM_RULE_VERSION,
         decision: reasons.length === 0 ? 'approve' : 'hold',
         passed,
         reasons,
@@ -253,6 +361,7 @@ export function evaluateClaim(f: ClaimFacts): ClaimEvaluation {
             nameTokensNeeded: name.needed,
             cedulaOnFile: onFile,
             documents: docs,
+            ...(docCheck ? { documentCheck: opts.documents?.length ? docCheck.evidence : null } : {}),
         },
     };
 }
