@@ -33,7 +33,24 @@
  * /locations/{id}/customFields?model=contact). They are not secrets.
  *
  * GHL API versions are per-endpoint and not interchangeable:
- *   contacts/upsert, contacts/{id}/notes -> 2021-07-28
+ *   contacts/search/duplicate, contacts/ (create), contacts/{id}/notes,
+ *   contacts/{id}/tags -> 2021-07-28
+ *
+ * ── Who can change what ──────────────────────────────────────────────────────
+ * Anyone can call this endpoint and type any e-mail or phone, so it never
+ * changes a contact that already exists. It first asks GHL whether the e-mail
+ * or the phone is already a contact. Only a new person is created with the
+ * name, phone, company, study tags and custom fields. For an existing contact
+ * (a paying doctor, a lead from another form) nothing on the contact is
+ * written: it gets one note with what the form said and one tag,
+ * `borderhealth-existing-contact`, added on its own so no other tag is touched
+ * (also in a test session: the note says TEST, the contact never gets
+ * `borderhealth-test`, the tag for contacts the team deletes).
+ * New people are created with the create-only `POST /contacts/`, never upsert,
+ * so a contact the lookup misses (a phone typed in another format) is refused
+ * by GHL as a duplicate rather than updated; it then gets the same note + tag.
+ * The team reads the note and decides. If the lookup fails, nothing is pushed.
+ * The reply never says whether a contact existed.
  */
 import type { IncomingMessage, ServerResponse } from 'node:http';
 
@@ -244,16 +261,20 @@ function buildCustomFields(opts: {
     return out;
 }
 
-async function ghl(path: string, pit: string, payload: GhlContactPayload | { body: string }): Promise<GhlResult> {
+/** Tag added on its own to an existing contact the form named. New tag: no workflow listens to it. */
+export const EXISTING_TAG = 'borderhealth-existing-contact';
+
+/** POST when there is a payload, GET when there is none. */
+async function ghl(path: string, pit: string, payload?: GhlContactPayload | { body: string } | { tags: string[] }): Promise<GhlResult> {
     const r = await fetch(`${GHL_BASE}${path}`, {
-        method: 'POST',
+        method: payload ? 'POST' : 'GET',
         headers: {
             Authorization: `Bearer ${pit}`,
             Version: '2021-07-28',
-            'content-type': 'application/json',
             Accept: 'application/json',
+            ...(payload ? { 'content-type': 'application/json' } : {}),
         },
-        body: JSON.stringify(payload),
+        ...(payload ? { body: JSON.stringify(payload) } : {}),
     });
     const text = await r.text().catch(() => '');
     let json: Record<string, unknown> | null = null;
@@ -263,6 +284,39 @@ async function ghl(path: string, pit: string, payload: GhlContactPayload | { bod
         json = null;
     }
     return { ok: r.ok, status: r.status, json, text };
+}
+
+/**
+ * The id of the contact GHL already holds for this e-mail or this phone, null
+ * when neither is known. Throws when GHL cannot answer: the caller then pushes
+ * nothing, rather than guess on an unknown answer.
+ */
+async function existingContact(pit: string, locationId: string, email: string, phone: string): Promise<string | null> {
+    const lookups: Array<[string, string]> = [];
+    if (email) lookups.push(['email', email]);
+    if (phone) lookups.push(['number', phone]);
+    for (const [key, value] of lookups) {
+        const q = new URLSearchParams({ locationId, [key]: value });
+        const r = await ghl(`/contacts/search/duplicate?${q.toString()}`, pit);
+        if (!r.ok) throw new Error(`duplicate lookup (${key}) ${r.status}: ${r.text.slice(0, 200)}`);
+        const id = (r.json?.contact as { id?: unknown } | null | undefined)?.id;
+        if (typeof id === 'string' && id) return id;
+    }
+    return null;
+}
+
+/** GHL refuses a create for a contact it already holds (400, "does not allow duplicated contacts"). */
+function isDuplicateRefusal(r: GhlResult): boolean {
+    if (r.ok || r.status < 400 || r.status >= 500) return false;
+    const meta = r.json?.meta as { contactId?: unknown } | undefined;
+    return typeof meta?.contactId === 'string' || /duplicat/i.test(String(r.json?.message ?? r.text));
+}
+
+/** The id of the existing contact a refused create names, null when it names none. */
+function duplicateOf(r: GhlResult): string | null {
+    if (!isDuplicateRefusal(r)) return null;
+    const id = (r.json?.meta as { contactId?: unknown } | undefined)?.contactId;
+    return typeof id === 'string' && id ? id : null;
 }
 
 async function readBody(req: Req): Promise<Record<string, unknown>> {
@@ -365,13 +419,61 @@ export default async function handler(req: Req, res: Res) {
     };
 
     try {
-        const up = await ghl('/contacts/upsert', pit, contact);
-        if (!up.ok) {
-            console.error('borderhealth-lead: upsert non-2xx', up.status, up.text.slice(0, 300));
-            return res.status(502).json({ ok: false, error: 'upsert_failed' });
+        let existing: string | null;
+        try {
+            existing = await existingContact(pit, locationId, email, phone);
+        } catch (e) {
+            console.error('borderhealth-lead: lookup failed, nothing pushed', String(e).slice(0, 300));
+            return res.status(502).json({ ok: false, error: 'lookup_failed' });
         }
-        const upContact = up.json?.contact as { id?: string } | undefined;
-        const id = upContact?.id || null;
+
+        /* Somebody typed the e-mail or phone of a contact we already hold. It may
+         * be them, it may not: write nothing on the contact, leave a note and the
+         * review tag. Never `borderhealth-test`, even in a test session: that tag
+         * marks contacts the team deletes, and the session comes from the caller.
+         * The note says TEST instead. */
+        const flagExisting = async (contactId: string) => {
+            const lines = [
+                `Border health ${segment} form (${lang}) sent with this contact's e-mail or phone${session === 'test' ? ', TEST' : ''}. Not verified: nothing on the contact was changed.`,
+                `The form said: name ${name || '(none)'}, e-mail ${email || '(none)'}, phone ${phone || '(none)'}, organization ${org || '(none)'}.`,
+                `Follow-up asked: ${followKey === 'info_first' ? 'yes, but send information first' : followUp ? 'yes, 15 minute conversation' : 'no'}.`,
+                submissionKey
+                    ? `Full answers: Supabase bh_responses, submission_key ${submissionKey}.`
+                    : 'Full answers: Supabase bh_responses, match on email or phone.',
+            ];
+            const note = await ghl(`/contacts/${contactId}/notes`, pit, { body: lines.join('\n') });
+            if (!note.ok) console.error('borderhealth-lead: note non-2xx', note.status, note.text.slice(0, 200));
+            const tag = await ghl(`/contacts/${contactId}/tags`, pit, { tags: [EXISTING_TAG] });
+            if (!tag.ok) console.error('borderhealth-lead: tag non-2xx', tag.status, tag.text.slice(0, 200));
+        };
+
+        if (existing) {
+            await flagExisting(existing);
+            return res.status(200).json({ ok: true });
+        }
+
+        /* Create-only, never upsert. The lookup can miss a contact whose phone GHL
+         * stores in another format ("664 000 0000" vs "+526640000000"); upsert
+         * would then match it and overwrite it. POST /contacts/ refuses a
+         * duplicate instead and names the contact it matched. */
+        const created = await ghl('/contacts/', pit, contact);
+        if (!created.ok) {
+            const dupId = duplicateOf(created);
+            if (dupId) {
+                await flagExisting(dupId);
+                return res.status(200).json({ ok: true });
+            }
+            if (isDuplicateRefusal(created)) {
+                /* Refused as a duplicate but no id to note on: nothing written. The
+                 * answers are in Supabase; same reply so the caller learns nothing. */
+                console.error('borderhealth-lead: create refused as duplicate, no id, nothing pushed', created.status, created.text.slice(0, 300));
+                return res.status(200).json({ ok: true });
+            }
+            console.error('borderhealth-lead: create non-2xx', created.status, created.text.slice(0, 300));
+            return res.status(502).json({ ok: false, error: 'create_failed' });
+        }
+        const createdContact = created.json?.contact as { id?: string } | undefined;
+        const id = createdContact?.id || null;
 
         /* The note is what a human reads in the CRM. Answers live in Supabase. */
         if (id) {
@@ -387,7 +489,9 @@ export default async function handler(req: Req, res: Res) {
             if (!note.ok) console.error('borderhealth-lead: note non-2xx', note.status, note.text.slice(0, 200));
         }
 
-        return res.status(200).json({ ok: true, id });
+        /* Same reply for a new and an existing contact, and no CRM id: the
+         * caller is anonymous and must not learn who is already a contact. */
+        return res.status(200).json({ ok: true });
     } catch (e) {
         console.error('borderhealth-lead: threw', String(e).slice(0, 200));
         return res.status(502).json({ ok: false, error: 'push_failed' });
