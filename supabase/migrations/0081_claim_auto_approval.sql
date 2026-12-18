@@ -17,6 +17,9 @@
 --   4. lists claims still waiting, for a daily team e-mail claim_pending_digest (service role)
 --   5. lets an admin see, audit and undo it     admin_claim_auto, admin_claim_auto_summary,
 --                                               admin_claim_audit_auto, admin_claim_undo_auto
+--   6. deletes claim documents 90 days after
+--      they stop being needed                   claim_documents_expired, claim_documents_forget
+--                                               (service role), admin_claim_keep_documents
 -- api/claim-notify.ts runs the rules when CLAIM_AUTO_APPROVE is "shadow" or
 -- "on". Unset (the default), nothing here is ever called and nothing changes.
 --
@@ -419,6 +422,8 @@ begin
         reviewed_by     = null,
         reviewer_checks = null,
         reviewer_note   = left(concat_ws(E'\n', reviewer_note, 'Auto-approval undone: ' || v_why), 2000),
+        -- An undone approval may be fraud: its documents are evidence for a year.
+        documents_keep_until = greatest(coalesce(documents_keep_until, now()), now() + interval '365 days'),
         history         = public._claim_history(history, 'reviewer', 'auto_approval_undone', 'pending', v_why)
     where id = p_claim;
     return jsonb_build_object('status', 'pending', 'claim_id', p_claim, 'decision_id', v_id);
@@ -432,5 +437,112 @@ grant execute on function public.admin_claim_auto(uuid) to authenticated;
 grant execute on function public.admin_claim_auto_summary() to authenticated;
 grant execute on function public.admin_claim_audit_auto(uuid) to authenticated;
 grant execute on function public.admin_claim_undo_auto(uuid, text) to authenticated;
+
+-- ── 6. Document retention ───────────────────────────────────────────────────
+-- Photo IDs and cédula documents are the most sensitive thing we hold, and
+-- nothing deleted them. A document goes 90 days after the claim stops needing
+-- it (LFPDPPP: keep personal data only as long as its purpose needs):
+--   approved or rejected        90 days after the decision
+--   needs_info or incomplete    90 days after the last activity (the claimant went quiet)
+--   pending                     never: it is waiting for us, not the claimant
+-- Two things keep documents longer:
+--   - an auto-approval nobody has audited yet (the auditor needs the photo ID);
+--   - documents_keep_until, set for a year when an admin marks the claim as
+--     evidence (suspected fraud) and by every undo of an auto-approval.
+-- The files are removed through the Storage API by api/claim-notify.ts
+-- ?job=cleanup (CLAIM_DOC_CLEANUP=on; off by default), which then calls
+-- claim_documents_forget to drop the rows. The claim, its decision and its
+-- history stay; history records how many files went and when.
+alter table public.provider_claims
+    add column if not exists documents_keep_until timestamptz,
+    add column if not exists documents_deleted_at timestamptz;
+
+create or replace function public._claim_document_expired(p_doc uuid)
+returns boolean
+language sql stable security definer
+set search_path = public, pg_temp
+as $$
+    select coalesce((
+        select (c.documents_keep_until is null or c.documents_keep_until < now())
+           and not exists (select 1 from public.claim_auto_decisions a
+                            where a.claim_id = c.id and a.applied and a.audited_at is null and a.undone_at is null)
+           and case
+                 when c.status in ('approved', 'rejected') then c.reviewed_at < now() - interval '90 days'
+                 when c.status in ('needs_info', 'incomplete') then
+                      greatest(c.created_at, c.submitted_at, c.reviewed_at,
+                               (select max(d2.created_at) from public.claim_documents d2 where d2.claim_id = c.id))
+                      < now() - interval '90 days'
+                 else false
+               end
+          from public.claim_documents d join public.provider_claims c on c.id = d.claim_id
+         where d.id = p_doc), false);
+$$;
+revoke all on function public._claim_document_expired(uuid) from public, anon, authenticated;
+
+-- What the cleanup job may delete now: document id and storage path, oldest first.
+create or replace function public.claim_documents_expired(p_limit int default 200)
+returns table (id uuid, claim_id uuid, path text)
+language sql stable security definer
+set search_path = public, pg_temp
+as $$
+    select d.id, d.claim_id, d.storage_path
+      from public.claim_documents d
+     where public._claim_document_expired(d.id)
+     order by d.created_at
+     limit least(greatest(coalesce(p_limit, 200), 1), 500);
+$$;
+revoke all on function public.claim_documents_expired(int) from public, anon, authenticated;
+grant execute on function public.claim_documents_expired(int) to service_role;
+
+-- After the files are gone: drop the rows (only those still expired) and note
+-- it on each claim. Returns how many rows went.
+create or replace function public.claim_documents_forget(p_ids uuid[])
+returns int
+language plpgsql volatile security definer
+set search_path = public, pg_temp
+as $$
+declare v_n int;
+begin
+    with gone as (
+        delete from public.claim_documents d
+         where d.id = any(coalesce(p_ids, '{}')) and public._claim_document_expired(d.id)
+        returning d.claim_id),
+    per as (select g.claim_id, count(*) n from gone g group by g.claim_id),
+    upd as (
+        update public.provider_claims c set
+            documents_deleted_at = now(),
+            history = public._claim_history(c.history, 'system', 'documents_deleted', c.status,
+                                            per.n || ' file(s), retention period ended')
+          from per where c.id = per.claim_id
+        returning 1)
+    select coalesce(sum(per.n), 0)::int into v_n from per;
+    return v_n;
+end $$;
+revoke all on function public.claim_documents_forget(uuid[]) from public, anon, authenticated;
+grant execute on function public.claim_documents_forget(uuid[]) to service_role;
+
+-- Admin: keep a claim's documents for a year as evidence, or stop keeping them.
+create or replace function public.admin_claim_keep_documents(p_claim uuid, p_keep boolean, p_reason text default null)
+returns jsonb
+language plpgsql volatile security definer
+set search_path = public, pg_temp
+as $$
+declare
+    v_why   text := nullif(btrim(left(coalesce(p_reason, ''), 1000)), '');
+    v_until timestamptz;
+begin
+    perform public._admin_guard();
+    if p_keep and coalesce(char_length(v_why), 0) < 10 then raise exception 'reason_required' using errcode = '22023'; end if;
+    update public.provider_claims set
+        documents_keep_until = case when p_keep then now() + interval '365 days' else null end,
+        history = public._claim_history(history, 'reviewer',
+                                        case when p_keep then 'documents_kept' else 'documents_keep_ended' end, status, v_why)
+     where id = p_claim
+    returning documents_keep_until into v_until;
+    if not found then raise exception 'claim_not_found' using errcode = 'P0002'; end if;
+    return jsonb_build_object('claim_id', p_claim, 'documents_keep_until', v_until);
+end $$;
+revoke all on function public.admin_claim_keep_documents(uuid, boolean, text) from public, anon;
+grant execute on function public.admin_claim_keep_documents(uuid, boolean, text) to authenticated;
 
 commit;

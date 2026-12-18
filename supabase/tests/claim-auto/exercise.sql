@@ -162,3 +162,70 @@ do $$ begin perform public.admin_claim_audit_auto('00000000-0000-4000-8000-00000
 do $$ begin perform public.admin_claim_audit_auto('00000000-0000-4000-8000-0000000000c1');
   raise exception 'audited an undone approval'; exception when no_data_found then raise notice 'ok: an undone approval is not audited'; end $$;
 reset role;
+
+-- ── Document retention (section 6) ──────────────────────────────────────────
+\set C1 '''00000000-0000-4000-8000-0000000000c1'''
+\set C2 '''00000000-0000-4000-8000-0000000000c2'''
+\set C4 '''00000000-0000-4000-8000-0000000000c4'''
+insert into public.claim_documents (claim_id, user_id, kind, storage_path) values
+  (:C4, :U4, 'government_id', 'u4/p4/id.jpg'), (:C4, :U4, 'cedula', 'u4/p4/ced.jpg'),
+  (:C2, :U2, 'government_id', 'u2/p2/id.jpg');
+select 'retention: an undone approval keeps its documents a year' as check,
+  (select documents_keep_until > now() + interval '360 days' from public.provider_claims where id = :C1) as ok;
+update public.provider_claims set documents_keep_until = null where id = :C1;
+update public.claim_documents set created_at = now() - interval '400 days' where claim_id = :C1;
+update public.provider_claims set created_at = now() - interval '400 days', submitted_at = now() - interval '400 days' where id = :C1;
+select 'retention: a pending claim never loses its documents, however old' as check,
+  not exists (select 1 from public.claim_documents_expired(500) where claim_id = :C1) as ok;
+select 'retention: a fresh decision keeps them' as check,
+  not exists (select 1 from public.claim_documents_expired(500) where claim_id = :C4) as ok;
+update public.provider_claims set reviewed_at = now() - interval '91 days' where id = :C4;
+select 'retention: 90 days after the decision they are due' as check,
+  (select count(*) from public.claim_documents_expired(500) where claim_id = :C4) = 2 as ok;
+update public.claim_auto_decisions set audited_at = null where claim_id = :C4 and applied;
+select 'retention: an auto-approval nobody audited keeps them' as check,
+  not exists (select 1 from public.claim_documents_expired(500) where claim_id = :C4) as ok;
+update public.claim_auto_decisions set audited_at = now() where claim_id = :C4 and applied;
+update public.provider_claims set status = 'needs_info', reviewed_at = now() - interval '100 days',
+       created_at = now() - interval '120 days', submitted_at = now() - interval '110 days' where id = :C2;
+update public.claim_documents set created_at = now() - interval '120 days' where claim_id = :C2;
+select 'retention: a claimant quiet for 90 days after "send more" loses them' as check,
+  (select count(*) from public.claim_documents_expired(500) where claim_id = :C2) = 1 as ok;
+insert into public.claim_documents (claim_id, user_id, kind, storage_path) values (:C2, :U2, 'cedula', 'u2/p2/ced.jpg');
+select 'retention: a new upload is activity, so nothing is due' as check,
+  not exists (select 1 from public.claim_documents_expired(500) where claim_id = :C2) as ok;
+
+set role authenticated;
+select set_config('test.uid', '00000000-0000-4000-8000-0000000000a4', false);
+do $$ begin perform public.claim_documents_expired(10);
+  raise exception 'a user listed expired documents'; exception when insufficient_privilege then raise notice 'ok: users cannot list expired documents'; end $$;
+do $$ begin perform public.claim_documents_forget(array['00000000-0000-4000-8000-000000000000'::uuid]);
+  raise exception 'a user deleted document rows'; exception when insufficient_privilege then raise notice 'ok: users cannot delete document rows'; end $$;
+do $$ begin perform public.admin_claim_keep_documents('00000000-0000-4000-8000-0000000000c4', true, 'trying as the claimant');
+  raise exception 'a non-admin kept documents'; exception when insufficient_privilege then raise notice 'ok: only admins keep documents'; end $$;
+select set_config('test.uid', '00000000-0000-4000-8000-0000000000ad', false);
+do $$ begin perform public.admin_claim_keep_documents('00000000-0000-4000-8000-0000000000c4', true, 'short');
+  raise exception 'kept without a reason'; exception when invalid_parameter_value then raise notice 'ok: keeping needs a reason'; end $$;
+select 'keep: an admin keeps them a year as evidence' as check,
+  (public.admin_claim_keep_documents('00000000-0000-4000-8000-0000000000c4', true, 'Same ID photo on two claims') ->> 'documents_keep_until')::timestamptz > now() + interval '360 days' as ok;
+reset role;
+select 'keep: nothing is due while kept, and the history says why' as check,
+  not exists (select 1 from public.claim_documents_expired(500) where claim_id = :C4)
+  and (select history -> -1 ->> 'event' = 'documents_kept' from public.provider_claims where id = :C4) as ok;
+set role authenticated;
+select 'keep: stopping needs no reason' as check,
+  public.admin_claim_keep_documents('00000000-0000-4000-8000-0000000000c4', false) ->> 'documents_keep_until' is null as ok;
+reset role;
+
+-- Its own statement: a check in the same statement would read the rows as they were before.
+select public.claim_documents_forget(array(select id from public.claim_documents where claim_id in (:C4, :C1))) as forgot \gset
+select 'forget: drops only rows still due, notes it on the claim' as check,
+  :forgot = 2
+  and (select count(*) from public.claim_documents where claim_id = :C4) = 0
+  and (select count(*) from public.claim_documents where claim_id = :C1) = 3
+  and (select documents_deleted_at is not null and history -> -1 ->> 'event' = 'documents_deleted'
+            and history -> -1 ->> 'note' = '2 file(s), retention period ended' from public.provider_claims where id = :C4)
+  and (select documents_deleted_at is null from public.provider_claims where id = :C1) as ok;
+select 'forget: the decision and the claim stay' as check,
+  (select status = 'approved' from public.provider_claims where id = :C4)
+  and exists (select 1 from public.claim_auto_decisions where claim_id = :C4 and applied) as ok;

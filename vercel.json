@@ -217,6 +217,10 @@
       "schedule": "0 15 * * *"
     },
     {
+      "path": "/api/claim-notify?job=cleanup",
+      "schedule": "0 8 * * *"
+    },
+    {
       "path": "/api/claim-notify?job=review",
       "schedule": "0 16 * * *"
     },

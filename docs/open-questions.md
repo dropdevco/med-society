@@ -103,6 +103,7 @@ Do we approve the strongest claims without a person? [ADR 0024](adr/0024-claim-a
 ### E10 · May an AI read the claim ID photos?
 Built, off: with `CLAIM_DOC_READ=on`, Claude (Anthropic API) reads the photo ID and cédula document of a claim that already passes every other auto-approval rule, and the claim is held unless the name and cédula number match ([ADR 0024](adr/0024-claim-auto-approval.md#reading-the-documents-its-own-flag-off)). Nothing read off a document is stored. To turn it on: change the claim form's sentence that only our team opens the documents, update the privacy notice (LFPDPPP), check Anthropic's commercial terms on data use and retention (and zero data retention), and add `ANTHROPIC_API_KEY` in Vercel.
 *Why it matters:* it is the only automatic check that the claimant holds an ID in the doctor's name. *Since 17 Dec.*
+*17 Dec, direction:* Anthropic should not keep the documents. Ask Anthropic for zero data retention (ZDR) and switch reading on only once it is approved; then remove the model fallback so a refused document goes to a person. Our own copies are deleted 90 days after a claim stops needing them ([claim-verification.md](claim-verification.md#document-retention)). Still open: who asks Anthropic, and the lawyer's check of the privacy text.
 
 **Answer:** 
 

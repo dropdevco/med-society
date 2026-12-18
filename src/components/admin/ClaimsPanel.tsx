@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-    auditAutoClaim, claimDocumentUrl, decideClaim, fetchClaimAuto, fetchClaimAutoSummary, fetchClaimDetail, fetchClaimEmails, fetchClaimQueue, undoAutoClaim,
+    auditAutoClaim, claimDocumentUrl, keepClaimDocuments, decideClaim, fetchClaimAuto, fetchClaimAutoSummary, fetchClaimDetail, fetchClaimEmails, fetchClaimQueue, undoAutoClaim,
     type ClaimAutoDecision, type ClaimAutoSummary, type ClaimChecks, type ClaimEmail, type ClaimDetail, type ClaimQueue, type ClaimQueueItem, type ClaimStatus,
 } from '../../lib/adminApi';
 import { confirmDialog } from '../form/confirm';
@@ -228,7 +228,9 @@ function ClaimReview({ id, onDecided }: { id: string; onDecided: () => void }) {
 
             <section>
                 <h3>Documents</h3>
-                {d.documents.length === 0 && <p className="adm-missing">No documents.</p>}
+                {d.documents.length === 0 && (
+                    <p className="adm-missing">{c.documents_deleted_at ? `Deleted ${c.documents_deleted_at.slice(0, 10)}: retention period ended.` : 'No documents.'}</p>
+                )}
                 <div className="adm-fb-acts">
                     {d.documents.map((doc) => (
                         <button key={doc.id} type="button" className="adm-btn ghost" onClick={() => void openDoc(doc.path)}>
@@ -236,6 +238,10 @@ function ClaimReview({ id, onDecided }: { id: string; onDecided: () => void }) {
                         </button>
                     ))}
                 </div>
+                {d.documents.length > 0 && (
+                    <KeepDocuments id={id} until={c.documents_keep_until ?? null}
+                        onChanged={(until) => setD({ ...d, claim: { ...c, documents_keep_until: until } })} />
+                )}
             </section>
 
             {c.evidence && <section><h3>Claimant’s note and survey answers</h3><p className="adm-fb-msg">{c.evidence}</p></section>}
@@ -286,6 +292,44 @@ function ClaimReview({ id, onDecided }: { id: string; onDecided: () => void }) {
             ) : (
                 <p className="adm-fb-why">Decided {c.reviewed_at?.slice(0, 16).replace('T', ' ')}{c.review_note ? ` · told claimant: “${c.review_note}”` : ''}{c.reviewer_note ? ` · note: ${c.reviewer_note}` : ''}</p>
             )}
+        </div>
+    );
+}
+
+/**
+ * Documents are deleted 90 days after a claim stops needing them (0081
+ * section 6). An admin can keep them a year as evidence, say on suspected fraud.
+ */
+function KeepDocuments({ id, until, onChanged }: { id: string; until: string | null; onChanged: (until: string | null) => void }) {
+    const [reason, setReason] = useState('');
+    const [busy, setBusy] = useState(false);
+    const [error, setError] = useState<string | null>(null);
+    const kept = !!until && until > new Date().toISOString();
+    const set = async (keep: boolean) => {
+        if (keep && reason.trim().length < 10) { setError('Write why (10+ characters). It goes in the history.'); return; }
+        setBusy(true); setError(null);
+        try { onChanged((await keepClaimDocuments(id, keep, keep ? reason.trim() : undefined)).documents_keep_until); setReason(''); }
+        catch (e) { setError(friendly((e as Error).message)); }
+        finally { setBusy(false); }
+    };
+    return (
+        <div style={{ marginTop: 8 }}>
+            <p className="adm-fb-why">
+                {kept
+                    ? `Kept as evidence until ${until!.slice(0, 10)}.`
+                    : 'Deleted automatically 90 days after the decision (or after the claimant goes quiet). Keep them a year if this claim may be fraud.'}
+            </p>
+            <div className="adm-fb-acts">
+                {kept ? (
+                    <button type="button" className="adm-btn ghost" disabled={busy} onClick={() => void set(false)}>Stop keeping</button>
+                ) : (
+                    <>
+                        <input className="adm-input" value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Why keep them (10+ characters)" aria-label="Why keep the documents" maxLength={1000} />
+                        <button type="button" className="adm-btn ghost" disabled={busy} onClick={() => void set(true)}>Keep a year</button>
+                    </>
+                )}
+            </div>
+            {error && <p className="adm-err" role="alert">{error}</p>}
         </div>
     );
 }

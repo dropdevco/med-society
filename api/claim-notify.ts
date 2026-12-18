@@ -38,6 +38,10 @@
  *         the 80 auto-link bar (REVIEW_ALERT_BAND, default 70-89, either side)
  *         and every cédula conflict it saw. Nothing to report, nothing sent.
  *         Reads review_near_bar (migration 0055); docs/adr/0014.
+ *   GET   ?job=cleanup, the daily Vercel cron: deletes claim documents (photo
+ *         ID, cédula) whose retention period has ended, 90 days after the claim
+ *         stopped needing them (migration 0081 section 6). Off unless
+ *         CLAIM_DOC_CLEANUP is "dry" (count only) or "on". Needs no GHL token.
  *
  * ── Setup (Vercel → Settings → Environment Variables, server-side) ──────────
  *   VITE_SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY   required
@@ -58,6 +62,7 @@
  *                            document (api/_claimDocs.ts). Privacy decision first
  *   ANTHROPIC_API_KEY        needed when CLAIM_DOC_READ is on
  *   CLAIM_DOC_MODEL          default claude-opus-5-5
+ *   CLAIM_DOC_CLEANUP        off (default) | dry | on: delete expired claim documents
  *
  * GHL API versions are per endpoint: contacts/upsert 2021-07-28,
  * conversations/messages 2021-04-15.
@@ -109,6 +114,8 @@ interface Cfg {
     docRead: 'off' | 'on';
     anthropicKey: string;
     docModel: string;
+    /** CLAIM_DOC_CLEANUP: off (default), dry (count only) or on (delete). */
+    docCleanup: CleanupMode;
 }
 
 export function config(): Cfg {
@@ -128,6 +135,7 @@ export function config(): Cfg {
         docRead: docReadMode(process.env.CLAIM_DOC_READ),
         anthropicKey: process.env.ANTHROPIC_API_KEY || '',
         docModel: (process.env.CLAIM_DOC_MODEL || '').trim() || DEFAULT_DOC_MODEL,
+        docCleanup: cleanupMode(process.env.CLAIM_DOC_CLEANUP),
     };
 }
 
@@ -556,6 +564,50 @@ export async function autoApprove(cfg: Cfg): Promise<AutoOutcome> {
 // ── Doctor profile links (/add-doctor, migration 0068) ──────────────────────
 
 /** One row of doctor_request_emails_take. */
+// ── Document retention (0081 section 6) ─────────────────────────────────────
+export type CleanupMode = 'off' | 'dry' | 'on';
+/** Anything but exactly "dry" or "on" is off: deleting ID documents is never a default. */
+export function cleanupMode(v: string | undefined): CleanupMode {
+    const m = (v ?? '').trim().toLowerCase();
+    return m === 'on' || m === 'dry' ? m : 'off';
+}
+
+export interface CleanupOutcome { mode: CleanupMode; expired: number; deleted: number; failed: number }
+const CLEANUP_LIMIT = 200;
+const CLEANUP_BATCH = 50;
+
+/**
+ * Deletes claim documents whose retention period has ended. The database says
+ * which (claim_documents_expired); the files go first, through the Storage
+ * API, then the rows (claim_documents_forget, which checks each again). A
+ * batch whose files could not be removed keeps its rows and is retried the
+ * next day. Logs counts only, never a path: paths carry the user id.
+ */
+export async function cleanupDocuments(cfg: Cfg): Promise<CleanupOutcome> {
+    const out: CleanupOutcome = { mode: cfg.docCleanup, expired: 0, deleted: 0, failed: 0 };
+    if (cfg.docCleanup === 'off') return out;
+    const rows = await rpc<{ id: string; claim_id: string; path: string }[]>(cfg, 'claim_documents_expired', { p_limit: CLEANUP_LIMIT });
+    out.expired = rows?.length ?? 0;
+    if (cfg.docCleanup === 'dry' || !out.expired) return out;
+    for (let i = 0; i < rows.length; i += CLEANUP_BATCH) {
+        const batch = rows.slice(i, i + CLEANUP_BATCH);
+        try {
+            const r = await fetch(`${cfg.url}/storage/v1/object/claim-documents`, {
+                method: 'DELETE',
+                headers: { apikey: cfg.key, Authorization: `Bearer ${cfg.key}`, 'content-type': 'application/json' },
+                body: JSON.stringify({ prefixes: batch.map((d) => d.path) }),
+            });
+            // A file already gone is not an error: the response simply leaves it out.
+            if (!r.ok) throw new Error(`storage ${r.status}`);
+            out.deleted += await rpc<number>(cfg, 'claim_documents_forget', { p_ids: batch.map((d) => d.id) });
+        } catch (err) {
+            out.failed += batch.length;
+            console.error('claim-notify cleanup:', (err as Error).message.slice(0, 120));
+        }
+    }
+    return out;
+}
+
 export interface QueuedDoctorEmail {
     id: string;
     request_id: string;
@@ -626,7 +678,8 @@ export async function drainDoctorRequests(cfg: Cfg): Promise<{ sent: number; fai
 
 export default async function handler(req: Req, res: Res) {
     const cfg = config();
-    if (!cfg.url || !cfg.key || !cfg.pit) {
+    const job = Array.isArray(req.query?.job) ? req.query?.job[0] : req.query?.job;
+    if (!cfg.url || !cfg.key || (!cfg.pit && job !== 'cleanup')) {
         console.error('claim-notify: missing VITE_SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY or GHL_PIT_MEDSOCIETY');
         return res.status(503).json({ error: 'not_configured' });
     }
@@ -641,7 +694,16 @@ export default async function handler(req: Req, res: Res) {
         return res.status(405).json({ error: 'method_not_allowed' });
     }
 
-    const job = Array.isArray(req.query?.job) ? req.query?.job[0] : req.query?.job;
+    if (job === 'cleanup') {
+        if (req.method !== 'GET') return res.status(405).json({ error: 'method_not_allowed' });
+        try {
+            const out = await cleanupDocuments(cfg);
+            return res.status(out.failed && !out.deleted ? 502 : 200).json(out);
+        } catch (err) {
+            console.error('claim-notify cleanup:', (err as Error).message.slice(0, 120));
+            return res.status(500).json({ error: 'cleanup_failed' });
+        }
+    }
     if (job === 'pending') {
         if (req.method !== 'GET') return res.status(405).json({ error: 'method_not_allowed' });
         try {

@@ -261,6 +261,8 @@ export interface ClaimDetail {
         review_note: string | null; reviewer_note: string | null; reviewer_checks: Record<string, unknown> | null;
         history: { at: string; by: string; event: string; status: string; note?: string }[];
         signals: ClaimSignals;
+        /** Migration 0081 section 6: kept past the 90-day retention until then; when the cleanup removed them. */
+        documents_keep_until?: string | null; documents_deleted_at?: string | null;
     };
     listing: { id: string; name: string; address: string | null; city: string | null; country: string; region: string | null;
         phone: string | null; email: string | null; website: string | null; source: string | null; specialty: string[] | null };
@@ -300,6 +302,9 @@ export async function undoAutoClaim(id: string, reason: string) {
     void pingClaimEmails();
     return out;
 }
+/** Keep a claim's documents for a year as evidence (reason required), or stop keeping them. */
+export const keepClaimDocuments = (id: string, keep: boolean, reason?: string) =>
+    rpc<{ documents_keep_until: string | null }>('admin_claim_keep_documents', { p_claim: id, p_keep: keep, p_reason: reason ?? null });
 /** A short-lived link to one uploaded document (the bucket is private; admins may read it). */
 export async function claimDocumentUrl(path: string): Promise<string> {
     if (!supabase) throw new Error('Supabase is not configured');

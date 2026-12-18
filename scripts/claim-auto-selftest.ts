@@ -3,7 +3,7 @@
  * the approval e-mail, and the auto-approve step of api/claim-notify.ts with
  * `fetch` stubbed, so nothing reaches Supabase or GHL. No network.
  *
- * The database side (0081: facts, record, cap, undo) is exercised by
+ * The database side (0081: facts, record, cap, undo, document retention) is exercised by
  * supabase/tests/claim-auto/run.sh in a throwaway Postgres.
  *
  *   npx tsx scripts/claim-auto-selftest.ts
@@ -407,7 +407,78 @@ async function docChecks() {
     delete process.env.CLAIM_DOC_READ;
 }
 
-apiChecks().then(docChecks).then(() => {
+// ── Document retention: the ?job=cleanup step (0081 section 6) ─────────────
+async function cleanupChecks() {
+    console.log('document cleanup');
+    const api = await import('../api/claim-notify');
+    check('cleanup mode: unset, junk and "true" are off', ['', 'true', 'yes', 'ON '].map((v) => api.cleanupMode(v)).join() === 'off,off,off,on' && api.cleanupMode(undefined) === 'off');
+    check('cleanup mode: dry and on', api.cleanupMode('dry') === 'dry' && api.cleanupMode('on') === 'on');
+
+    const rows = Array.from({ length: 60 }, (_, i) => ({ id: `d-${i}`, claim_id: `c-${i % 3}`, path: `user-${i}/listing/id-${i}.jpg` }));
+    const seen: { url: string; method: string; body: Record<string, unknown> | null }[] = [];
+    let storageStatus = 200;
+    globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+        const url = String(input);
+        const body = init?.body ? JSON.parse(String(init.body)) as Record<string, unknown> : null;
+        seen.push({ url, method: init?.method ?? 'GET', body });
+        const json = (v: unknown, status = 200) => new Response(JSON.stringify(v), { status, headers: { 'content-type': 'application/json' } });
+        if (url.endsWith('/rpc/claim_documents_expired')) return json(rows);
+        if (url.endsWith('/rpc/claim_documents_forget')) return json((body?.p_ids as string[]).length);
+        if (url.includes('/storage/v1/object/claim-documents')) return json(storageStatus === 200 ? [] : { error: 'x' }, storageStatus);
+        return json({ error: 'unexpected' }, 500);
+    }) as typeof fetch;
+    const logged: string[] = [];
+    const realError = console.error;
+    console.error = (...a: unknown[]) => { logged.push(a.map(String).join(' ')); };
+
+    delete process.env.CLAIM_DOC_CLEANUP;
+    const off = await api.cleanupDocuments(api.config());
+    check('cleanup off (default): nothing read, nothing deleted', off.mode === 'off' && seen.length === 0, off);
+
+    process.env.CLAIM_DOC_CLEANUP = 'dry';
+    const dry = await api.cleanupDocuments(api.config());
+    check('cleanup dry: counts what is due, deletes nothing', dry.expired === 60 && dry.deleted === 0
+        && !seen.some((c) => c.method === 'DELETE' || c.url.endsWith('/claim_documents_forget')), dry);
+
+    process.env.CLAIM_DOC_CLEANUP = 'on';
+    seen.length = 0;
+    const on = await api.cleanupDocuments(api.config());
+    const dels = seen.filter((c) => c.method === 'DELETE');
+    const forgets = seen.filter((c) => c.url.endsWith('/claim_documents_forget'));
+    check('cleanup on: files removed in batches through the Storage API', on.deleted === 60 && on.failed === 0 && dels.length === 2
+        && dels.every((c) => c.url === 'https://example.supabase.co/storage/v1/object/claim-documents')
+        && (dels[0].body?.prefixes as string[]).length === 50 && (dels[0].body?.prefixes as string[])[0] === 'user-0/listing/id-0.jpg', on);
+    check('cleanup on: rows dropped only after their files, batch by batch',
+        seen.map((c) => (c.method === 'DELETE' ? 'files' : c.url.endsWith('_forget') ? 'rows' : 'list')).join() === 'list,files,rows,files,rows'
+        && (forgets[1].body?.p_ids as string[]).length === 10);
+
+    storageStatus = 500;
+    seen.length = 0;
+    logged.length = 0;
+    const bad = await api.cleanupDocuments(api.config());
+    check('cleanup: storage failure keeps the rows for tomorrow', bad.deleted === 0 && bad.failed === 60 && !seen.some((c) => c.url.endsWith('_forget')), bad);
+    check('cleanup: logs never carry a path or user id', logged.length > 0 && !logged.some((l) => /user-|\.jpg|listing\//.test(l)), logged);
+    storageStatus = 200;
+
+    // The job runs without the GHL token (deleting files sends no e-mail), behind CRON_SECRET.
+    const pit = process.env.GHL_PIT_MEDSOCIETY;
+    delete process.env.GHL_PIT_MEDSOCIETY;
+    const call = async (auth: string | undefined) => {
+        let status = 0; let payload: unknown = null;
+        const res = { status(c: number) { status = c; return res; }, json(b: unknown) { payload = b; }, setHeader() {} };
+        await api.default({ method: 'GET', headers: auth ? { authorization: auth } : {}, query: { job: 'cleanup' } } as never, res as never);
+        return { status, payload };
+    };
+    const ok = await call('Bearer cron-secret');
+    check('cleanup job: runs without a GHL token', ok.status === 200 && (ok.payload as { deleted: number }).deleted === 60, ok);
+    const no = await call('Bearer wrong');
+    check('cleanup job: refused without the cron secret', no.status === 401, no);
+    process.env.GHL_PIT_MEDSOCIETY = pit;
+    delete process.env.CLAIM_DOC_CLEANUP;
+    console.error = realError;
+}
+
+apiChecks().then(docChecks).then(cleanupChecks).then(() => {
     console.log(failures ? `\n${failures} check(s) FAILED` : '\nall checks passed');
     process.exit(failures ? 1 : 0);
 }, (e) => { console.error(e); process.exit(1); });
