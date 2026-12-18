@@ -4,6 +4,7 @@ import { supabase } from '../lib/supabase';
 import { fetchProviderRow } from '../lib/providerRead';
 import { normalizeProvider } from '../utils/normalizeProvider';
 import { mockProviders } from '../data/providers';
+import { demoProvider } from '../data/messagingDemo';
 import { loadProvider } from '../utils/directoryFallback';
 import { providerFetch, providerLoadState, type ProviderFetch, type SettledProvider } from '../utils/providerLoadState';
 
@@ -48,6 +49,17 @@ export function useProvider(id: string | undefined): UseProvider {
         let live = true;
         const read = providerFetch(lastFetch.current, id, attempt);
         lastFetch.current = read;
+
+        // Local messaging demo only: the invented clinics of messaging/db/seed.sql.
+        const demo = demoProvider(id);
+        if (demo) {
+            // Resolved as a microtask, like loadProvider below, so the setState always
+            // happens inside an async callback rather than synchronously in the effect body.
+            Promise.resolve().then(() => {
+                if (live) setResult({ id, provider: demo });
+            });
+            return () => { live = false; };
+        }
 
         // Contact columns are not readable from the browser's table grant
         // (migration 0032), so the full row comes through a function: one

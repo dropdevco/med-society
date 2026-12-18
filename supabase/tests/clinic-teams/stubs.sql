@@ -2,7 +2,9 @@
 -- ../doctors-and-badges/stubs.sql. Not production's definitions.
 create extension if not exists pgcrypto schema extensions;
 alter table auth.users add column email text, add column email_confirmed_at timestamptz;
-alter table public.providers add column phone text, add column updated_at timestamptz, add column updated_by uuid;
+alter table public.providers add column phone text, add column email text, add column updated_at timestamptz, add column updated_by uuid;
+-- As 0003 grants them (the columns these tests touch); 0020b's policy says whose rows.
+grant update (name, phone, email, updated_at, updated_by) on public.providers to authenticated;
 
 create table public.provider_owners (
     provider_id uuid not null references public.providers (id) on delete cascade,
@@ -31,6 +33,8 @@ create table public.provider_claims (
     user_id uuid not null references auth.users (id) on delete cascade,
     status text not null check (status in ('incomplete', 'pending', 'needs_info', 'approved', 'rejected')),
     evidence text, history jsonb not null default '[]', created_at timestamptz not null default now(),
+    claimant_role text check (claimant_role in ('doctor', 'owner', 'manager')), reviewer_checks jsonb,
+    reviewed_by uuid, reviewed_at timestamptz, review_note text, reviewer_note text,
     unique (provider_id, user_id));
 create function public._claim_history(h jsonb, actor text, event text, status text, note text default null)
 returns jsonb language sql immutable set search_path = pg_temp as $$
@@ -39,3 +43,12 @@ returns jsonb language sql immutable set search_path = pg_temp as $$
 
 create table public.doctoralia_addresses (id bigserial primary key, doctoralia_id text, clinic_name text, street text, city text);
 create table public.patient_inquiries (id uuid primary key default gen_random_uuid(), provider_id uuid);
+
+-- app_admins and is_app_admin as production has them (0026): keyed by e-mail, not user id.
+-- ../doctors-and-badges/stubs.sql keys them by user id; 0081 must work with the real shape.
+drop table public.app_admins;
+create table public.app_admins (email text primary key check (email = lower(email)));
+create or replace function public.is_app_admin() returns boolean language sql stable security definer
+set search_path = public, auth as $$
+    select exists (select 1 from auth.users u join public.app_admins a on a.email = lower(u.email)
+                    where u.id = auth.uid() and u.email_confirmed_at is not null) $$;
