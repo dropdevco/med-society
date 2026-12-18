@@ -25,6 +25,7 @@
     "sources:check": "tsc -p scripts/sources"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.22.0",
     "@googlemaps/js-api-loader": "^2.0.2",
     "@supabase/supabase-js": "^2.119.2",
     "@tanstack/react-virtual": "^3.13.23",

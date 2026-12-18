@@ -6,6 +6,8 @@ Orientation for AI coding agents (and a quick map for people). The full engineer
 
 MedSociety (medsociety.one): a bilingual (EN/ES) directory and lead marketplace for cross-border medical care in two regions, El Paso–Ciudad Juárez (`elpaso-juarez`) and San Diego–Tijuana (`sandiego-tijuana`). React 19 + Vite + TypeScript, Supabase (Postgres, RLS, Auth, Storage), Vercel serverless functions in `api/`.
 
+**Doctors are Mexican, for now.** Patients come from the US; the doctors we work with are on the Mexican side (Juárez, Tijuana). No US doctors are used for now (decided 17 Dec 2026): build doctor-side work (claims, verification, onboarding, outreach, badges) for Mexican doctors only. The database still holds US listings; leave them in place unless someone asks.
+
 ## Where things are
 
 | Path | What |
@@ -57,6 +59,8 @@ npm run badges:selftest      # organization badges: links, card layout, API, bot
 npm run add-doctor-connector:selftest   # add a doctor by telling Claude, no network
 bash supabase/tests/add-doctor-connector/run.sh  # its migration in a throwaway Postgres (Docker)
 npx tsx scripts/bookings-selftest.ts   # reservations: record rules, e-mail, calendar file, no network
+npx tsx scripts/claim-auto-selftest.ts # claim auto-approval rules (ADR 0024) and the approval e-mail, no network
+bash supabase/tests/claim-auto/run.sh  # claim auto-approval migration (0081) in a throwaway Postgres
 npx tsx scripts/trips-selftest.ts      # My trips: placing bookings in trips, the timeline, no network
 bash supabase/tests/trips/run.sh       # trips migration (0062) in a throwaway Postgres
 bash supabase/tests/review-search/run.sh   # smart search's review lookup (0077) in a throwaway Postgres

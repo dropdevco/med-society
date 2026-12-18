@@ -8,7 +8,7 @@ When work raises a new question that isn't answered right away, it's added here 
 
 This repository is public: no keys, personal data or security details here.
 
-Last updated 10 December 2026.
+Last updated 17 December 2026.
 
 ## Hotel and flight booking
 
@@ -91,6 +91,19 @@ Pull request 41 (docs) is still open: merge or close? *Noted 29 Nov.*
 A message a signed-in patient is writing to a clinic is now kept on their device for up to 48 hours until it is sent, so it survives a reload or a dropped connection. (A signed-out visitor's message is kept only when they choose "Create an account" or "Sign in", as before.) Signing out does not clear it. Should signing out remove unsent messages? That is a change to `src/lib/auth.ts` (sign-in code), so it needs someone to approve it.
 *Why it matters:* on a shared or clinic computer, the next person could open the same doctor's page and see the question, signed out or signed in to a different account (where it would sit in their box, ready to send under their name). Whoever sees it can delete it: emptying the box removes it even when signed out. *Noted 10 Dec.*
 *Option that needs no sign-in code:* the autosave could store the patient's account id with the message, and the form would bring back an autosaved message only for that same signed-in account (a message saved on the way to "Create an account" / "Sign in" would still come back, as now). Nobody else on the device would see it, and deleting would still work. Choose: (a) this option, (b) clear on sign-out in `src/lib/auth.ts`, (c) both, or (d) accept up to 48 hours' exposure on shared devices. *Added 11 Dec.*
+
+**Answer:** 
+
+### E9 · Claim auto-approval
+Do we approve the strongest claims without a person? [ADR 0024](adr/0024-claim-auto-approval.md) proposes a narrow rule (cédula on file, full name, and the sign-in e-mail is the listing's e-mail or on its own website domain), off by default, with a shadow mode, a daily cap, an audit list and undo. It reverses part of the "every claim is reviewed" rule of `0047`, and accepts that no one sees the photo ID before the listing is handed over. It would only ever cover a few hundred listings; the bigger step is a one-time code to the listing's published phone, which needs its own decision.
+*Why it matters:* the claim queue grows with every doctor we invite. *Since 17 Dec.*
+
+**Answer:** 
+
+### E10 · May an AI read the claim ID photos?
+Built, off: with `CLAIM_DOC_READ=on`, Claude (Anthropic API) reads the photo ID and cédula document of a claim that already passes every other auto-approval rule, and the claim is held unless the name and cédula number match ([ADR 0024](adr/0024-claim-auto-approval.md#reading-the-documents-its-own-flag-off)). Nothing read off a document is stored. To turn it on: change the claim form's sentence that only our team opens the documents, update the privacy notice (LFPDPPP), check Anthropic's commercial terms on data use and retention (and zero data retention), and add `ANTHROPIC_API_KEY` in Vercel.
+*Why it matters:* it is the only automatic check that the claimant holds an ID in the doctor's name. *Since 17 Dec.*
+*17 Dec, direction:* Anthropic should not keep the documents. Ask Anthropic for zero data retention (ZDR) and switch reading on only once it is approved; then remove the model fallback so a refused document goes to a person. Our own copies are deleted 90 days after a claim stops needing them ([claim-verification.md](claim-verification.md#document-retention)). Still open: who asks Anthropic, and the lawyer's check of the privacy text.
 
 **Answer:** 
 

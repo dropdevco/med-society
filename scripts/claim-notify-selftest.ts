@@ -170,7 +170,7 @@ console.log('handler');
         { ...base, id: 'e-3', kind: 'claimant_approved', claimant_email: null },
     ];
     r = await call('POST', { authorization: 'Bearer abc.def' });
-    check('drain reports sent / skipped', r.code === 200 && JSON.stringify(r.body) === JSON.stringify({ sent: 2, failed: 0, skipped: 1, doctors: { sent: 0, failed: 0 } }), r);
+    check('drain reports sent / skipped', r.code === 200 && JSON.stringify(r.body) === JSON.stringify({ sent: 2, failed: 0, skipped: 1, doctors: { sent: 0, failed: 0 }, auto: { mode: 'off', evaluated: 0, approved: 0, held: 0, notApplied: 0, errors: 0 } }), r);
     const sends = calls.filter((c) => c.url.endsWith('/conversations/messages'));
     check('one claimant send + two team sends', sends.length === 3, sends.length);
     check('claimant address is lower-cased', calls.some((c) => c.url.endsWith('/contacts/upsert') && c.body?.email === 'doc@example.com'));

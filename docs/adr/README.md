@@ -20,5 +20,6 @@ One file per decision that had a real alternative. Each has: Context, Decision, 
 | [0014](0014-ai-auto-link-live.md) | AI matches at 80 or above become badges on the site; supersedes the name-only rule of 0004 and the shadow mode of 0012 | Accepted |
 | [0015](0015-certifications-from-conacem-only.md) | Specialty certifications come only from CONACEM; other consejos and colegios are dropped | Accepted |
 | [0016](0016-badge-filters.md) | Patients filter by badge type (`badge=`); types combine with AND; computed from the badge cache in TypeScript | Proposed, needs David |
+| [0024](0024-claim-auto-approval.md) | Approve a listing claim without a person only when the cédula, the name and a channel on the listing all agree; off by default, recorded, undoable | Proposed, needs Carlos |
 
 Status values: Proposed, Accepted, Superseded by NNNN. A decision that contradicts an accepted one supersedes it explicitly; never edit an accepted record to mean something else.
