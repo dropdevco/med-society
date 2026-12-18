@@ -53,6 +53,18 @@ const hostile = renderEmail({ ...base, kind: 'claimant_needs_info', review_note:
 check('review note and listing name are escaped', !hostile.html.includes('<img src=x') && hostile.html.includes('&lt;img') && !hostile.html.includes('<b>X</b>'));
 check('needs_info: shows the reviewer note', renderEmail({ ...base, kind: 'claimant_needs_info', review_note: 'Need a clearer INE' }, 'https://medsociety.one').html.includes('Need a clearer INE'));
 check('rejected: mentions the 30-day wait', renderEmail({ ...base, kind: 'claimant_rejected', review_note: 'x' }, 'https://medsociety.one').html.includes('30'));
+{
+    // "The reason:" / "El motivo:" introduce the reviewer's note: the note must come right after them, then the 30-day line.
+    const html = renderEmail({ ...base, kind: 'claimant_rejected', review_note: 'The ID photo is unreadable' }, 'https://medsociety.one').html;
+    const order = (intro: string, wait: string) => {
+        const a = html.indexOf(intro), q = html.indexOf('<blockquote', a), w = html.indexOf(wait, a);
+        return a >= 0 && q > a && w > q && html.slice(a, q).indexOf('</p>') === html.slice(a, q).lastIndexOf('</p>');
+    };
+    check('rejected (es): "El motivo:" is followed by the note, then the 30-day line', order('El motivo:', '30 días'));
+    check('rejected (en): "The reason:" is followed by the note, then the 30-day line', order('The reason:', '30 days'));
+    const bare = renderEmail({ ...base, kind: 'claimant_rejected', review_note: '  ' }, 'https://medsociety.one').html;
+    check('rejected without a note: no dangling "reason:" and no empty quote', !bare.includes('El motivo:') && !bare.includes('The reason:') && !bare.includes('<blockquote') && bare.includes('30 días') && bare.includes('30 days'));
+}
 check('approved: links to the dashboard', renderEmail({ ...base, kind: 'claimant_approved' }, 'https://medsociety.one').html.includes('/dashboard'));
 const team = renderEmail({ ...base, kind: 'team_new_claim' }, 'https://medsociety.one');
 check('team: links to the admin queue', team.html.includes('/admin?tab=claims'));
