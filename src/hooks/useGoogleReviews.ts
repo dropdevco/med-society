@@ -5,7 +5,7 @@ import { importLibrary } from '@googlemaps/js-api-loader';
 // without it only because the map chunk happened to load first; nothing
 // guarantees that once these hooks are used outside the search page.
 import '../lib/googleMaps';
-import { liveGoogleRating, type LiveGoogleRating } from '../utils/profileRating';
+import { PLACE_DETAILS_FIELDS, liveGoogleRating, type LiveGoogleRating } from '../utils/profileRating';
 
 export interface GoogleReview {
     author_name: string;
@@ -114,7 +114,7 @@ export function useGoogleReviews(placeId?: string) {
                 service.getDetails(
                     {
                         placeId: placeId!,
-                        fields: ['reviews', 'rating', 'user_ratings_total'],
+                        fields: PLACE_DETAILS_FIELDS,
                         // The Details API machine-translates review text (and
                         // localises relative_time_description) to whatever
                         // language is requested here — this is the actual fix

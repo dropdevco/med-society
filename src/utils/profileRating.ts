@@ -15,6 +15,13 @@ import { ratingOf, ratingSource } from './rating';
  * Google's number, so a live Google answer must not replace it.
  */
 
+/**
+ * The fields useGoogleReviews asks Place Details for, in its one call: the
+ * reviews, plus the live rating and count this file reads. Kept here so the
+ * self-test checks the list the hook really sends.
+ */
+export const PLACE_DETAILS_FIELDS = ['reviews', 'rating', 'user_ratings_total'];
+
 /** Google's live answer: a rating with the review count behind it. */
 export interface LiveGoogleRating {
     rating: number;
