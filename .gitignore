@@ -51,3 +51,6 @@ supabase/.temp
 
 # Hotel finder runs and Google response cache (scripts/hotels/find.ts; never commit)
 scripts/hotels/.data
+
+# Vercel CLI link (vercel link)
+.vercel/
