@@ -13,21 +13,25 @@ import { emailAppointment } from '../../lib/appointmentNotify';
 export function TripRequestsPanel() {
     const [list, setList] = useState<AdminRequest[] | null>(null);
     const [error, setError] = useState('');
-    const [filter, setFilter] = useState<'open' | 'all'>('open');
+    const [filter, setFilter] = useState<'open' | 'soon' | 'all'>('open');
     const [notice, setNotice] = useState('');
     const load = useCallback(() => adminRequests().then(setList, (e: Error) => setError(e.message)), []);
     useEffect(() => { void load(); }, [load]);
-    const shown = (list ?? []).filter((r) => filter === 'all' || (!r.appointment_on && r.status !== 'closed'));
+    const [today, tomorrow] = [localDay(0), localDay(1)];
+    const shown = (list ?? []).filter((r) => filter === 'all'
+        || (filter === 'soon'
+            ? r.status !== 'closed' && (r.appointment_on === today || r.appointment_on === tomorrow)
+            : !r.appointment_on && r.status !== 'closed'));
     return (
         <div className="adm-stack">
             <div className="adm-tools">
                 <label className="adm-sel">Show
-                    <Select value={filter} onChange={(v) => setFilter(v as 'open' | 'all')}>
-                        <option value="open">Waiting for a date</option><option value="all">All recent requests</option>
+                    <Select value={filter} onChange={(v) => setFilter(v as 'open' | 'soon' | 'all')}>
+                        <option value="open">Waiting for a date</option><option value="soon">Visits today or tomorrow</option><option value="all">All recent requests</option>
                     </Select>
                 </label>
                 <span className="adm-empty">
-                    Set the date only once the clinic has given it. The patient sees it in My trips as confirmed; after saving you are asked whether to e-mail it to them too. The clinic is not told by this.
+                    Set the date only once the clinic has given it. The patient sees it in My trips as confirmed; after saving you are asked whether to e-mail it to them too. The day before a visit, open "Visits today or tomorrow" and send each patient a reminder. The clinic is not told by this.
                 </span>
             </div>
             {error && <p className="adm-err" role="alert">{error}</p>}
@@ -39,6 +43,11 @@ export function TripRequestsPanel() {
             </Card>
         </div>
     );
+}
+
+/** The browser's date, `days` from today, as YYYY-MM-DD (the format the date fields store). */
+function localDay(days: number): string {
+    return new Date(Date.now() + days * 864e5).toLocaleDateString('en-CA');
 }
 
 function RequestRow({ r, onSaved }: { r: AdminRequest; onSaved: (notice?: string) => void }) {
@@ -74,6 +83,20 @@ function RequestRow({ r, onSaved }: { r: AdminRequest; onSaved: (notice?: string
     };
     // Sending again (e.g. from "All recent requests") carries what is saved, so only when the fields match it.
     const unsaved = day !== (r.appointment_on ?? '') || time !== (r.appointment_time?.slice(0, 5) ?? '') || note.trim() !== (r.appointment_note ?? '');
+    const remind = async () => {
+        const when = `${r.appointment_on}${r.appointment_time ? ` ${r.appointment_time.slice(0, 5)}` : ''}`;
+        const ok = await confirmDialog(
+            `E-mail ${r.patient_name} a reminder of their appointment at ${r.provider_name ?? 'the clinic'} on ${when}, in the language they wrote in? Best sent the day before. An e-mail cannot be taken back.`,
+            { confirm: 'Send reminder', cancel: 'Not now' },
+        );
+        if (!ok) return;
+        setBusy(true);
+        setProblem('');
+        try { onSaved(`Reminder to ${r.patient_name} sent to ${await emailAppointment(r.id, 'reminder')}.`); }
+        catch (e) { setProblem((e as Error).message); } finally { setBusy(false); }
+    };
+    // Only for a visit still ahead; the server also refuses a day already past on the clinic's clock.
+    const upcoming = Boolean(r.appointment_on && r.appointment_on >= localDay(0) && r.status !== 'closed');
     const resend = async () => {
         setBusy(true);
         setProblem('');
@@ -98,6 +121,11 @@ function RequestRow({ r, onSaved }: { r: AdminRequest; onSaved: (notice?: string
                 {r.appointment_on && (
                     <button type="button" className="adm-link" disabled={busy || unsaved} title={unsaved ? 'Save the date first' : undefined} onClick={() => void resend()}>
                         E-mail the patient
+                    </button>
+                )}
+                {upcoming && (
+                    <button type="button" className="adm-link" disabled={busy || unsaved} title={unsaved ? 'Save the date first' : undefined} onClick={() => void remind()}>
+                        Send a reminder
                     </button>
                 )}
             </span>

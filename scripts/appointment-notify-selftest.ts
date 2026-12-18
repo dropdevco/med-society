@@ -6,7 +6,7 @@
  *
  *   npx tsx scripts/appointment-notify-selftest.ts
  */
-import handler, { calendarLink, formatDay, formatTime, maskEmail, recipientFor, renderAppointmentEmail, telLink } from '../api/appointment-notify';
+import handler, { calendarLink, clinicToday, formatDay, gettingHereLink, formatTime, maskEmail, recipientFor, renderAppointmentEmail, telLink } from '../api/appointment-notify';
 
 const ENV = {
     VITE_SUPABASE_URL: 'https://example.supabase.co',
@@ -226,8 +226,52 @@ async function main() {
     check('no GHL token → 500 not_configured, before any read', r.code === 500 && r.json.error === 'not_configured' && calls.length === 0, r);
     process.env.GHL_PIT_MEDSOCIETY = ENV.GHL_PIT_MEDSOCIETY;
 
+    console.log('travel guide link');
+    check('guide link for Tijuana and Juárez, none for an unknown region', gettingHereLink('sandiego-tijuana') === 'https://medsociety.one/getting-here?region=sandiego-tijuana' && gettingHereLink('elpaso-juarez') === 'https://medsociety.one/getting-here?region=elpaso-juarez' && gettingHereLink(null) === null && gettingHereLink('mars') === null && gettingHereLink('constructor') === null);
+    reset();
+    r = await post();
+    m = sentMail();
+    check('confirmation (es, Tijuana) links the Tijuana guide in Spanish', r.code === 200 && Boolean(m && m.text.includes('Cómo llegar, por dónde cruzar y qué llevar: <a href="https://medsociety.one/getting-here?region=sandiego-tijuana">')), m?.text);
+    reset(); provider = { address: 'Calle 5 #12', region: null, phone: null };
+    r = await post();
+    m = sentMail();
+    check('unknown region: no guide link', r.code === 200 && Boolean(m && !m.html.includes('getting-here') && !/Cómo llegar/.test(m.text)), m?.text);
+
+    console.log('reminder');
+    check('clinic today is read on the clinic clock: 07:30 UTC on 2 Mar is still 1 Mar in Tijuana', clinicToday('sandiego-tijuana', new Date('2027-03-02T07:30:00Z')) === '2027-03-01' && clinicToday(null, new Date('2027-03-02T09:00:00Z')) === '2027-03-02', clinicToday('sandiego-tijuana', new Date('2027-03-02T07:30:00Z')));
+    const ahead = '2099-03-02';
+    reset(); row = { ...baseRow(), appointment_on: ahead };
+    r = await post({ body: { inquiryId: ID, kind: 'reminder' } });
+    m = sentMail();
+    check('reminder (es) → 200, to the confirmed account e-mail', r.code === 200 && r.json.sentTo === 'ac•••@example.com' && m?.to[0] === 'account@example.com', r);
+    check('reminder (es): subject says Recordatorio with clinic, day and time', m?.subject === 'Recordatorio: tu cita en Clínica Dental Río, lunes, 2 de marzo de 2099, 10:30 h', m?.subject);
+    check('reminder (es): reminder wording, same details, guide link, change-or-cancel line, no English', Boolean(m && /Te recordamos tu cita\./.test(m.text) && !/confirmó/.test(m.text) && /Blvd\. Agua Caliente 123/.test(m.text) && /radiografías/.test(m.text) && m.html.includes('getting-here?region=sandiego-tijuana') && /Si ya no puedes ir/.test(m.text) && !/appointment|reminder|Clinic/i.test(m.text.replace(/getting-here\?region=[a-z-]+/g, ''))), m?.text);
+    reset(); row = { ...baseRow(), appointment_on: ahead, language: 'en' };
+    r = await post({ body: { inquiryId: ID, kind: 'reminder' } });
+    m = sentMail();
+    check('reminder (en): subject and wording in English, no Spanish', r.code === 200 && m?.subject === 'Reminder: your appointment at Clínica Dental Río, Monday, March 2, 2099 at 10:30 AM' && Boolean(m && /A reminder of your appointment\./.test(m.text) && /How to get there, where to cross and what to bring:/.test(m.text) && /If you can no longer go/.test(m.text) && !/Recordatorio|Te recordamos|Cómo llegar/.test(m.text)), m && { subject: m.subject, text: m.text });
+    reset(); row = { ...baseRow(), appointment_on: '2026-01-05' };
+    r = await post({ body: { inquiryId: ID, kind: 'reminder' } });
+    check('reminder for a day already past → 409 past_date, nothing sent', r.code === 409 && r.json.error === 'past_date' && !sentMail(), r);
+    reset(); row = { ...baseRow(), appointment_on: '2026-01-05' };
+    r = await post();
+    check('the confirmation itself is not refused for a past day (it was never limited)', r.code === 200 && Boolean(sentMail()), r);
+    reset(); row = { ...baseRow(), appointment_on: clinicToday('sandiego-tijuana') };
+    r = await post({ body: { inquiryId: ID, kind: 'reminder' } });
+    check('reminder on the day itself (clinic clock) is still allowed', r.code === 200 && Boolean(sentMail()), r);
+    reset(); row = { ...baseRow(), appointment_on: null };
+    r = await post({ body: { inquiryId: ID, kind: 'reminder' } });
+    check('reminder with no saved date → 409 no_date', r.code === 409 && r.json.error === 'no_date' && !sentMail(), r);
+    reset(); admin = false;
+    r = await post({ body: { inquiryId: ID, kind: 'reminder' } });
+    check('reminder by a non-admin → 403, nothing read', r.code === 403 && called('patient_inquiries').length === 0, r);
+    reset(); row = { ...baseRow(), appointment_on: ahead };
+    r = await post({ body: { inquiryId: ID, kind: 'something-else' } });
+    m = sentMail();
+    check('an unknown kind is the ordinary confirmation, not a reminder', r.code === 200 && Boolean(m && /^Tu cita en /.test(m.subject) && /confirmó/.test(m.text)), m?.subject);
+
     console.error = realError;
-    console.log(failures ? `\n${failures} check(s) failed` : '\nall checks passed');
+    console.log(failures ?`\n${failures} check(s) failed` : '\nall checks passed');
     process.exit(failures ? 1 : 0);
 }
 
