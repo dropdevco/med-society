@@ -124,23 +124,40 @@ async function readDoctoralia(): Promise<DoctoraliaProfile | null> {
 
 // ── Google Places ────────────────────────────────────────────────────────────
 
+interface Place {
+  place_id?: string;
+  name?: string;
+  formatted_address?: string;
+  geometry?: { location?: { lat?: number; lng?: number } };
+  international_phone_number?: string;
+  website?: string;
+  rating?: number;
+  user_ratings_total?: number;
+}
+interface PlacesReply {
+  status?: string;
+  error_message?: string;
+  results?: Place[];
+  result?: Place;
+}
+
 interface GoogleHit {
   matchType: 'entity' | 'venue' | 'none';
   score: number;
   distance: number | null;
-  place: any | null;
+  place: Place | null;
 }
 
 async function places(kind: 'textsearch' | 'details', qs: Record<string, string>) {
   const url = `https://maps.googleapis.com/maps/api/place/${kind}/json?${new URLSearchParams({ ...qs, key: GOOGLE_KEY! })}`;
-  const json: any = await (await fetch(url)).json();
+  const json = (await (await fetch(url)).json()) as PlacesReply;
   if (json.status === 'OVER_QUERY_LIMIT' || json.status === 'REQUEST_DENIED') {
     throw new Error(`Places API ${json.status}: ${json.error_message ?? 'no detail'}`);
   }
   return json;
 }
 
-function best(results: any[], target: string, near: { lat: number; lng: number } | null) {
+function best(results: Place[], target: string, near: { lat: number; lng: number } | null) {
   let top: { placeId: string; score: number; distance: number | null } | null = null;
   for (const r of results ?? []) {
     const lat = r?.geometry?.location?.lat;
@@ -161,7 +178,7 @@ async function details(placeId: string) {
     place_id: placeId,
     fields: 'place_id,name,formatted_address,geometry,international_phone_number,website,rating,user_ratings_total',
   });
-  return json.status === 'OK' ? json.result : null;
+  return json.status === 'OK' ? (json.result ?? null) : null;
 }
 
 async function googleLookup(name: string, city: string, p: DoctoraliaProfile | null): Promise<GoogleHit> {
@@ -176,7 +193,7 @@ async function googleLookup(name: string, city: string, p: DoctoraliaProfile | n
     const qs: Record<string, string> = { query: q };
     if (near) Object.assign(qs, { location: `${near.lat},${near.lng}`, radius: '1500' });
     const json = await places('textsearch', qs);
-    return (json.results ?? []) as any[];
+    return json.results ?? [];
   };
 
   const own = best(await search(`${name}, ${where}`), name, near);
@@ -272,7 +289,7 @@ async function main() {
   const wanted = ['address', 'phone', 'email', 'website', 'imageUrl', 'galleryUrls', 'insurances', 'services', 'socials', 'reviewCount', 'googlePlaceId'];
   console.log('\n  Will fill:');
   for (const k of Object.keys(patch)) {
-    const v = patch[k] as any;
+    const v = patch[k];
     const shown = Array.isArray(v) ? `${v.length} item(s)` : k === 'phone' || k === 'email' ? `…${String(v).slice(-4)}` : typeof v === 'object' ? 'yes' : String(v).slice(0, 70);
     console.log(`    + ${k.padEnd(14)} ${shown}`);
   }
