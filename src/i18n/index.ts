@@ -17,7 +17,8 @@ i18n
         // Detection order: ?lng= → localStorage → browser language. `?lng=` is
         // first so a link in a patient e-mail (api/appointment-notify.ts
         // gettingHereLink) opens in the e-mail's language even on a phone set
-        // to the other one; it is then remembered like a toggle choice.
+        // to the other one; it is then remembered like a toggle choice, and
+        // dropLngFromAddress (below) removes it so a reload keeps the toggle.
         detection: {
             order: ['querystring', 'localStorage', 'navigator'],
             lookupQuerystring: 'lng',
@@ -28,6 +29,22 @@ i18n
             escapeValue: false, // React already escapes
         },
     });
+
+/**
+ * Take `?lng=` out of the address once the detector has read it (and saved it
+ * as the choice). Left in, it would win again on every reload and overwrite
+ * the patient's own toggle choice. Other parameters, the hash and the router's
+ * history state are kept; no navigation, no reload.
+ */
+export function dropLngFromAddress(win: Pick<Window, 'location' | 'history'> | undefined = typeof window === 'undefined' ? undefined : window): void {
+    if (!win?.location || !win.history?.replaceState) return;
+    const params = new URLSearchParams(win.location.search);
+    if (!params.has('lng')) return;
+    params.delete('lng');
+    const search = params.toString();
+    win.history.replaceState(win.history.state, '', `${win.location.pathname}${search ? `?${search}` : ''}${win.location.hash}`);
+}
+dropLngFromAddress();
 
 /**
  * Keep `<html lang>` in step with the UI language. index.html ships "en", and

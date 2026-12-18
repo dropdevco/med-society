@@ -307,13 +307,33 @@ async function main() {
         const store = new Map<string, string>();
         const g = globalThis as Record<string, unknown>;
         g.localStorage = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v), removeItem: (k: string) => void store.delete(k) };
-        g.window = { location: { search: '?region=sandiego-tijuana&lng=es', hash: '', pathname: '/getting-here' }, localStorage: g.localStorage };
+        // history.replaceState stub: like a browser, it changes the address without a reload.
+        const loc = { search: '?region=sandiego-tijuana&lng=es', hash: '#airports', pathname: '/getting-here' };
+        const routerState = { usr: null, key: 'abc', idx: 0 };
+        let replacedWithState: unknown = 'not called';
+        const history = {
+            state: routerState as unknown,
+            replaceState(state: unknown, _title: string, url: string) {
+                replacedWithState = state;
+                history.state = state;
+                const u = new URL(url, 'https://medsociety.one');
+                loc.pathname = u.pathname; loc.search = u.search; loc.hash = u.hash;
+            },
+        };
+        g.window = { location: loc, history, localStorage: g.localStorage };
         Object.defineProperty(globalThis, 'navigator', { value: { language: 'en-US', languages: ['en-US', 'en'], userAgent: 'selftest' }, configurable: true });
         const i18n = (await import('../src/i18n/index')).default;
+        const detectNow = () => { const d = i18n.services.languageDetector.detect(); return Array.isArray(d) ? d[0] : d; };
         check('?lng=es on an English phone opens the page in Spanish', i18n.resolvedLanguage === 'es', { language: i18n.language, resolved: i18n.resolvedLanguage });
-        (g.window as { location: { search: string } }).location.search = '?region=sandiego-tijuana&lng=en';
-        const detected = i18n.services.languageDetector.detect();
-        check('?lng=en opens it in English', (Array.isArray(detected) ? detected[0] : detected) === 'en', detected);
+        check('once read, lng is taken out of the address; region, path, hash and router state stay', loc.search === '?region=sandiego-tijuana' && loc.pathname === '/getting-here' && loc.hash === '#airports' && replacedWithState === routerState, { ...loc, replacedWithState });
+        check('a reload with no toggle press stays Spanish (the choice was saved before lng was removed)', store.get('medsociety-language') === 'es' && detectNow() === 'es', { saved: store.get('medsociety-language'), detected: detectNow() });
+        // The patient presses the English toggle, then the tab reloads.
+        await i18n.changeLanguage('en');
+        check('?lng=es, switch to English, reload: the page stays English', detectNow() === 'en' && store.get('medsociety-language') === 'en', { detected: detectNow(), saved: store.get('medsociety-language'), search: loc.search });
+        loc.search = '?region=sandiego-tijuana&lng=es';
+        check('a new e-mail link with ?lng=es still opens in Spanish', detectNow() === 'es', detectNow());
+        loc.search = '?region=sandiego-tijuana&lng=en';
+        check('?lng=en opens it in English', detectNow() === 'en', detectNow());
     }
 
     console.error = realError;
