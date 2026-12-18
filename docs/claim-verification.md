@@ -71,11 +71,29 @@ When every rule passes, the claim is approved without a person: a Mexican doctor
 | `shadow` | Each submitted claim is judged and the verdict recorded; nothing is granted. The claim shows what the rules would have done |
 | `on` | Claims that pass are approved at once, up to `CLAIM_AUTO_DAILY_CAP` (default 10) a day; the rest wait here |
 
-`CLAIM_DOC_READ=on` (separate flag, off) also has Claude read the photo ID and cédula document of a claim that passes every other rule, and holds the claim unless the registry doctor's name is on both, the cédula number matches, and the ID looks like an unedited, unexpired original. Only booleans are kept. It sends ID photos to Anthropic, so the claim form's privacy sentence and the privacy notice must change first (open question E10). Needs `ANTHROPIC_API_KEY`. Details in the ADR.
+`CLAIM_DOC_READ=on` (separate flag, off) also has Claude read the photo ID and cédula document of a claim that passes every other rule, and holds the claim unless the registry doctor's name is on both, the cédula number matches, and the ID looks like an unedited, unexpired original. Only booleans are kept. It sends ID photos to Anthropic, so the claim form's privacy sentence and the privacy notice must change first (open question E10; drafts below). Needs `ANTHROPIC_API_KEY`. Details in the ADR.
 
 For an auto-approved claim the team gets a "Claim auto-approved" e-mail and the claim appears under **Auto-approved, to audit**. Open it, look at the photo ID, then **Mark audited**, or **Undo approval** with a reason. Undo removes the claimant's access and puts the claim back in *To review*; it is never auto-approved again, and the claimant hears from you only when you decide it.
 
 Tests: `npx tsx scripts/claim-auto-selftest.ts` (no network) and `bash supabase/tests/claim-auto/run.sh` (throwaway Postgres).
+
+### Wording for when document reading is on (draft, not live)
+
+The claim form's privacy line (`account.claimDocsPrivacy` in `src/i18n/locales/en.json` and `es.json`) is true today and stays as it is while `CLAIM_DOC_READ` is off. Change it, and the privacy policy, in the same release that turns reading on, never before or after. Both drafts need a lawyer's check (LFPDPPP) and the answer to open question E10 (how long Anthropic keeps the files); the bracketed parts are placeholders.
+
+**Claim form, under the upload fields**
+
+> EN: Documents go to a private store that only our verification team can open. To approve claims faster, an AI service (Anthropic) may read your ID and cédula to check that the name and cédula number match the listing; we keep only whether they matched. Documents are used only to verify this claim.
+
+> ES: Los documentos se guardan en un almacenamiento privado que solo nuestro equipo de verificación puede abrir. Para aprobar las solicitudes más rápido, un servicio de IA (Anthropic) puede leer tu identificación y tu cédula para comprobar que el nombre y el número de cédula coinciden con el perfil; solo guardamos si coincidieron. Los documentos solo se usan para verificar esta solicitud.
+
+**Privacy policy, new paragraph (the page at `PRIVACY_URL`, not in this repository)**
+
+> EN: **Claiming a profile.** When a doctor claims a profile on MedSociety, we ask for a photo ID and their cédula profesional (or degree) to confirm they are the doctor named on it. The files are kept in a private store that only our verification team can open, for [retention period, e.g. 90 days after the decision]. To decide some claims faster, we send these two documents to Anthropic, PBC (United States), which processes them on our behalf and only on our instructions, to read the name, the cédula number and whether the ID looks valid. Anthropic does not use them to train its models and keeps them for [Anthropic's retention, per E10]. We keep only the yes-or-no result of each check, not the details read from the document. A claim the system approves is checked again by our team, and any claim can be reviewed by a person if you ask. To exercise your ARCO rights, write to [privacy contact address].
+
+> ES: **Reclamar un perfil.** Cuando un médico reclama un perfil en MedSociety, le pedimos una identificación oficial con foto y su cédula profesional (o título) para confirmar que es el médico del perfil. Los archivos se guardan en un almacenamiento privado que solo nuestro equipo de verificación puede abrir, durante [plazo de conservación, p. ej. 90 días después de la decisión]. Para resolver algunas solicitudes más rápido, enviamos estos dos documentos a Anthropic, PBC (Estados Unidos), que los trata por nuestra cuenta y solo según nuestras instrucciones, para leer el nombre, el número de cédula y si la identificación parece válida. Anthropic no los usa para entrenar sus modelos y los conserva durante [plazo de Anthropic, según E10]. Solo guardamos el resultado de sí o no de cada comprobación, no los datos leídos del documento. Una solicitud que el sistema aprueba la vuelve a revisar nuestro equipo, y cualquier solicitud puede revisarla una persona si lo pides. Para ejercer tus derechos ARCO, escribe a [correo de privacidad].
+
+Before using these, check that each sentence is still true: "does not use them to train its models" depends on Anthropic's commercial terms for our account (E10); "checked again by our team" depends on the audit list being worked; "only the two documents" matches `claim_auto_documents` (government ID and cédula files only).
 
 ## Not built yet
 
