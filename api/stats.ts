@@ -43,6 +43,8 @@
  */
 import { timingSafeEqual } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { hasSpecialty } from '../shared/filters.js';
+import { FALLBACK_PRIOR, ratingOf, shrunkScore } from '../shared/rating.js';
 
 type Req = IncomingMessage & { body?: unknown };
 type Res = ServerResponse & {
@@ -574,20 +576,65 @@ export function pastDay(lists: { uncontacted: ChaseRow[]; clinicSilent: ChaseRow
 }
 
 /**
- * Up to two other listings for a patient whose clinic has not answered in a
- * day: same region and at least one specialty in common with the listing they
- * asked, not a hotel, and not in `skip` (the listing asked and every other
- * listing that is itself a day late with a patient). Most specialties in common
- * first, then rating, then review count, then name, so the same rows give the
- * same pick every day. Paid tier plays no part.
+ * The specialty an offered listing must carry: the listing's main one
+ * (`specialty[1]` in SQL, the first tag), except that 'general' gives way to
+ * any other tag, so a `{general,pediatrics}` listing needs a pediatrician and
+ * not any GP. Null when the listing has no specialty usable in a query.
  */
-export function alternatives(asked: AltListing, pool: AltListing[], skip: ReadonlySet<string>, n = ALTERNATIVES): AltListing[] {
+export function mainSpecialty(asked: Pick<AltListing, 'specialty'>): string | null {
+    const tags = (asked.specialty ?? []).filter((s) => SPECIALTY_KEY.test(s));
+    return tags.find((s) => s !== 'general') ?? tags[0] ?? null;
+}
+
+/** The shared rating rules want numbers; provider_list may hold null (never rated) or a numeric string. */
+const rated = (p: AltListing) => ({ rating: Number(p.rating ?? 0), reviewCount: Number(p.reviewCount ?? 0) });
+
+/**
+ * Up to two other listings for a patient whose clinic has not answered in a
+ * day: same region, carrying the main specialty of the listing they asked
+ * (see mainSpecialty; Dentist also finds orthodontists, as on the site), not a
+ * hotel, and not in `skip` (the listing asked and every other listing that is
+ * itself a day late with a patient). Most specialties in common first, then the
+ * site's confidence-weighted rating (shared/rating.ts), then review count, name
+ * and id, so the same rows give the same pick every day. Paid tier plays no part.
+ *
+ * The prior is FALLBACK_PRIOR, the directory-wide mean the site shrinks toward,
+ * not the pool's own mean: a pool is one specialty in one region and mostly
+ * 5.0, and shrinking toward 5.0 would leave a 5.0 from one review on top again.
+ */
+export function alternatives(asked: AltListing, pool: AltListing[], skip: ReadonlySet<string>, n = ALTERNATIVES, prior = FALLBACK_PRIOR): AltListing[] {
+    const need = mainSpecialty(asked);
+    if (!need) return [];
     const want = new Set(asked.specialty ?? []);
     const shared = (p: AltListing) => (p.specialty ?? []).filter((s) => want.has(s)).length;
+    const score = new Map(pool.map((p) => [p.id, shrunkScore(rated(p), prior)]));
     return pool
-        .filter((p) => p.region === asked.region && p.kind !== 'stay' && !skip.has(p.id) && p.id !== asked.id && shared(p) > 0)
-        .sort((a, b) => shared(b) - shared(a) || (b.rating ?? -1) - (a.rating ?? -1) || (b.reviewCount ?? 0) - (a.reviewCount ?? 0) || a.name.localeCompare(b.name))
+        .filter((p) => p.region === asked.region && p.kind !== 'stay' && !skip.has(p.id) && p.id !== asked.id
+            && hasSpecialty({ specialty: p.specialty ?? [] }, need))
+        .sort((a, b) => shared(b) - shared(a) || score.get(b.id)! - score.get(a.id)!
+            || rated(b).reviewCount - rated(a).reviewCount || a.name.localeCompare(b.name) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
         .slice(0, n);
+}
+
+/** The pool query asks for these tags: Dentist also finds orthodontists, as hasSpecialty does. */
+export const poolTags = (need: string): string[] => need === 'dentist' ? ['dentist', 'orthodontist'] : [need];
+/** Rows per pool request, read in id order until a short page, so no listing is ever cut. */
+export const POOL_PAGE = 1000;
+/** A guard against a runaway loop: more pages than this is an error, not a silent cut. */
+const POOL_MAX_PAGES = 20;
+
+/** Every live listing in a region carrying one of `tags`, in id order, read page by page. */
+async function readPool(region: string, tags: string[]): Promise<AltListing[]> {
+    const out: AltListing[] = [];
+    for (let after = '', pages = 0; ; pages++) {
+        if (pages === POOL_MAX_PAGES) throw new Error(`pool ${region}/${tags[0]} has more than ${POOL_PAGE * POOL_MAX_PAGES} listings`);
+        const next = await db<AltListing[]>(`provider_list?select=${ALT_COLUMNS}&region=eq.${encodeURIComponent(region)}`
+            + `&specialty=ov.%7B${tags.join(',')}%7D${after ? `&id=gt.${after}` : ''}&order=id.asc&limit=${POOL_PAGE}`);
+        out.push(...next);
+        if (next.length < POOL_PAGE) return out;
+        after = next[next.length - 1].id;
+        if (!UUID.test(after)) throw new Error('pool page ended on a row with no id');
+    }
 }
 
 /**
@@ -599,25 +646,25 @@ export type Offers = { byQuestion: Map<string, AltListing[] | 'gone'> } | { erro
 
 const SPECIALTY_KEY = /^[a-z][a-z0-9_]*$/;
 
-/** Reads the listings asked, then one pool per region with any of their specialties (best rated first). */
+/** Reads the listings asked, then, once per region and main specialty, every listing that could be offered. */
 async function lookUpOffers(late: ChaseRow[]): Promise<Offers> {
     try {
         const ids = [...new Set(late.map((r) => r.provider_id).filter((id): id is string => !!id && UUID.test(id)))];
         const asked = ids.length ? await db<AltListing[]>(`provider_list?select=${ALT_COLUMNS}&id=in.(${ids.join(',')})`) : [];
         const byId = new Map(asked.map((p) => [p.id, p]));
+        const poolKey = (p: AltListing) => { const need = mainSpecialty(p); return p.region && need ? `${p.region}|${need}` : null; };
         const pools = new Map<string, AltListing[]>();
-        for (const region of new Set(asked.map((p) => p.region).filter((x): x is string => !!x))) {
-            const specs = [...new Set(asked.filter((p) => p.region === region).flatMap((p) => p.specialty ?? []))].filter((s) => SPECIALTY_KEY.test(s));
-            pools.set(region, specs.length
-                ? await db<AltListing[]>(`provider_list?select=${ALT_COLUMNS}&region=eq.${encodeURIComponent(region)}&specialty=ov.%7B${specs.join(',')}%7D&order=rating.desc.nullslast&limit=500`)
-                : []);
+        for (const p of asked) {
+            const key = poolKey(p);
+            if (key && !pools.has(key)) pools.set(key, await readPool(p.region!, poolTags(mainSpecialty(p)!)));
         }
         // Listings that are themselves a day late with a patient are not offered.
         const skip = new Set(late.map((r) => r.provider_id).filter((id): id is string => !!id));
         const byQuestion = new Map<string, AltListing[] | 'gone'>();
         for (const r of late) {
             const a = r.provider_id ? byId.get(r.provider_id) : undefined;
-            byQuestion.set(r.id, a ? alternatives(a, pools.get(a.region ?? '') ?? [], skip) : 'gone');
+            const key = a && poolKey(a);
+            byQuestion.set(r.id, a ? alternatives(a, key ? pools.get(key) ?? [] : [], skip) : 'gone');
         }
         return { byQuestion };
     } catch (e) {
@@ -638,7 +685,8 @@ export function offersText(late: ChaseRow[], offers: Offers, now: number): strin
         if (alts === 'gone' || alts === undefined) return `${title}\n   · the listing is no longer live, so there is no specialty to match; search the directory`;
         if (alts.length === 0) return `${title}\n   · no other live listing with the same specialty in this region`;
         return [title, ...alts.map((p) => {
-            const stars = p.rating && p.reviewCount ? `, ${Number(p.rating).toFixed(1)} stars from ${p.reviewCount} ${p.reviewCount === 1 ? 'review' : 'reviews'}` : '';
+            const r = ratingOf(rated(p)), c = rated(p).reviewCount;
+            const stars = r !== null ? `, ${r.toFixed(1)} stars from ${c} ${c === 1 ? 'review' : 'reviews'}` : '';
             return `   · ${p.name}${stars}: ${SITE}/providers/${p.id}`;
         })].join('\n');
     });

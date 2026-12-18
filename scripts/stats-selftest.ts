@@ -6,7 +6,7 @@
  *   npx tsx scripts/stats-selftest.ts
  */
 import handler, {
-    aggregateDemand, aggregateProviderEvents, alternatives, chaseLists, chaseMail, isoWeek, localHour, offersText, pastDay, reportMail, utcDay,
+    aggregateDemand, aggregateProviderEvents, alternatives, chaseLists, chaseMail, isoWeek, localHour, mainSpecialty, offersText, pastDay, POOL_PAGE, reportMail, utcDay,
     type AltListing, type ChaseRow, type ImpressionRow, type ProfileEventRow, type SearchRow, type StatsPayload,
 } from '../api/stats';
 import { classifyVisit } from '../src/lib/attribution';
@@ -168,7 +168,7 @@ check('featured: benchmark', wm.text.includes('80%'));
     const L = (n: number, name: string, specialty: string[], extra: Partial<AltListing> = {}): AltListing => ({
         id: P(n), name, specialty, region: 'sandiego-tijuana', rating: null, reviewCount: null, kind: null, ...extra,
     });
-    const LISTINGS: AltListing[] = [
+    let LISTINGS: AltListing[] = [
         L(1, 'Clinica Nadie', ['dentist', 'orthodontist']),                                        // the one asked, a day late
         L(2, 'Dental Alta', ['dentist'], { rating: 4.9, reviewCount: 10 }),
         L(3, 'Orto y Dental', ['dentist', 'orthodontist'], { rating: 4.0, reviewCount: 3 }),     // two specialties in common: first
@@ -200,8 +200,15 @@ check('featured: benchmark', wm.text.includes('80%'));
             queries.push(d);
             if (listingsFail) return new Response('{"message":"boom"}', { status: 503 });
             const ids = /id=in\.\(([^)]*)\)/.exec(d)?.[1].split(',');
-            // The pool query is answered with every listing: the region, hotel and specialty rules are the code's to apply.
-            return new Response(JSON.stringify(ids ? LISTINGS.filter((p) => ids.includes(p.id)) : LISTINGS), { status: 200 });
+            if (ids) return new Response(JSON.stringify(LISTINGS.filter((p) => ids.includes(p.id))), { status: 200 });
+            // A pool query: region, hotel and specialty rules are the code's to apply, but limit, id=gt. and
+            // order=id.asc are honoured as PostgREST would. Any other order is left in storage order, as
+            // Postgres may when most ratings tie at 5.0.
+            const after = /[&?]id=gt\.([^&]*)/.exec(d)?.[1];
+            const limit = Number(/[&?]limit=(\d+)/.exec(d)?.[1] ?? Infinity);
+            let rows = d.includes('order=id.asc') ? [...LISTINGS].sort((a, b) => (a.id < b.id ? -1 : 1)) : LISTINGS;
+            if (after) rows = rows.filter((p) => p.id > after);
+            return new Response(JSON.stringify(rows.slice(0, limit)), { status: 200 });
         }
         if (u === 'https://api.resend.com/emails') { sent.push(JSON.parse(String(init?.body))); return new Response('{}', { status: 200 }); }
         throw new Error(`unexpected fetch ${u}`);
@@ -222,9 +229,9 @@ check('featured: benchmark', wm.text.includes('80%'));
     check('chase dry run: counts, sends nothing', dry.code === 200 && dry.team.waiting === 1 && dry.team.clinic_silent === 1 && sent.length === 0, dry);
     check('chase reads new and contacted questions only', queries[0]?.includes('status=in.(new,contacted)') && queries[0]?.includes('replied_at') && queries[0]?.includes('contacted_at'), queries[0]);
     check('dry run counts the day-late patient and the one offered other clinics', dry.team.past_24h === 1 && dry.team.offered === 1, dry.team);
-    check('reads the listing asked by id, then one pool for its region and specialties',
+    check('reads the listing asked by id, then the whole pool for its region and main specialty, in id order',
         queries[1] === `https://db.test/rest/v1/provider_list?select=id,name,specialty,region,rating,reviewCount,kind&id=in.(${P(1)})`
-        && queries[2] === 'https://db.test/rest/v1/provider_list?select=id,name,specialty,region,rating,reviewCount,kind&region=eq.sandiego-tijuana&specialty=ov.{dentist,orthodontist}&order=rating.desc.nullslast&limit=500'
+        && queries[2] === `https://db.test/rest/v1/provider_list?select=id,name,specialty,region,rating,reviewCount,kind&region=eq.sandiego-tijuana&specialty=ov.{dentist,orthodontist}&order=id.asc&limit=${POOL_PAGE}`
         && queries.length === 3, queries.slice(1));
 
     const live = await call('');
@@ -278,6 +285,27 @@ check('featured: benchmark', wm.text.includes('80%'));
         sent[0]?.text.startsWith(`${before}\n\n———\n\n1 patient has had no answer`) && sent[0]?.subject === '1 patient inquiry is waiting'
         && sent[0]?.text.includes('Clinica Redondeo — question sent 30h ago\n   · the listing is no longer live, so there is no specialty to match; search the directory'), sent[0]);
 
+    {
+        // A pool bigger than one page: 1,200 dentists with one 5.0 review each, stored first, and the
+        // clinic with 800 reviews stored last. Every page must be read, so it is still found.
+        const saved = LISTINGS;
+        LISTINGS = [
+            L(1, 'Clinica Nadie', ['dentist']),
+            ...Array.from({ length: 1200 }, (_, i) => L(2000 + i, `Dental Uno ${i}`, ['dentist'], { rating: 5, reviewCount: 1 })),
+            L(9999, 'Dental Grande', ['dentist'], { rating: 4.9, reviewCount: 800 }),
+        ];
+        served = [ALL[0]];
+        sent.length = 0;
+        queries.length = 0;
+        await call('');
+        LISTINGS = saved;
+        const pages = queries.filter((q) => q.includes('region=eq.'));
+        check('pool over one page: every page is read in id order, and the best-reviewed clinic is offered first',
+            pages.length === 2 && pages[1].includes(`&id=gt.${P(2000 + POOL_PAGE - 2)}&order=id.asc`)
+            && !!sent[0]?.text.includes('Clinica Nadie — question sent 30h ago, patient writes in Spanish\n   · Dental Grande, 4.9 stars from 800 reviews'),
+            { pages, text: sent[0]?.text });
+    }
+
     served = [ALL[1], ALL[3], ALL[7]];
     sent.length = 0;
     const quiet = await call('');
@@ -317,6 +345,18 @@ check('featured: benchmark', wm.text.includes('80%'));
         check('alternatives: no specialty on the listing asked, nothing offered', alternatives({ ...asked, specialty: null }, LISTINGS, new Set()).length === 0);
         check('alternatives: unrated listings come after rated ones',
             alternatives(asked, [L(8, 'Sin Nota', ['dentist']), L(9, 'Con Nota', ['dentist'], { rating: 2, reviewCount: 1 })], new Set()).map((p) => p.name).join(',') === 'Con Nota,Sin Nota');
+        check('alternatives: 4.9 stars from 300 reviews ranks above 5.0 from one (shared/rating.ts)',
+            alternatives(L(10, 'Pedida', ['dentist']), [L(11, 'Una Resena', ['dentist'], { rating: 5, reviewCount: 1 }), L(12, 'Trescientas', ['dentist'], { rating: 4.9, reviewCount: 300 })], new Set())
+                .map((p) => p.name).join(',') === 'Trescientas,Una Resena');
+        const kids = L(20, 'Pediatra Asked', ['general', 'pediatrics']);
+        const kidsPool = [L(21, 'Medico General', ['general'], { rating: 5, reviewCount: 900 }), L(22, 'Pediatra Uno', ['pediatrics'], { rating: 4.5, reviewCount: 4 })];
+        check('alternatives: a {general,pediatrics} listing asked is offered a pediatrician, never a plain GP',
+            alternatives(kids, kidsPool, new Set()).map((p) => p.name).join(',') === 'Pediatra Uno', alternatives(kids, kidsPool, new Set()).map((p) => p.name));
+        check('mainSpecialty: the first tag, but general gives way to any other; general alone stays general',
+            mainSpecialty(kids) === 'pediatrics' && mainSpecialty(L(23, 'x', ['cardiologist', 'general'])) === 'cardiologist'
+            && mainSpecialty(L(24, 'x', ['general'])) === 'general' && mainSpecialty(L(25, 'x', [])) === null);
+        check('alternatives: an orthodontist-only listing still counts as a dentist, as on the site',
+            alternatives(L(26, 'Pedida', ['dentist']), [L(27, 'Solo Orto', ['orthodontist'])], new Set()).map((p) => p.name).join(',') === 'Solo Orto');
         const none = offersText([n26], { byQuestion: new Map([['n26', []]]) }, now);
         check('offersText: says plainly when there is no other listing', none.includes('Nueva 26 — question sent 26h ago\n   · no other live listing with the same specialty in this region'), none);
     }
