@@ -19,7 +19,8 @@
  * saving, and confirms. `{ inquiryId, kind: "reminder" }` sends the same
  * details again as a reminder (the admin presses "Send a reminder", best the
  * day before); it is refused with 409 past_date once the day has passed on the
- * clinic's clock. Both kinds link the region's travel guide (/getting-here).
+ * clinic's clock, and with 409 closed for a closed request. Both kinds link
+ * the region's travel guide (/getting-here), in the e-mail's language.
  * A wrong date is fixed by saving the right one and
  * sending again; the e-mail says to reply if anything is off.
  *
@@ -171,10 +172,12 @@ export function mapsLink(address: string): string {
 /**
  * The site's travel guide for the clinic's region (src/pages/GettingHerePage.tsx):
  * which crossing, what to bring. Null when the region is unknown, so a patient
- * is never sent to the wrong city's guide.
+ * is never sent to the wrong city's guide. `lng` opens the page in the
+ * e-mail's language (src/i18n/index.ts reads it before the phone's own), so a
+ * Spanish e-mail never lands on an English guide; the toggle still works.
  */
-export function gettingHereLink(region: string | null | undefined, site = SITE): string | null {
-    return region && Object.hasOwn(TIME_CITY, region) ? `${site}/getting-here?region=${region}` : null;
+export function gettingHereLink(region: string | null | undefined, language: 'es' | 'en', site = SITE): string | null {
+    return region && Object.hasOwn(TIME_CITY, region) ? `${site}/getting-here?region=${region}&lng=${language}` : null;
 }
 
 /**
@@ -216,7 +219,7 @@ export function renderAppointmentEmail(a: Appointment, site = SITE, kind: MailKi
         ? (es ? 'Te recordamos tu cita. Estos son los datos:' : 'A reminder of your appointment. Here are the details:')
         : (es ? `La clínica confirmó tu cita. Estos son los datos:` : `The clinic confirmed your appointment. Here are the details:`);
     const tz = timeZoneLine(a.region, a.language);
-    const guide = gettingHereLink(a.region, site);
+    const guide = gettingHereLink(a.region, a.language, site);
     const guideLine = es ? 'Cómo llegar, por dónde cruzar y qué llevar:' : 'How to get there, where to cross and what to bring:';
     const outro = reminder
         ? (es
@@ -285,6 +288,7 @@ interface InquiryRecord {
     patient_name: string; contact: string | null; contact_kind: string | null; language: string | null;
     user_id: string | null; provider_id: string | null; provider_name: string | null;
     appointment_on: string | null; appointment_time: string | null; appointment_note: string | null;
+    status?: string | null;
 }
 
 async function serviceGet<T>(c: Cfg, path: string): Promise<T | null> {
@@ -325,7 +329,7 @@ export default async function handler(req: Req, res: Res) {
     if (!UUID.test(id)) return res.status(400).json({ ok: false, error: 'bad_id' });
     const kind: MailKind = body.kind === 'reminder' ? 'reminder' : 'confirm';
 
-    const cols = 'patient_name,contact,contact_kind,language,user_id,provider_id,provider_name,appointment_on,appointment_time,appointment_note';
+    const cols = 'patient_name,contact,contact_kind,language,user_id,provider_id,provider_name,appointment_on,appointment_time,appointment_note,status';
     const rows = await serviceGet<InquiryRecord[]>(c, `/rest/v1/patient_inquiries?select=${cols}&id=eq.${id}&limit=1`);
     const row = rows?.[0];
     if (!row) return res.status(404).json({ ok: false, error: 'not_found' });
@@ -352,6 +356,8 @@ export default async function handler(req: Req, res: Res) {
 
     // A reminder of a visit that has already happened would only confuse the patient.
     if (kind === 'reminder' && row.appointment_on < clinicToday(region)) return res.status(409).json({ ok: false, error: 'past_date' });
+    // Nor of a request the team has closed (the button is hidden there too).
+    if (kind === 'reminder' && row.status === 'closed') return res.status(409).json({ ok: false, error: 'closed' });
 
     const mail = renderAppointmentEmail({
         patientName: row.patient_name,

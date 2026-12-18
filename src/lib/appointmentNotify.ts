@@ -28,6 +28,7 @@ export async function emailAppointment(inquiryId: string, kind: 'confirm' | 'rem
 const APPOINTMENT_ERRORS: Record<string, string> = {
     no_date: 'Save a date first, then send.',
     past_date: "This appointment day has already passed on the clinic's clock. No reminder was sent.",
+    closed: 'This request is closed, so no reminder was sent. Reopen it first if the visit is still on.',
     no_email: 'This patient left only a phone number and their account has no confirmed e-mail. Call or message them instead.',
     admins_only: 'Only admins can send this.',
     not_signed_in: 'Sign in again, then retry.',

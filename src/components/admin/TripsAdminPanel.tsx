@@ -4,6 +4,7 @@ import { Card } from './charts';
 import { Select } from '../form/Select';
 import { confirmDialog } from '../form/confirm';
 import { emailAppointment } from '../../lib/appointmentNotify';
+import { ADMIN_REQUESTS_LIMIT, localDay, requestView, type RequestFilter } from '../../utils/adminRequestView';
 
 /**
  * My trips, T4 (migration 0065). The team records the appointment date a
@@ -13,20 +14,16 @@ import { emailAppointment } from '../../lib/appointmentNotify';
 export function TripRequestsPanel() {
     const [list, setList] = useState<AdminRequest[] | null>(null);
     const [error, setError] = useState('');
-    const [filter, setFilter] = useState<'open' | 'soon' | 'all'>('open');
+    const [filter, setFilter] = useState<RequestFilter>('open');
     const [notice, setNotice] = useState('');
     const load = useCallback(() => adminRequests().then(setList, (e: Error) => setError(e.message)), []);
     useEffect(() => { void load(); }, [load]);
-    const [today, tomorrow] = [localDay(0), localDay(1)];
-    const shown = (list ?? []).filter((r) => filter === 'all'
-        || (filter === 'soon'
-            ? r.status !== 'closed' && (r.appointment_on === today || r.appointment_on === tomorrow)
-            : !r.appointment_on && r.status !== 'closed'));
+    const { shown, maybeIncomplete } = requestView(list ?? [], filter);
     return (
         <div className="adm-stack">
             <div className="adm-tools">
                 <label className="adm-sel">Show
-                    <Select value={filter} onChange={(v) => setFilter(v as 'open' | 'soon' | 'all')}>
+                    <Select value={filter} onChange={(v) => setFilter(v as RequestFilter)}>
                         <option value="open">Waiting for a date</option><option value="soon">Visits today or tomorrow</option><option value="all">All recent requests</option>
                     </Select>
                 </label>
@@ -36,6 +33,11 @@ export function TripRequestsPanel() {
             </div>
             {error && <p className="adm-err" role="alert">{error}</p>}
             {notice && <p className="adm-empty" role="status">{notice}</p>}
+            {maybeIncomplete && (
+                <p className="adm-err" role="status">
+                    Only the {ADMIN_REQUESTS_LIMIT} newest requests are loaded, so older requests are not checked here. A patient who wrote before them may have a visit soon and not be listed.
+                </p>
+            )}
             <Card title="Patient requests" wide>
                 {list === null ? <p className="adm-empty">Loading…</p> : shown.length === 0 ? <p className="adm-empty">Nothing here.</p> : shown.map((r) => (
                     <RequestRow key={r.id} r={r} onSaved={(n) => { setNotice(n ?? ''); void load(); }} />
@@ -43,11 +45,6 @@ export function TripRequestsPanel() {
             </Card>
         </div>
     );
-}
-
-/** The browser's date, `days` from today, as YYYY-MM-DD (the format the date fields store). */
-function localDay(days: number): string {
-    return new Date(Date.now() + days * 864e5).toLocaleDateString('en-CA');
 }
 
 function RequestRow({ r, onSaved }: { r: AdminRequest; onSaved: (notice?: string) => void }) {

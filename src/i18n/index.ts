@@ -14,9 +14,13 @@ i18n
         },
         fallbackLng: 'en',
         supportedLngs: ['en', 'es'],
-        // Detection order: localStorage → browser language
+        // Detection order: ?lng= → localStorage → browser language. `?lng=` is
+        // first so a link in a patient e-mail (api/appointment-notify.ts
+        // gettingHereLink) opens in the e-mail's language even on a phone set
+        // to the other one; it is then remembered like a toggle choice.
         detection: {
-            order: ['localStorage', 'navigator'],
+            order: ['querystring', 'localStorage', 'navigator'],
+            lookupQuerystring: 'lng',
             caches: ['localStorage'],
             lookupLocalStorage: 'medsociety-language',
         },
