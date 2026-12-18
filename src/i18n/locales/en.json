@@ -164,6 +164,7 @@
     "visitWebsite": "Visit Website",
     "services": "Services & prices",
     "servicesMore": "+{{count}} more",
+    "insuranceDisclaimer": "Coverage varies by service and location. Confirm with the doctor or clinic before your visit.",
     "servicePriceFrom": "from {{price}}",
     "servicePrice": "{{price}}",
     "serviceFree": "Free",
