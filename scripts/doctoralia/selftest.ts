@@ -1,5 +1,5 @@
 /** Sanity checks for the dedupe helpers. Run: npx tsx scripts/doctoralia/selftest.ts */
-import { normName, nameSimilarity, distanceMeters, parsePrice } from './load';
+import { normName, nameSimilarity, distanceMeters, parsePrice, ownWebsite } from './load';
 
 const cases: [string, unknown, unknown][] = [
   ['normName strips titles', normName('Dra. Viridiana Alderete Aguilar'), 'viridiana alderete aguilar'],
@@ -17,6 +17,13 @@ const cases: [string, unknown, unknown][] = [
   ['accented clinic matches', nameSimilarity('Hospital Ángeles Ciudad Juárez', 'Hospital Angeles Ciudad Juarez') >= 0.95, true],
   ['shortened clinic matches', nameSimilarity('Star Médica Ciudad Juárez', 'Star Medica Juarez') >= 0.65, true],
   ['unrelated dentists do not', nameSimilarity('Dentalia Juárez', 'Ortodoncia del Valle') < 0.3, true],
+
+  // one.ts: a directory or social page is not a doctor's own website.
+  ['own site is kept', ownWebsite('https://www.drgaray.mx/contacto'), true],
+  ['doctoralia profile is not a site', ownWebsite('https://www.doctoralia.com.mx/perfil/x?utm_source=google'), false],
+  ['facebook page is not a site', ownWebsite('https://www.facebook.com/Dr.X'), false],
+  ['junk is not a site', ownWebsite('not a url'), false],
+  ['empty is not a site', ownWebsite(null), false],
 ];
 
 let failed = 0;

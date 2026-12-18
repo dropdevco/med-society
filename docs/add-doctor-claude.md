@@ -78,6 +78,13 @@ Duplicates: every listing the lookup returns is shown, including a weak name mat
 | `npm run add-doctor-connector:selftest` | no network: refusals, missing details, the confirm step, the key never shown or logged, and that the copied rules match the page |
 | `bash supabase/tests/add-doctor-connector/run.sh` | the SQL (0068 to 0071) in a throwaway Postgres, with made-up people: key hashing, revoke, expiry, losing admin, limits, no leak of the caller, the specialty list. Needs Docker |
 
+## After the listing exists: fill it
+
+The connector only creates the listing from what was said. It cannot read
+Doctoralia and does not try. A person running Claude Code on the repository
+then fills it with `scripts/doctoralia/one.ts` (see [add-doctor.md](add-doctor.md#fill-it-photo-address-phone-services-insurers-reviews)),
+so the claim link opens on a complete page.
+
 ## To switch it on
 
 Nothing here has happened yet; each step needs the owner's go-ahead.

@@ -58,6 +58,11 @@ A Claude Team or Enterprise plan gives every member the same connector credentia
 
 **Answer:** 
 
+### A3 · May we read Doctoralia profiles when adding a doctor?
+The importer in `scripts/doctoralia/` read Doctoralia for most of our listings, and its README says the terms of service prohibit automated extraction ("a business decision"). [ADR 0002](adr/0002-source-access-policy.md) says to read a source only with recorded permission, and none is recorded for Doctoralia. On 17 Dec the owner said yes to opening one doctor's profile to fill a hand-made listing (`scripts/doctoralia/one.ts`). Open: record a standing answer (and an entry in `docs/sources/README.md`), or keep asking each time. Also: should the `verified` and `licensed` flags be set from a licence number printed on a Doctoralia profile, as the bulk import does (ADR 0005)? *Since 17 Dec.*
+
+**Answer:** 
+
 ## Elsewhere
 
 These come from earlier notes and may be out of date: check before acting.

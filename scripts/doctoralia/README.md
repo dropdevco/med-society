@@ -86,6 +86,22 @@ parser fix never needs a re-scrape: move `out/tijuana/profiles.jsonl` aside and 
 `npx tsx scripts/doctoralia/tijuana-selftest.ts` checks the parser against saved
 Tijuana pages (`TIJUANA_SAMPLES=<dir>`) plus a regression over cached Juárez pages.
 
+## One listing at a time
+
+For a listing made by hand (`/add-doctor`, the Claude connector, an SQL insert),
+`one.ts` does what promote, details and the Google pass do for the bulk, for
+that one listing: reads the profile once, looks the doctor up on Google Places,
+fills blanks only, and stages the rows. Dry run first.
+
+```bash
+npx tsx scripts/doctoralia/one.ts <provider-id> <https://www.doctoralia.com.mx/perfil/slug>
+npx tsx scripts/doctoralia/one.ts <provider-id> <profile-link> --commit
+```
+
+Run it from the repo root. It identifies as `MedSocietyBot`, makes one request,
+and stops if refused. `--html=<file>` parses a page saved on disk instead of
+fetching. See [docs/add-doctor.md](../../docs/add-doctor.md#fill-it-photo-address-phone-services-insurers-reviews).
+
 ## Loading it
 
 Run `schema.sql` once in the Supabase SQL editor, then:

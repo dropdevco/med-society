@@ -46,9 +46,34 @@ or take it down". Subject: *Su perfil en MedSociety · Your MedSociety profile*.
 | Nobody becomes the listing's owner | no `provider_owners` row is inserted |
 | A claimed listing is edited only by its owner | `admin_doctor_request_update` |
 | Only live listings are ever e-mailed; the same address not twice in 10 minutes | `admin_doctor_request_send`, `doctor_request_emails_take` |
-| **Nothing is read from Doctoralia.** The link is matched against our own records and opened by hand | [ADR 0002](adr/0002-source-access-policy.md): no recorded permission |
+| **The page and the connector read nothing from Doctoralia.** The link is matched against our own records and opened by hand. Filling the listing afterwards is a separate step run by a person, with the owner's go-ahead (see "Fill it" below) | [ADR 0002](adr/0002-source-access-policy.md): no recorded permission; the importer's own README calls reading Doctoralia a business decision |
 | The request tables are readable only through the RPCs | RLS on, `revoke all` from anon and authenticated |
 | Listings made here have `source = 'outreach'` | `admin_doctor_submit` |
+
+## Fill it (photo, address, phone, services, insurers, reviews)
+
+A listing made here starts with only what was typed: name, specialty, city and
+an e-mail. The doctor's claim link should not open on a bare page, so after
+creating one, fill it the way the bulk import fills the others:
+
+```bash
+npx tsx scripts/doctoralia/one.ts <provider-id> <doctoralia-profile-link>            # dry run: shows what it would fill
+npx tsx scripts/doctoralia/one.ts <provider-id> <doctoralia-profile-link> --commit   # writes it
+```
+
+Run it from the repository root (it reads `.env.local`). It reads the doctor's
+public profile once, as `MedSocietyBot`, looks the doctor up on Google Places,
+and fills blanks only: address and pin, phone, photo and gallery, services and
+prices, insurers, rating and review count, socials, licence number, the
+Doctoralia id, the Google place, and the staging rows. It never overwrites
+what is already on the listing, never touches `languages`, never publishes a
+hospital switchboard as the doctor's phone, and never uses a Doctoralia or
+social page as the doctor's website. If Doctoralia refuses the request it
+stops. Nothing is e-mailed.
+
+**Whoever asks for the listing decides whether Doctoralia may be read.** The
+owner said yes for this on 17 December 2026, for one profile at a time. With no
+link, the Google lookup still runs.
 
 The e-mail typed in step 2 is saved on the listing as its contact e-mail, so it
 is shown wherever that listing's contact details are.
