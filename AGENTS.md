@@ -52,6 +52,7 @@ MedSociety (medsociety.one): a bilingual (EN/ES) directory and lead marketplace 
 npm run dev                  # Vite on port 5174
 npm run build                # tsc -b && vite build
 npm run lint                 # has known errors, see HANDOFF.md section 10
+npx tsx scripts/run-selftests.ts   # every self-test in one go; CI runs this plus `npx tsc -b` on every pull request
 npm run sources:selftest     # source pipeline checks, no network
 npm run badges:selftest      # organization badges: links, card layout, API, both languages
 npm run add-doctor-connector:selftest   # add a doctor by telling Claude, no network
@@ -65,5 +66,7 @@ bash supabase/tests/doctors-and-badges/run.sh  # doctor and badge migrations in 
 npm run sources -- --source=hospital-angeles   # one source, dry run
 docker compose up -d scheduler dashboard       # weekly timer + health page on http://localhost:5180
 ```
+
+A self-test must pass with the plain command `npx tsx scripts/<name>.ts` (the runner and CI use no extra flags), and must not print "all passing" for a part it skipped.
 
 There is no test framework; each area has a runnable self-test in `scripts/*-selftest.ts` (HANDOFF.md section 8).

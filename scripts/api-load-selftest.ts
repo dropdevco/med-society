@@ -45,22 +45,23 @@ const root = fileURLToPath(new URL('..', import.meta.url));
 const apiDir = join(root, 'api');
 // Inside the repo so that npm packages resolve from node_modules, as on Vercel.
 const outDir = join(root, 'scripts', '.cache', 'api-load');
+// api/ imports ../shared/*.js, so the compiled copy sits next to it as ../shared.
+const sharedOutDir = join(root, 'scripts', '.cache', 'shared');
+const sharedDir = join(root, 'shared');
 
 const files = readdirSync(apiDir).filter((f) => f.endsWith('.ts') && !f.endsWith('.d.ts')).sort();
 check('found api functions', files.length > 0, apiDir);
 
 rmSync(outDir, { recursive: true, force: true });
-await build({
-    entryPoints: files.map((f) => join(apiDir, f)),
-    outdir: outDir,
-    bundle: false,
-    format: 'esm',
-    platform: 'node',
-    target: 'node20',
-    logLevel: 'error',
-});
+rmSync(sharedOutDir, { recursive: true, force: true });
+const sharedFiles = readdirSync(sharedDir).filter((f) => f.endsWith('.ts') && !f.endsWith('.d.ts')).sort();
+check('found shared modules', sharedFiles.length > 0, sharedDir);
+for (const [entries, outdir] of [[files.map((f) => join(apiDir, f)), outDir], [sharedFiles.map((f) => join(sharedDir, f)), sharedOutDir]] as const) {
+    await build({ entryPoints: [...entries], outdir, bundle: false, format: 'esm', platform: 'node', target: 'node20', logLevel: 'error' });
+}
 // The repo's "type": "module" applies to the compiled copies too.
 writeFileSync(join(outDir, 'package.json'), '{"type":"module"}\n');
+writeFileSync(join(sharedOutDir, 'package.json'), '{"type":"module"}\n');
 
 // One plain node process (no tsx loader, no NODE_OPTIONS) imports every file
 // and reports, per file, whether it loaded and what its default export is.
@@ -165,5 +166,6 @@ if (!results['agent.js']?.ok) {
 }
 
 rmSync(outDir, { recursive: true, force: true });
+rmSync(sharedOutDir, { recursive: true, force: true });
 console.log(failures ?`\n${failures} check(s) failed` : '\nall checks passed');
 process.exit(failures ? 1 : 0);
