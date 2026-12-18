@@ -10,7 +10,7 @@ import type { ReviewItem } from '../types/review';
  * Google card carries the "Google Maps" mark, and one line under the heading
  * says where those reviews come from.
  *
- * The text lives here rather than in src/i18n/locales because it is two short
+ * The text lives here rather than in src/i18n/locales because it is a few short
  * lines in two languages, checked by scripts/google-attribution-selftest.ts.
  * "Google Maps" is a name and stays the same in both languages.
  */
@@ -18,14 +18,18 @@ export type AttributionLang = 'en' | 'es';
 
 export const GOOGLE_MAPS_MARK = 'Google Maps';
 
-export const GOOGLE_ATTRIBUTION_TEXT: Record<AttributionLang, { note: string; authorLink: string }> = {
+export const GOOGLE_ATTRIBUTION_TEXT: Record<AttributionLang, { note: string; authorLink: string; ratingNote: string }> = {
     en: {
         note: 'Reviews marked Google Maps come from Google. Google does not verify them.',
         authorLink: 'Google profile of',
+        // Under the profile's stats box when it shows Google's live rating
+        // (components/provider/ProfileStats.tsx), after the Google Maps mark.
+        ratingNote: 'Rating and review count from Google. Google does not verify reviews.',
     },
     es: {
         note: 'Las reseñas marcadas con Google Maps vienen de Google. Google no las verifica.',
         authorLink: 'Perfil de Google de',
+        ratingNote: 'Calificación y número de reseñas de Google. Google no verifica las reseñas.',
     },
 };
 

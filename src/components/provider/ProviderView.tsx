@@ -8,7 +8,7 @@ import { useStoredReviews } from '../../hooks/useStoredReviews';
 import { mergeReviews } from '../../utils/mergeReviews';
 import { usePortraitPhoto } from '../../hooks/usePortraitPhoto';
 import { useProviderTeam } from '../../hooks/useProviderTeam';
-import { ratingOf, ratingSource } from '../../utils/rating';
+import { ProfileStats } from './ProfileStats';
 import { ReviewCarousel } from './ReviewCarousel';
 import { ClinicPhotos } from './ClinicPhotos';
 import { InsuranceList } from './InsuranceList';
@@ -23,8 +23,8 @@ import { DoctorAnswers } from '../forum/ForumPromos';
 import { FORUMS_LISTED } from '../../lib/forumRoutes';
 import { useOwnerPhotos } from '../../hooks/useOwnerPhotos';
 import {
-    IconStar, IconLanguage,
-    IconPromoted, IconVerified, IconReviews,
+    IconLanguage,
+    IconPromoted, IconVerified,
     SpecialtyIcon, CountryIcon,
 } from '../icons/Icons';
 import { placeLabel } from '../../utils/place';
@@ -63,7 +63,7 @@ export function ProviderView({ provider, titleId, focusTitle = false }: {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     useEffect(() => { if (focusTitle) titleRef.current?.focus(); }, []);
     const ownerPhotos = useOwnerPhotos(provider.id);
-    const { reviews, loading: reviewsLoading } = useGoogleReviews(provider.googlePlaceId);
+    const { reviews, rating: liveRating, loading: reviewsLoading } = useGoogleReviews(provider.googlePlaceId);
     // The reviews we hold ourselves. Always asked for: the server links them to
     // the listing itself, and gating on `doctoraliaId` hid them on listings
     // that have reviews but no such id.
@@ -91,7 +91,6 @@ export function ProviderView({ provider, titleId, focusTitle = false }: {
     // Which parts of the profile were reached; see the data-section marks below.
     useSectionViews(provider);
 
-    const rating = ratingOf(provider);
     const specialtyLabel = (s: string) => t(`specialties.${s}`, { defaultValue: s });
     const accent = provider.country === 'MX' ? 'var(--mx)' : 'var(--us)';
     const accentSoft = provider.country === 'MX' ? 'var(--mx-soft)' : 'var(--us-soft)';
@@ -189,26 +188,9 @@ export function ProviderView({ provider, titleId, focusTitle = false }: {
                     </div>
                 </div>
 
-                {/* Stats */}
-                <div
-                    style={{
-                        background: 'var(--surface)', border: '1px solid var(--border)',
-                        borderRadius: 'var(--radius)', padding: '1.1rem 0.75rem',
-                        display: 'flex', justifyContent: 'space-around',
-                    }}
-                >
-                    <StatBox
-                        icon={<IconStar size={19} filled style={{ color: 'var(--star)' }} />}
-                        value={rating !== null ? rating.toFixed(1) : '—'}
-                        label={rating !== null ? t('drawer.rating') : t('card.unrated')}
-                    />
-                    <Divider />
-                    <StatBox
-                        icon={<IconReviews size={19} style={{ color: 'var(--gray-500)' }} />}
-                        value={provider.reviewCount.toLocaleString()}
-                        label={t(`drawer.reviewsOn.${ratingSource(provider)}`)}
-                    />
-                </div>
+                {/* Stats: Google's live figure on a Google-only listing, credited
+                    to Google Maps (ProfileStats.tsx, issue #79). */}
+                <ProfileStats provider={provider} liveRating={liveRating} />
 
                 {/* Languages: only a stated fact, never a guess, and never a "not specified" line.
                     Spanish alone is the assumption everywhere here, so it is not worth a row either. */}
@@ -276,19 +258,5 @@ function Badge({ icon, label, bg, fg }: { icon?: React.ReactNode; label: string;
         >
             {icon} {label}
         </span>
-    );
-}
-
-function Divider() {
-    return <div style={{ width: 1, background: 'var(--border)' }} />;
-}
-
-function StatBox({ icon, value, label }: { icon: React.ReactNode; value: string; label: string }) {
-    return (
-        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.35rem', minWidth: 0 }}>
-            {icon}
-            <span style={{ fontWeight: 800, fontSize: '1.2rem' }}>{value}</span>
-            <span style={{ fontSize: '0.72rem', color: 'var(--gray-400)', textAlign: 'center' }}>{label}</span>
-        </div>
     );
 }
