@@ -1,14 +1,16 @@
 /**
  * "Usually replies within a day" on a profile (src/utils/replyTime.ts,
  * src/components/provider/ReplyTime.tsx). No env, no network.
- *   npx tsx --tsconfig tsconfig.app.json scripts/reply-time-selftest.ts
- * (the app's tsconfig gives tsx the automatic JSX runtime the component needs)
+ *   npx tsx scripts/reply-time-selftest.ts
+ * (plain tsx compiles JSX the old way and needs `React` in scope, so it is put there below)
  * The database rule itself is tested by supabase/tests/reply-time/run.sh.
  */
-import { createElement } from 'react';
+import React, { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { REPLY_TIME_TEXT, replyLang, showsReplyTime } from '../src/utils/replyTime';
 import { ReplyTimeNote } from '../src/components/provider/ReplyTimeNote';
+
+(globalThis as { React?: typeof React }).React = React;
 
 let failures = 0;
 const check = (label: string, ok: boolean, detail?: unknown) => {
