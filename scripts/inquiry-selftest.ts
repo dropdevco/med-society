@@ -252,6 +252,12 @@ async function main() {
     reset(patient(4));
     await post({ body: validBody({ message: 'My private question zqx about <b>surgery</b>', providerName: '<img src=x>' }) });
     check('the question is not in the receipt; the clinic name is escaped', Boolean(receipt() && !receipt()!.html.includes('zqx') && !receipt()!.html.includes('surgery') && !receipt()!.html.includes('<img')), receipt()?.html);
+    // Team decision 2026-12-14: medical content stays out of e-mail, the team's own alert included.
+    const alert = called('api.resend.com').map((c) => JSON.parse(String(c.init?.body)) as { subject: string; html: string; text: string; reply_to: string })[0];
+    check('the team alert does not quote the question either (html or text)', Boolean(alert && !`${alert.subject}${alert.html}${alert.text}`.includes('zqx') && !`${alert.html}${alert.text}`.includes('surgery')), alert);
+    check('…it links Admin → Inquiries, where the question is read', Boolean(alert?.html.includes('href="https://medsociety.one/admin?tab=inquiries"') && alert.text.includes('https://medsociety.one/admin?tab=inquiries')), alert?.text);
+    check('…and still says who asked and how to reach them', Boolean(alert?.text.includes('Patient: Ana López') && alert.text.includes('Email: ana@example.com') && alert.text.includes('Account: p4@example.com') && alert.reply_to === 'ana@example.com'), alert?.text);
+    check('…with the clinic name escaped', Boolean(alert && !alert.html.includes('<img')), alert?.html);
 
     reset(patient(5));
     ghlStatus = 500;
