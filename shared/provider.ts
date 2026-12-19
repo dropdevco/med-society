@@ -136,10 +136,12 @@ export interface Provider {
   promoted: boolean;
   /**
    * A person checked this doctor's licence at the official registry (ADR 0005).
-   * Never set it from a payment, an import or a printed licence number. Billing
-   * (migration 0029) still sets it for paid plans until the ADR's last steps ship.
+   * The database works it out from `licence_checks` (migration 0086); a payment,
+   * an import or a printed licence number cannot set it.
    */
   verified: boolean;
+  /** The date of that check, 'YYYY-MM-DD'. Only on a single profile, not in the directory list. */
+  licenceCheckedOn?: string;
   /** What the clinic is paying for. 'basic' is everyone who has not. */
   tier: ProviderTier;
   /**

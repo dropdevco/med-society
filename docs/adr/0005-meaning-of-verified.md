@@ -1,6 +1,6 @@
 # 0005. What "Verified" means
 
-Status: Accepted by Carlos, 18 Dec 2026 (proposed 2 Nov 2026) · Owner: Emilio · Partly built, see "What is done"
+Status: Accepted by Carlos, 18 Dec 2026 (proposed 2 Nov 2026) · Owner: Emilio · Built, see "What is done"
 
 ## Context
 
@@ -25,7 +25,7 @@ Follow D5. **Verified means a named person checked this doctor's licence at the 
 - **Show both under one badge.** The ambiguity is the problem being fixed.
 - **Let a source that confirmed the cédula set it** (in the first draft of this record). Rejected: nobody has checked the number against the registry.
 
-## What is done, and what is not
+## What is done
 
 Done with this record:
 
@@ -33,14 +33,17 @@ Done with this record:
 - The plan page no longer offers a Verified badge.
 - `licensed` reads "Licence published" on cards, profiles and the search filter, with its own icon (`IconLicence`). The URL parameter is still `verified=1` and the API's is still `licensed_only`, so old links keep working.
 
-Not done. **Until it is, a paid plan still switches the gold badge on, and some listings still show one that came from the importer:**
+- The 3,962 free listings that showed a badge nobody had earned were cleared on 19 Dec 2026 (migration `0084`).
 
-1. Count the listings that show Verified, and check Stripe for who is paying.
-2. Tell paying customers before their badge goes, with a different message for clinics.
-3. Store each check: who, when, which registry, the result.
-4. In one release, in both languages: a migration that stops `recompute_provider_plan` (`0029`) writing `verified` and resets it from stored checks (including `verified_base`, which would bring an imported badge back when a plan ends), the badge, the forum's "Verified clinician", and the `listing.verified_badge` text in `api/agent.ts`.
+Built, and live once its two migrations are applied ([order](../licence-checks.md#going-live-in-this-order)):
 
-Someone has to be named to do the checks, with a backup, before step 4.
+- Each check is stored: who, when, which registry, the result (`0086`). Only a stored check sets `verified`; `recompute_provider_plan` no longer writes it.
+- The check counts for the name it was made for, so renaming a listing takes the badge off.
+- Approving a doctor's claim saves the check the reviewer ticked.
+- The profile shows the date, the forum shows the badge only for a checked doctor, and the text for AI tools says what it means.
+- `0087` removes any badge left without a check. Paying customers are checked, or told, first.
+
+Emilio makes the checks, with Carlos as backup (19 Dec 2026).
 
 ## Consequences
 
