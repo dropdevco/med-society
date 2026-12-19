@@ -1,0 +1,39 @@
+/* "How did your visit go?" on the clinic's page (VisitFeedback.tsx). One column, phone first. */
+.vf {
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius);
+    background: var(--surface);
+    padding: 1.1rem 1.25rem;
+    margin-bottom: 1.5rem;
+    color: var(--text);
+}
+.vf-title { font-size: 1.15rem; font-weight: 750; margin: 0 0 0.4rem; }
+.vf-muted { color: var(--gray-500); font-size: 0.88rem; margin: 0.25rem 0 0.75rem; }
+.vf-ok { font-weight: 650; margin: 0.25rem 0; }
+.vf-err { color: var(--danger); font-weight: 600; margin: 0.5rem 0; }
+.vf-q { border: 0; padding: 0; margin: 0 0 1rem; min-width: 0; display: block; }
+.vf-q legend, .vf-comment > span:first-child { font-weight: 650; margin-bottom: 0.45rem; display: block; }
+.vf-row { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
+.vf-chip {
+    display: inline-flex; align-items: center; gap: 0.4rem;
+    border: 1px solid var(--border-strong); border-radius: var(--radius-pill);
+    padding: 0.5rem 0.9rem; cursor: pointer; font-size: 0.92rem; min-height: 44px;
+}
+.vf-chip input { margin: 0; accent-color: var(--brand); }
+.vf-chip.is-on { border-color: var(--brand); box-shadow: inset 0 0 0 1px var(--brand); }
+.vf-chip.is-off { opacity: 0.5; cursor: not-allowed; }
+.vf-chip:focus-within { outline: 2px solid var(--brand); outline-offset: 2px; }
+.vf-num { min-width: 3.2rem; justify-content: center; }
+.vf-scale { display: flex; justify-content: space-between; gap: 1rem; margin: 0.35rem 0 0; }
+.vf-comment { display: block; }
+.vf-comment textarea {
+    width: 100%; box-sizing: border-box; font: inherit; color: inherit; background: transparent;
+    border: 1px solid var(--border-strong); border-radius: 10px; padding: 0.6rem 0.75rem; resize: vertical;
+}
+.vf-btn {
+    display: inline-flex; align-items: center; justify-content: center; min-height: 44px;
+    padding: 0.6rem 1.3rem; border-radius: var(--radius-pill); border: none;
+    background: var(--brand); color: var(--on-brand); font-weight: 700; cursor: pointer; text-decoration: none;
+}
+.vf-btn:disabled { opacity: 0.6; cursor: wait; }
+.vf-link { background: none; border: none; color: var(--gray-600); text-decoration: underline; cursor: pointer; padding: 0.5rem; font: inherit; }
