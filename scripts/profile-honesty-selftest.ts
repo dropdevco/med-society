@@ -4,6 +4,7 @@
  * provider id into a number between 100 and 200 and showed it as fact.
  *   npx tsx scripts/profile-honesty-selftest.ts
  */
+import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import * as profileViews from '../src/utils/profileViews';
 import { isNewListing } from '../src/utils/profileViews';
@@ -30,6 +31,15 @@ for (const file of PUBLIC) {
 }
 
 check('profileViews.ts no longer exports a made-up count', !('profileViews' in profileViews), Object.keys(profileViews));
+
+// The dashboard's old modelled "views / contacts" estimate (estimatedViews.ts)
+// was replaced by measured stats (api/stats.ts) and deleted. Nothing in the app
+// may model a view count again, on a public page or a clinic's own dashboard.
+const MODELLED = [/estimatedViews/, /estimateViews\(/];
+const appFiles = execFileSync('git', ['ls-files', 'src', 'shared', 'api'], { encoding: 'utf8' })
+    .split('\n').filter((f) => /\.(ts|tsx)$/.test(f));
+const modelled = appFiles.filter((f) => MODELLED.some((re) => re.test(readFileSync(f, 'utf8'))));
+check('no modelled view estimate anywhere in src/, shared/ or api/', modelled.length === 0, modelled);
 check('isNewListing: self-listed is new', isNewListing({ source: 'self' }) === true);
 check('isNewListing: imported is not new', isNewListing({ source: 'google_places' }) === false);
 
