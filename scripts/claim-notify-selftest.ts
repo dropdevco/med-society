@@ -65,10 +65,16 @@ check('rejected: mentions the 30-day wait', renderEmail({ ...base, kind: 'claima
     const bare = renderEmail({ ...base, kind: 'claimant_rejected', review_note: '  ' }, 'https://medsociety.one').html;
     check('rejected without a note: no dangling "reason:" and no empty quote', !bare.includes('El motivo:') && !bare.includes('The reason:') && !bare.includes('<blockquote') && bare.includes('30 días') && bare.includes('30 days'));
 }
+delete process.env.WELCOME_EMAIL;
+check('approved, switch off: the plain approval, not the welcome', !renderEmail({ ...base, kind: 'claimant_approved' }, 'https://medsociety.one').subject.includes('Welcome to MedSociety'));
+process.env.WELCOME_EMAIL = 'on';
+const welcomed = renderEmail({ ...base, kind: 'claimant_approved' }, 'https://medsociety.one');
+check('approved, WELCOME_EMAIL=on: the welcome, with dashboard and profile links', welcomed.subject.includes('Welcome to MedSociety') && welcomed.html.includes('/dashboard') && welcomed.html.includes(`/providers/${base.provider_id}`));
+delete process.env.WELCOME_EMAIL;
 check('approved: links to the dashboard', renderEmail({ ...base, kind: 'claimant_approved' }, 'https://medsociety.one').html.includes('/dashboard'));
 const team = renderEmail({ ...base, kind: 'team_new_claim' }, 'https://medsociety.one');
 check('team: links to the admin queue', team.html.includes('/admin?tab=claims'));
-check('no name: neutral greeting', renderEmail({ ...base, legal_name: null }, 'https://medsociety.one').html.includes('Hola:'));
+check('no name: neutral greeting', renderEmail({ ...base, legal_name: null }, 'https://medsociety.one').html.includes('Hola,'));
 
 // ── Scorer alert (job=review) ───────────────────────────────────────────────
 const near = (over: Partial<NearBarItem>): NearBarItem => ({

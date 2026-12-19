@@ -25,6 +25,33 @@ export async function signIn(email: string, password: string): Promise<AuthResul
 }
 
 /**
+ * Asks the server to e-mail a link for choosing a new password (api/password-reset.ts).
+ * The answer is the same whether or not the address has an account, so the form
+ * says "if it has one, a link is on its way" and nothing more.
+ */
+export async function requestPasswordReset(email: string, lang: 'es' | 'en'): Promise<AuthResult> {
+    try {
+        const r = await fetch('/api/password-reset', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ email, lang }),
+        });
+        track('password_reset_requested', { ok: r.ok });
+        return { error: r.ok ? null : (r.status === 400 ? 'bad_email' : 'failed') };
+    } catch {
+        return { error: 'failed' };
+    }
+}
+
+/** Sets the password of the signed-in (recovery) session. */
+export async function setNewPassword(password: string): Promise<AuthResult> {
+    if (!supabase) return { error: NOT_CONFIGURED };
+    const { error } = await supabase.auth.updateUser({ password });
+    track('password_changed', { ok: !error });
+    return { error: error?.message ?? null };
+}
+
+/**
  * `redirectTo` is where the confirmation link lands. Optional and absolute;
  * the default is the dashboard. The border-health onboarding passes
  * `/borderhealth?resume=1` so a confirmed account finishes the claim or

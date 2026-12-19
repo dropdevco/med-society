@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link, Navigate, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import { safeNext, signIn, signInWithPasskey, signUp, supportsPasskeys } from '../lib/auth';
+import { requestPasswordReset, safeNext, signIn, signInWithPasskey, signUp, supportsPasskeys } from '../lib/auth';
 import { GoogleButton } from '../components/account/GoogleButton';
 import { useSession } from '../hooks/useSession';
 import { FORUM_PATH } from '../lib/forumRoutes';
@@ -18,7 +18,7 @@ import { authButton } from '../components/account/authStyles';
  * starting tab; `?next=` remembers where they were going.
  */
 export function LoginPage() {
-    const { t } = useTranslation();
+    const { t, i18n } = useTranslation();
     const navigate = useNavigate();
     const [params] = useSearchParams();
     const { user, loading: sessionLoading } = useSession();
@@ -36,6 +36,9 @@ export function LoginPage() {
             ? t('account.googleDenied')
             : null);
     const [checkInbox, setCheckInbox] = useState(false);
+    // "Forgot your password?": ask for an e-mail link instead of signing in.
+    const [forgot, setForgot] = useState(params.get('forgot') === '1');
+    const [resetSent, setResetSent] = useState(false);
 
     // Same-site path only: this is spliced into redirect URLs below.
     const next = safeNext(params.get('next'));
@@ -66,6 +69,15 @@ export function LoginPage() {
         setBusy(true);
         setError(null);
 
+        if (forgot) {
+            const r = await requestPasswordReset(email, i18n.language?.startsWith('en') ? 'en' : 'es');
+            setBusy(false);
+            if (r.error === 'bad_email') setError(t('account.emailInvalid', { defaultValue: 'Check the e-mail address.' }));
+            else if (r.error) setError(t('account.resetFailed', { defaultValue: 'We could not send the link. Try again in a minute.' }));
+            else setResetSent(true);
+            return;
+        }
+
         const result = mode === 'in'
             ? await signIn(email, password)
             // The confirmation link returns them to where they were going (a
@@ -90,6 +102,16 @@ export function LoginPage() {
         navigate(next, { replace: true });
     };
 
+    if (resetSent) {
+        return (
+            <AuthShell title={t('account.resetSentTitle')} subtitle={t('account.resetSentBody', { email })}>
+                <div style={{ display: 'flex', justifyContent: 'center', color: 'var(--accent)' }}>
+                    <IconCheck size={40} weight={2} />
+                </div>
+            </AuthShell>
+        );
+    }
+
     if (checkInbox) {
         return (
             <AuthShell title={t('account.checkInboxTitle')} subtitle={t('account.checkInboxBody', { email })}>
@@ -102,8 +124,8 @@ export function LoginPage() {
 
     return (
         <AuthShell
-            title={mode === 'in' ? t('account.signInTitle') : t('account.signUpTitle')}
-            subtitle={next.startsWith(FORUM_PATH.patients)
+            title={forgot ? t('account.resetTitle') : mode === 'in' ? t('account.signInTitle') : t('account.signUpTitle')}
+            subtitle={forgot ? t('account.resetBody') : next.startsWith(FORUM_PATH.patients)
                 ? t('account.communityBody')
                 // Sent here from a clinic page to message it: say why, and that the draft is safe.
                 : next.startsWith('/providers/')
@@ -113,13 +135,13 @@ export function LoginPage() {
             {/* Back to /login (not straight to `next`) so a failed Google sign-in has
                 somewhere to report to; a successful one is forwarded by the
                 signed-in redirect above. */}
-            <GoogleButton
+            {!forgot && <GoogleButton
                 redirectTo={`${window.location.origin}/login?next=${encodeURIComponent(next)}`}
                 label={t('account.googleContinue')}
                 embeddedHint={t('account.googleEmbedded')}
                 onError={setError}
-            />
-            {mode === 'in' && supportsPasskeys() && (
+            />}
+            {!forgot && mode === 'in' && supportsPasskeys() && (
                 <button
                     type="button"
                     disabled={busy}
@@ -136,9 +158,9 @@ export function LoginPage() {
                     {t('account.passkeySignIn')}
                 </button>
             )}
-            <p style={{ margin: '1.1rem 0', textAlign: 'center', fontSize: '0.8rem', color: 'var(--gray-500)' }}>
+            {!forgot && <p style={{ margin: '1.1rem 0', textAlign: 'center', fontSize: '0.8rem', color: 'var(--gray-500)' }}>
                 {t('account.googleOr')}
-            </p>
+            </p>}
 
             <form onSubmit={submit} style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
                 <Field label={t('account.email')}>
@@ -152,7 +174,7 @@ export function LoginPage() {
                     />
                 </Field>
 
-                <Field label={t('account.password')}>
+                {!forgot && <Field label={t('account.password')}>
                     <input
                         type="password"
                         name="password"
@@ -162,7 +184,13 @@ export function LoginPage() {
                         value={password}
                         onChange={(e) => setPassword(e.target.value)}
                     />
-                </Field>
+                    {mode === 'in' && (
+                        <button type="button" onClick={() => { setForgot(true); setError(null); }}
+                            style={{ background: 'none', color: 'var(--accent)', fontSize: '0.82rem', fontWeight: 600, textDecoration: 'underline', alignSelf: 'flex-start', marginTop: '0.35rem' }}>
+                            {t('account.forgotPassword')}
+                        </button>
+                    )}
+                </Field>}
 
                 {error && (
                     <p role="alert" style={{ color: 'var(--red)', fontSize: '0.85rem', lineHeight: 1.5 }}>
@@ -171,12 +199,20 @@ export function LoginPage() {
                 )}
 
                 <button type="submit" disabled={busy} className="press" style={authButton}>
-                    {busy ? t('account.working') : mode === 'in' ? t('account.signIn') : t('account.signUp')}
+                    {busy ? t('account.working') : forgot ? t('account.resetSend') : mode === 'in' ? t('account.signIn') : t('account.signUp')}
                     <span className="cta-arrow" style={{ display: 'flex' }}><IconArrowRight size={16} weight={2} /></span>
                 </button>
             </form>
 
-            <p style={{ marginTop: '1.4rem', fontSize: '0.86rem', color: 'var(--gray-400)', textAlign: 'center' }}>
+            {forgot && (
+                <p style={{ marginTop: '1.2rem', textAlign: 'center' }}>
+                    <button type="button" onClick={() => { setForgot(false); setError(null); }}
+                        style={{ background: 'none', color: 'var(--accent)', fontWeight: 700, textDecoration: 'underline' }}>
+                        {t('account.backToSignIn')}
+                    </button>
+                </p>
+            )}
+            {!forgot && <p style={{ marginTop: '1.4rem', fontSize: '0.86rem', color: 'var(--gray-400)', textAlign: 'center' }}>
                 {mode === 'in' ? t('account.noAccount') : t('account.haveAccount')}{' '}
                 <button
                     onClick={() => { setMode(mode === 'in' ? 'up' : 'in'); setError(null); }}
@@ -184,7 +220,7 @@ export function LoginPage() {
                 >
                     {mode === 'in' ? t('account.signUp') : t('account.signIn')}
                 </button>
-            </p>
+            </p>}
 
             <p style={{ marginTop: '0.8rem', fontSize: '0.82rem', color: 'var(--gray-500)', textAlign: 'center' }}>
                 <Link to="/pricing" style={{ textDecoration: 'underline' }}>{t('account.whatIsThis')}</Link>

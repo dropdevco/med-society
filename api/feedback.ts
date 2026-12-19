@@ -40,14 +40,15 @@
  *
  * ── Env (server-only, Vercel → Settings → Environment Variables) ─────────────
  *   VITE_SUPABASE_URL (or SUPABASE_URL), SUPABASE_SERVICE_ROLE_KEY   required
- *   RESEND_API_KEY, LEAD_NOTIFY_FROM, LEAD_NOTIFY_TO   as api/lead-notify.ts
- *   FEEDBACK_NOTIFY_TO      optional; overrides LEAD_NOTIFY_TO for bug alerts
+ *   GHL_PIT_MEDSOCIETY, TEAM_NOTIFY_TO, EMAIL_FROM   as api/_ghlMail.ts
+ *   FEEDBACK_NOTIFY_TO      optional; overrides TEAM_NOTIFY_TO for bug alerts
  *   OPENROUTER_API_KEY      optional; without it the heuristic triages alone
  *   FORM_EVENT_SALT         optional; salt for the stored IP hash
  *   VITE_POSTHOG_KEY        optional; server-side events
  */
 import { createHash } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { ghlMailConfig, sendToTeam, teamRecipients } from './_ghlMail.js';
 
 type Req = IncomingMessage & { body?: unknown; socket?: { remoteAddress?: string } };
 type Res = ServerResponse & {
@@ -489,11 +490,10 @@ async function sendAlert(
     ev: Evidence,
     who: string | null,
 ): Promise<boolean> {
-    const apiKey = process.env.RESEND_API_KEY;
-    const from = process.env.LEAD_NOTIFY_FROM;
-    const to = (process.env.FEEDBACK_NOTIFY_TO ?? process.env.LEAD_NOTIFY_TO ?? '').split(',').map((a) => a.trim()).filter(Boolean);
-    if (!apiKey || !from || to.length === 0) {
-        console.error('[feedback] email not configured (RESEND_API_KEY / LEAD_NOTIFY_FROM / LEAD_NOTIFY_TO)');
+    const cfg = ghlMailConfig();
+    const to = teamRecipients(process.env, 'FEEDBACK_NOTIFY_TO');
+    if (!cfg || to.length === 0) {
+        console.error('[feedback] email not configured (GHL_PIT_MEDSOCIETY / TEAM_NOTIFY_TO)');
         return false;
     }
     const subject = `[MedSociety ${t.severity} ${t.verdict === 'real_bug' ? 'bug' : 'possible bug'}] ${input.pageKey ?? 'site'}`;
@@ -504,8 +504,11 @@ async function sendAlert(
         ['Why', t.reason],
         ['Page', page],
         ['Reporter', who],
+        // GHL cannot set a reply-to, so the visitor's address is in the body.
+        ['Reply to', input.email ?? null],
         ['Device', [input.viewport, input.language].filter(Boolean).join(' · ') || null],
         ['Build', input.build],
+        ['Report id', id],
         ['Same page, last 24 h', ev.pageReports24h > 0 ? `${ev.pageReports24h} other report(s)` : null],
         ['Identical, last 7 d', ev.duplicates > 0 ? `${ev.duplicates} earlier report(s)` : null],
     ];
@@ -524,19 +527,10 @@ async function sendAlert(
               `<pre style="margin:0;font:12px ui-monospace,monospace;white-space:pre-wrap">${esc(errors.join('\n'))}</pre>`
             : '') +
         `<p style="margin:16px 0 0;font:14px system-ui,sans-serif"><a href="${esc(link)}">Open in the admin Feedback tab</a></p>`;
-    const text =
-        `${input.message}\n\n` +
-        present.map(([l, v]) => `${l}: ${v}`).join('\n') +
-        (errors.length ? `\n\nRecorded in the visitor's browser:\n${errors.join('\n')}` : '') +
-        `\n\n${link}\nid: ${id}`;
-
-    const r = await fetch('https://api.resend.com/emails', {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ from, to, subject, html, text, ...(input.email ? { reply_to: input.email } : {}) }),
-    });
-    if (!r.ok) console.error('[feedback] resend failed:', r.status, (await r.text().catch(() => '')).slice(0, 300));
-    return r.ok;
+    const r = await sendToTeam(cfg, to, { subject, html, source: 'MedSociety bug alert' });
+    if (r.failed) console.error('[feedback] alert failed for', r.failed, 'of', to.length, 'addresses:', r.error);
+    // One address got it is enough: the report is marked as e-mailed.
+    return r.sent > 0;
 }
 
 /** Server-side PostHog event. Ids, enums, booleans — never the text. No-op without a key. */
