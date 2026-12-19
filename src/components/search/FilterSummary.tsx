@@ -204,7 +204,7 @@ export function FilterSummary({
 
                     {filters.verifiedOnly && (
                         <FilterChip
-                            label={t('filters.verified', { defaultValue: 'Verified credentials' })}
+                            label={t('filters.verified', { defaultValue: 'Licence published' })}
                             onRemove={drop('verifiedOnly', false)}
                         />
                     )}

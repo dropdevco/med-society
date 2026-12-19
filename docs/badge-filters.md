@@ -13,7 +13,7 @@ Patients can already narrow search to **one organization** (`?org=starmedica`, "
 | Counts | `buildFacets` in `src/utils/facets.ts` | Per org, with the org axis released |
 | Panel + chip | `FilterBar.tsx`, `FilterSummary.tsx` | Section hidden when no listing in view has a badge |
 | Agent API / MCP | `organization` in `api/agent.ts` | Same OR rule; results list `credentials.organizations[]` with `slug` and `kind` |
-| "Verified credentials" | `verified=1` / `licensed_only` | Reads `licensed` (cédula published on the source profile), **not** a badge. See [ADR 0005](adr/0005-meaning-of-verified.md) |
+| "Licence published" (was "Verified credentials") | `verified=1` / `licensed_only` | Reads `licensed` (cédula published on the source profile), **not** a badge. See [ADR 0005](adr/0005-meaning-of-verified.md) |
 
 **Fixed in this PR:** `api/agent.ts` turns the site's own URL into an API query for agents and crawlers that open `/?…` as Markdown (`spaParamsToInput`, `homePage`). It ignored `org=`, so `/?org=hospital-angeles` showed the plain home page. Now it applies the filter and links the same search as `organization=`. `scripts/agent-selftest.ts` has a check that fails without the fix.
 
@@ -96,8 +96,8 @@ UI (Carlos): the panel section, chips, empty state. See the [brief](badge-filter
 
 ## Open questions
 
-1. **ADR 0005, "Verified".** Under decision D5 of the delegation plan, "Verified" would mean "confirmed on CONACEM or SEP", and that is close to `badge=certified`. Today "Verified credentials" (`verified=1`) reads `licensed`, a cédula published on a source page: 1,721 and 3,960 listings, against 144 and 76 certified. This design **keeps them separate and does not use the word "Verified"** for the new filter. Should `certified` later fold into Verified, or sit beside it? That waits for ADR 0005 (Carlos per the ADR; David on the product side).
-2. **AI-linked badges.** Should a badge the AI scorer linked (ADR 0014) count for `certified`? It shows on the card, so this design says yes. groupings.md lists this as undecided for Verified.
+1. **ADR 0005, "Verified".** Under decision D5 of the delegation plan, "Verified" would mean "confirmed on CONACEM or SEP", and that is close to `badge=certified`. Today "Verified credentials" (`verified=1`) reads `licensed`, a cédula published on a source page: 1,721 and 3,960 listings, against 144 and 76 certified. This design **keeps them separate and does not use the word "Verified"** for the new filter. Should `certified` later fold into Verified, or sit beside it? **Partly answered 18 Dec 2026:** Verified means a person checked the licence at the registry, so `certified` does not fold into it on its own ([ADR 0005](adr/0005-meaning-of-verified.md)).
+2. **AI-linked badges.** Should a badge the AI scorer linked (ADR 0014) count for `certified`? It shows on the card, so this design says yes. For Verified the answer is no (ADR 0005).
 3. **Certified in what?** Should `certified` combined with a specialty require the board to match that specialty? That needs a consejo-to-specialty map, which doesn't exist yet.
 4. **AND within `badge`.** This is a product call (David). The alternative is in ADR 0016.
 5. **Facility on its own.** Should `facility` launch hidden, or wait to be built until recovery-center listings exist?

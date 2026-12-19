@@ -14,7 +14,7 @@ Three things need deciding: what a patient picks from, how two picks combine, an
 - **Types combine with AND.** Organizations keep OR. Axes combine with AND, as everywhere else.
 - **A badge counts only if the card shows it:** the `providers.badges` cache read through `currentBadges()`. No new table, RPC or migration.
 - **Filtering runs in TypeScript** (browser now, `api/agent.ts` after server-search phase 1), in both copies, checked by `agent-selftest`.
-- **The word "Verified" is not used** for any of these until [ADR 0005](0005-meaning-of-verified.md) is decided.
+- **The word "Verified" is not used** for any of these: it means a person checked the licence ([ADR 0005](0005-meaning-of-verified.md), decided 18 Dec 2026).
 
 ## Alternatives considered
 

@@ -205,14 +205,9 @@ export function matchesFilters(
     }
 
     /**
-     * Filters on the licence, not on the plan.
-     *
-     * The chip has always been labelled "Verified credentials", and a licence
-     * number scraped off the source profile is exactly that. What changed is
-     * where that fact is stored: `verified` now means "is paying", which
-     * nobody is yet, so pointing this axis at it would leave the chip
-     * permanently at zero and the credential filter gone. The URL parameter
-     * stays `verified=1` so existing links keep working.
+     * "Licence published": reads `licensed`, a licence number printed on the
+     * source profile, not `verified` (a person checked it, ADR 0005). The URL
+     * parameter stays `verified=1` so existing links keep working.
      */
     if (!skipped('verifiedOnly') && filters.verifiedOnly && !p.licensed) return false;
 
