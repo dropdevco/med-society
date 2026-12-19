@@ -298,8 +298,8 @@ export function badgeMatches(doc: SearchDoc, terms: readonly string[]): boolean 
  * comparable matches, never float a weak match above a strong one — a clinic
  * with 900 reviews still should not outrank the doctor you typed the name of.
  *
- * The credential term reads `licensed`, not `verified`: `verified` now means
- * "is paying", and a paid plan buying a nudge in *text relevance* is not a
+ * The credential term reads `licensed`, not `verified`: a paid plan still sets
+ * `verified` (until ADR 0005 is fully built), and a paid plan buying a nudge in *text relevance* is not a
  * deal anyone agreed to. Placement is what a plan buys, and that is applied
  * once, visibly, in applyFilters.
  */

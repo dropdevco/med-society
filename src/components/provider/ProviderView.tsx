@@ -24,7 +24,7 @@ import { FORUMS_LISTED } from '../../lib/forumRoutes';
 import { useOwnerPhotos } from '../../hooks/useOwnerPhotos';
 import {
     IconStar, IconLanguage,
-    IconPromoted, IconVerified, IconReviews,
+    IconPromoted, IconVerified, IconLicence, IconReviews,
     SpecialtyIcon, CountryIcon,
 } from '../icons/Icons';
 import { placeLabel } from '../../utils/place';
@@ -152,7 +152,7 @@ export function ProviderView({ provider, titleId, focusTitle = false }: {
                     {provider.verified ? (
                         <Badge icon={<IconVerified size={11} weight={2} />} label={t('drawer.verified')} bg="var(--gold-dim)" fg="var(--gold)" />
                     ) : provider.licensed ? (
-                        <Badge icon={<IconVerified size={11} weight={2} />} label={t('drawer.licensed')} bg="var(--surface)" fg="var(--gray-400)" />
+                        <Badge icon={<IconLicence size={11} weight={2} />} label={t('drawer.licensed')} bg="var(--surface)" fg="var(--gray-400)" />
                     ) : null}
                     <Badge
                         icon={<CountryIcon country={provider.country} size={11} weight={2} />}
