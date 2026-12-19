@@ -316,7 +316,7 @@ check('logos ship with the site', !read('.gitignore').includes('public/logos/org
 {
     const src = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
     for (const [lang, text] of [['en', en], ['es', es]] as const) {
-        check(`${lang}: a printed licence is never called verified`, ![text.drawer.licensed, text.filters.verified].some((label) => /verif/i.test(label)), [text.drawer.licensed, text.filters.verified]);
+        check(`${lang}: a printed licence is never called verified`, ![text.drawer.licensed, text.filters.verified, text.analytics.filter.verified].some((label) => /verif/i.test(label)), [text.drawer.licensed, text.filters.verified, text.analytics.filter.verified]);
         check(`${lang}: no plan sells a Verified badge`, !Object.values(text.account.plan).some((line) => /verif/i.test(line)));
     }
     const written = [...src('scripts/doctoralia/load.ts').matchAll(/^\s*verified:\s*(.+?),/gm)].map((m) => m[1]);
