@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState } from 'react';
-import { answerLine, byClinic, loadProblem, type VisitAnswer } from '../../utils/visitFeedbackAdmin';
+import { useEffect, useMemo, useState } from 'react';
+import { answerLine, byClinic, createVisitLoader, VISIT_LOAD_START, type VisitAnswer, type VisitLoadState } from '../../utils/visitFeedbackAdmin';
 import { Card } from './charts';
 
 const LATEST = 30;
@@ -32,7 +32,7 @@ export function VisitFeedbackTable({ rows, limit }: { rows: VisitAnswer[]; limit
                 </tbody>
             </table>
         </div>
-        <p className="adm-empty">Rating is the mean of the 1–5 answers from patients who went; “—” means nobody rated. Answers are private to the team and never shown on a profile.{rows.length >= limit ? ` Only the newest ${limit} answers are counted.` : ''}</p>
+        <p className="adm-empty">Rating is the mean of the 1–5 answers from patients who went; “—” means nobody rated. Answers are private to the team and never shown on a profile. A clinic whose listing was removed keeps its own row, but its link no longer opens a page.{rows.length >= limit ? ` Only the newest ${limit} answers are counted.` : ''}</p>
         <h4 style={{ margin: '12px 0 4px' }}>Newest answers</h4>
         {rows.slice(0, LATEST).map((r) => (
             <div key={r.inquiry_id} className="adm-line">
@@ -44,21 +44,31 @@ export function VisitFeedbackTable({ rows, limit }: { rows: VisitAnswer[]; limit
     </>;
 }
 
+/** The card's body for one load state. No effects, so the self-test can render each state. */
+export function VisitFeedbackBody({ state, onRetry }: { state: VisitLoadState; onRetry: () => void }) {
+    if (state.error) {
+        return <p className="adm-err" role="alert">Could not load the answers: {state.error} <button type="button" className="adm-link" onClick={onRetry}>Try again</button></p>;
+    }
+    if (state.rows === null) return <p className="adm-empty" role="status">Loading…</p>;
+    return <>
+        {state.loading && <p className="adm-empty" role="status">Reloading…</p>}
+        <VisitFeedbackTable rows={state.rows} limit={LIMIT} />
+    </>;
+}
+
 /**
  * Admin → Feedback: what patients said about their visits (migration 0074). Read-only.
  * `fetchAnswers` is fetchVisitAnswers (src/lib/visitFeedbackAdmin.ts), passed in so this
- * file needs no Supabase client and the self-test can render it.
+ * file needs no Supabase client and the self-test can render it. `reloadKey` is the website
+ * feedback object: Admin's Refresh replaces it, and then the answers load again.
  */
-export function VisitFeedbackCard({ fetchAnswers }: { fetchAnswers: (limit: number) => Promise<VisitAnswer[]> }) {
-    const [rows, setRows] = useState<VisitAnswer[] | null>(null);
-    const [error, setError] = useState('');
-    const load = useCallback(() => fetchAnswers(LIMIT).then((r) => { setRows(r); setError(''); }, (e: Error) => setError(loadProblem(e.message))), [fetchAnswers]);
-    useEffect(() => { void load(); }, [load]);
+export function VisitFeedbackCard({ fetchAnswers, reloadKey }: { fetchAnswers: (limit: number) => Promise<VisitAnswer[]>; reloadKey?: unknown }) {
+    const [state, setState] = useState<VisitLoadState>(VISIT_LOAD_START);
+    const loader = useMemo(() => createVisitLoader(fetchAnswers, LIMIT, setState), [fetchAnswers]);
+    useEffect(() => { void loader.sync(reloadKey); }, [loader, reloadKey]);
     return (
         <Card title="How visits went" hint="patients’ answers to “How did your visit go?”, per clinic" wide>
-            {error ? <p className="adm-err" role="alert">Could not load the answers: {error} <button type="button" className="adm-link" onClick={() => void load()}>Try again</button></p>
-                : rows === null ? <p className="adm-empty">Loading…</p>
-                : <VisitFeedbackTable rows={rows} limit={LIMIT} />}
+            <VisitFeedbackBody state={state} onRetry={() => void loader.load()} />
         </Card>
     );
 }

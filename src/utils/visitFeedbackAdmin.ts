@@ -62,6 +62,43 @@ export function answerLine(r: VisitAnswer): string {
     return parts.join(' · ');
 }
 
+/** What the card shows: the rows (null until the first load), an error, and whether a load is running. */
+export interface VisitLoadState { rows: VisitAnswer[] | null; error: string; loading: boolean }
+
+export const VISIT_LOAD_START: VisitLoadState = { rows: null, error: '', loading: true };
+
+/**
+ * Loads the answers for VisitFeedbackCard. Pure (no React), so the self-test runs it.
+ * - `load()` clears the error and sets `loading` at once, so Try again shows it started.
+ * - `sync(key)` loads when `key` differs from the last one seen (always on the first call):
+ *   the card passes the website feedback object, a new one after each Admin Refresh.
+ * - A reply that a newer load has overtaken is dropped.
+ */
+export function createVisitLoader(
+    fetchAnswers: (limit: number) => Promise<VisitAnswer[]>,
+    limit: number,
+    onChange: (s: VisitLoadState) => void,
+) {
+    let state: VisitLoadState = VISIT_LOAD_START;
+    let seq = 0;
+    let seen: { key: unknown } | null = null;
+    const set = (s: VisitLoadState) => { state = s; onChange(s); };
+    const load = (): Promise<void> => {
+        const mine = ++seq;
+        set({ ...state, error: '', loading: true });
+        return fetchAnswers(limit).then(
+            (rows) => { if (mine === seq) set({ rows, error: '', loading: false }); },
+            (e: Error) => { if (mine === seq) set({ ...state, error: loadProblem(e?.message ?? String(e)), loading: false }); },
+        );
+    };
+    const sync = (key: unknown): Promise<void> | null => {
+        if (seen && Object.is(seen.key, key)) return null;
+        seen = { key };
+        return load();
+    };
+    return { load, sync };
+}
+
 /** What to say when the answers cannot be read. */
 export function loadProblem(message: string): string {
     return /admin_visit_feedback|could not find the function|PGRST202/i.test(message)

@@ -7,8 +7,8 @@
  */
 import React, { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { VisitFeedbackCard, VisitFeedbackTable } from '../src/components/admin/VisitFeedbackCard';
-import { answerLine, byClinic, loadProblem, type VisitAnswer } from '../src/utils/visitFeedbackAdmin';
+import { VisitFeedbackBody, VisitFeedbackCard, VisitFeedbackTable } from '../src/components/admin/VisitFeedbackCard';
+import { answerLine, byClinic, createVisitLoader, loadProblem, type VisitAnswer, type VisitLoadState } from '../src/utils/visitFeedbackAdmin';
 
 // Plain tsx compiles JSX the old way and needs `React` in scope (as in reply-time-selftest.ts).
 (globalThis as { React?: typeof React }).React = React;
@@ -33,7 +33,9 @@ const ROWS: VisitAnswer[] = [
     row({ went: 'rescheduled', rating: null, would_recommend: null, comment: '   ' }),
     // Another listing with the same name: kept apart by its id.
     row({ provider_id: 'p-sol-2', rating: 2, updated_at: '2026-12-17T10:00:00Z' }),
-    // A removed listing (no id): grouped by name, ignoring case and spaces.
+    // A question saved without a listing id: grouped by name, ignoring case and spaces.
+    // (A removed listing is not this case: patient_inquiries.provider_id has no foreign key,
+    // so its questions keep the old id and the clinic keeps its own row; see the check below.)
     row({ provider_id: null, provider_name: 'Dental Norte ', rating: null, would_recommend: true, updated_at: '2026-12-10T10:00:00Z' }),
     row({ provider_id: null, provider_name: 'dental norte', went: 'no', rating: null, would_recommend: null, updated_at: '2026-12-11T10:00:00Z' }),
     row({ provider_id: null, provider_name: null, rating: 3, updated_at: '2026-12-09T10:00:00Z' }),
@@ -73,5 +75,62 @@ check('no answers yet: says so', renderToStaticMarkup(createElement(VisitFeedbac
 const first = renderToStaticMarkup(createElement(VisitFeedbackCard, { fetchAnswers: () => new Promise<VisitAnswer[]>(() => {}) }));
 check('card: first render says Loading, under its title', first.includes('How visits went') && first.includes('Loading…'));
 
-console.log(failures ? `\n${failures} check(s) FAILED` : '\nall visit feedback admin checks passed');
-process.exit(failures ? 1 : 0);
+// A removed listing keeps its id (no foreign key in migration 0009), so it keeps its own row and link.
+const removed = byClinic([row({ provider_id: 'p-gone', provider_name: 'Clínica Cerrada' }), row({ provider_id: 'p-gone', provider_name: 'Clínica Cerrada' })]);
+check('removed listing: still one row under its old id', removed.length === 1 && removed[0].key === 'p-gone' && removed[0].answers === 2, removed);
+check('table: says a removed clinic\'s link no longer opens a page', html.includes('its link no longer opens a page'));
+
+// Loading, Try again and Admin's Refresh (createVisitLoader, which VisitFeedbackCard runs).
+const body = (s: VisitLoadState) => renderToStaticMarkup(createElement(VisitFeedbackBody, { state: s, onRetry: () => {} }));
+const tick = () => new Promise((r) => setTimeout(r, 0));
+
+async function loaderChecks() {
+    // A fetch whose replies the test hands out one by one.
+    const pending: { resolve: (r: VisitAnswer[]) => void; reject: (e: Error) => void }[] = [];
+    const limits: number[] = [];
+    const fetchAnswers = (limit: number) => { limits.push(limit); return new Promise<VisitAnswer[]>((resolve, reject) => pending.push({ resolve, reject })); };
+    const states: VisitLoadState[] = [];
+    const loader = createVisitLoader(fetchAnswers, 500, (s) => states.push(s));
+    const last = () => states[states.length - 1];
+
+    const feedbackA = { counts: {} }, feedbackB = { counts: {} };
+    void loader.sync(feedbackA);
+    check('first open: loads once', pending.length === 1);
+    check('first open: renders Loading…', body(last()).includes('Loading…'));
+    check('same feedback again (re-render, StrictMode): no second load', loader.sync(feedbackA) === null && pending.length === 1);
+
+    pending[0].reject(new Error('Could not find the function public.admin_visit_feedback(p_limit)'));
+    await tick();
+    check('failed load: error with Try again', body(last()).includes('role="alert"') && body(last()).includes('Try again') && last().error.endsWith('(is migration 0074 applied?)'));
+
+    // Try again: the error goes and Loading… shows at once, before any reply.
+    void loader.load();
+    check('Try again: a new load starts', pending.length === 2);
+    check('Try again: error cleared at once', last().error === '' && last().loading);
+    check('Try again: shows Loading… while it waits', body(last()).includes('Loading…') && !body(last()).includes('Could not load'));
+    pending[1].resolve([row({ provider_id: 'p-a', provider_name: 'Clínica A' })]);
+    await tick();
+    check('Try again: answers shown when they arrive', body(last()).includes('Clínica A') && !body(last()).includes('Reloading'));
+
+    // Admin's Refresh: loadFeedback gives FeedbackPanel a new `data` object, the card's reloadKey.
+    void loader.sync(feedbackB);
+    check('Refresh (new feedback object): loads the answers again', pending.length === 3);
+    check('Refresh: old answers stay, marked Reloading…', body(last()).includes('Clínica A') && body(last()).includes('Reloading…'));
+    pending[2].resolve([row({ provider_id: 'p-a', provider_name: 'Clínica A' }), row({ provider_id: 'p-b', provider_name: 'Clínica B' })]);
+    await tick();
+    check('Refresh: the new answer shows', body(last()).includes('Clínica B'));
+
+    // Two loads in flight: the older reply must not overwrite the newer one.
+    void loader.load(); void loader.load();
+    pending[4].resolve([row({ provider_id: 'p-new', provider_name: 'Newer' })]);
+    await tick();
+    pending[3].resolve([row({ provider_id: 'p-old', provider_name: 'Older' })]);
+    await tick();
+    check('overtaken reply is dropped', body(last()).includes('Newer') && !body(last()).includes('Older'));
+    check('loader: every load asks for the 500 cap', limits.length === 5 && limits.every((l) => l === 500), limits);
+}
+
+void loaderChecks().then(() => {
+    console.log(failures ? `\n${failures} check(s) FAILED` : '\nall visit feedback admin checks passed');
+    process.exit(failures ? 1 : 0);
+}, (e) => { console.error(e); process.exit(1); });

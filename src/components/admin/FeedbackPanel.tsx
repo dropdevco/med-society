@@ -40,7 +40,8 @@ export function FeedbackPanel({ data, onChanged }: { data: FeedbackOverview | nu
 
     // Patients' visit answers first: they are lane 1's measure, and load on their own,
     // so they show even when the website reports below cannot be read.
-    const visits = <VisitFeedbackCard fetchAnswers={fetchVisitAnswers} />;
+    // `data` is a new object after each loadFeedback (Admin's Refresh), and that reloads the answers too.
+    const visits = <VisitFeedbackCard fetchAnswers={fetchVisitAnswers} reloadKey={data} />;
 
     if (!data) {
         return (
