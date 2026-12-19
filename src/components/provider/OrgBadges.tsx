@@ -1,11 +1,12 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { ProviderBadge } from '../../types/provider';
-import { badgeLink, cardRow, GROUPS, groupOf, idOf, monogram } from '../../utils/orgBadges';
+import { badgeImage, badgeLink, cardRow, GROUPS, groupOf, idOf, monogram } from '../../utils/orgBadges';
 import './orgBadges.css';
 
 function Tile({ badge, on, onToggle }: { badge: ProviderBadge; on: boolean; onToggle: () => void }) {
     const [broken, setBroken] = useState(false);
+    const image = badgeImage(badge);
     return (
         <button
             type="button"
@@ -15,7 +16,7 @@ function Tile({ badge, on, onToggle }: { badge: ProviderBadge; on: boolean; onTo
             // A card is one big link: a tile opens its details, not the profile.
             onClick={(e) => { e.preventDefault(); e.stopPropagation(); onToggle(); }}
         >
-            {badge.logo && !broken ? <img src={badge.logo} alt="" loading="lazy" onError={() => setBroken(true)} /> : monogram(badge.name)}
+            {image && !broken ? <img src={image} alt="" loading="lazy" onError={() => setBroken(true)} /> : monogram(badge.name)}
         </button>
     );
 }

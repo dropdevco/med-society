@@ -14,7 +14,8 @@ import en from '../src/i18n/locales/en.json';
 import es from '../src/i18n/locales/es.json';
 import type { Provider, ProviderBadge } from '../src/types/provider';
 import { normalizeProvider } from '../src/utils/normalizeProvider';
-import { badgeLink, cardRow, currentBadges, GROUPS, groupOf, idOf, isWebLink, monogram, orgName, verifiedAsOf } from '../src/utils/orgBadges';
+import { GHA_SEALS } from './sources/adapters/gha';
+import { badgeImage, badgeLink, cardRow, currentBadges, GROUPS, groupOf, idOf, isWebLink, monogram, orgName, verifiedAsOf } from '../src/utils/orgBadges';
 import { buildFacets } from '../src/utils/facets';
 import { countActiveFilters, defaultFilters, matchesFilters } from '../src/utils/filters';
 import { providerJsonLd } from '../src/utils/structuredData';
@@ -156,6 +157,17 @@ for (const b of all) {
         check(`${slug}: logo turned on, its file ships and is small enough for a card`, m.includes(`'${slug}'`) && existsSync(file) && statSync(file).size < 40_000);
         check(`${slug}: its logo use is in the register`, register.includes(`| ${name} | \`${slug}\` | \`${slug}.png\` |`));
     }
+}
+for (const [, key] of GHA_SEALS) {
+    const file = new URL(`../public/logos/orgs/gha/${key}.png`, import.meta.url);
+    check(`gha seal ${key}: the file ships and is small enough for a card`, existsSync(file) && statSync(file).size < 60_000);
+}
+{
+    const gha = { ...badge('gha', 'Global Healthcare Accreditation', 'accreditor', 'Ambulatory Center Accreditation for Medical Travel', null, 'https://example.test'), logo: '/logos/orgs/gha.png' };
+    check('gha: a badge shows its program\'s seal', badgeImage({ ...gha, facts: { seal: 'medical-travel' } }) === '/logos/orgs/gha/medical-travel.png');
+    check('gha: no seal known, the logo shows', badgeImage(gha) === '/logos/orgs/gha.png');
+    check('gha: without permission neither shows', badgeImage({ ...gha, logo: null, facts: { seal: 'medical-travel' } }) === null);
+    check('gha: a strange seal value never becomes an address', badgeImage({ ...gha, facts: { seal: '../../x' } }) === '/logos/orgs/gha.png');
 }
 check('logos ship with the site', !read('.gitignore').includes('public/logos/orgs'));
 

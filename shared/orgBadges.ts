@@ -35,6 +35,16 @@ export function monogram(name: string): string {
     return words.length > 1 ? words.slice(0, 3).map((w) => w[0]).join('') : (words[0] ?? '').slice(0, 3);
 }
 
+/**
+ * The picture on a tile. An organization with a seal per program (GHA) shows the seal of this
+ * badge's program, else its logo. Both need the logo permission, which is what sets `logo`.
+ */
+export function badgeImage(b: ProviderBadge): string | null {
+    if (!b.logo) return null;
+    const seal = b.facts?.seal;
+    return typeof seal === 'string' && /^[a-z0-9-]+$/.test(seal) ? `/logos/orgs/${b.org}/${seal}.png` : b.logo;
+}
+
 export interface BadgeLink {
     href: string;
     /**
