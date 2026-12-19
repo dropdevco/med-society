@@ -11,6 +11,8 @@ Permission: letter of 21 Nov 2026, in the team vault. Scrape, store and display 
 - **robots.txt is not waived.** It allows our agent (`User-agent: *`, `Allow: /`) and is still read every run.
 - **No CAPTCHA is ever solved.** A real browser passes Cloudflare's automatic check by itself. If Cloudflare ever shows a check that wants a person, the run turns red with that reason, and the fix is on JCI's side: allowlist `MedSocietyBot/1.0 (+https://www.medsociety.one)`, or the API.
 
+Logo use is authorized, confirmed by Emilio on 18 Dec 2026 ([Logo use](README.md#logo-use)). The file is JCI's own logo from its site, at `public/logos/orgs/jci.png`; migration 0082 turns it on.
+
 ## What is stored
 
 Everything on the list, worldwide, as for [GHA](gha.md): records outside our regions have `region` null and are never matched. US organizations are not on this list (that is The Joint Commission's own); a US record turns the run red as a sign the list changed.

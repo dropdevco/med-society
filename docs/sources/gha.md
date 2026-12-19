@@ -8,7 +8,7 @@ GHA accredits and certifies hospitals, clinics, medical-travel facilitators, and
 
 Permission: letter of 21 Nov 2026, in the team vault. Scrape, store and display the accredited and certified organizations; GHA said an API may follow and asked us to scrape until then. robots.txt allows us and is still read every run; nothing needs waiving.
 
-Logo use is **not** authorized, so `organizations.logo_permission_at` stays empty and no logo shows.
+Logo use is authorized, confirmed by Emilio on 18 Dec 2026 ([Logo use](README.md#logo-use)); this page said it was not until then. The file is the stacked logo from its site, at `public/logos/orgs/gha.png`; migration 0082 turns it on.
 
 ## What is stored
 

@@ -149,6 +149,14 @@ for (const b of all) {
     check('juarez-med-travel: its logo use is in the register', /\| Juárez Med Travel \| `juarez-med-travel` \| `juarez-med-travel\.png` \|/.test(register));
 }
 
+{
+    const m = read('supabase/migrations/0082_accreditor_logos.sql');
+    for (const [slug, name] of [['gha', 'Global Healthcare Accreditation'], ['jci', 'Joint Commission International']]) {
+        const file = new URL(`../public/logos/orgs/${slug}.png`, import.meta.url);
+        check(`${slug}: logo turned on, its file ships and is small enough for a card`, m.includes(`'${slug}'`) && existsSync(file) && statSync(file).size < 40_000);
+        check(`${slug}: its logo use is in the register`, register.includes(`| ${name} | \`${slug}\` | \`${slug}.png\` |`));
+    }
+}
 check('logos ship with the site', !read('.gitignore').includes('public/logos/orgs'));
 
 // ── A doctor is never asked for the internal ID ───────────────────────────
@@ -165,7 +173,7 @@ check('logos ship with the site', !read('.gitignore').includes('public/logos/org
 // ── Migrations ────────────────────────────────────────────────────────────
 {
     const files = readdirSync(new URL('../supabase/migrations', import.meta.url)).filter((f) => f.endsWith('.sql'));
-    const ours = ['0042_doctor_identity.sql', '0043_sources_and_badges.sql', '0044_facility_badges.sql', '0045_organization_logos.sql', '0046_facility_candidates_index.sql', '0050_organization_groups.sql', '0051_match_scores.sql', '0055_review_compare.sql', '0067_juarez_med_travel.sql'];
+    const ours = ['0042_doctor_identity.sql', '0043_sources_and_badges.sql', '0044_facility_badges.sql', '0045_organization_logos.sql', '0046_facility_candidates_index.sql', '0050_organization_groups.sql', '0051_match_scores.sql', '0055_review_compare.sql', '0067_juarez_med_travel.sql', '0082_accreditor_logos.sql'];
     for (const f of ours) {
         check(`${f}: exists and no other file has its number`, files.filter((x) => x.startsWith(f.slice(0, 4))).join() === f);
         check(`${f}: says how to undo it`, /rollback/i.test(read(`supabase/migrations/${f}`)));
@@ -180,10 +188,10 @@ check('logos ship with the site', !read('.gitignore').includes('public/logos/org
     // A view can only gain columns at the end: badges must follow production's last columns (0040_providers_kind).
     const view = /create or replace view public\.provider_list[\s\S]*?from public\.providers p/.exec(read('supabase/migrations/0043_sources_and_badges.sql'))?.[0] ?? '';
     check('provider_list keeps service_names and kind, then adds badges last', /"googlePlaceId",\s*service_names,\s*kind,\s*badges\s*from/.test(view));
-    // Every migration in `ours` is in production (schema_migrations, checked 30 Nov 2026: 0067 applied that day, the last).
+    // Every migration in `ours` that is not in `unapplied` is in production (schema_migrations, checked 30 Nov 2026: 0067 applied that day, the last).
     // A new badge migration goes in `unapplied` until it is applied: it must be numbered after every other file, or
     // production would run it out of order. Before choosing a number, check production and open PRs (AGENTS.md).
-    const unapplied: string[] = [];
+    const unapplied: string[] = ['0082_accreditor_logos.sql'];
     for (const f of unapplied) {
         check(`unapplied ${f} is in the list above`, ours.includes(f));
         check(`unapplied ${f} comes after every other migration`, files.filter((x) => /^\d{4}/.test(x) && !unapplied.includes(x)).every((x) => x.slice(0, 4) < f.slice(0, 4)));
