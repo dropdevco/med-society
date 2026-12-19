@@ -12,7 +12,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router-dom';
 import { VisitFeedbackView, type ViewState, type ViewActions } from '../src/components/provider/VisitFeedbackView';
 import {
-    COMMENT_MAX, COPY, EMPTY, errorKind, feedbackLink, fromSaved, isFeedbackPath, isQuestionId, pickWent, tijuanaToday, toPayload, visitAhead,
+    COMMENT_MAX, COPY, EMPTY, errorKind, feedbackLink, fromSaved, isFeedbackPath, isQuestionId, pickWent, settle, tijuanaToday, toPayload, visitAhead,
     type Draft, type Lang,
 } from '../src/utils/visitFeedback';
 
@@ -100,6 +100,12 @@ check('Spanish form: Spanish title and date', es.includes('¿Cómo le fue en su 
 const saved = { went: 'yes' as const, rating: 5, would_recommend: true, comment: 'Bien', updated_at: '2026-12-19T10:00:00Z' };
 const thanks = render(ready({ saved, draft: fromSaved(saved) }));
 check('saved: thanks, change and take back, no form', thanks.includes('Your answer is saved') && thanks.includes('Change my answer') && thanks.includes('Take my answer back') && !thanks.includes('<form'));
+// 01:30 UTC on the 20th is 17:30 on the 19th in Tijuana: the patient saved it on the 19th.
+const evening = { ...saved, updated_at: '2026-12-20T01:30:00.000Z' };
+const eveningEn = render(ready({ saved: evening, draft: fromSaved(evening) }));
+const eveningEs = render(ready({ saved: evening, draft: fromSaved(evening) }), 'es');
+check('saved in the Tijuana evening: shows that day, not tomorrow (EN)', eveningEn.includes('December 19, 2026') && !eveningEn.includes('December 20'), eveningEn.match(/Saved[^<]*/)?.[0]);
+check('saved in the Tijuana evening: shows that day, not tomorrow (ES)', eveningEs.includes('19 de diciembre de 2026') && !eveningEs.includes('20 de diciembre'), eveningEs.match(/Guardad[^<]*/)?.[0]);
 const editing = render(ready({ saved, editing: true, draft: fromSaved(saved) }));
 check('editing a saved answer: the old answer is picked, button says Save changes', /checked/.test(tag(editing, 'vf-rating', '5')) && editing.includes('Save changes') && editing.includes('>Bien</textarea>'));
 const back = render(ready({ withdrawn: true, draft: fromSaved(saved) }));
@@ -111,6 +117,27 @@ check('load failed: Try again button', render({ kind: 'error', error: 'failed' }
 check('form not open yet (0074 not applied): no retry promise', render({ kind: 'error', error: 'notReady' }, 'es').includes('aún no está abierto'));
 check('a problem is shown in the form', render(ready({ problem: 'pickWent' })).includes('Tell us whether you went first.'));
 check('busy: Sending… and the choices locked', render(ready({ busy: true })).includes('Sending…'));
+
+// ── Account switching while a load or save is in flight ─────────────────
+// settle() is what VisitFeedback's setState runs. A result for an account or question
+// that is no longer the live one is dropped; it never replaces the live one's state.
+type S = { kind: string; who?: string };
+const loading: S = { kind: 'loading' };
+type Box = { key: string; s: S } | null;
+let box: Box = null;
+let live = 'A:q';
+live = 'B:q';                                                                  // A's load started, then B signed in
+box = settle<S>(box, 'B:q', live, () => ({ kind: 'ready', who: 'B' }), loading); // B's load lands first
+box = settle<S>(box, 'A:q', live, () => ({ kind: 'ready', who: 'A' }), loading); // A's slow load lands last
+check('stale load: B keeps its loaded form after A\'s late result', box?.key === 'B:q' && box.s.kind === 'ready' && box.s.who === 'B', box);
+box = { key: 'A:q', s: { kind: 'ready', who: 'A' } };                           // A pressed Send, then B signed in
+box = settle<S>(box, 'B:q', live, () => ({ kind: 'ready', who: 'B' }), loading); // B's load lands
+box = settle<S>(box, 'A:q', live, (s) => ({ ...s, kind: 'saved' }), loading);    // A's save returns
+check('stale save: A\'s finished save does not replace B\'s form', box?.key === 'B:q' && box.s.kind === 'ready' && box.s.who === 'B', box);
+box = settle<S>(box, 'B:q', live, (s) => ({ ...s, kind: 'saved' }), loading);
+check('live update: builds on the live state', box?.key === 'B:q' && box.s.kind === 'saved' && box.s.who === 'B', box);
+const fromOther: Box = settle<S>({ key: 'A:q', s: { kind: 'ready', who: 'A' } }, 'B:q', 'B:q', (s) => s, loading);
+check('live update over another key\'s state: starts from loading, never from A\'s', fromOther?.key === 'B:q' && fromOther.s.kind === 'loading' && fromOther.s.who === undefined, fromOther);
 
 console.log(failures ? `\n${failures} check(s) FAILED` : '\nall visit feedback checks passed');
 process.exit(failures ? 1 : 0);

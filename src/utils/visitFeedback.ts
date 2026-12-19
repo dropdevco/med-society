@@ -168,6 +168,17 @@ const es: typeof en = {
     notYet: (d: string) => `Su cita es el ${d}. Cuéntenos cómo le fue después de la visita.`,
 };
 
+/**
+ * One state update for the form, made by a load or save started for `key`
+ * (account:question). `live` is the account and question on screen now. A result
+ * that comes back after the account or question changed is dropped, so a slow
+ * load or save for the previous account never replaces the new one's form.
+ */
+export function settle<S>(cur: { key: string; s: S } | null, key: string, live: string, f: (s: S) => S, initial: S): { key: string; s: S } | null {
+    if (key !== live) return cur;
+    return { key, s: f(cur && cur.key === key ? cur.s : initial) };
+}
+
 export const COPY: Record<Lang, typeof en> = { en, es };
 export const langOf = (lng: string | undefined): Lang => (lng?.toLowerCase().startsWith('es') ? 'es' : 'en');
 
@@ -176,4 +187,14 @@ export function dayLabel(day: string, lang: Lang): string {
     const [y, m, d] = day.slice(0, 10).split('-').map(Number);
     if (!y || !m || !d) return day;
     return new Date(Date.UTC(y, m - 1, d)).toLocaleDateString(lang === 'es' ? 'es-MX' : 'en-US', { timeZone: 'UTC', day: 'numeric', month: 'long', year: 'numeric' });
+}
+
+/**
+ * The day a timestamp (like `updated_at`, in UTC) falls on in Tijuana, in the
+ * patient's language. An evening save in Tijuana is already the next day in UTC,
+ * so reading the first 10 characters would show tomorrow.
+ */
+export function savedDayLabel(timestamp: string, lang: Lang): string {
+    const t = Date.parse(timestamp);
+    return Number.isNaN(t) ? timestamp : dayLabel(tijuanaToday(t), lang);
 }

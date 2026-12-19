@@ -1,5 +1,5 @@
 import { Link } from 'react-router-dom';
-import { COMMENT_MAX, COPY, dayLabel, pickWent, visitAhead, type Draft, type Lang, type LoadError, type Problem, type Saved, type Went } from '../../utils/visitFeedback';
+import { COMMENT_MAX, COPY, dayLabel, pickWent, savedDayLabel, visitAhead, type Draft, type Lang, type LoadError, type Problem, type Saved, type Went } from '../../utils/visitFeedback';
 // Styles: ./visitFeedback.css, imported by ProviderPage. No data calls here, so the self-test renders it in Node.
 
 export type ViewState =
@@ -48,7 +48,7 @@ export function VisitFeedbackView({ state, lang, today, a }: { state: ViewState;
             <section className="vf" aria-labelledby={titleId}>
                 <h2 id={titleId} className="vf-title">{c.title(clinic)}</h2>
                 <p className="vf-ok" role="status">{c.saved}</p>
-                <p className="vf-muted">{c.savedOn(dayLabel(saved.updated_at, lang))}</p>
+                <p className="vf-muted">{c.savedOn(savedDayLabel(saved.updated_at, lang))}</p>
                 <div className="vf-row">
                     <button type="button" className="vf-btn" onClick={a.onEdit} disabled={busy}>{c.edit}</button>
                     <button type="button" className="vf-link" onClick={a.onWithdraw} disabled={busy}>{c.withdraw}</button>
