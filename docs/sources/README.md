@@ -53,7 +53,7 @@ Authorization to show the logo on medsociety.one, recorded 6 Nov 2026 for the fi
 | Baja Health Cluster | `baja-health-cluster` | `baja-health-cluster.png` | |
 | Juárez Med Travel | `juarez-med-travel` | `juarez-med-travel.png` | Recorded 30 Nov 2026 with the source's permission, migration 0067. The cluster's horizontal logo (300×72), as its site serves it |
 | Global Healthcare Accreditation | `gha` | `gha.png` | Confirmed by Emilio 18 Dec 2026, migration 0082; the date and place of the written OK are still to be added. The badge shows the seal of its program, `gha/<seal>.png`, as GHA's page does; `gha.png` is the fallback. See [gha.md](gha.md) |
-| Joint Commission International | `jci` | `jci.png` | Confirmed by Emilio 18 Dec 2026, migration 0082; the date and place of the written OK are still to be added. JCI's own logo from its site, not its parent's (Joint Commission) and not the Gold Seal |
+| Joint Commission International | `jci` | `jci.png` | Confirmed by Emilio 18 Dec 2026, migration 0082; the date and place of the written OK are still to be added. The badge shows JCI's Gold Seal, `jci/accredited.png` or `jci/certified.png`; `jci.png`, its logo, is the fallback. See [jci.md](jci.md) |
 
 The date is when we recorded the authorization. Each organization's own date and the location of its written OK are still to be added here.
 

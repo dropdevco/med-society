@@ -158,9 +158,9 @@ for (const b of all) {
         check(`${slug}: its logo use is in the register`, register.includes(`| ${name} | \`${slug}\` | \`${slug}.png\` |`));
     }
 }
-for (const [, key] of GHA_SEALS) {
-    const file = new URL(`../public/logos/orgs/gha/${key}.png`, import.meta.url);
-    check(`gha seal ${key}: the file ships and is small enough for a card`, existsSync(file) && statSync(file).size < 60_000);
+for (const [org, key] of [...GHA_SEALS.map(([, k]) => ['gha', k]), ['jci', 'accredited'], ['jci', 'certified']]) {
+    const file = new URL(`../public/logos/orgs/${org}/${key}.png`, import.meta.url);
+    check(`${org} seal ${key}: the file ships and is small enough for a card`, existsSync(file) && statSync(file).size < 60_000);
 }
 {
     const gha = { ...badge('gha', 'Global Healthcare Accreditation', 'accreditor', 'Ambulatory Center Accreditation for Medical Travel', null, 'https://example.test'), logo: '/logos/orgs/gha.png' };

@@ -11,7 +11,16 @@ Permission: letter of 21 Nov 2026, in the team vault. Scrape, store and display 
 - **robots.txt is not waived.** It allows our agent (`User-agent: *`, `Allow: /`) and is still read every run.
 - **No CAPTCHA is ever solved.** A real browser passes Cloudflare's automatic check by itself. If Cloudflare ever shows a check that wants a person, the run turns red with that reason, and the fix is on JCI's side: allowlist `MedSocietyBot/1.0 (+https://www.medsociety.one)`, or the API.
 
-Logo use is authorized, confirmed by Emilio on 18 Dec 2026 ([Logo use](README.md#logo-use)). The file is JCI's own logo from its site, at `public/logos/orgs/jci.png`; migration 0082 turns it on.
+Logo use is authorized, confirmed by Emilio on 18 Dec 2026 ([Logo use](README.md#logo-use)). Migration 0082 turns it on.
+
+**A JCI badge shows JCI's Gold Seal** (Emilio, 18 Dec 2026), from `public/logos/orgs/jci/<seal>.png`:
+
+| Seal | For |
+|---|---|
+| `accredited` | An organization with a JCI accreditation, even if it also holds certifications |
+| `certified` | An organization with certifications only, such as a Center of Excellence |
+
+With neither on record the badge shows JCI's logo, `jci.png`. A few of JCI's pages still show an older Gold Seal with no word on it; it is not used, nor are the Joint Commission's own seals, which are for the United States.
 
 ## What is stored
 
@@ -33,5 +42,5 @@ On 22 Nov 2026: 1,087 organizations in 78 countries (most in the United Arab Emi
 |---|---|
 | External ID | `hco_id`, JCI's organization ID |
 | Name, country, city, state, website | as published |
-| Accreditations, certifications | "Program: Decision (date)", in `facts` |
+| Accreditations, certifications | "Program: Decision (date)", in `facts`. Certifications were missed until 18 Dec 2026: JCI names them under `targetItem`, not `program` |
 | Valid from | the earliest decision date |
