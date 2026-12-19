@@ -217,6 +217,10 @@
       "schedule": "0 16 * * *"
     },
     {
+      "path": "/api/review-notify?job=drain",
+      "schedule": "45 13 * * *"
+    },
+    {
       "path": "/api/billing?job=sync",
       "schedule": "0 9 * * *"
     },

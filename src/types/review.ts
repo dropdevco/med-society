@@ -13,4 +13,12 @@ export interface ReviewItem {
     published_ms?: number;
     /** `text` is a translation into the visitor's language, not what the patient wrote. */
     translated?: boolean;
+    /** Written on MedSociety (patient_reviews), not imported. */
+    ours?: boolean;
+    /** The same account had a question to this listing with an appointment date that has passed. Never called "Verified" (ADR 0005). */
+    visit_confirmed?: boolean;
+    /** The month of the visit, already formatted for the visitor's language. */
+    visit_label?: string;
+    /** The doctor's published reply. */
+    reply?: { text: string; relative_time_description: string; outdated?: boolean };
 }

@@ -1,0 +1,104 @@
+/*
+ * Patient reviews (docs/patient-reviews.md): the profile bar and cards, the
+ * write page, My reviews, the dashboard tab and the admin queue. One file.
+ * Colours, radii and type come from the site's variables so both themes work;
+ * nothing here sets a width wider than its container, so 375px does not scroll.
+ * Rules that must beat `.ms-auth-card input` (index.css, loaded after this
+ * file) carry the `.ms-auth-card` prefix.
+ */
+
+.rv-sr {
+  position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0;
+  overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0;
+}
+.rv-center { display: block; text-align: center; }
+.rv-over { color: var(--red); font-weight: 700; }
+.rv-tap { min-height: 44px; display: inline-flex; align-items: center; }
+
+/* ── Profile: our average, the button, the invitation ── */
+.rv-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem 1rem; }
+.rv-bar-line { display: flex; align-items: center; flex-wrap: wrap; gap: 0.4rem; margin: 0; font-size: 0.9rem; color: var(--gray-300); min-width: 0; }
+.rv-bar-line strong { font-size: 1.05rem; color: var(--white); }
+.rv-bar-invite { flex: 1 1 100%; margin: 0; font-size: 0.88rem; line-height: 1.55; color: var(--gray-400); }
+.rv-write {
+  display: inline-flex; align-items: center; justify-content: center; min-height: 44px;
+  padding: 0.5rem 1.15rem; border-radius: var(--radius-pill);
+  border: 1px solid var(--border-strong); background: transparent; color: var(--white);
+  font-size: 0.85rem; font-weight: 700; text-decoration: none; margin-left: auto;
+}
+.rv-write:hover { background: var(--surface-hover); }
+.rv-write:focus-visible, .rv-star:has(input:focus-visible), .rv-check:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
+@media (max-width: 480px) { .rv-write { margin-left: 0; width: 100%; } }
+
+/* ── Review card additions ── */
+.rv-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem 0.6rem; font-size: 0.72rem; color: var(--gray-500); }
+.rv-chip {
+  display: inline-flex; align-items: center; gap: 0.25rem;
+  padding: 0.12rem 0.55rem; border-radius: var(--radius-pill);
+  background: var(--accent-dim); color: var(--accent); font-size: 0.72rem; font-weight: 700;
+}
+.rv-reply { display: flex; flex-direction: column; gap: 0.25rem; padding: 0.6rem 0.75rem; border-left: 3px solid var(--border-strong); background: var(--navy); border-radius: 0 var(--radius-sm) var(--radius-sm) 0; min-width: 0; }
+.rv-reply-h { font-size: 0.72rem; font-weight: 800; color: var(--gray-400); letter-spacing: 0.04em; }
+.rv-reply p { margin: 0; font-size: 0.82rem; line-height: 1.5; color: var(--gray-300); overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; overflow-wrap: anywhere; }
+.rv-reply-note { font-size: 0.72rem; line-height: 1.4; color: var(--gray-400); }
+.rv-stars-static { display: inline-flex; gap: 2px; }
+
+/* ── Write page ── */
+.rv-form { gap: 1.25rem; }
+.rv-fieldset { border: 0; margin: 0; padding: 0; min-width: 0; display: flex; flex-direction: column; gap: 0.5rem; }
+.rv-fieldset > legend, .rv-label { font-size: 0.78rem; font-weight: 700; color: var(--gray-300); padding: 0; margin-bottom: 0.35rem; }
+.rv-stars { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 0.35rem; }
+.rv-star {
+  position: relative; display: flex; flex-direction: column; align-items: center; justify-content: flex-start; gap: 0.2rem;
+  min-width: 44px; min-height: 44px; padding: 0.5rem 0.15rem;
+  border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--navy);
+  color: var(--gray-600); cursor: pointer; text-align: center;
+}
+.rv-star.is-on { color: var(--star); }
+.rv-star.is-picked { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
+.rv-star svg { flex: none; }
+.ms-auth-card .rv-star input[type='radio'] {
+  position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; padding: 0; opacity: 0; cursor: pointer;
+}
+.rv-star-word { margin: 0; font-size: 0.8rem; line-height: 1.4; color: var(--gray-400); }
+.rv-star-word strong { color: var(--white); }
+.rv-pair { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 0.6rem; }
+.rv-care { margin-bottom: 0; font-size: 0.84rem; line-height: 1.6; color: var(--gray-300); }
+.rv-check { display: flex; align-items: flex-start; gap: 0.7rem; min-height: 44px; font-size: 0.88rem; line-height: 1.5; color: var(--gray-300); cursor: pointer; border-radius: var(--radius-sm); }
+.ms-auth-card .rv-check input[type='checkbox'] { width: 22px; height: 22px; margin: 0.1rem 0 0; }
+.rv-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 1.1rem; }
+.rv-actions--center { justify-content: center; }
+.rv-actions .acct-btn, .rv-actions a.acct-btn { min-height: 44px; }
+.rv-status { display: flex; flex-direction: column; gap: 0.25rem; font-size: 0.86rem; line-height: 1.55; color: var(--gray-300); margin-bottom: 0; }
+.rv-status strong { color: var(--white); }
+.rv-status--rejected { border-color: var(--red); }
+.rv-status--published { border-color: var(--accent); }
+
+/* ── My reviews and the dashboard tab ── */
+.rv-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 1rem; }
+.rv-card { min-width: 0; }
+.rv-card-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.4rem 0.75rem; }
+.rv-provider { font-weight: 800; color: var(--white); text-decoration: none; overflow-wrap: anywhere; min-width: 0; }
+.rv-provider:hover { text-decoration: underline; }
+.rv-card-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 0.3rem 0.8rem; font-size: 0.78rem; color: var(--gray-500); }
+.rv-body { margin: 0; font-size: 0.92rem; line-height: 1.65; color: var(--gray-300); white-space: pre-wrap; overflow-wrap: anywhere; }
+.rv-pill { padding: 0.18rem 0.65rem; border-radius: var(--radius-pill); font-size: 0.72rem; font-weight: 700; border: 1px solid var(--border-strong); color: var(--gray-300); background: var(--navy); }
+.rv-pill--published { border-color: var(--accent); color: var(--accent); background: var(--accent-dim); }
+.rv-pill--rejected { border-color: var(--red); color: var(--red); }
+.rv-empty { align-items: flex-start; }
+.rv-copy { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.ms-auth-card .rv-copy input { flex: 1 1 14rem; min-width: 0; width: auto; }
+.rv-replybox { display: flex; flex-direction: column; gap: 0.4rem; padding-top: 0.9rem; border-top: 1px solid var(--border); }
+.rv-replystate { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin: 0; font-size: 0.82rem; color: var(--gray-400); }
+.rv-report { padding-top: 0.5rem; border-top: 1px solid var(--border); }
+.rv-reportform { display: flex; flex-direction: column; gap: 0.8rem; }
+
+/* ── Admin ── */
+.adm-rule { margin: 0; padding: 0.7rem 0.9rem; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--surface); color: var(--gray-300); font-size: 13px; line-height: 1.55; }
+.rv-admin-rating { color: var(--star); font-weight: 700; }
+.rv-admin-decide { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px 12px; margin-top: 10px; }
+.rv-admin-decide .adm-sel { min-width: 0; flex: 0 1 15rem; }
+.rv-admin-reports { margin-top: 10px; padding: 10px 12px; border: 1px solid var(--red); border-radius: var(--radius-sm); font-size: 13px; color: var(--gray-300); }
+.rv-admin-reports ul { margin: 6px 0 10px; padding-left: 1.1rem; }
+.rv-admin-reports li span { color: var(--gray-500); }
+.rv-admin-reply { margin-top: 12px; padding: 10px 12px; border-left: 3px solid var(--border-strong); background: var(--surface); border-radius: 0 var(--radius-sm) var(--radius-sm) 0; font-size: 13px; }

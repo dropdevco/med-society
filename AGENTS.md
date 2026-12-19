@@ -26,6 +26,7 @@ MedSociety (medsociety.one): a bilingual (EN/ES) directory and lead marketplace 
 | `docs/add-doctor.md` | /add-doctor (admins): create or find a doctor's profile, check it, send the doctor its link |
 | `docs/add-doctor-claude.md` | The same by telling Claude: per-admin keys, `/mcp/admin`, limits |
 | `docs/hotels.md` | Hotels near the clinics: the Google Places finder, curation, where they show |
+| `docs/patient-reviews.md` | Patient reviews (`VITE_REVIEWS`, off by default): rules, screens, e-mails, turning it on |
 | `docs/open-questions.md` | Decisions and checks waiting on someone. Add to it whenever work raises a question that is not answered right away |
 | `docs/wallet-passes.md` | What it takes to add a reservation to Apple, Google or Samsung Wallet (researched, not built) |
 | `docs/travel-booking.md` | Hotels and flights: affiliate sign-ups, what we can do now, and what it takes to let people book from our site |
@@ -58,6 +59,8 @@ bash supabase/tests/add-doctor-connector/run.sh  # its migration in a throwaway 
 npx tsx scripts/bookings-selftest.ts   # reservations: record rules, e-mail, calendar file, no network
 npx tsx scripts/trips-selftest.ts      # My trips: placing bookings in trips, the timeline, no network
 bash supabase/tests/trips/run.sh       # trips migration (0062) in a throwaway Postgres
+npm run reviews:selftest     # patient review e-mails, no network
+bash supabase/tests/patient-reviews/run.sh # patient reviews migration (0085) in a throwaway Postgres
 bash supabase/tests/review-search/run.sh   # smart search's review lookup (0077) in a throwaway Postgres
 npx tsx scripts/search-parity.ts --selftest   # server search answers as the page does (docs/server-search-plan.md), no network
 bash supabase/tests/doctors-and-badges/run.sh  # doctor and badge migrations in a throwaway Postgres
