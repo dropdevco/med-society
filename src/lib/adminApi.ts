@@ -300,6 +300,25 @@ export async function decideClaim(id: string, decision: 'approve' | 'reject' | '
     void pingClaimEmails();
     return out;
 }
+/** Licence checks (migration 0086): the only thing that sets the Verified badge, ADR 0005. */
+export type LicenceResult = 'match' | 'mismatch' | 'not_found';
+export interface LicenceToCheck {
+    provider_id: string; name: string; city: string | null; tier: string; verified: boolean; country: string | null; kind: string | null;
+    reason: 'plan' | 'renamed' | 'claim'; licence_number: string | null; legal_name: string | null; claim_reviewed_at: string | null;
+}
+export interface LicenceCheck {
+    id: string; provider_id: string; name: string; licence_number: string; registry_name: string; result: LicenceResult;
+    checked_on: string; created_at: string; checked_by_email: string; from_claim: boolean; note: string | null;
+    withdrawn_at: string | null; withdrawn_reason: string | null; verified: boolean;
+}
+export interface LicenceOverview { verified: number; to_check: LicenceToCheck[]; recent: LicenceCheck[] }
+export interface LicenceOutcome { verified: boolean; checked_on: string | null }
+export const fetchLicences = () => rpc<LicenceOverview>('admin_licence_overview');
+export const recordLicenceCheck = (provider: string, number: string, registryName: string, result: LicenceResult, note: string) =>
+    rpc<LicenceOutcome>('admin_licence_check_record', { p_provider: provider, p_licence_number: number, p_registry_name: registryName, p_result: result, p_note: note || null });
+export const withdrawLicenceCheck = (check: string, reason: string) =>
+    rpc<LicenceOutcome>('admin_licence_check_withdraw', { p_check: check, p_reason: reason });
+
 export interface ClaimEmail { kind: string; created_at: string; sent_at: string | null; attempts: number; last_error: string | null }
 export const fetchClaimEmails = (id: string) => rpc<ClaimEmail[]>('admin_claim_emails', { p_claim: id });
 /** A short-lived link to one uploaded document (the bucket is private; admins may read it). */

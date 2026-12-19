@@ -5,7 +5,7 @@ import {
 } from '../../lib/adminApi';
 import { Card, Kpi } from './charts';
 import { fmt } from './format';
-import { pretty, regionName } from './labels';
+import { SEP_LOOKUP, pretty, regionName } from './labels';
 
 type Filter = 'review' | 'waiting' | 'incomplete' | 'decided' | 'all';
 const FILTERS: [Filter, string, (s: ClaimStatus) => boolean][] = [
@@ -27,7 +27,6 @@ const CEDULA_LABEL: Record<string, [string, string]> = {
 // Public registries the reviewer checks by hand. A cédula number alone proves
 // nothing about who is claiming (SEP is public): the ID photo and the call to
 // the listing's own phone are what tie the person to it.
-const SEP_LOOKUP = 'https://www.cedulaprofesional.sep.gob.mx/cedula/presidencia/indexAvanzada.action';
 const STATE_BOARDS: Record<string, string> = {
     TX: 'https://profile.tmb.state.tx.us/',
     CA: 'https://search.dca.ca.gov/',
@@ -260,6 +259,7 @@ function ClaimReview({ id, onDecided }: { id: string; onDecided: () => void }) {
                 <section className="adm-decide">
                     <h3>Decision</h3>
                     <label><input type="checkbox" checked={checks.id_matches_name} onChange={(e) => setChecks({ ...checks, id_matches_name: e.target.checked })} /> The photo ID is genuine and shows the legal name above</label>
+                    {c.cedula && l.country === 'MX' && c.claimant_role === 'doctor' && <p className="adm-fb-why">Approving saves the cédula check under your name and shows <b>Verified</b> on this doctor’s listing. Tick it only if you looked it up at SEP yourself.</p>}
                     <label><input type="checkbox" checked={checks.credential_verified} onChange={(e) => setChecks({ ...checks, credential_verified: e.target.checked })} /> {credentialLabel}</label>
                     {contact && !contact.contact_trusted ? (
                         <>

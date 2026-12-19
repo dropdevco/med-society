@@ -72,6 +72,14 @@ const ORG_NAMES: Record<string, string> = {
 };
 export const orgName = (slug: string) => ORG_NAMES[slug] ?? slug.split('-').map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(' ');
 
+function mediumDate(iso: string | null | undefined, language: string): string | null {
+    if (!iso) return null;
+    const when = new Date(iso);
+    if (Number.isNaN(when.getTime())) return null;
+    const es = language.toLowerCase().startsWith('es');
+    return when.toLocaleDateString(es ? 'es-MX' : 'en-US', { dateStyle: 'medium', timeZone: 'UTC' });
+}
+
 /**
  * "Verified as of Dec 9, 2026": the last time a source run (or a person)
  * confirmed the badge, `last_confirmed_at` in the database (migration 0044).
@@ -87,12 +95,21 @@ export function verifiedAsOf(
     language: string,
     t: (key: 'badges.verifiedAsOf', options: { date: string }) => string,
 ): string | null {
-    if (!iso) return null;
-    const when = new Date(iso);
-    if (Number.isNaN(when.getTime())) return null;
-    const es = language.toLowerCase().startsWith('es');
-    const date = when.toLocaleDateString(es ? 'es-MX' : 'en-US', { dateStyle: 'medium', timeZone: 'UTC' });
-    return t('badges.verifiedAsOf', { date });
+    const date = mediumDate(iso, language);
+    return date && t('badges.verifiedAsOf', { date });
+}
+
+/**
+ * The sentence behind a doctor's Verified badge: where the licence was checked and
+ * when (ADR 0005). Null without a date, so an undated badge never claims a check.
+ */
+export function licenceCheckedText(
+    iso: string | null | undefined,
+    language: string,
+    t: (key: 'drawer.licenceChecked', options: { date: string }) => string,
+): string | null {
+    const date = mediumDate(iso, language);
+    return date && t('drawer.licenceChecked', { date });
 }
 
 export const AFFILIATIONS_ON_CARD = 2;

@@ -27,6 +27,7 @@ MedSociety (medsociety.one): a bilingual (EN/ES) directory and lead marketplace 
 | `docs/clinics.md` | Clinics: teams, adding doctors, invites, the clinic page |
 | `docs/add-doctor.md` | /add-doctor (admins): create or find a doctor's profile, check it, send the doctor its link |
 | `docs/add-doctor-claude.md` | The same by telling Claude: per-admin keys, `/mcp/admin`, limits |
+| `docs/licence-checks.md` | The Verified badge: how a licence is checked, when the badge shows, going live |
 | `docs/hotels.md` | Hotels near the clinics: the Google Places finder, curation, where they show |
 | `docs/open-questions.md` | Decisions and checks waiting on someone. Add to it whenever work raises a question that is not answered right away |
 | `docs/wallet-passes.md` | What it takes to add a reservation to Apple, Google or Samsung Wallet (researched, not built) |
@@ -48,7 +49,7 @@ MedSociety (medsociety.one): a bilingual (EN/ES) directory and lead marketplace 
 - **Stage named paths only** (never `git add -A`); `docs/proposals/` holds third-party logos and screenshots and must not be committed.
 - **Every claim in a PR description is checked, and says how.** Each statement about behavior ("the patient now gets an e-mail", "the 500 is gone", "nothing else changes") must be checked by running the code (a self-test, the dev server, a script) or by reading the code path end to end, and must name how it was checked, e.g. "checked: `npx tsx scripts/inquiry-selftest.ts`" or "checked by reading `api/inquiry.ts` → `sendReceipt()`". Remove or reword any claim that was not checked; if it matters, say plainly that it is not verified.
 - **A decision that contradicts an ADR or the delegation plan is raised, not made quietly.**
-- **"Verified" means a named person checked the doctor's licence at the official registry, on a recorded date** ([ADR 0005](docs/adr/0005-meaning-of-verified.md)). Nothing new may set `verified` from a payment, an import or a licence number printed on another site; that last fact is `licensed`, shown as "Licence published". Billing still sets it until the ADR's remaining steps ship.
+- **"Verified" means a named person checked the doctor's licence at the official registry, on a recorded date** ([ADR 0005](docs/adr/0005-meaning-of-verified.md)). Nothing new may set `verified` from a payment, an import or a licence number printed on another site; that last fact is `licensed`, shown as "Licence published". Only a stored check sets it ([licence-checks.md](docs/licence-checks.md), migration 0086); the database overrules any other write.
 
 ## Commands
 
@@ -63,6 +64,7 @@ npm run add-doctor-connector:selftest   # add a doctor by telling Claude, no net
 bash supabase/tests/add-doctor-connector/run.sh  # its migration in a throwaway Postgres (Docker)
 npx tsx scripts/bookings-selftest.ts   # reservations: record rules, e-mail, calendar file, no network
 npx tsx scripts/trips-selftest.ts      # My trips: placing bookings in trips, the timeline, no network
+bash supabase/tests/licence-checks/run.sh  # licence checks and the Verified badge (0086, 0087) in a throwaway Postgres
 bash supabase/tests/trips/run.sh       # trips migration (0062) in a throwaway Postgres
 bash supabase/tests/review-search/run.sh   # smart search's review lookup (0077) in a throwaway Postgres
 npx tsx scripts/search-parity.ts --selftest   # server search answers as the page does (docs/server-search-plan.md), no network

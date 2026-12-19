@@ -155,6 +155,7 @@
     "noWrittenReview": "Sin reseña escrita.",
     "promoted": "Destacada",
     "verified": "Verificada",
+    "licenceChecked": "Cédula revisada por nuestro equipo en el registro oficial (SEP), {{date}}",
     "close": "Cerrar",
     "ciudadJuarez": "Ciudad Juárez",
     "elPaso": "El Paso",
@@ -509,7 +510,7 @@
     "incompleteBody": "Empezaste a reclamar un perfil. Agrega tus datos y documentos para que podamos verificarlo.",
     "rejectedTitle": "Solicitud no aprobada",
     "openClaim": "Abrir mi solicitud",
-    "communityBody": "Haz tu pregunta gratis y recibe respuestas de doctores y clínicas verificados de Tijuana y Ciudad Juárez.",
+    "communityBody": "Haz tu pregunta gratis y recibe respuestas de doctores y clínicas de Tijuana y Ciudad Juárez.",
     "loading": "Cargando…",
     "working": "Procesando…",
     "email": "Correo",
@@ -1005,7 +1006,6 @@
   "forum": {
     "teamName": "MedSociety",
     "teamPrompt": "Pregunta del equipo de MedSociety",
-    "verifiedClinician": "Profesional verificado",
     "pinned": "Fijado",
     "patient": "Paciente",
     "doctorAnswers_one": "{{count}} respuesta de doctor",
@@ -1047,11 +1047,11 @@
     "deleteConfirm": "¿Eliminar esta publicación? No se puede deshacer.",
     "helpful": "Útil",
     "viewDoctorProfile": "Ver perfil",
-    "onlyDoctorsTitle": "Aquí solo responden doctores verificados",
+    "onlyDoctorsTitle": "Aquí solo responden doctores y clínicas",
     "onlyDoctorsBody": "Cada respuesta viene de una clínica o profesional que reclamó su perfil en MedSociety.",
     "askYourOwn": "Haz tu propia pregunta",
-    "disclaimerShort": "Las respuestas son información general de profesionales verificados, no un diagnóstico. En una emergencia, llama al 911.",
-    "disclaimer": "Las respuestas en MedSociety son información general compartida por profesionales verificados y no sustituyen una consulta, diagnóstico o tratamiento en persona. Si crees que tienes una emergencia médica, llama al 911 en EE. UU. o México.",
+    "disclaimerShort": "Las respuestas son información general de doctores y clínicas, no un diagnóstico. En una emergencia, llama al 911.",
+    "disclaimer": "Las respuestas en MedSociety son información general compartida por doctores y clínicas y no sustituyen una consulta, diagnóstico o tratamiento en persona. Si crees que tienes una emergencia médica, llama al 911 en EE. UU. o México.",
     "answersFromDoctor": "Respuestas en MedSociety",
     "answersFromDoctorCount_one": "Ha respondido {{count}} pregunta de pacientes",
     "answersFromDoctorCount_other": "Ha respondido {{count}} preguntas de pacientes",
@@ -1062,8 +1062,8 @@
     "dashSociety": "Abrir Med Society",
     "ask": {
       "eyebrow": "Pregunta al Doctor",
-      "title": "Preguntas reales, respondidas por doctores verificados",
-      "lede": "Pregunta lo que quieras sobre tu salud, un tratamiento o cómo atenderte del otro lado de la frontera. Responden doctores y clínicas con perfil verificado en MedSociety, gratis.",
+      "title": "Preguntas reales, respondidas por doctores",
+      "lede": "Pregunta lo que quieras sobre tu salud, un tratamiento o cómo atenderte del otro lado de la frontera. Responden gratis doctores y clínicas con perfil en MedSociety.",
       "cta": "Hacer una pregunta",
       "search": "Buscar preguntas",
       "areYouDoctor": "¿Eres doctor? Responde preguntas",
@@ -1075,7 +1075,7 @@
         "unanswered": "Sin responder"
       },
       "empty": "Aún no hay preguntas",
-      "emptyBody": "Sé el primero en preguntar. Un doctor verificado te responderá."
+      "emptyBody": "Sé el primero en preguntar. Aquí responden doctores y clínicas de MedSociety."
     },
     "society": {
       "eyebrow": "Med Society · Solo miembros",
@@ -1091,9 +1091,9 @@
       "empty": "Aún no hay nada aquí",
       "emptyBody": "Inicia la primera conversación. Tus colegas la verán aquí.",
       "gateTitle": "Med Society es para profesionales de la salud",
-      "gateBody": "Un foro exclusivo para doctores y clínicas con perfil verificado en MedSociety. Reclama tu perfil para unirte. Es gratis.",
+      "gateBody": "Un foro exclusivo para doctores y clínicas que administran su perfil en MedSociety. Reclama el tuyo para unirte. Es gratis.",
       "gateClaim": "Busca y reclama tu perfil",
-      "gateSignIn": "¿Ya estás verificado? Inicia sesión",
+      "gateSignIn": "¿Ya administras un perfil? Inicia sesión",
       "gatePatients": "¿Buscas respuestas como paciente? Pregunta al Doctor"
     }
   },

@@ -155,6 +155,7 @@
     "noWrittenReview": "No written review.",
     "promoted": "Promoted",
     "verified": "Verified",
+    "licenceChecked": "Licence checked by our team at Mexico’s official registry (SEP), {{date}}",
     "close": "Close",
     "ciudadJuarez": "Ciudad Juárez",
     "elPaso": "El Paso",
@@ -509,7 +510,7 @@
     "incompleteBody": "You started claiming a listing. Add your details and documents so we can verify it.",
     "rejectedTitle": "Claim not approved",
     "openClaim": "Open my claim",
-    "communityBody": "Ask your question free and get answers from verified doctors and clinics in Tijuana and Ciudad Juárez.",
+    "communityBody": "Ask your question free and get answers from doctors and clinics in Tijuana and Ciudad Juárez.",
     "loading": "Loading…",
     "working": "Working…",
     "email": "Email",
@@ -1005,7 +1006,6 @@
   "forum": {
     "teamName": "MedSociety",
     "teamPrompt": "Question from the MedSociety team",
-    "verifiedClinician": "Verified clinician",
     "pinned": "Pinned",
     "patient": "Patient",
     "doctorAnswers_one": "{{count}} doctor answer",
@@ -1047,11 +1047,11 @@
     "deleteConfirm": "Delete this post? This can’t be undone.",
     "helpful": "Helpful",
     "viewDoctorProfile": "View profile",
-    "onlyDoctorsTitle": "Only verified doctors answer here",
+    "onlyDoctorsTitle": "Only doctors and clinics answer here",
     "onlyDoctorsBody": "Every answer comes from a clinic or practitioner who has claimed their MedSociety listing.",
     "askYourOwn": "Ask your own question",
-    "disclaimerShort": "Answers are general information from verified clinicians, not a diagnosis. In an emergency, call 911.",
-    "disclaimer": "Answers on MedSociety are general information shared by verified clinicians and are not a substitute for an in-person consultation, diagnosis or treatment. If you think you have a medical emergency, call 911 in the US or Mexico.",
+    "disclaimerShort": "Answers are general information from doctors and clinics, not a diagnosis. In an emergency, call 911.",
+    "disclaimer": "Answers on MedSociety are general information shared by doctors and clinics and are not a substitute for an in-person consultation, diagnosis or treatment. If you think you have a medical emergency, call 911 in the US or Mexico.",
     "answersFromDoctor": "Answers on MedSociety",
     "answersFromDoctorCount_one": "Has answered {{count}} patient question",
     "answersFromDoctorCount_other": "Has answered {{count}} patient questions",
@@ -1062,8 +1062,8 @@
     "dashSociety": "Open Med Society",
     "ask": {
       "eyebrow": "Ask a Doctor",
-      "title": "Real questions, answered by verified doctors",
-      "lede": "Ask anything about your health, a treatment, or getting care on the other side of the border. Doctors and clinics with verified MedSociety listings answer, for free.",
+      "title": "Real questions, answered by doctors",
+      "lede": "Ask anything about your health, a treatment, or getting care on the other side of the border. Doctors and clinics listed on MedSociety answer, for free.",
       "cta": "Ask a question",
       "search": "Search questions",
       "areYouDoctor": "Are you a doctor? Answer questions",
@@ -1075,7 +1075,7 @@
         "unanswered": "Unanswered"
       },
       "empty": "No questions here yet",
-      "emptyBody": "Be the first to ask. A verified doctor will answer."
+      "emptyBody": "Be the first to ask. Doctors and clinics on MedSociety answer here."
     },
     "society": {
       "eyebrow": "Med Society · Members only",
@@ -1091,9 +1091,9 @@
       "empty": "Nothing here yet",
       "emptyBody": "Start the first discussion. Your colleagues will see it here.",
       "gateTitle": "Med Society is for clinicians",
-      "gateBody": "A members-only forum for doctors and clinics with a verified MedSociety listing. Claim your listing to join. It’s free.",
+      "gateBody": "A members-only forum for doctors and clinics who manage their MedSociety listing. Claim yours to join. It’s free.",
       "gateClaim": "Find and claim your listing",
-      "gateSignIn": "Already verified? Sign in",
+      "gateSignIn": "Already manage a listing? Sign in",
       "gatePatients": "Looking for answers as a patient? Ask a Doctor"
     }
   },

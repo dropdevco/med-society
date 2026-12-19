@@ -19,6 +19,7 @@ Documents live in the private `claim-documents` bucket. Only app admins can open
 
 1. **The ID is genuine and shows the legal name.** Compare it with the name on the cédula, licence or business document.
 2. **The credential is real.**
+   - **For a doctor's Mexican listing, approving saves this check under your name and shows Verified** ([licence-checks.md](licence-checks.md), migration 0086). Tick it only if you looked.
    - Cédula: search the name at [SEP](https://www.cedulaprofesional.sep.gob.mx/cedula/presidencia/indexAvanzada.action). The number, the name and a medical degree must match.
    - NPI: open the NPPES link in the claim. The name, the specialty and the state must match.
    - Licence: the state board link in the claim (TX, CA, NM, AZ).
