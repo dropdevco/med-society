@@ -4,9 +4,11 @@
  *   npx tsx scripts/lint-ratchet-selftest.ts
  */
 import { spawnSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { countErrors, improvements, regressions, runLinter, type Counts, type EslintFile } from './lint-ratchet';
+import { changedLines, countErrors, improvements, regressions, report, runLinter, type Counts, type EslintFile } from './lint-ratchet';
 
 let failures = 0;
 const check = (label: string, ok: boolean, detail?: unknown) => {
@@ -61,6 +63,41 @@ try { runLinter(node, ['-e', 'console.error("boom"); process.exit(2)'], 10_000);
 check('a linter crash (exit 2) is an error, not an empty result', /crashed \(exit 2\): boom/.test(crashed), crashed);
 const found = runLinter(node, ['-e', 'console.log(JSON.stringify([{filePath:"/x",messages:[]}])); process.exit(1)'], 10_000);
 check('exit 1 (lint errors found) still returns the results', found.length === 1 && found[0].filePath === '/x', found);
+
+// changedLines: which lines a diff added or changed
+const diff = ['diff --git a/src/a.ts b/src/a.ts', '--- a/src/a.ts', '+++ b/src/a.ts', '@@ -8,0 +9 @@ x', '+bad', '@@ -20,2 +22,3 @@', '+a', '+b', '+c',
+    'diff --git a/src/gone.ts b/src/gone.ts', '--- a/src/gone.ts', '+++ /dev/null', '@@ -1,2 +0,0 @@', '-x', '-y'].join('\n');
+const ch = changedLines(diff);
+check('a diff gives the added and changed lines per file', [...(ch.get('src/a.ts') ?? [])].join() === '9,22,23,24' && !ch.has('src/gone.ts'), [...ch]);
+
+// report: what a failing run says, and what is left of it in the CI log.
+// Two regressions: one more error in a file that has 21 under that rule, and a file with no errors before.
+const many = Array.from({ length: 22 }, (_, i) => err('no-any', i + 1));
+const twoResults: EslintFile[] = [{ filePath: '/repo/src/parse.ts', messages: many }, { filePath: '/repo/src/money.ts', messages: [err('no-any', 7)] }];
+const twoBase: Counts = { 'src/parse.ts': { 'no-any': 21 } };
+const twoNow = countErrors(twoResults, ROOT, new Set(['src/parse.ts', 'src/money.ts']));
+const two = regressions(twoBase, twoNow, twoResults, ROOT);
+const withDiff = report(twoBase, twoNow, two, [], new Map([['src/parse.ts', new Set([9])], ['src/money.ts', new Set([7])]]));
+check('report marks the changed line of a file that already had errors', withDiff.includes('FAIL  src/parse.ts  no-any: 21 -> 22, changed line(s) 9') && withDiff.includes('    new src/parse.ts:9:1  no-any'), withDiff);
+const noDiff = report(twoBase, twoNow, two, [], null);
+check('without origin/main, report says old errors are listed too', noDiff.some((l) => l.startsWith('FAIL  src/parse.ts  no-any: 21 -> 22, 21 of the 22 were already there (run')), noDiff);
+const renameBase: Counts = { 'src/Old.tsx': { 'no-any': 5 } };
+const renameNow: Counts = { 'src/New.tsx': { 'no-any': 5 } };
+const renamed = report(renameBase, renameNow, regressions(renameBase, renameNow), improvements(renameBase, renameNow), null);
+check('a renamed file with errors is told to run --write', renamed.some((l) => l.startsWith('FAIL  renamed or moved? src/New.tsx is not in the baseline and src/Old.tsx') && l.includes('--write')), renamed);
+check('a passing run has no FAIL line', !report(twoBase, twoBase, [], [], null).some((l) => /FAIL/.test(l)));
+
+// Through the real runner: a fixture self-test prints the report the way the real check below does,
+// and the runner's digest (all the CI log shows) must still name both regressions and the rename advice.
+const fx = mkdtempSync(join(tmpdir(), 'lint-ratchet-fx-'));
+const printed = [...noDiff, ...renamed.filter((l) => l.startsWith('FAIL  renamed'))].map((l) => `        ${l}`);
+writeFileSync(join(fx, 'fx-selftest.ts'), `console.log(${JSON.stringify([...printed, ' FAIL  this checkout has no new lint errors (40 s) — "exit 1"', '', '1 failed'].join('\n'))}); process.exit(1);\n`);
+const runner = spawnSync(process.execPath, ['--import', 'tsx', fileURLToPath(new URL('./run-selftests.ts', import.meta.url)), '--dir', fx], { encoding: 'utf8', timeout: 60_000 });
+const ciLog = `${runner.stdout ?? ''}${runner.stderr ?? ''}`;
+rmSync(fx, { recursive: true, force: true });
+check('the CI log names every regression with its counts',
+    ciLog.includes('src/parse.ts  no-any: 21 -> 22, 21 of the 22 were already there') && ciLog.includes('src/money.ts  no-any: 0 -> 1'), ciLog);
+check('the CI log keeps the rename advice', ciLog.includes('renamed or moved? src/New.tsx') && ciLog.includes('--write'), ciLog);
 
 // The baseline that ships is well-formed: sorted, positive counts, no untracked paths.
 const shipped = JSON.parse(readFileSync(new URL('./lint-baseline.json', import.meta.url), 'utf8')) as Counts;
