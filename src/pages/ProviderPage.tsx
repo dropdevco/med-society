@@ -1,10 +1,13 @@
-import { useLocation, useNavigate, useParams } from 'react-router-dom';
+import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { useProvider } from '../hooks/useProvider';
 import { ProviderView } from '../components/provider/ProviderView';
 import { ProviderUnavailable } from '../components/provider/ProviderUnavailable';
 import { usePageMeta } from '../hooks/usePageMeta';
 import { IconChevronLeft } from '../components/icons/Icons';
+import { VisitFeedback } from '../components/provider/VisitFeedback';
+import '../components/provider/visitFeedback.css';
+import { VISIT_PARAM, isQuestionId } from '../utils/visitFeedback';
 
 const NAV_HEIGHT = 68;
 
@@ -21,6 +24,8 @@ export function ProviderPage() {
     const { provider, loading, failed, retry, retried } = useProvider(providerId);
     const navigate = useNavigate();
     const location = useLocation();
+    const [params] = useSearchParams();
+    const visitId = params.get(VISIT_PARAM);
 
     usePageMeta(provider);
 
@@ -67,6 +72,8 @@ export function ProviderPage() {
                 >
                     <IconChevronLeft size={16} weight={2} /> {t('providerPage.backToResults')}
                 </button>
+                {/* The "How did your visit go?" link the team sends (Admin → Inquiries). */}
+                {isQuestionId(visitId) && <VisitFeedback inquiryId={visitId} providerId={provider.id} clinicName={provider.name} />}
                 <ProviderView provider={provider} focusTitle={retried} />
             </div>
         </main>

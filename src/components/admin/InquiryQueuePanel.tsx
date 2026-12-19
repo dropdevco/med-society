@@ -4,6 +4,7 @@ import { clinicToday, inView, overdue, queueCounts, stageLine, stepArgs, undoSte
 import { Card } from './charts';
 import { Select } from '../form/Select';
 import { confirmDialog } from '../form/confirm';
+import { feedbackLink } from '../../utils/visitFeedback';
 
 /**
  * Patient questions and what happened next (migration 0072). The team records
@@ -50,6 +51,23 @@ export function InquiryQueuePanel({ onChanged }: { onChanged?: () => void }) {
             </Card>
         </div>
     );
+}
+
+/**
+ * The patient's "How did your visit go?" link for this question, to paste into
+ * a message to the patient. It opens only for the account that sent the question.
+ */
+function FeedbackLink({ providerId, inquiryId }: { providerId: string; inquiryId: string }) {
+    const [note, setNote] = useState('');
+    const link = feedbackLink(window.location.origin, providerId, inquiryId);
+    const copy = () => Promise.resolve().then(() => navigator.clipboard.writeText(link)).then(
+        () => setNote('Copied. It opens only for the patient’s own account.'),
+        () => setNote(link), // No clipboard (http, or permission refused): show it to copy by hand.
+    );
+    return <>
+        <button type="button" className="adm-link" title={link} onClick={() => void copy()}>Copy feedback link</button>
+        {note && <span role="status" style={{ overflowWrap: 'anywhere' }}>{note}</span>}
+    </>;
 }
 
 function QueueItem({ r, late, now, onSaved }: { r: QueueRow; late: boolean; now: number; onSaved: () => void }) {
@@ -120,6 +138,7 @@ function QueueItem({ r, late, now, onSaved }: { r: QueueRow; late: boolean; now:
                     ))}
                 </>}
                 <button type="button" className="adm-link" disabled={busy} onClick={() => void run(closed ? 'reopen' : 'closed')}>{closed ? 'Reopen' : 'Close'}</button>
+                {r.provider_id && <FeedbackLink providerId={r.provider_id} inquiryId={r.id} />}
             </span>
             {problem && <p className="adm-err" role="alert">{problem}</p>}
         </div>

@@ -5,6 +5,7 @@ import { safeNext, signIn, signInWithPasskey, signUp, supportsPasskeys } from '.
 import { GoogleButton } from '../components/account/GoogleButton';
 import { useSession } from '../hooks/useSession';
 import { FORUM_PATH } from '../lib/forumRoutes';
+import { COPY, isFeedbackPath, langOf } from '../utils/visitFeedback';
 import { IconArrowRight, IconCheck } from '../components/icons/Icons';
 import { AuthShell, Field } from '../components/account/AuthShell';
 import { authButton } from '../components/account/authStyles';
@@ -18,7 +19,7 @@ import { authButton } from '../components/account/authStyles';
  * starting tab; `?next=` remembers where they were going.
  */
 export function LoginPage() {
-    const { t } = useTranslation();
+    const { t, i18n } = useTranslation();
     const navigate = useNavigate();
     const [params] = useSearchParams();
     const { user, loading: sessionLoading } = useSession();
@@ -105,6 +106,9 @@ export function LoginPage() {
             title={mode === 'in' ? t('account.signInTitle') : t('account.signUpTitle')}
             subtitle={next.startsWith(FORUM_PATH.patients)
                 ? t('account.communityBody')
+                // Sent here by a "How did your visit go?" link: not about writing a message.
+                : isFeedbackPath(next)
+                    ? COPY[langOf(i18n.resolvedLanguage ?? i18n.language)].signInBody
                 // Sent here from a clinic page to message it: say why, and that the draft is safe.
                 : next.startsWith('/providers/')
                     ? t('account.messageBody')
