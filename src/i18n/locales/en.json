@@ -130,6 +130,7 @@
     "validFrom": "Valid from",
     "validTo": "Valid to",
     "source": "See the source",
+    "list": "See the official list",
     "about": "What is {{name}}?",
     "more_one": "+{{count}} more",
     "more_other": "+{{count}} more",

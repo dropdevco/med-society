@@ -59,6 +59,10 @@ check('CONACEM links to what it is, never the empty search', badgeLink(conacem)?
 for (const bad of ['javascript:alert(1)', 'JAVASCRIPT:alert(1)', 'data:text/html,x', 'vbscript:x', '//evil.test', 'www.example.test', ' ', 'https://a b']) {
     check(`a scraped address never becomes a link: ${bad}`, !isWebLink(bad) && badgeLink({ ...cluster, url: bad, info_url: null }) === null);
 }
+for (const slug of ['gha', 'jci']) {
+    const b = badge(slug, orgName(slug), 'accreditor', 'Programa de prueba', null, `https://${slug}.example.test/list`);
+    check(`${slug}: links to its official list`, badgeLink(b)?.kind === 'list' && badgeLink(b)?.href === b.info_url, badgeLink(b));
+}
 check('a bad doctor link falls back to the information page', badgeLink({ ...cluster, url: 'javascript:x', info_url: 'https://example.test/about' })?.kind === 'about');
 check('http and https are links', isWebLink('http://example.test/a?b=1') && isWebLink('HTTPS://example.test'));
 check('agent: a scraped script address is not passed on', __test.organizationsOf([{ ...cluster, url: 'javascript:x', info_url: 'data:x' }])[0].source_url === null && __test.organizationsOf([{ ...cluster, url: 'javascript:x', info_url: 'data:x' }])[0].organization_url === null);
@@ -66,7 +70,9 @@ check('no link at all when nothing is known', badgeLink({ ...cluster, url: null,
 check('every badge has its own key', new Set(all.map(idOf)).size === all.length);
 
 // ── Letters, until a logo may show ───────────────────────────────────────────
-check('monograms', [monogram('Hospital Ángeles'), monogram('Star Médica'), monogram('CONACEM'), monogram('Baja Health Cluster')].join() === 'HA,SM,CON,BH');
+check('monograms', [monogram('Hospital Ángeles'), monogram('Star Médica'), monogram('CONACEM'), monogram('Baja Health Cluster')].join() === 'HA,SM,CON,BHC');
+check('monograms: the accreditors read GHA and JCI', [monogram(orgName('gha')), monogram(orgName('jci'))].join() === 'GHA,JCI');
+check('monograms: small words are skipped', monogram('Padrón Estatal de Salud') === 'PES');
 
 // ── The card ─────────────────────────────────────────────────────────────────
 const doctor = cardRow([angeles, star, conacem]);
@@ -99,7 +105,7 @@ check('agent: a register keeps its expiry and page', out[3].valid_until === '202
 check('agent: bad data becomes an empty list', __test.organizationsOf(null).length === 0);
 
 // ── Both languages ───────────────────────────────────────────────────────────
-for (const key of ['title', 'type', 'consejo', 'certificate', 'register', 'verifiedAsOf', 'validFrom', 'validTo', 'source', 'about']) {
+for (const key of ['title', 'type', 'consejo', 'certificate', 'register', 'verifiedAsOf', 'validFrom', 'validTo', 'source', 'list', 'about']) {
     check(`text "${key}" in English and Spanish`, !!(en.badges as Record<string, unknown>)[key] && !!(es.badges as Record<string, unknown>)[key]);
 }
 for (const g of ['credential', 'affiliation', 'facility'] as const) {
