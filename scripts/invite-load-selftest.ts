@@ -10,6 +10,7 @@
  */
 import { readFileSync } from 'node:fs';
 import { loadInvite } from '../src/utils/inviteLoad';
+import { createClient } from '@supabase/supabase-js';
 import type { InvitePreview } from '../src/lib/team';
 
 let failures = 0;
@@ -35,8 +36,26 @@ for (const state of ['invalid', 'used', 'revoked', 'expired'] as const) {
     check('a database error is "failed", not "invalid" (offers Try again)', r.kind === 'failed', JSON.stringify(r));
 }
 {
+    // Offline, the way it really arrives: the installed postgrest-js catches the
+    // rejected fetch and *returns* { error }, it does not throw. `call()` in
+    // src/lib/team.ts then passes { data: null, error: errorCode(message) } on,
+    // and errorCode() is never empty ('unknown' for a fetch failure), so any
+    // error string stands in for it here. (team.ts itself cannot be imported
+    // under plain tsx: it pulls in import.meta.env via src/lib/supabase.ts.)
+    const offline = createClient('http://offline.invalid', 'anon-key-not-used', {
+        auth: { persistSession: false, autoRefreshToken: false },
+        global: { fetch: async () => { throw new TypeError('Failed to fetch'); } },
+    });
+    const { data, error } = await offline.rpc('invite_preview', { p_token: 'tok' });
+    check('offline: supabase rpc returns an error, it does not throw', data === null && !!error, JSON.stringify(error));
+    check('offline: the error is the fetch failure, not a database answer', /Failed to fetch/.test(error?.message ?? ''), error?.message);
+    const asCall = error ? { data: null, error: 'unknown' } : { data: data as InvitePreview | null, error: null };
+    const r = await loadInvite('tok', async () => asCall);
+    check('offline (real postgrest-js result) is "failed", not "invalid"', r.kind === 'failed', JSON.stringify(r));
+}
+{
     const r = await loadInvite('tok', async () => { throw new TypeError('Failed to fetch'); });
-    check('a thrown call (offline) is "failed", not stuck on Loading', r.kind === 'failed', JSON.stringify(r));
+    check('a call that throws (defensive) is "failed", not stuck on Loading', r.kind === 'failed', JSON.stringify(r));
 }
 {
     const r = await loadInvite('tok', answer(null));
