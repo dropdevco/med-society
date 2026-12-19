@@ -27,10 +27,10 @@ export function renderWelcome(o: { name?: string | null; listing: string; provid
         {
             kicker: 'Bienvenido', heading: `Bienvenido a MedSociety`, greeting: hello(o.name, 'es'), lang: 'es',
             paragraphs: [
-                `${o.listing} ya está verificado y es tuyo. Miles de pacientes de Estados Unidos buscan atención médica en la frontera; ahora te encuentran con tu nombre, tus servicios y la insignia de verificado.`,
+                `Aprobamos tu solicitud: ${o.listing} ya es tuyo. Pacientes de Estados Unidos buscan atención médica en la frontera, y ahora tú decides cómo te ven.`,
                 'Tres pasos para que tu perfil trabaje por ti (menos de 10 minutos):',
             ],
-            facts: [['1 · Fotos', 'Tu consultorio, tu equipo y tu fachada. Los perfiles con fotos reciben más mensajes.'], ['2 · Servicios e idiomas', 'Dile al paciente qué haces y en qué idioma lo atiendes.'], ['3 · Contacto', 'Confirma tu teléfono y WhatsApp para que te lleguen las solicitudes.']],
+            facts: [['1 · Fotos', 'Tu consultorio, tu equipo y tu fachada. Los perfiles con fotos reciben más mensajes.'], ['2 · Idiomas', 'Dile al paciente en qué idioma lo atiendes.'], ['3 · Contacto', 'Confirma tu teléfono y WhatsApp para que te lleguen las solicitudes.']],
             after: ['¿Dudas? Responde a este correo; una persona de nuestro equipo te contesta.'],
             button: { label: 'Completar mi perfil', href: dash },
             link: { label: 'Ver cómo se ve mi perfil', href: `${site}/providers/${o.providerId}` },
@@ -38,17 +38,17 @@ export function renderWelcome(o: { name?: string | null; listing: string; provid
         {
             kicker: 'Welcome', heading: 'Welcome to MedSociety', greeting: hello(o.name, 'en'), lang: 'en',
             paragraphs: [
-                `${o.listing} is verified and yours. Patients across the US look for care at the border; now they find you with your name, your services and the verified badge.`,
+                `We approved your claim: ${o.listing} is yours. Patients across the US look for care at the border, and now you decide how they see you.`,
                 'Three steps to make your profile work for you (under 10 minutes):',
             ],
-            facts: [['1 · Photos', 'Your practice, your team and your front door. Profiles with photos get more messages.'], ['2 · Services and languages', 'Tell patients what you do and which language you see them in.'], ['3 · Contact', 'Confirm your phone and WhatsApp so requests reach you.']],
+            facts: [['1 · Photos', 'Your practice, your team and your front door. Profiles with photos get more messages.'], ['2 · Languages', 'Tell patients which languages you see them in.'], ['3 · Contact', 'Confirm your phone and WhatsApp so requests reach you.']],
             after: ['Questions? Reply to this e-mail; a person on our team answers.'],
             button: { label: 'Complete my profile', href: dash },
             link: { label: 'See how my profile looks', href: `${site}/providers/${o.providerId}` },
         });
     return {
         subject: sf ? `Bienvenido a MedSociety · Welcome to MedSociety` : `Welcome to MedSociety · Bienvenido a MedSociety`,
-        html: renderMail({ sections, preheader: sf ? 'Tu perfil está verificado. Estos son tus primeros tres pasos.' : 'Your listing is verified. Here are your first three steps.', reason: sf ? 'Recibes esto porque tu solicitud en MedSociety fue aprobada. · You get this because your MedSociety claim was approved.' : 'You get this because your MedSociety claim was approved. · Recibes esto porque tu solicitud en MedSociety fue aprobada.' }),
+        html: renderMail({ sections, preheader: sf ? 'Tu perfil ya es tuyo. Estos son tus primeros tres pasos.' : 'Your listing is yours. Here are your first three steps.', reason: sf ? 'Recibes esto porque tu solicitud en MedSociety fue aprobada. · You get this because your MedSociety claim was approved.' : 'You get this because your MedSociety claim was approved. · Recibes esto porque tu solicitud en MedSociety fue aprobada.' }),
     };
 }
 

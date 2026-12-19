@@ -169,16 +169,16 @@ export function renderEmail(e: QueuedEmail, site: string): { subject: string; ht
                 subject: subj(`${listing} ya es tuyo en MedSociety`, `${listing} is now yours on MedSociety`),
                 html: page(pick(
                     { kicker: 'Te damos la bienvenida', heading: `${listing} ya es tuyo`, greeting: hiEs, paragraphs: [
-                        `Verificamos tu solicitud y ya administras ${listing} en MedSociety. Los pacientes que buscan atención al otro lado de la frontera ven tu perfil con la insignia de verificado.`,
+                        `Aprobamos tu solicitud y ya administras ${listing} en MedSociety. Desde tu panel decides lo que ven los pacientes que buscan atención al otro lado de la frontera.`,
                         'Para empezar, en tu panel:',
-                        '1. Agrega fotos de tu consultorio y tu equipo.\n2. Revisa tus horarios, servicios e idiomas.\n3. Confirma tu teléfono y tu WhatsApp para que los pacientes te encuentren.',
+                        '1. Agrega fotos de tu consultorio y tu equipo.\n2. Indica los idiomas que hablas.\n3. Confirma tu teléfono y tu WhatsApp para que los pacientes te encuentren.',
                     ], button: { label: 'Ir a mi panel', href: `${site}/dashboard` }, link: { label: 'Ver cómo se ve mi perfil', href: `${site}/providers/${e.provider_id}` }, lang: 'es' },
                     { kicker: 'Welcome', heading: `${listing} is now yours`, greeting: hiEn, paragraphs: [
-                        `We verified your claim and you now manage ${listing} on MedSociety. Patients looking for care across the border see your profile with the verified badge.`,
+                        `We approved your claim and you now manage ${listing} on MedSociety. From your dashboard you decide what patients looking for care across the border see.`,
                         'To get started, in your dashboard:',
-                        '1. Add photos of your practice and team.\n2. Check your hours, services and languages.\n3. Confirm your phone and WhatsApp so patients can reach you.',
+                        '1. Add photos of your practice and team.\n2. Add the languages you speak.\n3. Confirm your phone and WhatsApp so patients can reach you.',
                     ], button: { label: 'Go to my dashboard', href: `${site}/dashboard` }, link: { label: 'See how my profile looks', href: `${site}/providers/${e.provider_id}` }, lang: 'en' },
-                ), { preheader: spanishFirst ? 'Tu perfil ya está verificado. Así empiezas.' : 'Your listing is verified. Here is how to start.', reason: why }),
+                ), { preheader: spanishFirst ? 'Tu perfil ya es tuyo. Así empiezas.' : 'Your listing is yours. Here is how to start.', reason: why }),
             };
         case 'claimant_rejected': {
             // "The reason:" introduces the reviewer's note, so the note comes right after it and the
