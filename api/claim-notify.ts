@@ -149,13 +149,17 @@ export function parseBand(v: string | undefined): { low: number; high: number } 
 // ── Rendering ───────────────────────────────────────────────────────────────
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 
-interface Block { heading: string; paragraphs: string[]; button?: { label: string; href: string }; quote?: string }
+/** `after`: paragraphs that follow the quote, so text that introduces the quote ("The reason:") sits right above it. */
+interface Block { heading: string; paragraphs: string[]; button?: { label: string; href: string }; quote?: string; after?: string[] }
+
+const para = (p: string) => `<p style="margin:0 0 12px;font:15px/1.55 system-ui,sans-serif;color:#27384a">${esc(p)}</p>`;
 
 function blockHtml(b: Block): string {
     return [
         `<h2 style="margin:0 0 12px;font:700 19px/1.3 system-ui,sans-serif;color:#0b1f33">${esc(b.heading)}</h2>`,
-        ...b.paragraphs.map((p) => `<p style="margin:0 0 12px;font:15px/1.55 system-ui,sans-serif;color:#27384a">${esc(p)}</p>`),
+        ...b.paragraphs.map(para),
         b.quote ? `<blockquote style="margin:0 0 14px;padding:10px 14px;border-left:3px solid #c98a12;background:#fbf6ea;font:15px/1.55 system-ui,sans-serif;color:#27384a;white-space:pre-wrap">${esc(b.quote)}</blockquote>` : '',
+        ...(b.after ?? []).map(para),
         b.button ? `<p style="margin:16px 0 4px"><a href="${esc(b.button.href)}" style="display:inline-block;padding:11px 18px;border-radius:999px;background:#0e7a5f;color:#fff;font:600 15px system-ui,sans-serif;text-decoration:none">${esc(b.button.label)}</a></p>` : '',
     ].join('');
 }
@@ -297,18 +301,22 @@ export function renderEmail(e: QueuedEmail, site: string): { subject: string; ht
                     button: { label: 'Audit it in the Claims queue', href: `${site}/admin?tab=claims` },
                 }]),
             };
-        case 'claimant_rejected':
+        case 'claimant_rejected': {
+            // "The reason:" introduces the reviewer's note, so the note comes right after it and the
+            // 30-day line after the note. Without a note, the sentence ends instead of pointing at nothing.
+            const note = e.review_note?.trim() || undefined;
             return {
                 subject: subj(`No pudimos aprobar tu solicitud para ${listing}`, `We could not approve your claim for ${listing}`),
                 html: page(pick(
-                    { heading: 'Solicitud no aprobada', paragraphs: [hiEs, `Revisamos tu solicitud para ${listing} y no pudimos aprobarla. El motivo:`,
-                        'Puedes enviar una nueva solicitud para este perfil 30 días después de esta decisión. Si crees que es un error, responde a este correo.'],
-                      quote: e.review_note || undefined },
-                    { heading: 'Claim not approved', paragraphs: [hiEn, `We reviewed your claim for ${listing} and could not approve it. The reason:`,
-                        'You can submit a new claim for this listing 30 days after this decision. If you think this is a mistake, reply to this e-mail.'],
-                      quote: e.review_note || undefined },
+                    { heading: 'Solicitud no aprobada', paragraphs: [hiEs, `Revisamos tu solicitud para ${listing} y no pudimos aprobarla.${note ? ' El motivo:' : ''}`],
+                      quote: note,
+                      after: ['Puedes enviar una nueva solicitud para este perfil 30 días después de esta decisión. Si crees que es un error, responde a este correo.'] },
+                    { heading: 'Claim not approved', paragraphs: [hiEn, `We reviewed your claim for ${listing} and could not approve it.${note ? ' The reason:' : ''}`],
+                      quote: note,
+                      after: ['You can submit a new claim for this listing 30 days after this decision. If you think this is a mistake, reply to this e-mail.'] },
                 )),
             };
+        }
         case 'team_new_claim':
             return {
                 subject: `Claim to review: ${listing}`,

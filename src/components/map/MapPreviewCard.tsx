@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import type { Provider } from '../../types/provider';
 import { usePortraitPhoto } from '../../hooks/usePortraitPhoto';
 import { ratingOf } from '../../utils/rating';
+import { noReviewsYet, unratedLabel } from '../../utils/unratedLabel';
 import { formatPrice } from '../../utils/currency';
 import { IconStar, SpecialtyIcon } from '../icons/Icons';
 
@@ -49,7 +50,9 @@ export function MapPreviewCard({ provider, left, top }: { provider: Provider; le
                 </div>
                 <div className="ms-map-card-line">{specialties}</div>
                 <div className="ms-map-card-line">
-                    {provider.city}{rated === null ? ` · ${t('card.unrated')}` : ''}
+                    {provider.city}{rated === null
+                        ? ` · ${unratedLabel(provider) === 'new' ? t('card.unrated') : noReviewsYet(i18n.language)}`
+                        : ''}
                 </div>
                 {price && (
                     <div className="ms-map-card-price">

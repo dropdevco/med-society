@@ -77,9 +77,9 @@ export function loadRegion<Raw, Row>(o: RegionLoad<Raw, Row>): Promise<void> {
 
 /**
  * One provider for its own page. The sample clinic with that id stands in
- * only under `vite dev`; on the live site a missing row or a failed read is
- * "not found" (null). Old links to sample ids (`ep-001`…) must not open a
- * made-up clinic.
+ * only under `vite dev`; on the live site a missing row or a failed read
+ * shows nothing (`provider: null`), and `failed` says which of the two it
+ * was. Old links to sample ids (`ep-001`…) must not open a made-up clinic.
  *
  * @param fetchRow the row read, or null when no Supabase client is configured
  */
@@ -89,10 +89,36 @@ export function loadProvider<Raw, Row extends { id: string }>(
     normalize: (raw: Raw) => Row,
     sample: readonly Row[],
     dev: boolean,
-): Promise<Row | null> {
+): Promise<ProviderLoad<Row>> {
     const fallback = (): Row | null => (dev ? sample.find((p) => p.id === id) ?? null : null);
-    if (!fetchRow) return Promise.resolve().then(fallback);
+    if (!fetchRow) return Promise.resolve().then(() => ({ provider: fallback(), failed: false }));
     return fetchRow(id)
-        .then((row) => (row ? normalize(row) : fallback()))
-        .catch(fallback);
+        .then((row) => ({ provider: row ? normalize(row) : fallback(), failed: false }))
+        .catch((err: unknown) => {
+            const provider = fallback();
+            // `provider_public(p_id uuid)`: an id that is not a uuid (an old
+            // sample link like `ep-001`, a mistyped address) is rejected by
+            // Postgres before the function runs. That is an answer, not a
+            // failure: no listing can have that id, and retrying never helps.
+            if (isNotAUuidError(err)) return { provider, failed: false };
+            // The read itself failed (offline, throttled with HTTP 429, a
+            // server error): we do not know whether the listing exists, so
+            // the page must offer a retry instead of saying "not found".
+            return { provider, failed: provider === null };
+        });
+}
+
+/** Postgres `invalid_text_representation` (22P02), as PostgREST passes it on: the id is not a uuid. */
+function isNotAUuidError(err: unknown): boolean {
+    return typeof err === 'object' && err !== null && (err as { code?: unknown }).code === '22P02';
+}
+
+/**
+ * `provider` is null when there is nothing to show. `failed` tells the two
+ * nulls apart: false = the database answered and there is no such listing
+ * (or no client is configured); true = the read failed, try again.
+ */
+export interface ProviderLoad<Row> {
+    provider: Row | null;
+    failed: boolean;
 }

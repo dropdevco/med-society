@@ -45,7 +45,9 @@ MedSociety (medsociety.one): a bilingual (EN/ES) directory and lead marketplace 
 - **Use our own controls, not the browser's:** `Select`, `BirthDateField` and `confirmDialog` in `src/components/form/` instead of `<select>`, date-of-birth pickers and `window.confirm`; `FormNotices` replaces the browser's validation bubbles. Show US-dollar prices with `usd()` from `src/utils/money.ts`, so the currency is named.
 - **Every specialty icon is a 3D render, never a line drawing.** Wherever a specialty is pictured (category rail, filter chips, search suggestions, cards, covers), use `SpecialtyIcon` or `SPECIALTY_ART` in `src/components/icons/categoryArt.ts`; there is no green or line-art fallback. `SPECIALTY_ART` is a complete `Record<Specialty, string>`, so a new `Specialty` without a render fails the build. Make missing renders with `scripts/icons3d/render.py` (clay style, 256px WebP, same look as `src/assets/icons3d/`); never draw an SVG for one.
 - **Stage named paths only** (never `git add -A`); `docs/proposals/` holds third-party logos and screenshots and must not be committed.
-- **A decision that contradicts an ADR or the delegation plan is raised, not made quietly.** Open conflict today: what "Verified" means ([ADR 0005](docs/adr/0005-meaning-of-verified.md)).
+- **Every claim in a PR description is checked, and says how.** Each statement about behavior ("the patient now gets an e-mail", "the 500 is gone", "nothing else changes") must be checked by running the code (a self-test, the dev server, a script) or by reading the code path end to end, and must name how it was checked, e.g. "checked: `npx tsx scripts/inquiry-selftest.ts`" or "checked by reading `api/inquiry.ts` → `sendReceipt()`". Remove or reword any claim that was not checked; if it matters, say plainly that it is not verified.
+- **A decision that contradicts an ADR or the delegation plan is raised, not made quietly.**
+- **"Verified" means a named person checked the doctor's licence at the official registry, on a recorded date** ([ADR 0005](docs/adr/0005-meaning-of-verified.md)). Nothing new may set `verified` from a payment, an import or a licence number printed on another site; that last fact is `licensed`, shown as "Licence published". Billing still sets it until the ADR's remaining steps ship.
 
 ## Commands
 
@@ -53,6 +55,7 @@ MedSociety (medsociety.one): a bilingual (EN/ES) directory and lead marketplace 
 npm run dev                  # Vite on port 5174
 npm run build                # tsc -b && vite build
 npm run lint                 # has known errors, see HANDOFF.md section 10
+npx tsx scripts/run-selftests.ts   # every self-test in one go; CI runs this plus `npx tsc -b` on every pull request
 npm run sources:selftest     # source pipeline checks, no network
 npm run badges:selftest      # organization badges: links, card layout, API, both languages
 npm run add-doctor-connector:selftest   # add a doctor by telling Claude, no network
@@ -68,5 +71,7 @@ bash supabase/tests/doctors-and-badges/run.sh  # doctor and badge migrations in 
 npm run sources -- --source=hospital-angeles   # one source, dry run
 docker compose up -d scheduler dashboard       # weekly timer + health page on http://localhost:5180
 ```
+
+A self-test must pass with the plain command `npx tsx scripts/<name>.ts` (the runner and CI use no extra flags), and must not print "all passing" for a part it skipped.
 
 There is no test framework; each area has a runnable self-test in `scripts/*-selftest.ts` (HANDOFF.md section 8).

@@ -3,8 +3,9 @@
  *
  * A patient asks MedSociety a question about a provider. We store it in
  * `public.patient_inquiries` (supabase/migrations/0009_patient_inquiries.sql)
- * and email the team via Resend, then we contact the clinic on the patient's
- * behalf. This replaces the old "Book on Doctoralia" link.
+ * and email the team via Resend (who asked, and a link to Admin → Inquiries;
+ * never the question itself, see renderTeamAlert), then we contact the clinic
+ * on the patient's behalf. This replaces the old "Book on Doctoralia" link.
  *
  * The insert happens here with the service role, not from the browser with the
  * anon key (as the `leads` table does): the table has RLS on and no policies,
@@ -230,13 +231,18 @@ function mailConfig(): { apiKey: string; from: string; team: string[] } | null {
     return { apiKey, from, team };
 }
 
-async function sendEmail(row: InquiryRow, account: AuthUser): Promise<void> {
-    const cfg = mailConfig();
-    if (!cfg) {
-        console.error('[inquiry] email not configured (RESEND_API_KEY / LEAD_NOTIFY_FROM / LEAD_NOTIFY_TO)');
-        return;
-    }
-    const { apiKey, from, team: to } = cfg;
+/** Where the team reads the question and records each step (migration 0072). */
+export const ADMIN_INQUIRIES = `${SITE}/admin?tab=inquiries`;
+const READ_IN_ADMIN = 'The question is not copied into e-mail. Read it, and record each step, in Admin → Inquiries:';
+
+/**
+ * The team's alert for a new question: who asked, about which clinic, how to
+ * reach them, and a link to Admin → Inquiries. It does not quote the question.
+ * Team decision of 2026-12-14: symptoms, procedures and intake stay out of
+ * e-mail; the question is read in Admin, where it is stored. Exported for the
+ * self-test.
+ */
+export function renderTeamAlert(row: InquiryRow, account: AuthUser): { subject: string; html: string; text: string } {
     const link = row.provider_id ? `${SITE}/providers/${row.provider_id}` : null;
     const clinic = row.provider_name ?? 'unknown provider';
     const subject = `Patient question for ${clinic}`;
@@ -262,12 +268,23 @@ async function sendEmail(row: InquiryRow, account: AuthUser): Promise<void> {
             )
             .join('') +
         '</table>' +
-        `<p style="margin:16px 0 0;font:14px system-ui,sans-serif;white-space:pre-wrap">${esc(row.message)}</p>` +
+        `<p style="margin:16px 0 0;font:14px system-ui,sans-serif">${esc(READ_IN_ADMIN)} <a href="${esc(ADMIN_INQUIRIES)}">${esc(ADMIN_INQUIRIES)}</a></p>` +
         (link
-            ? `<p style="margin:16px 0 0;font:14px system-ui,sans-serif"><a href="${esc(link)}">${esc(link)}</a></p>`
+            ? `<p style="margin:16px 0 0;font:14px system-ui,sans-serif">Profile: <a href="${esc(link)}">${esc(link)}</a></p>`
             : '');
     const text =
-        present.map(([l, v]) => `${l}: ${v}`).join('\n') + `\n\n${row.message}` + (link ? `\n\n${link}` : '');
+        present.map(([l, v]) => `${l}: ${v}`).join('\n') + `\n\n${READ_IN_ADMIN} ${ADMIN_INQUIRIES}` + (link ? `\n\nProfile: ${link}` : '');
+    return { subject, html, text };
+}
+
+async function sendEmail(row: InquiryRow, account: AuthUser): Promise<void> {
+    const cfg = mailConfig();
+    if (!cfg) {
+        console.error('[inquiry] email not configured (RESEND_API_KEY / LEAD_NOTIFY_FROM / LEAD_NOTIFY_TO)');
+        return;
+    }
+    const { apiKey, from, team: to } = cfg;
+    const { subject, html, text } = renderTeamAlert(row, account);
 
     const r = await fetch('https://api.resend.com/emails', {
         method: 'POST',

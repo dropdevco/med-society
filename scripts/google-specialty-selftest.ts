@@ -5,7 +5,7 @@
  *   npx tsx scripts/google-specialty-selftest.ts
  */
 import { classifySpanish, classifyUs, queryInfoMap, refineGeneral, specialistsIn } from './doctoralia/googleSpecialty';
-import { buildStaticQueries, resolveTarget } from './doctoralia/sweep-targets';
+import { buildStaticQueries, classifyEnglish, resolveTarget } from './doctoralia/sweep-targets';
 
 let failures = 0;
 const check = (label: string, ok: boolean, detail?: unknown) => {
@@ -19,6 +19,8 @@ const spanish: [string, string[], string[]][] = [
     ['Gastroenterología Integral', ['doctor'], ['gastroenterology']],
     ['Dr. Pérez Gastroenterólogo', ['doctor'], ['gastroenterology']],
     ['Centro de Enfermedades Digestivas', ['doctor'], ['gastroenterology']],
+    // Same stem list as classifyEnglish and the 0076 migration.
+    ['Colonoscopía Juárez', ['doctor'], ['gastroenterology']],
     ['Neumología y Cirugía de Tórax', ['doctor'], ['thoracic_pulmonology']],
     ['Clínica del Pulmón', ['doctor'], ['thoracic_pulmonology']],
     ['Consultorio de Neurología', ['doctor'], ['neurology']],
@@ -119,6 +121,38 @@ for (const [name, via, want] of us) {
     const got = classifyUs(['doctor'], name, via, sdMap);
     check(`classifyUs: ${name} via [${via.map((t) => t.split(' in ')[0]).join(' → ')}] → ${want.join(', ')}`, same(got, want), got);
 }
+
+// The query table itself carries the specialist key (it used to say 'general'
+// and relied on refineGeneral to fix it up).
+for (const [text, want] of [[GI, 'gastroenterology'], [ENDO, 'gastroenterology'], [PULM, 'thoracic_pulmonology']] as const) {
+    const got = sdMap.get(text)?.specialty ?? [];
+    check(`query table: ${text.split(' in ')[0]} → ${want}`, same(got, [want]), got);
+}
+// No query that names a GI or lung specialist is filed as primary care.
+for (const q of sdQueries) {
+    if (!/gastro|endoscop|pulmon/.test(q.text)) continue;
+    check(`query table: "${q.text}" is not primary care`, !(q.specialty ?? []).includes('general'), q.specialty);
+}
+
+// classifyEnglish (US names) now knows gastroenterology on its own.
+const english: [string, string[], string[]][] = [
+    ['Gastro Health', ['doctor'], ['gastroenterology']],
+    ['San Diego Digestive Health', ['doctor'], ['gastroenterology']],
+    ['Coastal Endoscopy Center', ['doctor'], ['gastroenterology']],
+    ['South Bay Colonoscopy', ['doctor'], ['gastroenterology']],
+    ['Digestive Health & Urgent Care', ['doctor'], ['gastroenterology', 'urgent_care']],
+    ['Pulmonary Associates', ['doctor'], ['thoracic_pulmonology']],
+    // No false hits.
+    ['Gastronomy Kitchen Clinic', ['doctor'], []],
+    ['Family Medicine Clinic', ['doctor'], []],
+];
+for (const [name, types, want] of english) {
+    const got = classifyEnglish(types, name);
+    check(`classifyEnglish: ${name} → ${want.join(', ') || '(nothing)'}`, same(got, want), got);
+}
+// Through the importer's US entry point, a GI name beats a primary-care search.
+check('classifyUs: Coastal Endoscopy Center via [family medicine doctor] → gastroenterology',
+    same(classifyUs(['doctor'], 'Coastal Endoscopy Center', foundVia(FM), sdMap), ['gastroenterology']));
 
 if (failures) { console.log(`\n${failures} failed`); process.exit(1); }
 console.log('\nall passed');

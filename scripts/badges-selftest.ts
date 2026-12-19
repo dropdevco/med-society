@@ -308,5 +308,20 @@ check('logos ship with the site', !read('.gitignore').includes('public/logos/org
     check('compare: a rejected AI pick is not preferred', defaultCandidate({ ...base, ai: { ...base.ai!, verdict: 'reject' } })?.doctor_id === 'd1');
 }
 
+// ── "Verified" and "Licence published" stay two different claims (ADR 0005) ──
+{
+    const src = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
+    for (const [lang, text] of [['en', en], ['es', es]] as const) {
+        check(`${lang}: a printed licence is never called verified`, ![text.drawer.licensed, text.filters.verified].some((label) => /verif/i.test(label)), [text.drawer.licensed, text.filters.verified]);
+        check(`${lang}: no plan sells a Verified badge`, !Object.values(text.account.plan).some((line) => /verif/i.test(line)));
+    }
+    const written = [...src('scripts/doctoralia/load.ts').matchAll(/^\s*verified:\s*(.+?),/gm)].map((m) => m[1]);
+    check('the importer never marks a listing Verified', written.length > 0 && written.every((value) => value === 'false'), written);
+    for (const file of ['src/components/provider/ProviderCard.tsx', 'src/components/provider/ProviderView.tsx']) {
+        const line = src(file).split('\n').find((l) => l.includes("t('drawer.licensed')")) ?? '';
+        check(`${file.split('/').pop()}: a printed licence has its own icon`, line.includes('<IconLicence') && !line.includes('<IconVerified'));
+    }
+}
+
 console.log(failures ? `\n${failures} check(s) FAILED` : '\nall checks passed');
 process.exit(failures ? 1 : 0);

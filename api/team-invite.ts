@@ -8,7 +8,8 @@
  *       to claim their own listing (which still goes through claim review,
  *       migration 0049). Responds {ok, link, emailed}: the link comes back even
  *       when the e-mail could not be sent, so the dashboard can offer it for
- *       WhatsApp.
+ *       WhatsApp. The e-mail is in both languages (see renderInvite); `lang`
+ *       is the inviter's interface language and is ignored here.
  *
  *   {"action":"link-notice","clinicId","providerId","lang"?}
  *       Tell a doctor who runs their own listing that a clinic wants to list
@@ -92,22 +93,50 @@ async function rpcAsUser<T>(c: Cfg, token: string, fn: string, args: Record<stri
     return (text ? JSON.parse(text) : null) as T;
 }
 
-// ── Rendering (exported for scripts/team-selftest.ts) ───────────────────────
+// ── Rendering (exported for scripts/team-invite-selftest.ts) ────────────────
 const esc = (s: unknown) => String(s ?? '').replace(/[&<>"']/g, (ch) =>
     ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]!);
 
-function page(lang: Lang, heading: string, lines: string[], fine: string[], cta: { label: string; href: string }): string {
+interface Section { lang: Lang; heading: string; lines: string[]; fine: string[]; cta: { label: string; href: string } }
+
+function sectionHtml(s: Section): string {
     const p = (t: string, muted = false) =>
         `<p style="margin:0 0 12px;font:${muted ? '14px' : '15px'}/1.55 system-ui,sans-serif;color:${muted ? '#5c6068' : '#27384a'}">${esc(t)}</p>`;
-    return `<div lang="${lang}" style="max-width:560px;margin:0 auto;padding:24px 20px">`
-        + `<h2 style="margin:0 0 12px;font:700 19px/1.3 system-ui,sans-serif;color:#0b1f33">${esc(heading)}</h2>`
-        + lines.map((l) => p(l)).join('')
-        + `<p style="margin:16px 0 14px"><a href="${esc(cta.href)}" style="display:inline-block;padding:11px 18px;border-radius:999px;background:#0e7a5f;color:#fff;font:600 15px system-ui,sans-serif;text-decoration:none">${esc(cta.label)}</a></p>`
-        + fine.map((l) => p(l, true)).join('')
-        + `<p style="margin:28px 0 0;font:12px/1.5 system-ui,sans-serif;color:#6b7b8a">MedSociety · medsociety.one</p></div>`;
+    return `<div lang="${s.lang}">`
+        + `<h2 style="margin:0 0 12px;font:700 19px/1.3 system-ui,sans-serif;color:#0b1f33">${esc(s.heading)}</h2>`
+        + s.lines.map((l) => p(l)).join('')
+        + `<p style="margin:16px 0 14px"><a href="${esc(s.cta.href)}" style="display:inline-block;padding:11px 18px;border-radius:999px;background:#0e7a5f;color:#fff;font:600 15px system-ui,sans-serif;text-decoration:none">${esc(s.cta.label)}</a></p>`
+        + s.fine.map((l) => p(l, true)).join('')
+        + '</div>';
 }
 
-export function renderInvite(row: InviteRow, link: string, lang: Lang): { subject: string; html: string } {
+/** One e-mail body: the sections in order, separated by a rule, then the footer. */
+function pageOf(sections: Section[]): string {
+    return '<div style="max-width:560px;margin:0 auto;padding:24px 20px">'
+        + sections.map(sectionHtml).join('<hr style="border:0;border-top:1px solid #dfe5ea;margin:26px 0">')
+        + '<p style="margin:28px 0 0;font:12px/1.5 system-ui,sans-serif;color:#6b7b8a">MedSociety · medsociety.one</p></div>';
+}
+
+function page(lang: Lang, heading: string, lines: string[], fine: string[], cta: { label: string; href: string }): string {
+    return pageOf([{ lang, heading, lines, fine, cta }]);
+}
+
+/**
+ * The invitation e-mail, in both languages.
+ *
+ * Nothing tells us which language the invited person reads: the dashboard
+ * used to send the *inviter's* interface language, so a clinic manager with the
+ * site in English sent a Tijuana doctor an English-only e-mail. Like the claim
+ * e-mails (api/claim-notify.ts), both languages go out, Spanish first unless
+ * the clinic is in the US.
+ */
+export function renderInvite(row: InviteRow, link: string): { subject: string; html: string } {
+    const order: Lang[] = row.country === 'US' ? ['en', 'es'] : ['es', 'en'];
+    const parts = order.map((lang) => inviteIn(row, link, lang));
+    return { subject: parts.map((x) => x.subject).join(' · '), html: pageOf(parts.map((x) => x.section)) };
+}
+
+function inviteIn(row: InviteRow, link: string, lang: Lang): { subject: string; section: Section } {
     const es = lang === 'es';
     const doctor = row.kind ? row.kind === 'practitioner' : row.provider_name !== row.clinic_name;
     const subject = doctor
@@ -135,7 +164,7 @@ export function renderInvite(row: InviteRow, link: string, lang: Lang): { subjec
         ...(row.inviter_email ? [es ? `Invitación enviada por ${row.inviter_email}.` : `Sent by ${row.inviter_email}.`] : []),
         es ? 'Si no esperabas este correo, puedes ignorarlo.' : "If you weren't expecting this, you can ignore it.",
     ];
-    return { subject, html: page(lang, heading, lines, fine, { label: es ? 'Aceptar invitación' : 'Accept invitation', href: link }) };
+    return { subject, section: { lang, heading, lines, fine, cta: { label: es ? 'Aceptar invitación' : 'Accept invitation', href: link } } };
 }
 
 export function renderLinkNotice(clinic: { name: string; city: string | null }, doctorName: string, site: string, lang: Lang): { subject: string; html: string } {
@@ -264,7 +293,7 @@ export default async function handler(req: Req, res: Res) {
     const link = `${c.site}/invite/${row.token}`;
     let emailed = false;
     try {
-        emailed = await sendEmail(c, row.email, renderInvite(row, link, lang));
+        emailed = await sendEmail(c, row.email, renderInvite(row, link));
     } catch (e) {
         console.error('[team-invite] send threw:', (e as Error).message);
     }
