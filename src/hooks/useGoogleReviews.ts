@@ -14,6 +14,10 @@ export interface GoogleReview {
     profile_photo_url?: string;
     /** Places gives the time as Unix seconds; kept in ms to match ReviewItem. */
     published_ms?: number;
+    /** Always 'google': the card credits these to Google Maps (see ReviewItem.source). */
+    source: 'google';
+    /** The author's Google profile, for the author attribution Google asks for. */
+    author_url?: string;
 }
 
 /**
@@ -122,6 +126,8 @@ export function useGoogleReviews(placeId?: string) {
                                     profile_photo_url:
                                         (r as any).profile_photo_url ?? undefined,
                                     published_ms: typeof r.time === 'number' ? r.time * 1000 : undefined,
+                                    source: 'google' as const,
+                                    author_url: r.author_url || undefined,
                                 }));
                             reviewCache.set(key, good);
                             setReviews(good);

@@ -8,7 +8,7 @@ When work raises a new question that isn't answered right away, it's added here 
 
 This repository is public: no keys, personal data or security details here.
 
-Last updated 15 December 2026.
+Last updated 19 December 2026.
 
 ## Patient reviews
 
@@ -76,11 +76,6 @@ A Claude Team or Enterprise plan gives every member the same connector credentia
 
 These come from earlier notes and may be out of date: check before acting.
 
-### E3 · What "Verified" means
-See [ADR 0005](adr/0005-meaning-of-verified.md). *Open.*
-
-**Answer:** 
-
 ### E4 · Meta Conversions API
 Who provides the token and test code so it can ship? *Noted Nov.*
 
@@ -135,3 +130,4 @@ A message a signed-in patient is writing to a clinic is now kept on their device
 | B19 | Is the team reopening D9 (trip layer in V3) to build My trips now? | The user asked to build it now (T1–T4), behind `VITE_TRIPS`, off in production | 29 Nov |
 | B21 | Activities on a trip: our own curated list, or a supplier? | Our own curated list per city, written and published by the team in Admin → Things to do. No affiliate for now | 29 Nov |
 | T4 | Who confirms a patient's appointment date? Can companions edit a trip? | The MedSociety team, in Admin → Trip requests (clinics still don't see requests). Yes: invite links the owner sends themself, one use each | 29 Nov |
+| E3 | What does "Verified" mean? | A named person checked the doctor's licence at the official registry, on a recorded date. Free, never sold. CONACEM counts only when a person has confirmed it is the same doctor; payment and copied numbers never set it. [ADR 0005](adr/0005-meaning-of-verified.md) lists what is built and what is left | 18 Dec |

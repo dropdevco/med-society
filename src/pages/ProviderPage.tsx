@@ -1,9 +1,9 @@
-import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
+import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { useProvider } from '../hooks/useProvider';
 import { ProviderView } from '../components/provider/ProviderView';
+import { ProviderUnavailable } from '../components/provider/ProviderUnavailable';
 import { usePageMeta } from '../hooks/usePageMeta';
-import { LogoMark } from '../components/brand/Logo';
 import { IconChevronLeft } from '../components/icons/Icons';
 
 const NAV_HEIGHT = 68;
@@ -18,7 +18,7 @@ const NAV_HEIGHT = 68;
 export function ProviderPage() {
     const { t } = useTranslation();
     const { providerId } = useParams<{ providerId: string }>();
-    const { provider, loading } = useProvider(providerId);
+    const { provider, loading, failed, retry, retried } = useProvider(providerId);
     const navigate = useNavigate();
     const location = useLocation();
 
@@ -48,31 +48,7 @@ export function ProviderPage() {
     if (!provider) {
         return (
             <main className="ms-page" id="main-content" style={{ paddingTop: NAV_HEIGHT }}>
-                <div style={{
-                    maxWidth: 480, margin: '0 auto', padding: '4rem 1.25rem', textAlign: 'center',
-                }}>
-                    <div style={{ display: 'flex', justifyContent: 'center', marginBottom: '1.25rem', color: 'var(--gray-500)' }}>
-                        <LogoMark size={40} />
-                    </div>
-                    <p style={{ fontSize: '1.1rem', fontWeight: 800, marginBottom: '0.5rem' }}>
-                        {t('providerPage.notFoundTitle')}
-                    </p>
-                    <p style={{ fontSize: '0.9rem', color: 'var(--gray-400)', marginBottom: '1.75rem', lineHeight: 1.55 }}>
-                        {t('providerPage.notFoundBody')}
-                    </p>
-                    <Link
-                        to="/"
-                        className="press"
-                        style={{
-                            display: 'inline-flex', padding: '0.7rem 1.4rem',
-                            borderRadius: 'var(--radius-pill)', background: 'var(--brand)',
-                            color: 'var(--on-brand)', fontWeight: 700, fontSize: '0.9rem',
-                            textDecoration: 'none',
-                        }}
-                    >
-                        {t('providerPage.backToDirectory')}
-                    </Link>
-                </div>
+                <ProviderUnavailable failed={failed} onRetry={retry} focusRetry={retried} />
             </main>
         );
     }
@@ -91,7 +67,7 @@ export function ProviderPage() {
                 >
                     <IconChevronLeft size={16} weight={2} /> {t('providerPage.backToResults')}
                 </button>
-                <ProviderView provider={provider} />
+                <ProviderView provider={provider} focusTitle={retried} />
             </div>
         </main>
     );

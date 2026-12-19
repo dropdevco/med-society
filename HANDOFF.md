@@ -134,7 +134,8 @@ The server searches by default (`/api/find`, hooks/useServerDirectory.ts; docs/s
 `VITE_SEARCH_ENGINE=client`, `useClientDirectory` (hooks/useProviders.ts) loads **one region** from the lean view `provider_list` and keeps `?region=` in the URL.
 Picking a place in the other region switches immediately. The rows arrive in 8 parts from `/api/directory/:region/:part`
 (Vercel's CDN cache, 5 minutes). On a cache miss the function reads `directory_snapshot`, a ready-made copy of each part
-that pg_cron rebuilds every 5 minutes (migration 0057), and pages `provider_list` only when that copy is missing or has
+that pg_cron refreshes every 5 minutes when a listing changed, and in full every hour (migrations 0057, 0079; after changing
+`provider_list`, run `select refresh_directory_snapshot(true)`), and pages `provider_list` only when that copy is missing or has
 not been confirmed for 20 minutes. Every deploy empties the CDN cache, so the miss path is the one first visitors see. Heavy Doctoralia fields live in `provider_details`
 (migration 0020), reviews come from `provider_reviews()` (0027, names abbreviated in SQL). Filters live in the
 URL (`parseFilters` / `serializeFilters`), which decides discover-versus-results mode and makes searches
@@ -319,6 +320,6 @@ questions: what depends on the `Provider` type (`src/types/provider.ts`, the hig
 Plan streams E (verification) and J (organization badges), owned by Emilio. Recurring reads of outside directories (hospitals, consejos, colegios, regulators) live in `scripts/sources/`, separate from the Doctoralia importer, and run as one Docker image (`docker compose run --rm sources --source=<slug>`).
 
 - Roadmap and phase status: [`docs/roadmap/verification-and-badges.md`](docs/roadmap/verification-and-badges.md)
-- Decisions: [`docs/adr/`](docs/adr/README.md), including the open "Verified" conflict (0005)
+- Decisions: [`docs/adr/`](docs/adr/README.md), including what "Verified" means (0005, accepted 18 Dec 2026, partly built)
 - Which sources we may read, and on what basis: [`docs/sources/README.md`](docs/sources/README.md)
 - How to run or add a source: [`scripts/sources/README.md`](scripts/sources/README.md)

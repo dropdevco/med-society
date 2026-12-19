@@ -7,7 +7,7 @@ Patients write a review of a doctor or clinic on MedSociety, the team checks it,
 | Question | Rule |
 |---|---|
 | Who may write | Any signed-in account with a confirmed e-mail. One review per listing. Not for a listing the account owns (`provider_owners`). At most 5 new reviews per account in 24 hours |
-| "Visit confirmed" | Shown when the same account has a question to that listing (`provider_id` or `practitioner_id`) with an `appointment_on` that is today or earlier. Computed on read. Never called "Verified" (ADR 0005) |
+| "Visit confirmed" | Shown when the same account has a question to that listing (`provider_id` or `practitioner_id`) with an `appointment_on` that is today or earlier, unless the team marked that date as a no-show or moved (0080). Computed on read. Never called "Verified" (ADR 0005) |
 | When it shows | After an admin approves it. An edit goes back to the queue and leaves the profile until approved again; the form says so |
 | What an admin may do | Publish, or not publish with one of the fixed reasons. Never edit the text. A low rating is never a reason |
 | Doctor's reply | One per review, by an owner (staff can read and report, not reply), also checked first: a reply can reveal that someone was a patient or why |
@@ -39,7 +39,7 @@ Different from `visit_feedback` (issue #90, PR #98): that one is private to the 
 | `writer_reply` | Writer | The doctor's reply is published |
 | `owner_new_review` | Every owner of the listing | First time the review is published |
 | `owner_reply_rejected` | Every owner | Their reply was not published: the reason |
-| `review_request` | Patient | The cron, 1 to 14 days after `appointment_on`, once per question, unless they already reviewed the listing |
+| `review_request` | Patient | The cron, 1 to 14 days after `appointment_on`, once per question, unless they already reviewed the listing or the visit was marked a no-show or moved |
 
 Writer and patient e-mails are in their own language. Owner e-mails are in both, Spanish first unless the listing is in the US. Unclaimed doctors get no e-mail. The GHL token must be valid. A row that went stale before sending (edited, taken down, repeated) is dropped, not mailed.
 
@@ -76,10 +76,11 @@ Errors the page reads, raised as the exception message: `sign_in`, `confirm_emai
 
 ## Turning it on
 
-1. Apply 0085 to production.
-2. Replace the GHL token (`GHL_PIT_MEDSOCIETY`) and set `REVIEW_NOTIFY_TO` in Vercel.
+1. Apply 0080 (visit outcome), then 0085, to production.
+2. Check that the GHL token works and set `REVIEW_NOTIFY_TO` in Vercel.
 3. Set `VITE_REVIEWS=on` in Vercel and redeploy.
-4. Decide who checks **Admin → Reviews**, and how often.
+4. Remove the session-replay scripts in `index.html` (or mask the form) first: they can record what a patient types.
+5. Decide who checks **Admin → Reviews**, and how often.
 
 ## Not built
 

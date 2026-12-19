@@ -13,7 +13,14 @@
  *    multi-option ranges, AI numbers kept out of `phone`, all practice numbers,
  *    rating/reviews from the visible opinion cards, facebook /p/ links.
  *
- * Samples live outside the repo; point TIJUANA_SAMPLES at another copy if needed.
+ * The samples and the Juárez cache are scraped pages, so they never go in git.
+ * Point TIJUANA_SAMPLES at your copy of the 8 sample pages:
+ *
+ *   TIJUANA_SAMPLES=<dir> npx tsx scripts/doctoralia/tijuana-selftest.ts
+ *
+ * Without TIJUANA_SAMPLES, part 1 is skipped. Without out/profiles.jsonl, part 2 is skipped.
+ * Each skip is printed. The checks that need no data still run. A TIJUANA_SAMPLES
+ * folder that lacks a sample still fails, as before.
  * Exit code 1 on any failure.
  */
 import * as crypto from 'crypto';
@@ -24,9 +31,8 @@ import { parseProfile } from './parse';
 import type { DoctoraliaProfile, IndexEntry } from './types';
 
 const HERE = path.dirname(new URL(import.meta.url).pathname).replace(/^\/([A-Za-z]:)/, '$1');
-const SAMPLES =
-  process.env.TIJUANA_SAMPLES ??
-  'C:/Users/carlo/AppData/Local/Temp/claude/C--dev-dropdev-medora-marketplace/9a0980fe-adc8-437c-b07a-ae88a55bae85/scratchpad/recon/html';
+const SAMPLES = process.env.TIJUANA_SAMPLES?.trim() ?? '';
+const skipped: string[] = [];
 
 let failed = 0;
 function check(name: string, ok: boolean, detail?: unknown) {
@@ -73,8 +79,12 @@ function sampleEntry(key: string): IndexEntry {
 const money = (n: number) => `$${n.toLocaleString('en-US', { maximumFractionDigits: 2 })}`;
 
 const parsed: Record<string, DoctoraliaProfile> = {};
-console.log(`\n# Tijuana samples (${SAMPLES})`);
-for (const key of Object.keys(SAMPLE_PATHS)) {
+console.log(`\n# Tijuana samples (${SAMPLES || 'TIJUANA_SAMPLES not set'})`);
+if (!SAMPLES) {
+  skipped.push('Tijuana samples (set TIJUANA_SAMPLES=<dir>)');
+  console.log('  skip all sample checks: TIJUANA_SAMPLES is not set');
+}
+for (const key of SAMPLES ? Object.keys(SAMPLE_PATHS) : []) {
   const file = path.join(SAMPLES, `${key}.html`);
   if (!fs.existsSync(file)) {
     check(`${key}: sample present`, false, file);
@@ -226,18 +236,25 @@ for (const [k, p] of Object.entries(parsed)) {
 }
 
 // Malformed JSON props must not throw.
+if (parsed.p_online) {
+  try {
+    const html = fs.readFileSync(path.join(SAMPLES, 'p_online.html'), 'utf-8');
+    const broken = html
+      .replace(/:services="\[/, ':services="[{oops')
+      .replace(/:addresses-extra-data="\[/, ':addresses-extra-data="nope[')
+      .replace(/:videos="\[/, ':videos="{');
+    const p = parseProfile(broken, sampleEntry('p_online'));
+    check('malformed JSON props: no throw, card fallback (5 services)', addr('p_online', '380811') !== undefined && p.addresses[0].services.length === 5 && p.videos.length === 0, p.addresses[0]?.services.length);
+  } catch (e) {
+    check('malformed JSON props: no throw', false, String(e));
+  }
+}
+// Needs no sample, so it runs everywhere.
 try {
-  const html = fs.readFileSync(path.join(SAMPLES, 'p_online.html'), 'utf-8');
-  const broken = html
-    .replace(/:services="\[/, ':services="[{oops')
-    .replace(/:addresses-extra-data="\[/, ':addresses-extra-data="nope[')
-    .replace(/:videos="\[/, ':videos="{');
-  const p = parseProfile(broken, sampleEntry('p_online'));
-  check('malformed JSON props: no throw, card fallback (5 services)', addr('p_online', '380811') !== undefined && p.addresses[0].services.length === 5 && p.videos.length === 0, p.addresses[0]?.services.length);
   const empty = parseProfile('<html></html>', sampleEntry('p_rich'));
   check('empty page: no throw', empty.addresses.length === 0 && empty.languages.length === 0);
 } catch (e) {
-  check('malformed JSON props: no throw', false, String(e));
+  check('empty page: no throw', false, String(e));
 }
 
 // Per-field coverage table.
@@ -270,8 +287,8 @@ const fields: [string, (p: DoctoraliaProfile) => unknown][] = [
 ];
 const keys = Object.keys(parsed);
 const pad = (s: unknown, n: number) => String(s).slice(0, n).padEnd(n);
-console.log(`\n${pad('field', 16)}${keys.map((k) => pad(k.replace('p_', ''), 13)).join('')}cover`);
-for (const [label, get] of fields) {
+if (keys.length) console.log(`\n${pad('field', 16)}${keys.map((k) => pad(k.replace('p_', ''), 13)).join('')}cover`);
+for (const [label, get] of keys.length ? fields : []) {
   const vals = keys.map((k) => get(parsed[k]));
   console.log(`${pad(label, 16)}${vals.map((v) => pad(v ?? '—', 13)).join('')}${vals.filter(nonEmpty).length}/${keys.length}`);
 }
@@ -368,9 +385,14 @@ for (const before of picked) {
     }
   }
 }
-check(`regression: ${compared} cached Juárez profiles re-parsed`, compared >= 25, compared);
-check('regression: no field went empty', regressions.length === 0, regressions);
-console.log(`  info practice numbers moved doctoraliaPhone → phone: ${movedPhones}`);
+if (old.length) {
+  check(`regression: ${compared} cached Juárez profiles re-parsed`, compared >= 25, compared);
+  check('regression: no field went empty', regressions.length === 0, regressions);
+  console.log(`  info practice numbers moved doctoraliaPhone → phone: ${movedPhones}`);
+} else {
+  skipped.push('Juárez regression (no scripts/doctoralia/out/profiles.jsonl)');
+  console.log('  skip regression: no out/profiles.jsonl from an earlier scrape on this machine');
+}
 
 // ---------- 3. Audit defects on specific cached Juárez pages ----------
 
@@ -442,5 +464,6 @@ if (cruz) {
 }
 if (padilla) check('padilla: JSON-LD reviews still preferred', padilla.reviews.length > 0 && /T\d{2}:/.test(padilla.reviews[0].publishedAt ?? ''), padilla.reviews[0]);
 
+if (skipped.length) console.log(`\nskipped, no local data: ${skipped.join('; ')}`);
 console.log(failed ? `\n${failed} failing` : '\nall passing');
 process.exit(failed ? 1 : 0);

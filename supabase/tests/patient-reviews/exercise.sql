@@ -195,6 +195,14 @@ select 'visit confirmed: false for an appointment in the future', (select not vi
 select 'visit confirmed: true for a question to the doctor (practitioner_id) today', (select visit_confirmed from public.patient_reviews_public('00000000-0000-0000-0000-0000000000a1') where rating = 5);
 select 'visit confirmed: false when the question was to another listing or has no date', (select not visit_confirmed from public.patient_reviews_public('00000000-0000-0000-0000-0000000000a1') where rating = 3);
 :as_su
+update public.patient_inquiries set visit_outcome = 'no_show', visit_outcome_on = appointment_on where user_id = '00000000-0000-0000-0000-000000000001' and provider_id = '00000000-0000-0000-0000-0000000000a1';
+select 'visit confirmed: false when the team marked a no-show', not public._review_visit_confirmed('00000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-0000000000a1');
+update public.patient_inquiries set visit_outcome = 'rescheduled', visit_outcome_on = appointment_on where user_id = '00000000-0000-0000-0000-000000000001' and provider_id = '00000000-0000-0000-0000-0000000000a1';
+select 'visit confirmed: false when that date was moved', not public._review_visit_confirmed('00000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-0000000000a1');
+update public.patient_inquiries set visit_outcome_on = appointment_on - 7 where user_id = '00000000-0000-0000-0000-000000000001' and provider_id = '00000000-0000-0000-0000-0000000000a1';
+select 'visit confirmed: a mark about an earlier date does not count', public._review_visit_confirmed('00000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-0000000000a1');
+update public.patient_inquiries set visit_outcome = 'attended', visit_outcome_on = appointment_on where user_id = '00000000-0000-0000-0000-000000000001' and provider_id = '00000000-0000-0000-0000-0000000000a1';
+select 'visit confirmed: true when marked attended', public._review_visit_confirmed('00000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-0000000000a1');
 select 'visit confirmed does not use other people''s questions', not public._review_visit_confirmed('00000000-0000-0000-0000-000000000002', '00000000-0000-0000-0000-0000000000a5');
 :as_anon
 select 'limit is clamped to at least 1', (select count(*) = 1 from public.patient_reviews_public('00000000-0000-0000-0000-0000000000a1', 0));
@@ -701,6 +709,9 @@ insert into public.patient_inquiries (id, provider_id, practitioner_id, provider
   ('10000000-0000-0000-0000-00000000000d', '00000000-0000-0000-0000-0000000000a1', null, 'Clinica Uno', 'Maria', 'm@x.x', 'Hello there', 'en', '00000000-0000-0000-0000-000000000001', (now() at time zone 'utc')::date - 2),
   -- a question to a clinic about one of its doctors: the request is for the doctor
   ('10000000-0000-0000-0000-00000000000e', '00000000-0000-0000-0000-0000000000a4', '00000000-0000-0000-0000-0000000000a5', 'Four', 'Pat', 'p@x.x', 'Hello there', 'en', '00000000-0000-0000-0000-0000000000b2', (now() at time zone 'utc')::date - 2);
+-- marked a no-show: never asked how the visit was
+insert into public.patient_inquiries (id, provider_id, provider_name, patient_name, contact, message, language, user_id, appointment_on, visit_outcome, visit_outcome_on) values
+  ('10000000-0000-0000-0000-00000000000f', '00000000-0000-0000-0000-0000000000a7', 'Seven', 'Pat', 'p@x.x', 'Hello there', 'en', '00000000-0000-0000-0000-0000000000b1', (now() at time zone 'utc')::date - 2, 'no_show', (now() at time zone 'utc')::date - 2);
 select 'a patient who reviewed the listing exists', (select count(*) = 1 from public.patient_reviews where user_id = '00000000-0000-0000-0000-000000000001' and provider_id = '00000000-0000-0000-0000-0000000000a1');
 :as_w1
 select 'only the service role queues requests', t.state('select public.review_requests_enqueue()') = '42501';
@@ -712,6 +723,13 @@ select 'enqueue again queues nothing: once per question', (select public.review_
 select 'the second question of the same patient to the same listing was not asked about', (select count(*) = 1 from public.review_emails where kind = 'review_request' and inquiry_id in ('10000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-000000000002'));
 select 'a request has an inquiry, no review and no user', (select bool_and(inquiry_id is not null and review_id is null and user_id is null) from public.review_emails where kind = 'review_request');
 select 'the database refuses two requests for one question', t.state($$insert into public.review_emails (kind, inquiry_id) values ('review_request', '10000000-0000-0000-0000-000000000003')$$) = '23505';
+:as_svc
+:as_su
+update public.patient_inquiries set visit_outcome = 'no_show', visit_outcome_on = appointment_on where id = '10000000-0000-0000-0000-000000000003';
+begin;
+select 'take: a request is dropped when the visit was marked a no-show meanwhile', (select count(*) = 0 from public.review_emails_take(20) where provider_id = '00000000-0000-0000-0000-0000000000a4');
+rollback;
+update public.patient_inquiries set visit_outcome = null, visit_outcome_on = null where id = '10000000-0000-0000-0000-000000000003';
 :as_svc
 create temp table q1 as select * from public.review_emails_take(20);
 select 'take: the patient is mailed in the language they asked in, for the listing', (select count(*) = 1 and bool_and(recipients = array['hugo@example.com'] and language = 'en' and provider_id = '00000000-0000-0000-0000-0000000000a2' and provider_name = 'Dr Two' and provider_country = 'US' and rating is null and reason is null) from q1 where recipients = array['hugo@example.com']);

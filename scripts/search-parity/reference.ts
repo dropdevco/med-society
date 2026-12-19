@@ -10,7 +10,7 @@
 import type { MapBox, Provider, ProviderFilters, Specialty } from '../../src/types/provider';
 import { normalizeProvider } from '../../src/utils/normalizeProvider';
 import { buildSearchIndex, tokenize } from '../../src/utils/search';
-import { applyFilters, defaultFilters, effectiveSort, type FilterContext } from '../../src/utils/filters';
+import { applyFilters, defaultFilters, effectiveSort, hasSpecialty, type FilterContext } from '../../src/utils/filters';
 import { buildFacets, buildVocabulary, suggest, type SuggestVocabulary } from '../../src/utils/facets';
 import { buildDiscoverRows } from '../../src/utils/discover';
 import { priorMean } from '../../src/utils/rating';
@@ -78,7 +78,7 @@ export function answer(prep: Prepared, c: Case): Answer {
     const ai = c.aiSpecialties ?? [];
     const shown = !filters.smart
         ? matched
-        : ai.length ? matched.filter((p) => p.specialty.some((s) => ai.includes(s))) : [];
+        : ai.length ? matched.filter((p) => ai.some((s) => hasSpecialty(p, s))) : [];
 
     const facets = buildFacets(prep.providers, { ...filters, mapArea: null }, { ...ctx, terms: [] });
 

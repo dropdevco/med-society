@@ -4,7 +4,8 @@
  * E-mails a patient the appointment the team saved for their question (Admin →
  * Trips → Patient requests, `admin_request_confirm`, migration 0065), in the
  * language they wrote in: date, time, the clinic's address with a map link,
- * and the team's note. Before this, a confirmed date reached the patient only
+ * the clinic's phone (a tap-to-call link), the team's note, and an "Add to
+ * Google Calendar" link. Before this, a confirmed date reached the patient only
  * through My trips, which is off in production.
  *
  * ── Who may send ─────────────────────────────────────────────────────────────
@@ -50,6 +51,70 @@ export interface Appointment {
     language: 'en' | 'es';
     /** `providers.region` (migration 0021). Names the clinic's time zone; null or unknown → no city. */
     region?: string | null;
+    /** `providers.phone`, as the listing shows it. Null → no phone line. */
+    phone?: string | null;
+}
+
+/**
+ * The time zone a region's clinics keep, for the calendar link. Tijuana keeps
+ * Pacific time with US daylight saving; Ciudad Juárez keeps Mountain time with
+ * US daylight saving, the same rules as El Paso (America/Denver).
+ */
+const TIME_ZONE: Record<string, string> = {
+    'sandiego-tijuana': 'America/Tijuana',
+    'elpaso-juarez': 'America/Denver',
+};
+
+/**
+ * "+52 (664) 123-4567" → "tel:+526641234567". The free-text field can carry an
+ * extension ("664 123 4567 ext. 12", "x12", ", 12", "#12"), so only the number
+ * before the first letter, `,`, `;` or `#` is dialled; the e-mail still shows
+ * the whole text. Null (shown without a link) when that part is not 7–15 digits,
+ * e.g. "Tel: 664…" or "ask at desk".
+ */
+export function telLink(phone: string): string | null {
+    const number = phone.trim().split(/[\p{L},;#]/u)[0];
+    const digits = number.replace(/\D/g, '');
+    if (digits.length < 7 || digits.length > 15) return null;
+    return `tel:${number.startsWith('+') ? '+' : ''}${digits}`;
+}
+
+/**
+ * A Google Calendar "add event" link for the appointment. With a time, the
+ * event is one hour long in the clinic's own time zone, so it lands at the
+ * right hour on a phone set to any zone; when the region is unknown the zone
+ * is unknown, so no link is offered rather than one that may be an hour off.
+ * Without a time it is an all-day event on that date.
+ */
+export function calendarLink(a: Appointment): string | null {
+    const day = /^(\d{4})-(\d{2})-(\d{2})$/.exec(a.day);
+    if (!day) return null;
+    const ymd = (d: Date) => d.toISOString().slice(0, 10).replace(/-/g, '');
+    let dates: string;
+    let zone: string | null = null;
+    if (a.time) {
+        const t = /^(\d{2}):(\d{2})/.exec(a.time);
+        zone = a.region && Object.hasOwn(TIME_ZONE, a.region) ? TIME_ZONE[a.region] : null;
+        if (!t || !zone) return null;
+        // Wall-clock arithmetic in UTC, so an 11:30 PM visit ends the next day.
+        const start = new Date(Date.UTC(+day[1], +day[2] - 1, +day[3], +t[1], +t[2]));
+        if (Number.isNaN(start.getTime())) return null;
+        const end = new Date(start.getTime() + 3600e3);
+        const stamp = (d: Date) => `${ymd(d)}T${d.toISOString().slice(11, 16).replace(':', '')}00`;
+        dates = `${stamp(start)}/${stamp(end)}`;
+    } else {
+        const start = new Date(Date.UTC(+day[1], +day[2] - 1, +day[3]));
+        if (Number.isNaN(start.getTime())) return null;
+        dates = `${ymd(start)}/${ymd(new Date(start.getTime() + 864e5))}`;
+    }
+    const q = new URLSearchParams({
+        action: 'TEMPLATE',
+        text: a.language === 'es' ? `Cita en ${a.clinic}` : `Appointment at ${a.clinic}`,
+        dates,
+    });
+    if (zone) q.set('ctz', zone);
+    if (a.address) q.set('location', a.address);
+    return `https://calendar.google.com/calendar/render?${q.toString()}`;
 }
 
 /**
@@ -105,12 +170,16 @@ export function renderAppointmentEmail(a: Appointment, site = SITE): { subject: 
     const when = formatDay(a.day, a.language) + (a.time ? (es ? `, ${formatTime(a.time, 'es')} h` : ` at ${formatTime(a.time, 'en')}`) : '');
     const subject = es ? `Tu cita en ${a.clinic}: ${formatDay(a.day, 'es')}` : `Your appointment at ${a.clinic}: ${formatDay(a.day, 'en')}`;
     const profile = a.providerId ? `${site}/providers/${a.providerId}` : null;
+    const phone = a.phone?.trim() || '';
     const lines: [string, string, string | null][] = [
         [es ? 'Clínica' : 'Clinic', a.clinic, profile],
         [es ? 'Fecha' : 'Date', when, null],
         [es ? 'Dirección' : 'Address', a.address ?? '', a.address ? mapsLink(a.address) : null],
+        [es ? 'Teléfono de la clínica' : "Clinic's phone", phone, phone ? telLink(phone) : null],
         [es ? 'Nota' : 'Note', a.note ?? '', null],
     ];
+    const cal = calendarLink(a);
+    const calLabel = es ? 'Agregar a Google Calendar' : 'Add to Google Calendar';
     const shown = lines.filter(([, v]) => v);
     const hi = es ? `Hola ${a.patientName}:` : `Hi ${a.patientName},`;
     const intro = es
@@ -128,8 +197,10 @@ export function renderAppointmentEmail(a: Appointment, site = SITE): { subject: 
             `<tr><td style="padding:4px 16px 4px 0;color:#666;vertical-align:top">${esc(l)}</td>` +
             `<td style="padding:4px 0;white-space:pre-wrap"><strong>${href ? `<a href="${esc(href)}">${esc(v)}</a>` : esc(v)}</strong></td></tr>`).join('') +
         '</table>' +
-        (a.time ? p(esc(tz)) : '') + p(esc(outro)) + p('MedSociety');
-    const text = [hi, '', intro, '', ...shown.map(([l, v, href]) => `${l}: ${v}${href ? `\n  ${href}` : ''}`), '', ...(a.time ? [tz] : []), outro, '', 'MedSociety'].join('\n');
+        (a.time ? p(esc(tz)) : '') +
+        (cal ? p(`<a href="${esc(cal)}">${esc(calLabel)}</a>`) : '') +
+        p(esc(outro)) + p('MedSociety');
+    const text = [hi, '', intro, '', ...shown.map(([l, v, href]) => `${l}: ${v}${href ? `\n  ${href}` : ''}`), '', ...(a.time ? [tz] : []), ...(cal ? [`${calLabel}: ${cal}`] : []), outro, '', 'MedSociety'].join('\n');
     return { subject, html, text };
 }
 
@@ -231,10 +302,13 @@ export default async function handler(req: Req, res: Res) {
 
     let address: string | null = null;
     let region: string | null = null;
+    let phone: string | null = null;
     if (row.provider_id && UUID.test(row.provider_id)) {
-        const p = await serviceGet<{ address: string | null; region: string | null }[]>(c, `/rest/v1/providers?select=address,region&id=eq.${row.provider_id}&limit=1`);
+        // Service role: phone is revoked from anon reads (migration 0032), but it is the number the profile shows.
+        const p = await serviceGet<{ address: string | null; region: string | null; phone: string | null }[]>(c, `/rest/v1/providers?select=address,region,phone&id=eq.${row.provider_id}&limit=1`);
         address = p?.[0]?.address?.trim() || null;
         region = p?.[0]?.region ?? null;
+        phone = p?.[0]?.phone?.trim() || null;
     }
 
     const mail = renderAppointmentEmail({
@@ -247,6 +321,7 @@ export default async function handler(req: Req, res: Res) {
         note: row.appointment_note,
         language: row.language === 'en' ? 'en' : 'es',
         region,
+        phone,
     });
     try {
         await ghlSendEmail(ghl, { to, name: row.patient_name, subject: mail.subject, html: mail.html, source: 'MedSociety appointment' });

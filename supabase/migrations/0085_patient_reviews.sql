@@ -12,6 +12,8 @@
 --   review_emails.skipped_at    set when a row went stale before it was sent (the review was
 --                               edited, taken down, deleted...). It is not mailed and not retried.
 --
+-- Needs 0049 (practitioner_id), 0065 (appointment_on) and 0080 (visit_outcome) first.
+--
 -- Timestamps: updated_at (writer's last edit) and reply_at (last change to the reply) are
 -- kept to the millisecond so they survive a trip through JSON and JavaScript Date unchanged.
 -- Admin decisions do not touch them. The admin screens send them back as p_seen.
@@ -172,7 +174,17 @@ begin
     if auth.uid() is null or not public.is_app_admin() then raise exception 'admins_only'; end if;
 end $$;
 
--- "Visit confirmed": the same account asked this listing a question whose appointment date is today or earlier (UTC).
+-- The team marked this appointment date as a no-show or moved (0080). A mark about an earlier date does not count.
+create or replace function public._review_visit_missed(p_outcome text, p_outcome_on date, p_appointment date)
+returns boolean
+language sql immutable security definer
+set search_path = ''
+as $$
+    select coalesce(p_outcome in ('no_show', 'rescheduled') and p_outcome_on = p_appointment, false);
+$$;
+
+-- "Visit confirmed": the same account asked this listing a question whose appointment date is today or earlier (UTC),
+-- and the team has not marked it as a no-show or moved.
 create or replace function public._review_visit_confirmed(p_user uuid, p_listing uuid)
 returns boolean
 language sql stable security definer
@@ -183,7 +195,8 @@ as $$
          where i.user_id = p_user
            and (i.provider_id = p_listing or i.practitioner_id = p_listing)
            and i.appointment_on is not null
-           and i.appointment_on <= (now() at time zone 'utc')::date);
+           and i.appointment_on <= (now() at time zone 'utc')::date
+           and not public._review_visit_missed(i.visit_outcome, i.visit_outcome_on, i.appointment_on));
 $$;
 
 -- The confirmed e-mail of an account, as a list of at most one.
@@ -222,7 +235,7 @@ $$;
 
 revoke all on function public._review_trim(text), public._review_author_label(text, boolean), public._review_writer(),
     public._review_admin(), public._review_visit_confirmed(uuid, uuid), public._review_mailbox(uuid),
-    public._review_enqueue_team(uuid), public._review_enqueue_owners(uuid, text)
+    public._review_enqueue_team(uuid), public._review_enqueue_owners(uuid, text), public._review_visit_missed(text, date, date)
     from public, anon, authenticated;
 
 /* ─── Public reading ──────────────────────────────────────────────────── */
@@ -656,9 +669,10 @@ begin
                          or exists (select 1 from public.patient_reviews w where w.reply_status = 'pending' and w.status = 'published'));
         elsif r.ekind = 'review_request' then
             select i.user_id as uid, i.provider_id as pid, i.practitioner_id as prid, coalesce(i.practitioner_id, i.provider_id) as target,
-                   coalesce(i.language, 'en') as lang
+                   coalesce(i.language, 'en') as lang,
+                   public._review_visit_missed(i.visit_outcome, i.visit_outcome_on, i.appointment_on) as missed
               into x from public.patient_inquiries i where i.id = r.einq;
-            if not found or x.uid is null or x.target is null then
+            if not found or x.uid is null or x.target is null or x.missed then
                 v_stale := true;
             else
                 select p.name, p.country into provider_name, provider_country
@@ -748,6 +762,7 @@ begin
           join public.providers p on p.id = coalesce(i.practitioner_id, i.provider_id) and p.status = 'live'
          where i.user_id is not null
            and i.appointment_on between v_today - 14 and v_today - 1
+           and not public._review_visit_missed(i.visit_outcome, i.visit_outcome_on, i.appointment_on)
            and not exists (select 1 from public.patient_reviews r where r.user_id = i.user_id and r.provider_id in (i.provider_id, i.practitioner_id))
            and not exists (select 1 from public.provider_owners o where o.user_id = i.user_id and o.provider_id in (i.provider_id, i.practitioner_id))
            and not exists (select 1 from public.review_emails e
@@ -801,6 +816,6 @@ commit;
 --       public.submit_patient_review(uuid, int, text, text, boolean, date, text), public.my_review(uuid),
 --       public.patient_reviews_summary(uuid), public.patient_reviews_public(uuid, int),
 --       public._review_enqueue_owners(uuid, text), public._review_enqueue_team(uuid), public._review_mailbox(uuid),
---       public._review_visit_confirmed(uuid, uuid), public._review_admin(), public._review_writer(),
+--       public._review_visit_confirmed(uuid, uuid), public._review_visit_missed(text, date, date), public._review_admin(), public._review_writer(),
 --       public._review_author_label(text, boolean), public._review_trim(text);
 --   drop table if exists public.review_emails, public.patient_review_submissions, public.patient_review_reports, public.patient_reviews;

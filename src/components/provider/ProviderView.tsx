@@ -14,6 +14,7 @@ import { ReviewCarousel } from './ReviewCarousel';
 import { ClinicPhotos } from './ClinicPhotos';
 import { InsuranceList } from './InsuranceList';
 import { InquiryForm } from './InquiryForm';
+import { ReplyTime } from './ReplyTime';
 import { ContactCard, DetailRow } from './ContactCard';
 import { ClinicMain } from './ClinicView';
 import { clinicFocus } from '../../utils/clinicFocus';
@@ -24,7 +25,7 @@ import { FORUMS_LISTED } from '../../lib/forumRoutes';
 import { useOwnerPhotos } from '../../hooks/useOwnerPhotos';
 import {
     IconStar, IconLanguage,
-    IconPromoted, IconVerified, IconReviews,
+    IconPromoted, IconVerified, IconLicence, IconReviews,
     SpecialtyIcon, CountryIcon,
 } from '../icons/Icons';
 import { placeLabel } from '../../utils/place';
@@ -47,8 +48,21 @@ import { languageName } from '../../utils/languages';
  *     form, reviews, and in the sidebar the clinics they practise at.
  * The header, stats and contact card are the same for both.
  */
-export function ProviderView({ provider, titleId }: { provider: Provider; titleId?: string }) {
+export function ProviderView({ provider, titleId, focusTitle = false }: {
+    provider: Provider;
+    titleId?: string;
+    /**
+     * Focus the name heading on mount. Set when the profile is the answer to
+     * Try again: the pressed button is gone, so focus lands here and a screen
+     * reader reads the doctor's name instead of nothing.
+     */
+    focusTitle?: boolean;
+}) {
     const { t, i18n } = useTranslation();
+    const titleRef = useRef<HTMLHeadingElement>(null);
+    // Mount only: a later change to `focusTitle` must not pull focus back.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    useEffect(() => { if (focusTitle) titleRef.current?.focus(); }, []);
     const ownerPhotos = useOwnerPhotos(provider.id);
     const { reviews, loading: reviewsLoading } = useGoogleReviews(provider.googlePlaceId);
     // The reviews we hold ourselves. Always asked for: the server links them to
@@ -112,6 +126,7 @@ export function ProviderView({ provider, titleId }: { provider: Provider; titleI
     // Messaging is the page's main action, so it sits in the wide column.
     const inquiry = (
         <div data-section="inquiry">
+            <ReplyTime providerId={provider.id} />
             <InquiryForm provider={provider} doctors={isClinic ? team.practitioners : undefined} />
         </div>
     );
@@ -144,7 +159,7 @@ export function ProviderView({ provider, titleId }: { provider: Provider; titleI
                     {provider.verified ? (
                         <Badge icon={<IconVerified size={11} weight={2} />} label={t('drawer.verified')} bg="var(--gold-dim)" fg="var(--gold)" />
                     ) : provider.licensed ? (
-                        <Badge icon={<IconVerified size={11} weight={2} />} label={t('drawer.licensed')} bg="var(--surface)" fg="var(--gray-400)" />
+                        <Badge icon={<IconLicence size={11} weight={2} />} label={t('drawer.licensed')} bg="var(--surface)" fg="var(--gray-400)" />
                     ) : null}
                     <Badge
                         icon={<CountryIcon country={provider.country} size={11} weight={2} />}
@@ -172,7 +187,7 @@ export function ProviderView({ provider, titleId }: { provider: Provider; titleI
                         )}
                     </div>
                     <div style={{ minWidth: 0 }}>
-                        <h1 id={titleId} style={{ fontSize: '1.7rem', fontWeight: 800, lineHeight: 1.2, letterSpacing: '-0.015em' }}>
+                        <h1 ref={titleRef} id={titleId} tabIndex={-1} style={{ fontSize: '1.7rem', fontWeight: 800, lineHeight: 1.2, letterSpacing: '-0.015em' }}>
                             {provider.name}
                         </h1>
                         <p style={{ fontSize: '0.95rem', color: 'var(--gray-400)', marginTop: '0.35rem', lineHeight: 1.5 }}>

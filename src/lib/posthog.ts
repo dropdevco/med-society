@@ -85,6 +85,8 @@ export function capturePageview(props: Record<string, unknown>): void {
 export type AppEvent =
     | 'search_performed'
     | 'search_server_fallback'
+    // How long the first page of a visit took to show its doctors (useWaitTime).
+    | 'directory_loaded'
     | 'provider_clicked'
     | 'provider_viewed'
     | 'provider_impressions'

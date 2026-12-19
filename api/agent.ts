@@ -1055,7 +1055,7 @@ const SEARCH_PARAMS: readonly ParamDef[] = [
     },
     {
         name: 'licensed_only', type: 'boolean',
-        description: 'Only providers whose professional licence (cédula profesional) is published on their source profile. This is the "Verified credentials" filter on the site (URL parameter verified=1).',
+        description: 'Only providers whose professional licence (cédula profesional) is published on their source profile. The number is printed there; nobody has checked it. This is the "Licence published" filter on the site (URL parameter verified=1).',
     },
     {
         name: 'priced_only', type: 'boolean',

@@ -1,15 +1,21 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Provider } from '../types/provider';
 import { supabase } from '../lib/supabase';
 import { fetchProviderRow } from '../lib/providerRead';
 import { normalizeProvider } from '../utils/normalizeProvider';
 import { mockProviders } from '../data/providers';
 import { loadProvider } from '../utils/directoryFallback';
+import { providerFetch, providerLoadState, type ProviderFetch, type SettledProvider } from '../utils/providerLoadState';
 
-interface ProviderResult {
-    id: string;
-    /** null once the fetch has settled and found nothing — distinct from "not fetched yet". */
+export interface UseProvider {
     provider: Provider | null;
+    loading: boolean;
+    /** True when the read failed and nothing could be shown; `provider` is null. */
+    failed: boolean;
+    /** Read the provider again (after `failed`). */
+    retry: () => void;
+    /** The settled result answers a Try again press for this id: move focus to it. */
+    retried: boolean;
 }
 
 /**
@@ -29,12 +35,19 @@ interface ProviderResult {
  * deriving it sidesteps that entirely: state changes only ever happen inside
  * the `.then` callback below.
  */
-export function useProvider(id: string | undefined): { provider: Provider | null; loading: boolean } {
-    const [result, setResult] = useState<ProviderResult | null>(null);
+export function useProvider(id: string | undefined): UseProvider {
+    const [result, setResult] = useState<SettledProvider | null>(null);
+    const [attempt, setAttempt] = useState(0);
+    const retry = useCallback(() => setAttempt((n) => n + 1), []);
+    // The read before this one, so a read can tell a Try again press (same
+    // id, attempt went up) from a navigation (id changed). See providerFetch.
+    const lastFetch = useRef<ProviderFetch | null>(null);
 
     useEffect(() => {
         if (!id) return;
         let live = true;
+        const read = providerFetch(lastFetch.current, id, attempt);
+        lastFetch.current = read;
 
         // Contact columns are not readable from the browser's table grant
         // (migration 0032), so the full row comes through a function: one
@@ -43,14 +56,12 @@ export function useProvider(id: string | undefined): { provider: Provider | null
         // effect body. The sample clinic for an id stands in only under
         // `vite dev`; on the live site it is "not found".
         loadProvider(id, supabase ? fetchProviderRow : null, normalizeProvider, mockProviders, import.meta.env.DEV)
-            .then((provider) => {
-                if (live) setResult({ id, provider });
+            .then(({ provider, failed }) => {
+                if (live) setResult({ id, attempt, provider, failed, retry: read.retry });
             });
 
         return () => { live = false; };
-    }, [id]);
+    }, [id, attempt]);
 
-    const loading = !id ? false : result?.id !== id;
-    const provider = result && result.id === id ? result.provider : null;
-    return { provider, loading };
+    return { ...providerLoadState(id, attempt, result), retry };
 }
