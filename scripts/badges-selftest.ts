@@ -14,7 +14,8 @@ import en from '../src/i18n/locales/en.json';
 import es from '../src/i18n/locales/es.json';
 import type { Provider, ProviderBadge } from '../src/types/provider';
 import { normalizeProvider } from '../src/utils/normalizeProvider';
-import { badgeLink, cardRow, currentBadges, GROUPS, groupOf, idOf, isWebLink, monogram, orgName, verifiedAsOf } from '../src/utils/orgBadges';
+import { GHA_SEALS } from './sources/adapters/gha';
+import { badgeImage, badgeLink, cardRow, currentBadges, GROUPS, groupOf, idOf, isWebLink, monogram, orgName, verifiedAsOf } from '../src/utils/orgBadges';
 import { buildFacets } from '../src/utils/facets';
 import { countActiveFilters, defaultFilters, matchesFilters } from '../src/utils/filters';
 import { providerJsonLd } from '../src/utils/structuredData';
@@ -59,6 +60,10 @@ check('CONACEM links to what it is, never the empty search', badgeLink(conacem)?
 for (const bad of ['javascript:alert(1)', 'JAVASCRIPT:alert(1)', 'data:text/html,x', 'vbscript:x', '//evil.test', 'www.example.test', ' ', 'https://a b']) {
     check(`a scraped address never becomes a link: ${bad}`, !isWebLink(bad) && badgeLink({ ...cluster, url: bad, info_url: null }) === null);
 }
+for (const slug of ['gha', 'jci']) {
+    const b = badge(slug, orgName(slug), 'accreditor', 'Programa de prueba', null, `https://${slug}.example.test/list`);
+    check(`${slug}: links to its official list`, badgeLink(b)?.kind === 'list' && badgeLink(b)?.href === b.info_url, badgeLink(b));
+}
 check('a bad doctor link falls back to the information page', badgeLink({ ...cluster, url: 'javascript:x', info_url: 'https://example.test/about' })?.kind === 'about');
 check('http and https are links', isWebLink('http://example.test/a?b=1') && isWebLink('HTTPS://example.test'));
 check('agent: a scraped script address is not passed on', __test.organizationsOf([{ ...cluster, url: 'javascript:x', info_url: 'data:x' }])[0].source_url === null && __test.organizationsOf([{ ...cluster, url: 'javascript:x', info_url: 'data:x' }])[0].organization_url === null);
@@ -66,7 +71,9 @@ check('no link at all when nothing is known', badgeLink({ ...cluster, url: null,
 check('every badge has its own key', new Set(all.map(idOf)).size === all.length);
 
 // ── Letters, until a logo may show ───────────────────────────────────────────
-check('monograms', [monogram('Hospital Ángeles'), monogram('Star Médica'), monogram('CONACEM'), monogram('Baja Health Cluster')].join() === 'HA,SM,CON,BH');
+check('monograms', [monogram('Hospital Ángeles'), monogram('Star Médica'), monogram('CONACEM'), monogram('Baja Health Cluster')].join() === 'HA,SM,CON,BHC');
+check('monograms: the accreditors read GHA and JCI', [monogram(orgName('gha')), monogram(orgName('jci'))].join() === 'GHA,JCI');
+check('monograms: small words are skipped', monogram('Padrón Estatal de Salud') === 'PES');
 
 // ── The card ─────────────────────────────────────────────────────────────────
 const doctor = cardRow([angeles, star, conacem]);
@@ -99,7 +106,7 @@ check('agent: a register keeps its expiry and page', out[3].valid_until === '202
 check('agent: bad data becomes an empty list', __test.organizationsOf(null).length === 0);
 
 // ── Both languages ───────────────────────────────────────────────────────────
-for (const key of ['title', 'type', 'consejo', 'certificate', 'register', 'verifiedAsOf', 'validFrom', 'validTo', 'source', 'about']) {
+for (const key of ['title', 'type', 'consejo', 'certificate', 'register', 'verifiedAsOf', 'validFrom', 'validTo', 'source', 'list', 'about']) {
     check(`text "${key}" in English and Spanish`, !!(en.badges as Record<string, unknown>)[key] && !!(es.badges as Record<string, unknown>)[key]);
 }
 for (const g of ['credential', 'affiliation', 'facility'] as const) {
@@ -143,6 +150,25 @@ for (const b of all) {
     check('juarez-med-travel: its logo use is in the register', /\| Juárez Med Travel \| `juarez-med-travel` \| `juarez-med-travel\.png` \|/.test(register));
 }
 
+{
+    const m = read('supabase/migrations/0082_accreditor_logos.sql');
+    for (const [slug, name] of [['gha', 'Global Healthcare Accreditation'], ['jci', 'Joint Commission International']]) {
+        const file = new URL(`../public/logos/orgs/${slug}.png`, import.meta.url);
+        check(`${slug}: logo turned on, its file ships and is small enough for a card`, m.includes(`'${slug}'`) && existsSync(file) && statSync(file).size < 40_000);
+        check(`${slug}: its logo use is in the register`, register.includes(`| ${name} | \`${slug}\` | \`${slug}.png\` |`));
+    }
+}
+for (const [org, key] of [...GHA_SEALS.map(([, k]) => ['gha', k]), ['jci', 'accredited'], ['jci', 'certified']]) {
+    const file = new URL(`../public/logos/orgs/${org}/${key}.png`, import.meta.url);
+    check(`${org} seal ${key}: the file ships and is small enough for a card`, existsSync(file) && statSync(file).size < 60_000);
+}
+{
+    const gha = { ...badge('gha', 'Global Healthcare Accreditation', 'accreditor', 'Ambulatory Center Accreditation for Medical Travel', null, 'https://example.test'), logo: '/logos/orgs/gha.png' };
+    check('gha: a badge shows its program\'s seal', badgeImage({ ...gha, facts: { seal: 'medical-travel' } }) === '/logos/orgs/gha/medical-travel.png');
+    check('gha: no seal known, the logo shows', badgeImage(gha) === '/logos/orgs/gha.png');
+    check('gha: without permission neither shows', badgeImage({ ...gha, logo: null, facts: { seal: 'medical-travel' } }) === null);
+    check('gha: a strange seal value never becomes an address', badgeImage({ ...gha, facts: { seal: '../../x' } }) === '/logos/orgs/gha.png');
+}
 check('logos ship with the site', !read('.gitignore').includes('public/logos/orgs'));
 
 // ── A doctor is never asked for the internal ID ───────────────────────────
@@ -159,7 +185,7 @@ check('logos ship with the site', !read('.gitignore').includes('public/logos/org
 // ── Migrations ────────────────────────────────────────────────────────────
 {
     const files = readdirSync(new URL('../supabase/migrations', import.meta.url)).filter((f) => f.endsWith('.sql'));
-    const ours = ['0042_doctor_identity.sql', '0043_sources_and_badges.sql', '0044_facility_badges.sql', '0045_organization_logos.sql', '0046_facility_candidates_index.sql', '0050_organization_groups.sql', '0051_match_scores.sql', '0055_review_compare.sql', '0067_juarez_med_travel.sql'];
+    const ours = ['0042_doctor_identity.sql', '0043_sources_and_badges.sql', '0044_facility_badges.sql', '0045_organization_logos.sql', '0046_facility_candidates_index.sql', '0050_organization_groups.sql', '0051_match_scores.sql', '0055_review_compare.sql', '0067_juarez_med_travel.sql', '0082_accreditor_logos.sql'];
     for (const f of ours) {
         check(`${f}: exists and no other file has its number`, files.filter((x) => x.startsWith(f.slice(0, 4))).join() === f);
         check(`${f}: says how to undo it`, /rollback/i.test(read(`supabase/migrations/${f}`)));
@@ -174,10 +200,10 @@ check('logos ship with the site', !read('.gitignore').includes('public/logos/org
     // A view can only gain columns at the end: badges must follow production's last columns (0040_providers_kind).
     const view = /create or replace view public\.provider_list[\s\S]*?from public\.providers p/.exec(read('supabase/migrations/0043_sources_and_badges.sql'))?.[0] ?? '';
     check('provider_list keeps service_names and kind, then adds badges last', /"googlePlaceId",\s*service_names,\s*kind,\s*badges\s*from/.test(view));
-    // Every migration in `ours` is in production (schema_migrations, checked 30 Nov 2026: 0067 applied that day, the last).
+    // Every migration in `ours` that is not in `unapplied` is in production (schema_migrations, checked 30 Nov 2026: 0067 applied that day, the last).
     // A new badge migration goes in `unapplied` until it is applied: it must be numbered after every other file, or
     // production would run it out of order. Before choosing a number, check production and open PRs (AGENTS.md).
-    const unapplied: string[] = [];
+    const unapplied: string[] = ['0082_accreditor_logos.sql'];
     for (const f of unapplied) {
         check(`unapplied ${f} is in the list above`, ours.includes(f));
         check(`unapplied ${f} comes after every other migration`, files.filter((x) => /^\d{4}/.test(x) && !unapplied.includes(x)).every((x) => x.slice(0, 4) < f.slice(0, 4)));

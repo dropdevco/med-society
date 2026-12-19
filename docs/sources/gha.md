@@ -8,7 +8,19 @@ GHA accredits and certifies hospitals, clinics, medical-travel facilitators, and
 
 Permission: letter of 21 Nov 2026, in the team vault. Scrape, store and display the accredited and certified organizations; GHA said an API may follow and asked us to scrape until then. robots.txt allows us and is still read every run; nothing needs waiving.
 
-Logo use is **not** authorized, so `organizations.logo_permission_at` stays empty and no logo shows.
+Logo use is authorized, confirmed by Emilio on 18 Dec 2026 ([Logo use](README.md#logo-use)); this page said it was not until then. Migration 0082 turns it on.
+
+**A GHA badge shows the seal of its program**, the same seal GHA puts on that organization's card (Emilio, 18 Dec 2026). The adapter reads the seal's image into `facts.seal`, and the tile shows `public/logos/orgs/gha/<seal>.png`. An image we don't know falls back to GHA's stacked logo, `public/logos/orgs/gha.png`: add the new file and its name to `GHA_SEALS` in the adapter.
+
+| Seal | On GHA's page for |
+|---|---|
+| `medical-travel` | Hospital and ambulatory accreditation for medical travel, with or without excellence |
+| `certification-for-excellence` | Certification for Excellence in Medical Travel Patient Experience |
+| `healthcare-organizations` | Accreditation for Healthcare Organizations |
+| `facilitator` | Medical Travel Facilitator Certification |
+| `wellhotel-medical-travel`, `wellhotel-well-being` | WellHotel, for hotels |
+
+GHA's seals for people (such as "Advanced Certified Medical Travel Professional") are not on this page and are not used.
 
 ## What is stored
 

@@ -130,6 +130,7 @@
     "validTo": "Vigente hasta",
     "register": "Número de registro",
     "source": "Ver la fuente",
+    "list": "Ver la lista oficial",
     "about": "¿Qué es {{name}}?",
     "more_one": "+{{count}} más",
     "more_other": "+{{count}} más",
