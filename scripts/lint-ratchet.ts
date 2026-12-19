@@ -13,8 +13,11 @@
  * baseline can be lowered with --write in the same PR. Raising the baseline by
  * hand is possible, and shows up in review as a diff to lint-baseline.json.
  * The baseline is keyed by path, so renaming or moving a file that has errors
- * fails until --write is run in the same PR; the failure message says so.
- * Only files tracked by git count, and only errors (the config has no warnings).
+ * fails until --write is run in the same PR. The failure message says so only
+ * when a file left the baseline and a new path has exactly its errors, so the
+ * advice never covers an error that is really new.
+ * Files git tracks count, and so do new files git does not ignore (so a local
+ * run sees a file before `git add`); only errors count (the config has no warnings).
  * ESLint runs with a time limit (LINT_TIMEOUT_MS, default 300 s) and the check
  * fails, never hangs, when it is reached.
  */
@@ -49,6 +52,30 @@ export function countErrors(results: EslintFile[], root: string, tracked: Set<st
         }
     }
     return sorted(counts);
+}
+
+/** Repo files the check counts: tracked by git, plus untracked files that .gitignore does not exclude. */
+export function lintableFiles(root = ROOT): Set<string> {
+    const out = execFileSync('git', ['ls-files', '--cached', '--others', '--exclude-standard'], { cwd: root, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 });
+    return new Set(out.split('\n').filter(Boolean));
+}
+
+/**
+ * Likely renames: a regressed file that is not in the baseline, paired with a baseline file that has no
+ * errors any more and had exactly the same errors per rule. Anything else is a new error, not a move.
+ */
+export function likelyRenames(baseline: Counts, current: Counts, worse: Regression[]): { from: string; to: string }[] {
+    const same = (a: Record<string, number>, b: Record<string, number>) =>
+        Object.keys(a).length === Object.keys(b).length && Object.entries(a).every(([r, n]) => b[r] === n);
+    const gone = Object.keys(baseline).filter((f) => !(f in current));
+    const unknown = [...new Set(worse.filter((w) => !(w.file in baseline)).map((w) => w.file))];
+    const used = new Set<string>();
+    const out: { from: string; to: string }[] = [];
+    for (const to of unknown) {
+        const from = gone.find((g) => !used.has(g) && same(baseline[g], current[to] ?? {}));
+        if (from) { used.add(from); out.push({ from, to }); }
+    }
+    return out;
 }
 
 /** Every (file, rule) whose count went up, with the lines of that rule in that file. */
@@ -111,12 +138,10 @@ export function report(baseline: Counts, current: Counts, worse: Regression[], b
         const at = w.before === 0 ? '' : fresh.length ? `, changed line(s) ${fresh.join(', ')}` : `, ${w.before} of the ${w.after} were already there (run \`npx tsx scripts/lint-ratchet.ts\` with origin/main fetched to see which line is new)`;
         out.push(`FAIL  ${w.file}  ${w.rule}: ${w.before} -> ${w.after}${at}`);
     }
-    const gone = Object.keys(baseline).filter((f) => !(f in current));
-    const unknown = [...new Set(worse.filter((w) => !(w.file in baseline)).map((w) => w.file))];
-    if (gone.length && unknown.length) {
-        out.push(`FAIL  renamed or moved? ${unknown.join(', ')} is not in the baseline and ${gone.join(', ')} has no errors any more. A moved file keeps its errors under the new path: run \`npx tsx scripts/lint-ratchet.ts --write\` in the same PR.`);
+    for (const { from, to } of likelyRenames(baseline, current, worse)) {
+        out.push(`FAIL  renamed or moved? ${to} is not in the baseline and has exactly the errors ${from} had, which has none any more. If it was only moved, run \`npx tsx scripts/lint-ratchet.ts --write\` in the same PR.`);
     }
-    out.push('', 'Fix the new errors; the baseline only goes down. A renamed or moved file that already had errors needs `npx tsx scripts/lint-ratchet.ts --write` in the same PR.');
+    out.push('', 'Fix the new errors; the baseline only goes down. Run `--write` only for a file that was renamed or moved with the same errors, never to accept a new one.');
     out.push(changed ? 'Every error under that rule in that file; "new" marks lines changed since origin/main:' : 'Every error under that rule in that file, old ones too (origin/main is not available to tell them apart):');
     for (const w of worse) {
         out.push(`  ${w.file}  ${w.rule}: ${w.before} -> ${w.after}`);
@@ -160,8 +185,7 @@ function main() {
     const timeoutMs = Number(process.env.LINT_TIMEOUT_MS) || 300_000;
     const eslintBin = fileURLToPath(new URL('../node_modules/eslint/bin/eslint.js', import.meta.url));
     const results = runLinter(process.execPath, [eslintBin, '.', '-f', 'json'], timeoutMs);
-    const tracked = new Set(execFileSync('git', ['ls-files'], { cwd: ROOT, encoding: 'utf8' }).split('\n').filter(Boolean));
-    const current = countErrors(results, ROOT, tracked);
+    const current = countErrors(results, ROOT, lintableFiles());
     const sum = (c: Counts) => Object.values(c).flatMap((rules) => Object.values(rules)).reduce((a, b) => a + b, 0);
 
     if (write) {

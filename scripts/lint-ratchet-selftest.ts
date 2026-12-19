@@ -4,11 +4,11 @@
  *   npx tsx scripts/lint-ratchet-selftest.ts
  */
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { changedLines, countErrors, improvements, regressions, report, runLinter, type Counts, type EslintFile } from './lint-ratchet';
+import { changedLines, countErrors, improvements, lintableFiles, regressions, report, runLinter, type Counts, type EslintFile } from './lint-ratchet';
 
 let failures = 0;
 const check = (label: string, ok: boolean, detail?: unknown) => {
@@ -84,7 +84,20 @@ check('without origin/main, report says old errors are listed too', noDiff.some(
 const renameBase: Counts = { 'src/Old.tsx': { 'no-any': 5 } };
 const renameNow: Counts = { 'src/New.tsx': { 'no-any': 5 } };
 const renamed = report(renameBase, renameNow, regressions(renameBase, renameNow), improvements(renameBase, renameNow), null);
-check('a renamed file with errors is told to run --write', renamed.some((l) => l.startsWith('FAIL  renamed or moved? src/New.tsx is not in the baseline and src/Old.tsx') && l.includes('--write')), renamed);
+check('a renamed file with errors is told to run --write', renamed.some((l) => l.startsWith('FAIL  renamed or moved? src/New.tsx is not in the baseline and has exactly the errors src/Old.tsx had') && l.includes('--write')), renamed);
+// A file cleaned up (or deleted) plus a new error in an unrelated new file is not a rename: no --write advice.
+const cleanBase: Counts = { 'src/old-cleaned.ts': { 'no-explicit-any': 2 }, 'src/keep.ts': { x: 1 } };
+const cleanNow: Counts = { 'src/keep.ts': { x: 1 }, 'src/brand-new.ts': { 'react-hooks/rules-of-hooks': 1 } };
+const notRenamed = report(cleanBase, cleanNow, regressions(cleanBase, cleanNow), improvements(cleanBase, cleanNow), null);
+check('a cleaned file plus a new error elsewhere gets no rename advice', !notRenamed.some((l) => /renamed or moved\?/.test(l)) && notRenamed.includes('FAIL  src/brand-new.ts  react-hooks/rules-of-hooks: 0 -> 1'), notRenamed);
+const sameRuleBase: Counts = { 'src/Old.tsx': { 'no-any': 2 } };
+const movedPlusOne: Counts = { 'src/New.tsx': { 'no-any': 3 } };
+const plusOne = report(sameRuleBase, movedPlusOne, regressions(sameRuleBase, movedPlusOne), improvements(sameRuleBase, movedPlusOne), null);
+check('a moved file that also gained an error gets no rename advice', !plusOne.some((l) => /renamed or moved\?/.test(l)), plusOne);
+const twoMoves: Counts = { 'src/A.ts': { r: 1 }, 'src/B.ts': { r: 2 } };
+const twoMovesNow: Counts = { 'src/A2.ts': { r: 2 }, 'src/B2.ts': { r: 1 }, 'src/C.ts': { r: 1 } };
+const pairs = report(twoMoves, twoMovesNow, regressions(twoMoves, twoMovesNow), improvements(twoMoves, twoMovesNow), null).filter((l) => /renamed or moved\?/.test(l));
+check('each rename advice names the file with the same errors, once', pairs.length === 2 && pairs.some((l) => l.includes('src/A2.ts') && l.includes('src/B.ts')) && pairs.some((l) => l.includes('src/B2.ts') && l.includes('src/A.ts')) && !pairs.some((l) => l.includes('src/C.ts')), pairs);
 check('a passing run has no FAIL line', !report(twoBase, twoBase, [], [], null).some((l) => /FAIL/.test(l)));
 
 // Through the real runner: a fixture self-test prints the report the way the real check below does,
@@ -98,6 +111,22 @@ rmSync(fx, { recursive: true, force: true });
 check('the CI log names every regression with its counts',
     ciLog.includes('src/parse.ts  no-any: 21 -> 22, 21 of the 22 were already there') && ciLog.includes('src/money.ts  no-any: 0 -> 1'), ciLog);
 check('the CI log keeps the rename advice', ciLog.includes('renamed or moved? src/New.tsx') && ciLog.includes('--write'), ciLog);
+
+// lintableFiles: a new file counts before `git add`; ignored files do not.
+const repo = mkdtempSync(join(tmpdir(), 'lint-ratchet-git-'));
+const git = (...a: string[]) => spawnSync('git', a, { cwd: repo, encoding: 'utf8' });
+git('init', '-q');
+mkdirSync(join(repo, 'src'));
+mkdirSync(join(repo, 'graphify-out'));
+writeFileSync(join(repo, '.gitignore'), 'graphify-out/\n');
+writeFileSync(join(repo, 'src/old.ts'), 'x\n');
+git('add', '.gitignore', 'src/old.ts');
+writeFileSync(join(repo, 'src/foo.ts'), 'let a: any;\n');
+writeFileSync(join(repo, 'graphify-out/g.ts'), 'x\n');
+const lintable = lintableFiles(repo);
+rmSync(repo, { recursive: true, force: true });
+check('a new file not yet added to git counts', lintable.has('src/foo.ts') && lintable.has('src/old.ts'), [...lintable]);
+check('a git-ignored file does not count', !lintable.has('graphify-out/g.ts'), [...lintable]);
 
 // The baseline that ships is well-formed: sorted, positive counts, no untracked paths.
 const shipped = JSON.parse(readFileSync(new URL('./lint-baseline.json', import.meta.url), 'utf8')) as Counts;
