@@ -45,7 +45,7 @@ create table public.doctoralia_addresses (id bigserial primary key, doctoralia_i
 create table public.patient_inquiries (id uuid primary key default gen_random_uuid(), provider_id uuid);
 
 -- app_admins and is_app_admin as production has them (0026): keyed by e-mail, not user id.
--- ../doctors-and-badges/stubs.sql keys them by user id; 0081 must work with the real shape.
+-- ../doctors-and-badges/stubs.sql keys them by user id; 0085 must work with the real shape.
 drop table public.app_admins;
 create table public.app_admins (email text primary key check (email = lower(email)));
 create or replace function public.is_app_admin() returns boolean language sql stable security definer

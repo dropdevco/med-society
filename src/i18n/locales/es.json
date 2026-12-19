@@ -1340,6 +1340,7 @@
       "listing_not_found": "Ese perfil no está disponible.",
       "too_many_practitioners": "Esta clínica llegó al límite de médicos.",
       "clinic_not_live": "Podrás agregar perfiles nuevos cuando el perfil de tu clínica esté publicado.",
+      "clinic_not_published": "Esta clínica no está publicada en este momento, así que no puede editar tu perfil.",
       "bad_name": "Escribe el nombre completo (al menos 3 letras).",
       "owner_only": "Solo un propietario puede hacer eso.",
       "bad_kind": "Elige clínica o médico individual.",

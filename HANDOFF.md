@@ -333,7 +333,7 @@ Plan streams E (verification) and J (organization badges), owned by Emilio. Recu
 ## 14. Patient–clinic messaging (built, not released)
 
 Two-way conversations between patients and clinics, in `messaging/`. Nothing is deployed and the branch is
-not merged; it is off unless `VITE_MESSAGING=on`. Owned by Isaac.
+merged, switched off: it is off unless `VITE_MESSAGING=on`. Owned by Isaac.
 
 - What it is, how to run it and how access works: [`messaging/README.md`](messaging/README.md)
 - Every endpoint, with examples and errors: [`messaging/api/README.md`](messaging/api/README.md)

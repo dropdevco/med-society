@@ -31,6 +31,13 @@ export interface PendingClinicLink {
 }
 
 /**
+ * Set to true in the release that goes with migration 0085, which makes a listing's phone and
+ * e-mail its owner's to change. 0085 is held (Isaac, 16 Dec 2026), so until then front desk
+ * keeps editing them, as the database allows.
+ */
+const CONTACTS_OWNER_ONLY: boolean = false;
+
+/**
  * Everything the dashboard needs to know about who this user is to us: the
  * listings they manage and how, clinics waiting on them, and the claims still
  * waiting on a person.
@@ -44,7 +51,7 @@ export function useMyClinic(userId: string | null) {
     const [owned, setOwned] = useState<Provider[]>([]);
     const [access, setAccess] = useState<Record<string, ListingAccess>>({});
     // Doctor listings this user may change the phone and e-mail of as an owner of a clinic
-    // that manages them (0081: only owners change contacts, never front desk).
+    // that manages them (0085: only owners change contacts, never front desk).
     const [managedByOwner, setManagedByOwner] = useState<Set<string>>(new Set());
     const [pendingLinks, setPendingLinks] = useState<PendingClinicLink[]>([]);
     const [claims, setClaims] = useState<ClaimRow[]>([]);
@@ -132,12 +139,13 @@ export function useMyClinic(userId: string | null) {
     const speaksAs = useMemo(() => owned.filter((p) => access[p.id] === 'owner'), [owned, access]);
 
     /**
-     * Whether this user may change a listing's phone and e-mail (0081): its owner, or an owner
+     * Whether this user may change a listing's phone and e-mail. Everyone on its team, until
+     * 0085 is applied (CONTACTS_OWNER_ONLY); then its owner, or an owner
      * of a clinic that manages it. The database also refuses when a managed listing has an owner
      * of its own, which the browser can't see; the form then says the doctor keeps them.
      */
     const canEditContact = useCallback(
-        (id: string) => access[id] === 'owner' || (access[id] === 'managed' && managedByOwner.has(id)),
+        (id: string) => !CONTACTS_OWNER_ONLY || access[id] === 'owner' || (access[id] === 'managed' && managedByOwner.has(id)),
         [access, managedByOwner],
     );
 

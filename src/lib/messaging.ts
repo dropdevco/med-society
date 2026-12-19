@@ -20,6 +20,7 @@
  */
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import { supabase } from './supabase';
+import { messagingApiBase } from './messagingApiBase';
 import type { Consent } from './messagingNotice';
 
 export const MESSAGING_ON = import.meta.env.VITE_MESSAGING === 'on';
@@ -27,15 +28,9 @@ export const MESSAGING_DEMO = MESSAGING_ON && import.meta.env.VITE_MESSAGING_DEM
 /** LOCAL ONLY (npm run messaging:dev): this computer's messaging database with real sign-ins; shows a label so nobody takes it for the real site. */
 export const MESSAGING_DEV = MESSAGING_ON && !MESSAGING_DEMO && import.meta.env.VITE_MESSAGING_DEV === 'on';
 
-/** Where the API is: its https origin, or the dev proxy. The demo is local, so always the proxy. */
-function apiBase(): string {
-    const configured = (import.meta.env.VITE_MESSAGING_API_URL ?? '').trim();
-    if (MESSAGING_DEMO || !configured) return '/messaging-api/v1';
-    const url = new URL(configured);
-    if (url.protocol !== 'https:' || url.pathname !== '/' || url.search || url.hash) throw new Error('VITE_MESSAGING_API_URL must be an https origin');
-    return `${url.origin}/v1`;
-}
-const BASE = apiBase();
+/** Where the API is; null when VITE_MESSAGING_API_URL is mistyped (messaging is then unavailable). */
+const BASE = messagingApiBase(import.meta.env.VITE_MESSAGING_API_URL, MESSAGING_DEMO);
+if (MESSAGING_ON && BASE === null) console.error('VITE_MESSAGING_API_URL must be an https origin; messaging is unavailable.');
 const DEMO_KEY = 'ms-messaging-demo-person';
 const DEMO_EVENT = 'ms-messaging-demo-change';
 
@@ -353,6 +348,10 @@ function setAvailability(next: Availability): void {
 
 /** Asks the API's health check; one at a time. */
 export function checkAvailability(): Promise<void> {
+    if (BASE === null) {
+        setAvailability('unavailable');
+        return Promise.resolve();
+    }
     checking ??= fetch(`${BASE}/health`, { cache: 'no-store', signal: AbortSignal.timeout(HEALTH_TIMEOUT_MS) })
         // Only the API's own answer counts: a page from elsewhere (a site with no API behind
         // /messaging-api, such as a preview deployment) can answer 200 too.
@@ -401,6 +400,10 @@ export async function messagingApi<T>(method: 'GET' | 'POST', path: string, body
     params.delete('q');
     const rest = params.toString();
     const address = rest ? `${route}?${rest}` : route;
+    if (BASE === null) {
+        setAvailability('unavailable');
+        throw new MessagingError(0, 'network');
+    }
     let res: Response;
     try {
         res = await fetch(`${BASE}${address}`, {

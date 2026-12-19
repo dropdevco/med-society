@@ -56,7 +56,7 @@ export function useProvider(id: string | undefined): UseProvider {
             // Resolved as a microtask, like loadProvider below, so the setState always
             // happens inside an async callback rather than synchronously in the effect body.
             Promise.resolve().then(() => {
-                if (live) setResult({ id, provider: demo });
+                if (live) setResult({ id, attempt, provider: demo, failed: false, retry: read.retry });
             });
             return () => { live = false; };
         }

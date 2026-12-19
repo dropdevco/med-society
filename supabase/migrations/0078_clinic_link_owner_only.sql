@@ -84,7 +84,8 @@ begin
             raise exception 'not_doctor_listing' using errcode = '22023';
         end if;
         if not exists (select 1 from public.providers where id = p_clinic and status = 'live') then
-            raise exception 'clinic_not_live' using errcode = '42501';
+            -- Not clinic_not_live: that one's words are for a clinic adding doctors, this is the doctor's side.
+            raise exception 'clinic_not_published' using errcode = '42501';
         end if;
     end if;
 

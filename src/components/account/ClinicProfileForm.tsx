@@ -60,7 +60,7 @@ export function ClinicProfileForm({ clinic, onSaved, onDirtyChange, canSetKind =
     onDirtyChange?: (dirty: boolean) => void;
     /** Only an owner says whether the listing is a clinic or one doctor. */
     canSetKind?: boolean;
-    /** Only an owner changes the listing's phone and e-mail (0081): claim review and alerts rely on them. */
+    /** Whether this user may change the listing's phone and e-mail (useMyClinic: owners only once 0085 is applied). */
     canEditContact?: boolean;
 }) {
     const { t } = useTranslation();
@@ -102,7 +102,8 @@ export function ClinicProfileForm({ clinic, onSaved, onDirtyChange, canSetKind =
     const websiteRes = normalizeWebsite(draft.website);
     const errors: Record<string, string | undefined> = {
         name: draft.name.trim() ? undefined : t('account.errNameRequired'),
-        email: draft.email.trim() && !EMAIL_RE.test(draft.email.trim()) ? t('account.errEmail') : undefined,
+        // Only when they can fix it: a stored address in a bad format must not block staff from saving the rest.
+        email: canEditContact && draft.email.trim() && !EMAIL_RE.test(draft.email.trim()) ? t('account.errEmail') : undefined,
         website: websiteRes.error ? t('account.errWebsite') : undefined,
     };
     const show = (key: string) => (touched.has(key) || attempted) && errors[key];
@@ -143,7 +144,7 @@ export function ClinicProfileForm({ clinic, onSaved, onDirtyChange, canSetKind =
         const languagesChanged = !sameLanguages(draft.languages, saved.languages);
         if (languagesChanged) patch.languages = draft.languages;
         // Phone and e-mail only when changed, and only from someone who may change them: saving the
-        // rest never trips the owner-only rule, nor records a contact change nobody made (0081).
+        // rest never trips the owner-only rule, nor records a contact change nobody made (0085).
         if (canEditContact && draft.phone.trim() !== saved.phone.trim()) patch.phone = draft.phone.trim() || null;
         if (canEditContact && draft.email.trim() !== saved.email.trim()) patch.email = draft.email.trim() || null;
 

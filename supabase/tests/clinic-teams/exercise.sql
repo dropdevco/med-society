@@ -138,6 +138,18 @@ select set_config('test.uid', '00000000-0000-4000-8000-0000000000e1', false) \g 
 do $$ begin perform public.practitioner_update_link('00000000-0000-4000-8000-0000000000c1', '00000000-0000-4000-8000-0000000000c3', true, true);
   raise exception 'a clinic let another edit it'; exception when invalid_parameter_value then raise notice 'ok: a clinic''s listing is never managed by another clinic'; end $$;
 
+-- Luis's owner can't let a clinic that isn't published edit; the refusal has words of its own.
+reset role;
+insert into public.clinic_practitioners (clinic_id, practitioner_id, status, managed) values (:PEND, :LUIS, 'active', false);
+set role authenticated;
+select set_config('test.uid', '00000000-0000-4000-8000-0000000000e3', false) \g /dev/null
+do $$ begin perform public.practitioner_update_link('00000000-0000-4000-8000-0000000000c5', '00000000-0000-4000-8000-0000000000d2', null, true);
+  raise exception 'a clinic not live was let edit'; exception when insufficient_privilege then
+    if sqlerrm <> 'clinic_not_published' then raise; end if; raise notice 'ok: a clinic that isn''t published cannot be let edit'; end $$;
+reset role;
+delete from public.clinic_practitioners where clinic_id = :PEND and practitioner_id = :LUIS;
+set role authenticated;
+
 -- Someone removed from a team takes the invitations they sent with them.
 select set_config('test.uid', '00000000-0000-4000-8000-0000000000e6', false) \g /dev/null
 select public.team_invite(:CS, 'second@luis.test', 'staff') \g /dev/null

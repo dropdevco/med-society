@@ -1340,6 +1340,7 @@
       "listing_not_found": "That profile isn't available.",
       "too_many_practitioners": "This clinic has reached the limit of doctors.",
       "clinic_not_live": "You can add new profiles once your clinic's profile is published.",
+      "clinic_not_published": "This clinic isn't published right now, so it can't edit your profile.",
       "bad_name": "Enter the full name (at least 3 letters).",
       "owner_only": "Only an owner can do that.",
       "bad_kind": "Pick clinic or individual doctor.",

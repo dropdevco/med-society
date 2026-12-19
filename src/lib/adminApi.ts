@@ -271,12 +271,12 @@ export interface ClaimDetail {
 }
 export interface ClaimChecks {
     id_matches_name: boolean; credential_verified: boolean; contact_confirmed: boolean;
-    /** Check 3 by video call, when the listing's own phone and e-mail can't be trusted (0081). */
+    /** Check 3 by video call, when the listing's own phone and e-mail can't be trusted (0085). */
     video_call_verified?: boolean;
-    /** An existing owner of the listing agreed to this claimant joining them (0081). */
+    /** An existing owner of the listing agreed to this claimant joining them (0085). */
     existing_owner_consent?: boolean;
 }
-/** Whether check 3 may use the listing's own phone and e-mail, and whether the listing already has an owner (0081). */
+/** Whether check 3 may use the listing's own phone and e-mail, and whether the listing already has an owner (0085). */
 export interface ClaimContactCheck {
     contact_trusted: boolean;
     doubts: ('set_by_a_person' | 'self_listed' | 'linked_to_a_clinic' | 'edited_before_tracking')[];
@@ -284,7 +284,7 @@ export interface ClaimContactCheck {
     has_team: boolean;
 }
 /**
- * null only when the database doesn't have 0081 yet (PostgREST can't find the function): the
+ * null only when the database doesn't have 0085 yet (PostgREST can't find the function): the
  * screen then works as before. Any other failure is thrown, so a dropped request never turns
  * the stricter checks off.
  */

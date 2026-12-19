@@ -150,7 +150,11 @@ check('logos ship with the site', !read('.gitignore').includes('public/logos/org
     const walk = (dir: string): string[] => readdirSync(new URL(`../${dir}`, import.meta.url), { withFileTypes: true })
         .flatMap((e) => (e.isDirectory() ? walk(`${dir}/${e.name}`) : [`${dir}/${e.name}`]));
     const publicCode = walk('src').filter((f) => /\.tsx?$/.test(f) && !f.includes('/admin/') && f !== 'src/lib/adminApi.ts');
-    const leaks = publicCode.filter((f) => /doctor_id|doctorId|doctors\.id/.test(read(f)));
+    // In patient–clinic messaging `doctorId` is the doctor's listing (providers.id, what /providers/:id
+    // shows; messaging.care_team.practitioner_id), never doctors.id. Only that one name is let through, only there.
+    const messagingCode = (f: string) => f.startsWith('src/components/messages/') || f === 'src/lib/messaging.ts'
+        || ['MessagesPage', 'PatientPage', 'PatientsPage'].some((p) => f === `src/pages/${p}.tsx`);
+    const leaks = publicCode.filter((f) => (messagingCode(f) ? /doctor_id|doctors\.id/ : /doctor_id|doctorId|doctors\.id/).test(read(f)));
     check('no public page or form uses the doctor ID', leaks.length === 0, leaks);
     check('the agent API never sends the doctor ID', !/doctor_id|doctorId/.test(read('api/agent.ts')));
     check('neither language asks for a doctor ID', ![en, es].some((l) => /doctor id|id del doctor|id de doctor|uuid/i.test(JSON.stringify(l))));

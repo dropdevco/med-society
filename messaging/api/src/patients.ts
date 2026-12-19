@@ -186,17 +186,6 @@ export async function listPatients(
     // become a clinic: linked as its own doctor, but no longer a doctor there).
     const checks = linked && Boolean((await tx.query<{ ok: boolean }>('select messaging.is_clinic_doctor($1) as ok', [q.listingId])).rows[0]?.ok);
     const rows = (await tx.query<ThreadRow>(threadQuery('where c.provider_id = $1 and c.patient_user_id <> messaging.app_user()', 'order by c.created_at'), [q.listingId])).rows;
-    // The reason the patient (or the front desk) first wrote down, if it is still current.
-    const reasons = new Map((await tx.query<{ patient_user_id: string; body: string | null }>(
-        `select distinct on (s.patient_user_id) s.patient_user_id, e.body
-           from messaging.summary_entries e
-           join messaging.patient_summaries s on s.id = e.summary_id
-          where s.provider_id = $1 and e.section = 'reason' and e.kind = 'entry' and e.body is not null
-            and not exists (select 1 from messaging.summary_entries r where r.replaces_id = e.id)
-          order by s.patient_user_id, e.created_at`,
-        [q.listingId],
-    )).rows.map((r) => [r.patient_user_id, r.body]));
-
     // For a doctor: how many entries of each patient's summary, as it stands now, wait for
     // their check. Only what the front desk wrote needs one: a doctor's entry (theirs or a
     // colleague's) is already a doctor's word. Checking is a doctor's job, so the clinic team
@@ -230,7 +219,6 @@ export async function listPatients(
             toCheck: toCheck.get(row.patient_user_id) ?? 0,
             json: {
                 patient: { userId: row.patient_user_id, name: row.patient_display_name },
-                reason: reasons.get(row.patient_user_id) ?? null,
                 standing: standingJson(standing),
                 // Something waits on the person asking: the patient, or a colleague's ask (askedMe).
                 waitingOnMe: mine,
@@ -267,11 +255,22 @@ export async function listPatients(
     // that has patients instead of an empty one; `offset` says which page that is.
     const offset = shown.length > 0 && q.offset >= shown.length ? Math.floor((shown.length - 1) / q.limit) * q.limit : q.offset;
     const page = shown.slice(offset, offset + q.limit);
+    // The reason the patient (or the front desk) first wrote down, if it is still current:
+    // read only for the patients on this page.
+    const reasons = new Map((await tx.query<{ patient_user_id: string; body: string | null }>(
+        `select distinct on (s.patient_user_id) s.patient_user_id, e.body
+           from messaging.summary_entries e
+           join messaging.patient_summaries s on s.id = e.summary_id
+          where s.provider_id = $1 and s.patient_user_id = any($2::uuid[]) and e.section = 'reason' and e.kind = 'entry' and e.body is not null
+            and not exists (select 1 from messaging.summary_entries r where r.replaces_id = e.id)
+          order by s.patient_user_id, e.created_at`,
+        [q.listingId, page.map((p) => p.json.patient.userId)],
+    )).rows.map((r) => [r.patient_user_id, r.body]));
     await audit(tx, ctx, requestId, 'conversation.list', { providerId: q.listingId });
     // Each patient shown (their name and reason), under that patient.
     await auditList(tx, requestId, page.map((p) => p.conversationId));
     return {
         listingId: q.listingId, counts, total: shown.length, offset,
-        patients: page.map((p) => p.json),
+        patients: page.map((p) => ({ ...p.json, reason: reasons.get(p.json.patient.userId) ?? null })),
     };
 }

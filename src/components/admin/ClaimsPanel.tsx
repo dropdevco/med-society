@@ -305,12 +305,12 @@ function Chip({ ok, label }: { ok: boolean; label: string }) {
     return <span className={`adm-chip ${ok ? 'yes' : 'no'}`}>{ok ? '✓' : '✗'} {label}</span>;
 }
 
-/** Why check 3 can't use the listing's own contacts (admin_claim_contact_check, 0081). */
+/** Why check 3 can't use the listing's own contacts (admin_claim_contact_check, 0085). */
 const DOUBT_LABEL: Record<string, string> = {
     set_by_a_person: 'its phone or email was set or changed by a user, not by our import',
     self_listed: 'it was listed by a user, not imported',
     linked_to_a_clinic: 'it is linked to a clinic, whose staff could answer',
-    edited_before_tracking: 'a user edited it before we recorded who changes contacts',
+    edited_before_tracking: 'it was edited, or had a team who could edit it, before we recorded who changes contacts',
 };
 
 function friendly(message: string): string {

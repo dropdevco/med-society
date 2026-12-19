@@ -1,5 +1,5 @@
 \set ON_ERROR_STOP on
--- 0081: a listing's phone and e-mail are its owner's; a claim never adds an owner beside one
+-- 0085: a listing's phone and e-mail are its owner's; a claim never adds an owner beside one
 -- without their say; check 3 can't go through contacts a person set; "verified doctor" means
 -- a reviewed doctor claim. Runs after exercise.sql. Each check prints t; refusals print a NOTICE.
 \set CN '''00000000-0000-4000-8000-0000000000c1'''
@@ -24,10 +24,13 @@ select 'an imported listing''s phone is not marked as set by a person' as check,
   not exists (select 1 from public.provider_contact_doubts where provider_id = :CLEAN) as ok;
 select 'who set a listing''s contact is not a column of the listing (provider_public returns every column)' as check,
   not exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'providers' and column_name like 'contact_changed%') as ok;
-select 'a listing a person edited before 0081 stays in doubt' as check,
+select 'a listing a person edited before 0085 stays in doubt' as check,
   'edited_before_tracking' = any (public.claim_contact_doubts('00000000-0000-4000-8000-0000000000c8')) as ok;
-select 'an edit after 0081 that leaves the contact alone (the kind, set by its owner) is no doubt' as check,
-  not ('edited_before_tracking' = any (public.claim_contact_doubts(:CN))) as ok;
+update public.providers set updated_at = now() where id = '00000000-0000-4000-8000-0000000000cc';
+select 'an edit after 0085 that leaves the contact alone is no doubt' as check,
+  public.claim_contact_doubts('00000000-0000-4000-8000-0000000000cc') = '{}' as ok;
+select 'a listing that had a team before 0085 stays in doubt, stamped or not' as check,
+  'edited_before_tracking' = any (public.claim_contact_doubts('00000000-0000-4000-8000-0000000000cb')) as ok;
 
 -- 1. Who changes a listing's phone and e-mail.
 set role authenticated;

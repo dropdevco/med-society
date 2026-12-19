@@ -25,8 +25,8 @@
 --      signed-in person) are not limited.
 --   2. provider_contact_doubts records, for good, why a listing's own phone and e-mail may
 --      reach someone involved in a claim: a person set or changed them; the listing has been
---      a doctor at a clinic (an active link, even if later removed); a person other than our
---      admins had edited it when this migration ran (contact changes weren't recorded before).
+--      a doctor at a clinic (an active link, even if later removed); it had been edited, or had a
+--      team, when this migration ran (contact changes weren't recorded before).
 --      It is a table of its own, so nothing that returns a listing's row (provider_public,
 --      my_providers) shows who did it, and nobody can clear an entry from the browser.
 --   3. admin_claim_decide: "contact confirmed" (check 3) is refused when there is such a doubt,
@@ -66,15 +66,20 @@ begin
             set_at                 timestamptz,
             -- Has been an active doctor at a clinic, whose staff could answer its phone.
             linked_to_clinic       boolean not null default false,
-            -- Edited by a person other than our admins before contact changes were recorded.
+            -- Edited, or had a team who could edit it, before contact changes were recorded.
             edited_before_tracking boolean not null default false
         );
         -- Taken once, the first time: later edits that don't touch the contact aren't doubts.
         insert into public.provider_contact_doubts (provider_id, edited_before_tracking)
+        -- The dashboard form stamps updated_at but not updated_by, so who edited isn't known: any
+        -- stamped listing counts (imports don't stamp it; an admin's edit counts too, which costs a
+        -- video call). A team member could also write the phone straight through the API with no
+        -- stamp, so every listing that has or had a team counts as well.
         select p.id, true from public.providers p
-         where p.updated_by is not null
-           and not exists (select 1 from auth.users u join public.app_admins a on a.email = lower(u.email)
-                            where u.id = p.updated_by);
+         where p.updated_at is not null
+            or exists (select 1 from public.provider_owners o where o.provider_id = p.id)
+            or exists (select 1 from public.provider_claims c where c.provider_id = p.id and c.status = 'approved')
+            or exists (select 1 from public.provider_invites i where i.provider_id = p.id and i.accepted_at is not null);
     end if;
 end $$;
 alter table public.provider_contact_doubts enable row level security;
