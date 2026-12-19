@@ -16,7 +16,9 @@ psql -f /sql/doctors-and-badges/stubs.sql
 psql -f /migrations/0042_doctor_identity.sql
 psql -f /sql/claim-auto/stubs.sql
 psql -f /migrations/0048_claim_emails.sql
-psql -f /migrations/0081_claim_auto_approval.sql && psql -f /migrations/0081_claim_auto_approval.sql && echo "0081 applied (twice, to prove it re-runs)"
+psql -f /migrations/0081_claim_auto_approval.sql
+psql -f /migrations/0081_claim_auto_approval.sql
+echo "0081 applied (twice, to prove it re-runs)"
 out="$(psql -f /sql/claim-auto/exercise.sql 2>&1)" || { echo "$out"; echo "FAILED: exercise stopped on an error"; exit 1; }
 echo "$out"
 if echo "$out" | grep -qE ' \| f$'; then echo "FAILED: a check returned false"; exit 1; fi

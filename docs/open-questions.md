@@ -92,6 +92,7 @@ A message a signed-in patient is writing to a clinic is now kept on their device
 ### E9 · Claim auto-approval
 Do we approve the strongest claims without a person? [ADR 0024](adr/0024-claim-auto-approval.md) proposes a narrow rule (cédula on file, full name, and the sign-in e-mail is the listing's e-mail or on its own website domain), off by default, with a shadow mode, a daily cap, an audit list and undo. It reverses part of the "every claim is reviewed" rule of `0047`, and accepts that no one sees the photo ID before the listing is handed over. It would only ever cover a few hundred listings; the bigger step is a one-time code to the listing's published phone, which needs its own decision.
 *Why it matters:* the claim queue grows with every doctor we invite. *Since 17 Dec.*
+*19 Dec, answered (Carlos):* yes, the rules approve clear cases, at most 10 a day. AI reading of IDs (E10) stays off. Not switched on yet.
 
 **Answer:** 
 

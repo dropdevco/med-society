@@ -26,6 +26,8 @@ export const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 export const MAX_PDF_BYTES = 10 * 1024 * 1024;
 /** At most this many files are read per claim. */
 export const MAX_FILES = 4;
+/** Below the function's 60 s limit, with room to judge and send (api/claim-notify.ts). */
+const READ_TIMEOUT_MS = 25_000;
 
 export interface DocCfg {
     url: string;
@@ -112,7 +114,7 @@ export async function readOne(cfg: DocCfg, kind: DocReading['kind'], bytes: Uint
         : { type: 'image', source: { type: 'base64', media_type: media, data } };
 
     // fetch is looked up per call so the self-test can stub it.
-    const client = new Anthropic({ apiKey: cfg.anthropicKey, fetch: (...a) => globalThis.fetch(...a), maxRetries: 1, timeout: 90_000 });
+    const client = new Anthropic({ apiKey: cfg.anthropicKey, fetch: (...a) => globalThis.fetch(...a), maxRetries: 0, timeout: READ_TIMEOUT_MS });
     const msg = await client.beta.messages.create({
         model: cfg.model,
         max_tokens: 4000,
@@ -148,18 +150,19 @@ async function download(cfg: DocCfg, path: string): Promise<Uint8Array | null> {
 /**
  * Reads every photo ID and cédula document of one claim (at most MAX_FILES).
  * Never throws for one file: a failure becomes a reading with that status.
+ * Files are read side by side and never retried, so one claim takes at most
+ * READ_TIMEOUT_MS and a stopped run does not send the same ID twice: a file
+ * that could not be read leaves the claim to a person.
  */
 export async function readClaimDocuments(cfg: DocCfg, files: { kind: string; path: string }[]): Promise<DocReading[]> {
     const wanted = files.filter((f): f is { kind: DocReading['kind']; path: string } => f.kind === 'government_id' || f.kind === 'cedula').slice(0, MAX_FILES);
-    const out: DocReading[] = [];
-    for (const f of wanted) {
+    return Promise.all(wanted.map(async (f) => {
         try {
             const bytes = await download(cfg, f.path);
-            out.push(bytes ? await readOne(cfg, f.kind, bytes) : empty(f.kind, 'missing'));
+            return bytes ? await readOne(cfg, f.kind, bytes) : empty(f.kind, 'missing');
         } catch (err) {
             console.error('claim-notify docs:', (err as Error).name);
-            out.push(empty(f.kind, 'error'));
+            return empty(f.kind, 'error');
         }
-    }
-    return out;
+    }));
 }

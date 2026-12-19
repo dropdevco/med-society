@@ -18,10 +18,11 @@
  *   name       every word of that doctor's name appears in the claim's legal name
  *   channel    the confirmed sign-in e-mail IS the listing's e-mail, or is on the
  *              listing website's own domain (not a free or platform domain, and
- *              that address or domain is on at most three listings)
+ *              that address, host or whole e-mail domain is on at most three listings)
  *   documents  a photo ID and a cédula document were uploaded
  *   clean      no owner yet, no rival claim, no other open or rejected claim by
- *              this account, never auto-approved and undone before
+ *              this account, never auto-approved and undone before, and no person
+ *              has already rejected it or asked for more
  *   idcheck    only when CLAIM_DOC_READ is on: an AI read the uploaded photo ID
  *              and cédula document, and `checkDocuments` found the registry
  *              doctor's name on both, the claim's cédula number on the cédula
@@ -113,6 +114,8 @@ export interface ClaimFacts {
         documents: string[];
         /** True if an earlier auto-approval of this claim was undone by an admin. */
         previouslyUndone: boolean;
+        /** True if a person already rejected this claim or asked for more, also before a resubmission. */
+        personDecided: boolean;
     };
     account: {
         /** The sign-in e-mail. Lower-cased by the caller or here. */
@@ -130,6 +133,12 @@ export interface ClaimFacts {
         emailShared: number;
         /** Live listings whose website is on the same host (this one included). */
         websiteShared: number;
+        /**
+         * Live listings with a website or e-mail anywhere on the sign-in e-mail's
+         * domain, when this listing's website is on it (drjuan.hospital.mx and
+         * drana.hospital.mx are two). 0 when it is not.
+         */
+        domainShared: number;
     };
     registry: {
         /** Doctors in our registry linked to this listing. */
@@ -326,12 +335,13 @@ export function evaluateClaim(f: ClaimFacts, opts: EvaluateOptions = {}): ClaimE
 
     const exact = !!accountEmail && !!listingEmail && accountEmail === listingEmail && f.listing.emailShared <= MAX_SHARED_CHANNEL;
     const dom = domainMatches(accountEmail, f.listing.website);
-    const viaDomain = dom.ok && f.listing.websiteShared <= MAX_SHARED_CHANNEL;
+    const domainShared = Math.max(f.listing.websiteShared, f.listing.domainShared);
+    const viaDomain = dom.ok && domainShared <= MAX_SHARED_CHANNEL;
     const channel: ClaimEvaluation['evidence']['channel'] = exact ? 'listing_email' : viaDomain ? 'website_domain' : null;
     rule('channel', f.account.emailConfirmed && channel !== null,
         !f.account.emailConfirmed ? 'Sign-in e-mail not confirmed'
             : accountEmail && listingEmail && accountEmail === listingEmail ? `Listing e-mail is shared by ${f.listing.emailShared} listings`
-                : dom.ok ? `Website domain is shared by ${f.listing.websiteShared} listings`
+                : dom.ok ? `Website domain is shared by ${domainShared} listings`
                     : 'Sign-in e-mail is neither the listing\'s e-mail nor on its website\'s own domain');
 
     const docs = [...new Set(f.claim.documents)].sort();
@@ -342,6 +352,7 @@ export function evaluateClaim(f: ClaimFacts, opts: EvaluateOptions = {}): ClaimE
     if (f.context.rivalOpenClaims > 0) blockers.push('someone else is also claiming this listing');
     if (f.context.claimantOpenClaims > 0) blockers.push('account has other open claims');
     if (f.context.claimantRejectedClaims > 0) blockers.push('account had a claim rejected');
+    if (f.claim.personDecided) blockers.push('a person already decided on this claim or asked for more');
     if (f.claim.previouslyUndone) blockers.push('an admin undid an earlier auto-approval of this claim');
     rule('clean', blockers.length === 0, `Needs a person: ${blockers.join('; ')}`);
 

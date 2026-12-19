@@ -24,10 +24,10 @@ const check = (label: string, ok: boolean, detail?: unknown) => {
 const strong = (): ClaimFacts => ({
     claim: {
         id: 'c-1', status: 'pending', role: 'doctor', legalName: 'María Fernanda Ejemplo Prueba', cedula: '1234567', npi: null,
-        submittedAt: '2026-12-17T10:00:00Z', documents: ['government_id', 'cedula'], previouslyUndone: false,
+        submittedAt: '2026-12-17T10:00:00Z', documents: ['government_id', 'cedula'], previouslyUndone: false, personDecided: false,
     },
     account: { email: 'contacto@clinicaejemplo.mx', emailConfirmed: true, createdAt: '2026-12-17T09:50:00Z' },
-    listing: { id: 'p-1', status: 'live', country: 'MX', email: 'citas@clinicaejemplo.mx', website: 'https://www.clinicaejemplo.mx/doctores', emailShared: 1, websiteShared: 1 },
+    listing: { id: 'p-1', status: 'live', country: 'MX', email: 'citas@clinicaejemplo.mx', website: 'https://www.clinicaejemplo.mx/doctores', emailShared: 1, websiteShared: 1, domainShared: 1 },
     registry: {
         doctorsLinked: 1,
         doctorName: { display: 'Dra. María Ejemplo', given: null, surname1: null, surname2: null },
@@ -92,6 +92,8 @@ held('free-mail account, listing has only a website', { account: { email: 'maria
 held('e-mail not confirmed', { account: { emailConfirmed: false } }, 'channel');
 held('listing e-mail shared by many listings (agency inbox)', { account: { email: 'agencia@gmail.com' }, listing: { email: 'agencia@gmail.com', website: null, emailShared: 12 } }, 'channel');
 held('website shared by many listings (hospital domain)', { listing: { websiteShared: 40 } }, 'channel');
+held('each doctor on their own subdomain of one hospital domain', { listing: { website: 'https://drjuan.clinicaejemplo.mx', websiteShared: 1, domainShared: 30 } }, 'channel');
+held('a person already rejected it or asked for more, then it was sent again', { claim: { personDecided: true } }, 'clean');
 held('no ID document', { claim: { documents: ['cedula'] } }, 'documents');
 held('listing already owned', { context: { listingOwners: 1 } }, 'clean');
 held('rival claim', { context: { rivalOpenClaims: 1 } }, 'clean');
@@ -166,8 +168,10 @@ async function apiChecks() {
     check('subject congratulates, Spanish first', mx.subject.startsWith('¡Felicidades!') && mx.subject.includes('Congratulations'), mx.subject);
     check('Spanish block before English', mx.html.indexOf('Tus primeros pasos') < mx.html.indexOf('Your first steps') && mx.html.indexOf('Tus primeros pasos') > 0);
     check('links to the listing and the dashboard', mx.html.includes('https://medsociety.one/providers/p-1') && mx.html.includes('href="https://medsociety.one/dashboard"'));
-    check('first steps: photos, hours/services, plans', ['?tab=photos', '?tab=profile', '?tab=plan'].every((t) => mx.html.includes(`https://medsociety.one/dashboard${t}`)));
-    check('both languages name all four steps', ['Sube fotos', 'Pon tus horarios', 'Agrega tus servicios', 'Conoce los planes', 'Add photos', 'Set your hours', 'List your services', 'Look at the plans'].every((t) => mx.html.includes(t)));
+    check('first steps: photos, details, plans', ['?tab=photos', '?tab=profile', '?tab=plan'].every((t) => mx.html.includes(`https://medsociety.one/dashboard${t}`)));
+    check('promises nothing the dashboard cannot edit yet (hours, services)', !/horarios|hours|servicios|services/i.test(mx.html));
+    check('never says we verified the doctor', !/verificamos|verified/i.test(mx.html));
+    check('both languages name all three steps', ['Sube fotos', 'Revisa tus datos', 'Conoce los planes', 'Add photos', 'Check your details', 'Look at the plans'].every((t) => mx.html.includes(t)));
     check('says what to do if not requested', mx.html.includes('No hiciste esta solicitud') && mx.html.includes('Did not request this'));
     check('greets by name', mx.html.includes('Hola María Ejemplo:') && mx.html.includes('Hi María Ejemplo,'));
     check('no e-mail address, cédula or document in the body', !/contacto@|1234567|government_id|INE|claim-documents/.test(mx.html));
@@ -176,15 +180,20 @@ async function apiChecks() {
     const hostile = api.renderEmail({ ...base, provider_name: '<script>x</script>', legal_name: '<img src=x>' }, 'https://medsociety.one');
     check('listing and claimant names are escaped', !hostile.html.includes('<script>') && !hostile.html.includes('<img src=x') && hostile.html.includes('&lt;script&gt;'));
     const team = api.renderEmail({ ...base, kind: 'team_auto_approved' }, 'https://medsociety.one');
-    check('team notice: says it was automatic and links to the queue', team.subject.startsWith('Claim auto-approved') && team.html.includes('/admin?tab=claims') && team.html.includes('ADR 0024'));
+    check('team notice: says it was automatic and links to the queue', team.subject.startsWith('New doctor approved') && team.html.includes('/admin?tab=claims') && team.html.includes('ADR 0024'));
+
+    const needs = api.renderEmail({ ...base, kind: 'team_needs_person', auto_reasons: ['No cédula on the claim', '<b>x</b>'] }, 'https://medsociety.one');
+    check('needs-you notice: every reason, escaped, and the queue link', needs.subject.startsWith('Claim needs you') && needs.html.includes('No cédula on the claim')
+        && needs.html.includes('&lt;b&gt;x') && needs.html.includes('/admin?tab=claims'), needs.html);
+    check('needs-you notice: still sent when the reasons are missing', api.renderEmail({ ...base, kind: 'team_needs_person', auto_reasons: null }, 'https://medsociety.one').html.includes('could not approve'));
 
     console.log('daily pending reminder');
     const digest = api.renderPendingDigest({ needs_info: 2, pending: [
-        { claim_id: 'c-1', provider_name: 'Dr. <b>Uno</b>', city: 'Juárez', country: 'MX', legal_name: 'Uno Ejemplo', claimant_role: 'doctor', submitted_at: null, waiting_days: 4, rules: 'hold' },
+        { claim_id: 'c-1', provider_name: 'Dr. <b>Uno</b>', city: 'Juárez', country: 'MX', legal_name: 'Uno Ejemplo', claimant_role: 'doctor', submitted_at: null, waiting_days: 4, rules: 'hold', rule_reasons: ['No cédula on the claim'] },
         { claim_id: 'c-2', provider_name: 'Dra. Dos', city: 'Tijuana', country: 'MX', legal_name: null, claimant_role: 'doctor', submitted_at: null, waiting_days: 0, rules: null },
     ] }, 'https://medsociety.one');
     check('reminder: subject counts claims and the oldest wait', digest.subject === 'MedSociety: 2 claims waiting for review (oldest 4 days)', digest.subject);
-    check('reminder: one line per claim, with wait and rule verdict', digest.html.includes('waiting 4 days · rules: held') && digest.html.includes('waiting since today'));
+    check('reminder: one line per claim, with wait and rule verdict', digest.html.includes('waiting 4 days · rules: held (No cédula on the claim)') && digest.html.includes('waiting since today'));
     check('reminder: mentions claims waiting on the claimant', digest.html.includes('Also 2 waiting on the claimant'));
     check('reminder: links to the queue, escapes names', digest.html.includes('/admin?tab=claims') && !digest.html.includes('<b>Uno</b>'));
 
@@ -217,7 +226,7 @@ async function apiChecks() {
     }) as typeof fetch;
     const rpcCalls = (fn: string) => calls.filter((c) => c.url.endsWith(`/rpc/${fn}`));
 
-    const off = await api.autoApprove(api.config());
+    const off = await api.autoApprove(api.claimConfig());
     check('off (the default): no database call at all', off.mode === 'off' && calls.length === 0, { off, calls: calls.length });
 
     candidates = [{ claim_id: 'c-1', submitted_at: '2026-12-17T10:00:00Z' }, { claim_id: 'c-2', submitted_at: '2026-12-17T11:00:00Z' }, { claim_id: 'c-3', submitted_at: '2026-12-17T12:00:00Z' }];
@@ -225,7 +234,7 @@ async function apiChecks() {
     factsById['c-2'] = facts({ claim: { id: 'c-2', role: 'owner' } });
     factsById['c-3'] = 'boom';
     process.env.CLAIM_AUTO_APPROVE = 'shadow';
-    const sh = await api.autoApprove(api.config());
+    const sh = await api.autoApprove(api.claimConfig());
     check('shadow: asks for candidates in shadow mode', rpcCalls('claim_auto_candidates')[0]?.body?.p_mode === 'shadow');
     check('shadow: records every verdict in shadow mode', rpcCalls('claim_auto_record').length === 2 && rpcCalls('claim_auto_record').every((c) => c.body?.p_mode === 'shadow'));
     check('shadow: a broken claim is counted, not thrown', sh.errors === 1 && sh.evaluated === 2, sh);
@@ -238,12 +247,16 @@ async function apiChecks() {
     process.env.CLAIM_AUTO_APPROVE = 'on';
     process.env.CLAIM_AUTO_DAILY_CAP = '3';
     candidates = [{ claim_id: 'c-1', submitted_at: '2026-12-17T10:00:00Z' }];
-    const on = await api.autoApprove(api.config());
+    const on = await api.autoApprove(api.claimConfig());
     check('on: approval counted, cap passed through', on.approved === 1 && rpcCalls('claim_auto_record')[0]?.body?.p_cap === 3, on);
     calls.length = 0;
     recordStatus = 'not_applied';
-    const capped = await api.autoApprove(api.config());
+    const capped = await api.autoApprove(api.claimConfig());
     check('on: a cap or race refusal is counted as not applied', capped.notApplied === 1 && capped.approved === 0, capped);
+
+    calls.length = 0;
+    const late = await api.autoApprove(api.claimConfig(), 0);
+    check('out of time: starts no claim, says how many are left', late.left === 1 && late.evaluated === 0 && rpcCalls('claim_auto_facts').length === 0, late);
 
     // job=pending: nothing waiting sends nothing; something waiting goes to the team.
     calls.length = 0;
@@ -267,7 +280,7 @@ async function apiChecks() {
     // The whole handler: judge first, then send what got queued.
     calls.length = 0;
     recordStatus = 'approved';
-    queue = [{ ...base, id: 'e-9' }, { ...base, id: 'e-10', kind: 'team_auto_approved' }];
+    queue = [{ ...base, id: 'e-9' }, { ...base, id: 'e-10', kind: 'team_auto_approved' }, { ...base, id: 'e-11', kind: 'team_needs_person', auto_reasons: ['No cédula on the claim'] }];
     let code = 0; let out: Record<string, unknown> | null = null;
     const res = { setHeader: () => undefined, status(c: number) { code = c; return res; }, json(b: unknown) { out = b as Record<string, unknown>; } };
     await api.default({ method: 'GET', headers: { authorization: 'Bearer cron-secret' }, query: { job: 'drain' } } as never, res as never);
@@ -382,7 +395,7 @@ async function docChecks() {
     process.env.CLAIM_DOC_READ = 'on';
     process.env.ANTHROPIC_API_KEY = 'test-key';
     seen.length = 0;
-    const run = await api.autoApprove(api.config());
+    const run = await api.autoApprove(api.claimConfig());
     const recs = seen.filter((c) => c.url.endsWith('/rpc/claim_auto_record'));
     const r1 = recs.find((c) => c.body?.p_claim === 'c-1')?.body;
     const r2 = recs.find((c) => c.body?.p_claim === 'c-2')?.body;
@@ -395,13 +408,13 @@ async function docChecks() {
 
     answer = () => claudeReply({ readable: true, documentType: 'ine', fullName: 'JUAN OTRO PEREZ', cedulaNumber: null, expired: false, original: true, signsOfEditing: false });
     seen.length = 0;
-    await api.autoApprove(api.config());
+    await api.autoApprove(api.claimConfig());
     const r3 = seen.find((c) => c.url.endsWith('/rpc/claim_auto_record') && c.body?.p_claim === 'c-1')?.body;
     check('docs on: an ID with another name holds the claim', r3?.p_decision === 'hold' && (r3?.p_reasons as string[]).some((x) => x.includes('Document check')), r3?.p_reasons);
 
     delete process.env.ANTHROPIC_API_KEY;
     seen.length = 0;
-    await api.autoApprove(api.config());
+    await api.autoApprove(api.claimConfig());
     const r4 = seen.find((c) => c.url.endsWith('/rpc/claim_auto_record') && c.body?.p_claim === 'c-1')?.body;
     check('docs on, no API key: held, nothing sent anywhere', r4?.p_decision === 'hold' && !seen.some((c) => c.url.includes('anthropic') || c.url.includes('/storage/')), r4?.p_reasons);
     delete process.env.CLAIM_DOC_READ;
@@ -432,17 +445,17 @@ async function cleanupChecks() {
     console.error = (...a: unknown[]) => { logged.push(a.map(String).join(' ')); };
 
     delete process.env.CLAIM_DOC_CLEANUP;
-    const off = await api.cleanupDocuments(api.config());
+    const off = await api.cleanupDocuments(api.claimConfig());
     check('cleanup off (default): nothing read, nothing deleted', off.mode === 'off' && seen.length === 0, off);
 
     process.env.CLAIM_DOC_CLEANUP = 'dry';
-    const dry = await api.cleanupDocuments(api.config());
+    const dry = await api.cleanupDocuments(api.claimConfig());
     check('cleanup dry: counts what is due, deletes nothing', dry.expired === 60 && dry.deleted === 0
         && !seen.some((c) => c.method === 'DELETE' || c.url.endsWith('/claim_documents_forget')), dry);
 
     process.env.CLAIM_DOC_CLEANUP = 'on';
     seen.length = 0;
-    const on = await api.cleanupDocuments(api.config());
+    const on = await api.cleanupDocuments(api.claimConfig());
     const dels = seen.filter((c) => c.method === 'DELETE');
     const forgets = seen.filter((c) => c.url.endsWith('/claim_documents_forget'));
     check('cleanup on: files removed in batches through the Storage API', on.deleted === 60 && on.failed === 0 && dels.length === 2
@@ -455,7 +468,7 @@ async function cleanupChecks() {
     storageStatus = 500;
     seen.length = 0;
     logged.length = 0;
-    const bad = await api.cleanupDocuments(api.config());
+    const bad = await api.cleanupDocuments(api.claimConfig());
     check('cleanup: storage failure keeps the rows for tomorrow', bad.deleted === 0 && bad.failed === 60 && !seen.some((c) => c.url.endsWith('_forget')), bad);
     check('cleanup: logs never carry a path or user id', logged.length > 0 && !logged.some((l) => /user-|\.jpg|listing\//.test(l)), logged);
     storageStatus = 200;

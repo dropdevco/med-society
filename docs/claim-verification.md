@@ -1,6 +1,6 @@
 # Claim verification: how we decide who owns a listing
 
-Owning a listing means editing what patients read about a doctor and receiving their messages. A wrong approval hands that to an impostor, so every claim is reviewed by a person in **/admin → Claims**. Nothing is granted automatically (migration `0047_claim_verification.sql`), unless auto-approval is switched on: see [Auto-approval](#auto-approval-proposed-off) below.
+Owning a listing means editing what patients read about a doctor and receiving their messages. A wrong approval hands that to an impostor, so every claim is reviewed by a person in **/admin → Claims**. Nothing is granted automatically (migration `0047_claim_verification.sql`), unless auto-approval is switched on: see [Auto-approval](#auto-approval-accepted-not-switched-on) below.
 
 ## What the claimant sends
 
@@ -52,18 +52,19 @@ Every step is e-mailed through GHL (`api/claim-notify.ts`, migration `0048_claim
 | Claim submitted (or answered after "ask for more") | Claimant | We received it; we check your ID, your credential at the registry, and call the clinic at the listing's phone; 1–3 business days; link to the claim's status |
 | same | Team (`CLAIM_NOTIFY_TO`) | A claim is waiting, with a link to /admin?tab=claims. Never the documents |
 | Ask for more | Claimant | Your message, and a link to answer and upload |
-| Approved (by a person or by the rules) | Claimant | Congratulations; links to the listing and the dashboard; first steps: photos, hours, services, plans |
+| Approved (by a person or by the rules) | Claimant | Congratulations; links to the listing and the dashboard; first steps: photos, contact details, plans |
 | Every day at 15:00 UTC, if any claim is waiting for review | Team (`CLAIM_NOTIFY_TO`) | Each waiting claim (listing, name, days waiting, the rules' verdict), oldest first; nothing is sent when the queue is empty |
-| Auto-approved | Team (`CLAIM_NOTIFY_TO`) | A claim was approved automatically; audit or undo it in /admin?tab=claims |
+| Auto-approved | Team (`CLAIM_NOTIFY_TO`) | "New doctor approved", instead of "a claim is waiting"; look at the ID, then audit or undo it in /admin?tab=claims |
+| The rules could not approve it (only with `CLAIM_AUTO_APPROVE=on`) | Team (`CLAIM_NOTIFY_TO`) | "Claim needs you", with the reasons, instead of "a claim is waiting" |
 | Rejected | Claimant | Your reason, and that they may try again after 30 days |
 
 The database queues each e-mail in the same transaction as the decision, so none is lost. The page sends it right away, and a daily cron sends anything left over. Each claim's **E-mails** section in the queue shows what was sent and any GHL error.
 
-## Auto-approval (proposed, off)
+## Auto-approval (accepted, not switched on)
 
 [ADR 0024](adr/0024-claim-auto-approval.md), migration `0081_claim_auto_approval.sql` (not applied), rules in `shared/claimRules.ts`.
 
-When every rule passes, the claim is approved without a person: a Mexican doctor's claim whose cédula is the one on file for the listing's registry doctor (and no one else's), whose legal name contains that doctor's full name, and whose confirmed sign-in e-mail **is** the listing's e-mail or is on the listing website's own domain (not Gmail and the like, not Doctoralia or Facebook, not an address or domain shared by more than three listings). Owner and staff claims, US claims and any claim with a red flag always come here.
+When every rule passes, the claim is approved without a person: a Mexican doctor's claim whose cédula is the one on file for the listing's registry doctor (and no one else's), whose legal name contains that doctor's full name, and whose confirmed sign-in e-mail **is** the listing's e-mail or is on the listing website's own domain (not Gmail and the like, not Doctoralia or Facebook, not an address or domain shared by more than three listings). Owner and staff claims, US claims any claim a person already rejected or asked more about, and any claim with a red flag always come here.
 
 | `CLAIM_AUTO_APPROVE` | What happens |
 |---|---|
@@ -73,9 +74,9 @@ When every rule passes, the claim is approved without a person: a Mexican doctor
 
 `CLAIM_DOC_READ=on` (separate flag, off) also has Claude read the photo ID and cédula document of a claim that passes every other rule, and holds the claim unless the registry doctor's name is on both, the cédula number matches, and the ID looks like an unedited, unexpired original. Only booleans are kept. It sends ID photos to Anthropic, so the claim form's privacy sentence and the privacy notice must change first (open question E10; drafts below). Needs `ANTHROPIC_API_KEY`. Details in the ADR.
 
-For an auto-approved claim the team gets a "Claim auto-approved" e-mail and the claim appears under **Auto-approved, to audit**. Open it, look at the photo ID, then **Mark audited**, or **Undo approval** with a reason. Undo removes the claimant's access and puts the claim back in *To review*; it is never auto-approved again, and the claimant hears from you only when you decide it.
+For an auto-approved claim the team gets a "New doctor approved" e-mail and the claim appears under **Auto-approved, to audit**. Open it, look at the photo ID, then **Mark audited**, or **Undo approval** with a reason. Undo removes the claimant's access, everyone they added, their open invitations and any clinic links made since, and puts the claim back in *To review*; it is never auto-approved again, and the claimant hears from you only when you decide it.
 
-Tests: `npx tsx scripts/claim-auto-selftest.ts` (no network) and `bash supabase/tests/claim-auto/run.sh` (throwaway Postgres).
+Tests: `npx tsx scripts/claim-auto-selftest.ts` (no network) and `bash supabase/tests/claim-auto/run.sh` (throwaway Postgres), and `bash supabase/tests/claim-flow/run.sh` for a whole claim through the real functions: submit, approve, invite, undo, hold, reject, send again.
 
 ### Wording for when document reading is on (draft, not live)
 

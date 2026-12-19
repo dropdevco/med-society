@@ -67,6 +67,24 @@ update public.providers set website = 'https://www.hospital.mx/medico-x' where i
 select 'facts: a shared hospital domain counts every listing on it' as check,
   (public.claim_auto_facts('00000000-0000-4000-8000-0000000000c2') #>> '{listing,websiteShared}')::int = 5 as ok;
 
+select 'facts: a website off the sign-in domain shares nothing' as check,
+  (public.claim_auto_facts('00000000-0000-4000-8000-0000000000c2') #>> '{listing,domainShared}')::int = 0 as ok;
+-- One hospital, one page per doctor on its own subdomain: the mailbox domain is shared by all of them.
+insert into public.providers (name, country, status, website)
+  select 'Dra. Sub ' || g, 'MX', 'live', 'https://dra' || g || '.otro.mx' from generate_series(1, 4) g;
+update public.providers set website = 'https://drotro.otro.mx' where id = :P2;
+select 'facts: every subdomain of the sign-in domain counts, not just this host' as check,
+  (public.claim_auto_facts('00000000-0000-4000-8000-0000000000c2') #>> '{listing,websiteShared}')::int = 1
+  and (public.claim_auto_facts('00000000-0000-4000-8000-0000000000c2') #>> '{listing,domainShared}')::int = 5 as ok;
+select 'facts: nobody has decided on a fresh claim' as check,
+  (public.claim_auto_facts('00000000-0000-4000-8000-0000000000c2') #>> '{claim,personDecided}')::boolean = false as ok;
+begin;
+update public.provider_claims set history = public._claim_history(public._claim_history(history, 'reviewer', 'rejected', 'rejected', 'x'), 'claimant', 'resubmitted', 'pending')
+ where id = '00000000-0000-4000-8000-0000000000c2';
+select 'facts: a rejection by a person is remembered after it is sent again' as check,
+  (public.claim_auto_facts('00000000-0000-4000-8000-0000000000c2') #>> '{claim,personDecided}')::boolean as ok;
+rollback;
+
 -- ── Shadow, then on ─────────────────────────────────────────────────────────
 select 'candidates: all four pending claims' as check, (select count(*) from public.claim_auto_candidates('shadow', 20)) = 4 as ok;
 select 'shadow: recorded, nothing applied' as check,
@@ -90,6 +108,18 @@ select 'on: the same submission is not judged twice' as check,
 select 'on: a hold changes nothing' as check,
   public.claim_auto_record('00000000-0000-4000-8000-0000000000c3', :T, 'on', 'claim-auto-v1', 'hold', '[]', '["Not linked"]', '{}', 10) ->> 'status' = 'recorded'
   and (select status from public.provider_claims where id = '00000000-0000-4000-8000-0000000000c3') = 'pending' as ok;
+select 'on: a hold turns the unsent "new claim" into one "needs you" e-mail' as check,
+  (select array_agg(kind order by kind) from public.claim_emails where claim_id = '00000000-0000-4000-8000-0000000000c3')
+    = array['claimant_received', 'team_needs_person'] as ok;
+begin;
+update public.claim_emails set sent_at = now() where claim_id = '00000000-0000-4000-8000-0000000000c3' and kind = 'team_needs_person';
+update public.provider_claims set submitted_at = '2026-12-17 12:00:00+00' where id = '00000000-0000-4000-8000-0000000000c3';
+select public.claim_auto_record('00000000-0000-4000-8000-0000000000c3', '2026-12-17 12:00:00+00', 'on', 'claim-auto-v1', 'hold', '[]', '["Not linked"]', '{}', 10) ->> 'status' as again \gset
+select 'on: a hold after the team e-mail has gone sends "needs you" as well' as check,
+  (select count(*) from public.claim_emails where claim_id = '00000000-0000-4000-8000-0000000000c3' and kind = 'team_needs_person' and sent_at is null and attempts = 0) = 1 as ok;
+rollback;
+select 'shadow: never changes an e-mail' as check,
+  (select count(*) from public.claim_emails where claim_id = '00000000-0000-4000-8000-0000000000c2' and kind = 'team_new_claim') = 1 as ok;
 select 'on: refused when the claim changed since it was read' as check,
   public.claim_auto_record('00000000-0000-4000-8000-0000000000c4', '2026-12-17 09:00:00+00', 'on', 'claim-auto-v1', 'approve', '[]', '[]', '{}', 10) ->> 'reason' = 'claim changed after it was evaluated'
   and (select status from public.provider_claims where id = '00000000-0000-4000-8000-0000000000c4') = 'pending' as ok;
@@ -97,6 +127,14 @@ select 'on: refused at the daily cap, left for a person' as check,
   public.claim_auto_record('00000000-0000-4000-8000-0000000000c2', :T, 'on', 'claim-auto-v1', 'approve', '[]', '[]', '{}', 1) ->> 'reason' = 'daily auto-approval cap reached'
   and (select status from public.provider_claims where id = '00000000-0000-4000-8000-0000000000c2') = 'pending'
   and not exists (select 1 from public.provider_owners where provider_id = :P2) as ok;
+begin;
+select 'e-mails: the reasons travel with "needs you", and a cap refusal says so' as check,
+  (select bool_and(case when kind = 'team_needs_person' then
+       auto_reasons = case claim_id when '00000000-0000-4000-8000-0000000000c3' then '["Not linked"]'::jsonb
+                                    when '00000000-0000-4000-8000-0000000000c2' then '["daily auto-approval cap reached"]'::jsonb else auto_reasons end
+     else true end) and count(*) filter (where kind = 'team_needs_person') >= 2
+     from public.claim_emails_take(50)) as ok;
+rollback;
 select 'on: cap 0 never applies' as check,
   public.claim_auto_record('00000000-0000-4000-8000-0000000000c4', :T, 'shadow', 'claim-auto-v1', 'approve', '[]', '[]', '{}', 0) ->> 'status' = 'recorded' as ok;
 do $$ begin perform public.claim_auto_record('00000000-0000-4000-8000-0000000000c4', null, 'live', 'v', 'approve');
@@ -106,6 +144,20 @@ select 'digest: pending claims, oldest first, with the rule verdict' as check,
   jsonb_array_length(public.claim_pending_digest() -> 'pending') = 3
   and public.claim_pending_digest() -> 'pending' -> 0 ->> 'provider_name' is not null
   and not (public.claim_pending_digest()::text ~ '@|1234567') as ok;
+
+select 'digest: says why the rules held a claim' as check,
+  exists (select 1 from jsonb_array_elements(public.claim_pending_digest() -> 'pending') x where x -> 'rule_reasons' = '["Not linked"]') as ok;
+
+-- ── What a wrong owner could hand on before the undo ────────────────────────
+-- U1 holds P1: adds a co-owner (accepted) and a second by open invite, links a clinic,
+-- and lets an older clinic link edit the listing. U3 is there by a person's decision.
+insert into public.clinic_practitioners (clinic_id, practitioner_id, managed, created_at) values (:P3, :P1, true, now() - interval '1 year');
+insert into public.provider_owners (provider_id, user_id, role) values (:P1, :U2, 'owner'), (:P1, :U3, 'staff');
+insert into public.provider_claims (provider_id, user_id, status, reviewed_by, history) values (:P1, :U3, 'approved', :ADM, '[]');
+insert into public.provider_invites (provider_id, clinic_id, email, role, token_hash, invited_by, created_at) values
+  (:P1, :P1, 'amigo@x.mx', 'owner', 'h1', :U1, now()), (:P2, :P1, 'doctor@x.mx', 'owner', 'h2', :U1, now()),
+  (:P1, :P3, 'real@x.mx', 'owner', 'h3', :U3, now() - interval '1 day');
+insert into public.clinic_practitioners (clinic_id, practitioner_id, managed) values (:P4, :P1, true), (:P1, :P2, false);
 
 -- ── Who may call what ───────────────────────────────────────────────────────
 set role authenticated;
@@ -139,11 +191,18 @@ select 'undo: back to pending' as check,
   public.admin_claim_undo_auto('00000000-0000-4000-8000-0000000000c1', 'ID photo does not match the legal name') ->> 'status' = 'pending' as ok;
 reset role;
 select 'undo: ownership removed, decision marked, history and note kept' as check,
-  not exists (select 1 from public.provider_owners where provider_id = :P1)
+  not exists (select 1 from public.provider_owners where provider_id = :P1 and user_id = :U1)
   and (select undone_at is not null and undone_by = :ADM from public.claim_auto_decisions
         where claim_id = '00000000-0000-4000-8000-0000000000c1' and applied)
   and (select status = 'pending' and reviewer_checks is null and history -> -1 ->> 'event' = 'auto_approval_undone'
             and reviewer_note like '%ID photo does not match%' from public.provider_claims where id = '00000000-0000-4000-8000-0000000000c1') as ok;
+select 'undo: the co-owner they added is gone, the one a person approved stays' as check,
+  (select array_agg(user_id) from public.provider_owners where provider_id = :P1) = array[:U3::uuid] as ok;
+select 'undo: their open invites are revoked, an older clinic invite is not' as check,
+  (select array_agg(token_hash order by token_hash) from public.provider_invites where revoked_at is not null) = array['h1', 'h2'] as ok;
+select 'undo: links made since are gone, an older link stays but may not edit' as check,
+  (select array_agg(clinic_id) from public.clinic_practitioners where :P1 in (clinic_id, practitioner_id)) = array[:P3::uuid]
+  and not exists (select 1 from public.clinic_practitioners where practitioner_id = :P1 and managed) as ok;
 select 'undo: the team is told, the claimant is not re-sent "received"' as check,
   (select count(*) from public.claim_emails where claim_id = '00000000-0000-4000-8000-0000000000c1' and kind = 'team_new_claim') = 1
   and (select count(*) from public.claim_emails where claim_id = '00000000-0000-4000-8000-0000000000c1' and kind = 'claimant_received') = 0 as ok;

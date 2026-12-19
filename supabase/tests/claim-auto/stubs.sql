@@ -32,4 +32,18 @@ create table public.claim_documents (
     user_id uuid not null references auth.users (id) on delete cascade,
     kind text not null, storage_path text not null unique, created_at timestamptz not null default now());
 
+-- As 0020b leaves them, without the foreign keys to auth.users the tests do not need.
+create table public.clinic_practitioners (
+    clinic_id uuid not null references public.providers (id) on delete cascade,
+    practitioner_id uuid not null references public.providers (id) on delete cascade,
+    status text not null default 'active', managed boolean not null default false, sort integer not null default 0,
+    added_by uuid, created_at timestamptz not null default now(), primary key (clinic_id, practitioner_id));
+create table public.provider_invites (
+    id uuid primary key default gen_random_uuid(),
+    provider_id uuid not null references public.providers (id) on delete cascade,
+    clinic_id uuid not null references public.providers (id) on delete cascade,
+    email text not null, role text not null, token_hash text not null unique, invited_by uuid,
+    created_at timestamptz not null default now(), expires_at timestamptz not null default now() + interval '14 days',
+    accepted_at timestamptz, accepted_by uuid, revoked_at timestamptz);
+
 grant select on public.provider_claims to authenticated;

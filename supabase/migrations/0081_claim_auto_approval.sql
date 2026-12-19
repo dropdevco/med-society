@@ -64,11 +64,11 @@ alter table public.claim_auto_decisions enable row level security;
 revoke all on public.claim_auto_decisions from anon, authenticated;
 grant all on public.claim_auto_decisions to service_role;
 
--- ── Outbox: one more kind ───────────────────────────────────────────────────
+-- ── Outbox: two more kinds ──────────────────────────────────────────────────
 alter table public.claim_emails drop constraint if exists claim_emails_kind_check;
 alter table public.claim_emails add constraint claim_emails_kind_check
     check (kind in ('claimant_received', 'team_new_claim', 'claimant_needs_info',
-                    'claimant_approved', 'claimant_rejected', 'team_auto_approved'));
+                    'claimant_approved', 'claimant_rejected', 'team_auto_approved', 'team_needs_person'));
 
 -- Same as 0048, except a claim put back in the queue by an undo (approved →
 -- pending) tells the team only: "we received your claim" would confuse the
@@ -91,6 +91,48 @@ begin
     return new;
 end $$;
 revoke execute on function public.claim_emails_enqueue() from public, anon, authenticated;
+
+-- Same as 0048 plus auto_reasons: why the rules left this submission to a
+-- person, for team_needs_person. Dropped first because the columns change; the
+-- code before this migration ignores the extra one.
+drop function if exists public.claim_emails_take(int);
+create function public.claim_emails_take(p_limit int default 20)
+returns table (
+    id uuid, kind text, claim_id uuid, attempts int,
+    claimant_email text, legal_name text, claimant_role text, review_note text,
+    provider_id uuid, provider_name text, provider_city text, provider_country text,
+    auto_reasons jsonb
+)
+language sql volatile security definer
+set search_path = public, auth, pg_temp
+as $$
+    with taken as (
+        update public.claim_emails e
+           set leased_until = now() + interval '2 minutes', attempts = e.attempts + 1
+         where e.id in (
+             select x.id from public.claim_emails x
+              where x.sent_at is null and x.attempts < 5
+                and (x.leased_until is null or x.leased_until < now())
+              order by x.created_at
+              limit greatest(1, least(coalesce(p_limit, 20), 50))
+              for update skip locked)
+        returning e.*
+    )
+    select t.id, t.kind, t.claim_id, t.attempts,
+           u.email, c.legal_name, c.claimant_role, c.review_note,
+           p.id, p.name, p.city, p.country,
+           (select case when a.not_applied_reason is not null then jsonb_build_array(a.not_applied_reason) else a.reasons end
+              from public.claim_auto_decisions a
+             where a.claim_id = c.id and a.mode = 'on' and a.submitted_at is not distinct from c.submitted_at
+             limit 1)
+      from taken t
+      join public.provider_claims c on c.id = t.claim_id
+      join public.providers p on p.id = c.provider_id
+      left join auth.users u on u.id = c.user_id
+     order by t.created_at;
+$$;
+revoke all on function public.claim_emails_take(int) from public, anon, authenticated;
+grant execute on function public.claim_emails_take(int) to service_role;
 
 -- ── Helpers ─────────────────────────────────────────────────────────────────
 -- "https://www.Clinica.mx/x" → "clinica.mx". Same as websiteHost() in shared/claimRules.ts.
@@ -127,6 +169,8 @@ declare
     v_host    text;
     v_eshared int := 0;
     v_hshared int := 0;
+    v_domain  text;
+    v_dshared int := 0;
     v_docs    text[];
 begin
     select * into c from public.provider_claims where id = p_claim;
@@ -161,6 +205,18 @@ begin
         select count(*) into v_hshared from public.providers
          where status = 'live' and website is not null and public._site_host(website) = v_host;
     end if;
+    -- The sign-in e-mail's whole domain, when the website is on it: a hospital
+    -- that gives each doctor drjuan.hospital.mx is one shared mailbox domain,
+    -- though every host appears once.
+    v_domain := nullif(split_part(coalesce(v_email, ''), '@', 2), '');
+    if v_domain is not null and (v_host = v_domain or right(v_host, length(v_domain) + 1) = '.' || v_domain) then
+        select count(*) into v_dshared
+          from public.providers p2
+          cross join lateral (select public._site_host(p2.website) as host) h
+         where p2.status = 'live'
+           and (h.host = v_domain or right(h.host, length(v_domain) + 1) = '.' || v_domain
+                or lower(split_part(btrim(coalesce(p2.email, '')), '@', 2)) = v_domain);
+    end if;
 
     select coalesce(array_agg(distinct kind), '{}') into v_docs from public.claim_documents where claim_id = c.id;
 
@@ -169,11 +225,14 @@ begin
             'id', c.id, 'status', c.status, 'role', c.claimant_role, 'legalName', c.legal_name,
             'cedula', c.cedula, 'npi', c.npi, 'submittedAt', c.submitted_at, 'documents', to_jsonb(v_docs),
             'previouslyUndone', exists (select 1 from public.claim_auto_decisions a
-                                         where a.claim_id = c.id and a.undone_at is not null)),
+                                         where a.claim_id = c.id and a.undone_at is not null),
+            -- A person already rejected this claim or asked for more: it stays with people,
+            -- also when the claimant answers or sends it again later.
+            'personDecided', c.history @> '[{"by": "reviewer"}]'::jsonb),
         'account', jsonb_build_object('email', v_email, 'emailConfirmed', coalesce(v_conf, false), 'createdAt', v_created),
         'listing', jsonb_build_object(
             'id', p.id, 'status', p.status, 'country', p.country, 'email', p.email, 'website', p.website,
-            'emailShared', v_eshared, 'websiteShared', v_hshared),
+            'emailShared', v_eshared, 'websiteShared', v_hshared, 'domainShared', v_dshared),
         'registry', jsonb_build_object(
             'doctorsLinked', v_linked, 'doctorName', v_dname, 'cedulasOnFile', to_jsonb(v_onfile),
             'cedulaBelongsToOther', v_other),
@@ -303,6 +362,15 @@ begin
         delete from public.claim_emails
          where claim_id = p_claim and sent_at is null and kind in ('claimant_received', 'team_new_claim');
         insert into public.claim_emails (claim_id, kind) values (p_claim, 'team_auto_approved');
+    elsif p_mode = 'on' then
+        -- The rules could not approve it: the team's "new claim" e-mail, if it has
+        -- not gone yet, becomes "this one needs you" with the reasons (one e-mail, not
+        -- two; attempts start again, as it may have run out of them). If it has gone,
+        -- "needs you" follows it.
+        delete from public.claim_emails
+         where claim_id = p_claim and sent_at is null and kind in ('team_new_claim', 'team_needs_person')
+           and (leased_until is null or leased_until < now());
+        insert into public.claim_emails (claim_id, kind) values (p_claim, 'team_needs_person');
     end if;
 
     return jsonb_build_object('status', case when v_apply then 'approved' when v_why is not null then 'not_applied' else 'recorded' end,
@@ -327,7 +395,11 @@ as $$
                 'waiting_days', floor(extract(epoch from now() - coalesce(c.submitted_at, c.created_at)) / 86400)::int,
                 'rules', (select a.decision from public.claim_auto_decisions a
                            where a.claim_id = c.id and a.submitted_at is not distinct from c.submitted_at
-                           order by a.decided_at desc limit 1))
+                           order by a.decided_at desc limit 1),
+                'rule_reasons', (select case when a.not_applied_reason is not null then jsonb_build_array(a.not_applied_reason) else a.reasons end
+                                   from public.claim_auto_decisions a
+                                  where a.claim_id = c.id and a.submitted_at is not distinct from c.submitted_at
+                                  order by a.decided_at desc limit 1))
               order by c.submitted_at nulls last)
             from public.provider_claims c join public.providers p on p.id = c.provider_id
            where c.status = 'pending'), '[]'));
@@ -390,7 +462,9 @@ begin
     return jsonb_build_object('status', 'audited', 'decision_id', v_id);
 end $$;
 
--- Undo: removes the ownership the rule granted and puts the claim back in the
+-- Undo: removes the ownership the rule granted, and everything the claimant could
+-- have handed on while they held it (co-owners and staff, open invites, clinic
+-- links and the right of a clinic to edit this listing), then puts the claim back in the
 -- human queue as pending. The claimant is not e-mailed by the undo itself;
 -- the reviewer's next decision (ask for more, reject) tells them.
 create or replace function public.admin_claim_undo_auto(p_claim uuid, p_reason text)
@@ -401,6 +475,11 @@ as $$
 declare
     c      public.provider_claims%rowtype;
     v_id   uuid;
+    v_at   timestamptz;
+    v_team int;
+    v_inv  int;
+    v_link int;
+    v_edit int;
     v_why  text := nullif(btrim(left(coalesce(p_reason, ''), 1000)), '');
 begin
     perform public._admin_guard();
@@ -410,11 +489,29 @@ begin
     if c.status <> 'approved' or coalesce((c.reviewer_checks ->> 'auto')::boolean, false) is not true then
         raise exception 'not_auto_approved' using errcode = '55000';
     end if;
-    select id into v_id from public.claim_auto_decisions
+    select id, decided_at into v_id, v_at from public.claim_auto_decisions
      where claim_id = p_claim and applied and undone_at is null order by decided_at desc limit 1;
     if v_id is null then raise exception 'not_auto_approved' using errcode = '55000'; end if;
 
     delete from public.provider_owners where provider_id = c.provider_id and user_id = c.user_id;
+    -- The rules only approve a listing with no owner and no staff, so anyone here
+    -- since came through this claimant, unless a person approved a claim of theirs.
+    delete from public.provider_owners o
+     where o.provider_id = c.provider_id and o.created_at >= v_at
+       and not exists (select 1 from public.provider_claims k
+                        where k.provider_id = o.provider_id and k.user_id = o.user_id
+                          and k.status = 'approved' and k.reviewed_by is not null);
+    get diagnostics v_team = row_count;
+    update public.provider_invites set revoked_at = now()
+     where (clinic_id = c.provider_id or (provider_id = c.provider_id and invited_by = c.user_id))
+       and created_at >= v_at and accepted_at is null and revoked_at is null;
+    get diagnostics v_inv = row_count;
+    delete from public.clinic_practitioners
+     where (clinic_id = c.provider_id or practitioner_id = c.provider_id) and created_at >= v_at;
+    get diagnostics v_link = row_count;
+    -- An older link may have been switched to "this clinic may edit" meanwhile.
+    update public.clinic_practitioners set managed = false where practitioner_id = c.provider_id and managed;
+    get diagnostics v_edit = row_count;
     update public.claim_auto_decisions set undone_at = now(), undone_by = auth.uid(), undo_reason = v_why where id = v_id;
     update public.provider_claims set
         status          = 'pending',
@@ -426,7 +523,8 @@ begin
         documents_keep_until = greatest(coalesce(documents_keep_until, now()), now() + interval '365 days'),
         history         = public._claim_history(history, 'reviewer', 'auto_approval_undone', 'pending', v_why)
     where id = p_claim;
-    return jsonb_build_object('status', 'pending', 'claim_id', p_claim, 'decision_id', v_id);
+    return jsonb_build_object('status', 'pending', 'claim_id', p_claim, 'decision_id', v_id,
+                              'team_removed', v_team, 'invites_revoked', v_inv, 'links_removed', v_link, 'clinic_edit_removed', v_edit);
 end $$;
 
 revoke all on function public.admin_claim_auto(uuid) from public, anon;

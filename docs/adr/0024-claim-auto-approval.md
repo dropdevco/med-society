@@ -1,6 +1,6 @@
 # 0024. Approve the strongest listing claims without a person
 
-Status: Proposed, needs Carlos · 17 Dec 2026 · Amends the "nothing is instant" rule of migration `0047` ([claim-verification.md](../claim-verification.md))
+Status: Accepted by Carlos on 19 Dec 2026 for the pilot ("Let the rules approve", at most 10 a day), replacing the 18 Dec decision to keep it off. Not switched on yet. Reading IDs with AI stays off · Proposed 17 Dec 2026 · Amends the "nothing is instant" rule of migration `0047` ([claim-verification.md](../claim-verification.md))
 
 ## Context
 
@@ -17,7 +17,7 @@ What we actually hold, checked in production on 17 Dec:
 
 A cédula match proves little by itself: the cédula and the name are both public. It ties the claim to the right doctor. Only control of a channel on the listing ties the claimant to that doctor.
 
-## Decision (proposed)
+## Decision
 
 Auto-approve a claim only when **all** of these hold. Anything else goes to the human queue exactly as today.
 
@@ -28,9 +28,9 @@ Auto-approve a claim only when **all** of these hold. Anything else goes to the 
 | registry | The listing is linked to exactly one doctor in our registry |
 | cedula | The claim's cédula is on file for that doctor, and for no other doctor |
 | name | Every word of the registry doctor's name is in the claim's legal name (accents, titles, word order ignored; at least two words) |
-| channel | The confirmed sign-in e-mail **is** the listing's e-mail, or is on the listing website's own domain. Free mail (Gmail, Hotmail…) never counts for the domain test. Platform hosts (Doctoralia, Facebook, Wix…) never count. An address or domain on more than three live listings never counts (agency inboxes, hospital domains) |
+| channel | The confirmed sign-in e-mail **is** the listing's e-mail, or is on the listing website's own domain. Free mail (Gmail, Hotmail…) never counts for the domain test. Platform hosts (Doctoralia, Facebook, Wix…) never count. An address or domain on more than three live listings never counts (agency inboxes, hospital domains). The domain is counted whole: one hospital with a page per doctor on its own subdomain is one shared domain |
 | documents | A photo ID and a cédula document were uploaded (already required to submit) |
-| clean | The listing has no owner, no one else is claiming it, the account has no other open or rejected claim, and no admin has undone an auto-approval of this claim |
+| clean | The listing has no owner, no one else is claiming it, the account has no other open or rejected claim, no admin has undone an auto-approval of this claim, and no person has already rejected it or asked for more (also after it is sent again) |
 | idcheck | Only with `CLAIM_DOC_READ=on` (below): Claude read the photo ID and the cédula document, the registry doctor's full name is on both, the claim's cédula number is on the cédula document, and the ID is an original that is not expired and shows no sign of editing |
 
 `channel` does the job of the reviewer's call: it shows the claimant controls something already on the listing. `cedula` and `name` stop someone who controls a channel (a clinic's shared inbox, a colleague at the same domain) from taking a listing that is not theirs.
@@ -40,7 +40,8 @@ How it runs:
 - **Off by default.** `CLAIM_AUTO_APPROVE` in Vercel: unset or `off` does nothing; `shadow` judges every claim and records the verdict but grants nothing; `on` grants. Turn on `shadow` first and compare its verdicts with the human ones, as [ADR 0012](0012-ai-match-scorer.md) did for the scorer.
 - **Capped.** At most `CLAIM_AUTO_DAILY_CAP` (default 10) auto-approvals in any 24 hours. Past the cap a claim stays in the human queue.
 - **Recorded.** Every verdict is a row in `claim_auto_decisions`: rule version, the rules that passed, the reasons it was held, the evidence (which channel, which domain, how many name words matched; never an ID number, an address or a document) and the time. The claim's history says `auto_approved` by `auto`.
-- **Audited and undoable.** The team gets an e-mail for each auto-approval. In /admin → Claims, an auto-approved claim shows its evidence, **Mark audited** (after an admin has looked at the ID), and **Undo approval**, which removes the ownership, puts the claim back in *To review*, and is never auto-approved again.
+- **The team hears the result.** One e-mail per claim: "New doctor approved" when the rules approve it, or "Claim needs you" with the reasons when they cannot. The doctor gets "approved", or "we received it" while a person looks.
+- **Audited and undoable.** In /admin → Claims, an auto-approved claim shows its evidence, **Mark audited** (after an admin has looked at the ID), and **Undo approval**, which removes the ownership and everything handed on since (co-owners and staff, open invitations, clinic links, a clinic's right to edit), puts the claim back in *To review*, and is never auto-approved again.
 - **Independent of the sign-in provider.** The rules are one pure function in `shared/claimRules.ts` over facts keyed on the sign-in e-mail, the cédula and the listing id. Only `claim_auto_facts` (Postgres) reads `auth.users`; moving to Cognito replaces that one function.
 
 ### Reading the documents (its own flag, off)
@@ -56,7 +57,7 @@ Before turning it on:
 - **Privacy.** ID photos would go to a third party. The claim form today says documents go to "a private store that only our verification team can open" (`account.claimDocsPrivacy`); that sentence and the privacy notice must change first (LFPDPPP), and someone must check Anthropic's commercial terms on data use and retention, and whether zero data retention is available to us. Open question E10.
 - **Cost.** One request per file, two per claim, only for claims that pass every other rule.
 
-The approval e-mail (bilingual, with the listing, the dashboard and four first steps) goes out the same way whether a person or the rules approved the claim.
+The approval e-mail (bilingual, with the listing, the dashboard and three first steps) goes out the same way whether a person or the rules approved the claim.
 
 ## Risk accepted
 
@@ -80,7 +81,7 @@ The step that would move most claims off the queue is a **one-time code sent to 
 
 ## Consequences
 
-- Migration `0081_claim_auto_approval.sql`: the audit table, the facts, documents, record and admin functions, one more outbox kind (`team_auto_approved`), and an undo that tells the team but not the claimant. Not applied.
-- `api/claim-notify.ts` judges pending claims before it sends e-mails, on the browser's ping after a submission and on the daily cron. With `CLAIM_DOC_READ=on` it reads documents through `api/_claimDocs.ts`, which adds `@anthropic-ai/sdk` as a dependency and needs `ANTHROPIC_API_KEY` in Vercel.
+- Migration `0081_claim_auto_approval.sql`: the audit table, the facts, documents, record and admin functions, two more outbox kinds (`team_auto_approved`, `team_needs_person`), and an undo that tells the team but not the claimant. Not applied.
+- `api/claim-notify.ts` judges pending claims before it sends e-mails (it starts no new claim after 20 seconds, so the e-mails still go out), on the browser's ping after a submission and on the daily cron. With `CLAIM_DOC_READ=on` it reads documents through `api/_claimDocs.ts`, which adds `@anthropic-ai/sdk` as a dependency and needs `ANTHROPIC_API_KEY` in Vercel.
 - `docs/claim-verification.md` describes both paths.
-- Supersedes nothing yet. If accepted, the "nothing is instant" sentence in `0047` and `claim-verification.md` is read as "nothing is instant unless ADR 0024's rule passes".
+- The "nothing is instant" sentence in `0047` and `claim-verification.md` is read as "nothing is instant unless ADR 0024's rule passes".

@@ -63,6 +63,7 @@ bash supabase/tests/add-doctor-connector/run.sh  # its migration in a throwaway 
 npx tsx scripts/bookings-selftest.ts   # reservations: record rules, e-mail, calendar file, no network
 npx tsx scripts/claim-auto-selftest.ts # claim auto-approval rules (ADR 0024) and the approval e-mail, no network
 bash supabase/tests/claim-auto/run.sh  # claim auto-approval migration (0081) in a throwaway Postgres
+bash supabase/tests/claim-flow/run.sh  # a whole claim through the real functions (0047-0049, 0081) in a throwaway Postgres
 npx tsx scripts/trips-selftest.ts      # My trips: placing bookings in trips, the timeline, no network
 bash supabase/tests/trips/run.sh       # trips migration (0062) in a throwaway Postgres
 bash supabase/tests/review-search/run.sh   # smart search's review lookup (0077) in a throwaway Postgres

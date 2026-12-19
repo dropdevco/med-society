@@ -9,7 +9,9 @@
  *   claimant_needs_info  the reviewer's question, and where to answer it
  *   claimant_approved    "the listing is yours", with the dashboard link
  *   claimant_rejected    the reviewer's reason, and when they may try again
- *   team_new_claim       to CLAIM_NOTIFY_TO: a claim is waiting in /admin
+ *   team_new_claim       to the team: a claim is waiting in /admin
+ *   team_needs_person    to the team: the rules could not approve it, and why
+ *   team_auto_approved   to the team: the rules approved it
  *
  * The same drain sends one more e-mail, from public.doctor_request_emails
  * (migration 0068): the link to their profile, to a doctor, queued only when an
@@ -49,7 +51,7 @@
  *                            contacts.write and conversations/message.write
  *   GHL_LOCATION_MEDSOCIETY  defaults to the MedSociety location
  *   CLAIM_NOTIFY_TO          team inboxes, comma-separated (falls back to
- *                            LEAD_NOTIFY_TO). Each becomes a GHL contact.
+ *                            TEAM_NOTIFY_TO, then LEAD_NOTIFY_TO). Each becomes a GHL contact.
  *   CLAIM_EMAIL_FROM         optional sender address; GHL's default otherwise
  *   REVIEW_ALERT_TO          who gets the scorer alert, comma-separated (falls
  *                            back to CLAIM_NOTIFY_TO, then LEAD_NOTIFY_TO)
@@ -78,7 +80,7 @@ const GHL_BASE = 'https://services.leadconnectorhq.com';
 const DEFAULT_LOCATION = 'HkBNfpRezC5hRkWJaeSx';
 const BATCH = 20;
 
-export type EmailKind = 'claimant_received' | 'team_new_claim' | 'claimant_needs_info' | 'claimant_approved' | 'claimant_rejected' | 'team_auto_approved';
+export type EmailKind = 'claimant_received' | 'team_new_claim' | 'claimant_needs_info' | 'claimant_approved' | 'claimant_rejected' | 'team_auto_approved' | 'team_needs_person';
 
 export interface QueuedEmail {
     id: string;
@@ -93,7 +95,12 @@ export interface QueuedEmail {
     provider_name: string;
     provider_city: string | null;
     provider_country: string | null;
+    /** team_needs_person: why the rules left it to a person (0081). Missing before that migration. */
+    auto_reasons?: string[] | null;
 }
+
+/** Vercel reads this: sending and judging together stay well under a minute. */
+export const config = { maxDuration: 60 };
 
 interface Cfg {
     url: string;
@@ -118,15 +125,15 @@ interface Cfg {
     docCleanup: CleanupMode;
 }
 
-export function config(): Cfg {
+export function claimConfig(): Cfg {
     const list = (v: string | undefined) => (v ?? '').split(',').map((s) => s.trim().toLowerCase()).filter((s) => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(s));
     return {
         url: (process.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL || '').replace(/\/$/, ''),
         key: process.env.SUPABASE_SERVICE_ROLE_KEY || '',
         pit: process.env.GHL_PIT_MEDSOCIETY || '',
         location: process.env.GHL_LOCATION_MEDSOCIETY || DEFAULT_LOCATION,
-        team: list(process.env.CLAIM_NOTIFY_TO || process.env.LEAD_NOTIFY_TO),
-        review: list(process.env.REVIEW_ALERT_TO || process.env.CLAIM_NOTIFY_TO || process.env.LEAD_NOTIFY_TO),
+        team: list(process.env.CLAIM_NOTIFY_TO || process.env.TEAM_NOTIFY_TO || process.env.LEAD_NOTIFY_TO),
+        review: list(process.env.REVIEW_ALERT_TO || process.env.CLAIM_NOTIFY_TO || process.env.TEAM_NOTIFY_TO || process.env.LEAD_NOTIFY_TO),
         band: parseBand(process.env.REVIEW_ALERT_BAND),
         from: (process.env.CLAIM_EMAIL_FROM || '').trim() || null,
         site: (process.env.PUBLIC_SITE_URL || 'https://medsociety.one').replace(/\/$/, ''),
@@ -173,7 +180,7 @@ function page(blocks: Block[]): string {
 /**
  * The "your listing is approved" e-mail: branded, both languages (Spanish
  * first unless the listing is in the US), a link to the listing and the
- * dashboard, and four first steps. The same e-mail whether a person or the
+ * dashboard, and three first steps, each one something the dashboard can do today. The same e-mail whether a person or the
  * auto-approval rules approved the claim. Carries only the listing's name and
  * the claimant's own name: never an ID number, a document or contact data.
  * Table layout and inline styles, so it holds together in Gmail and Outlook.
@@ -206,19 +213,17 @@ export function renderApprovedHtml(e: Pick<QueuedEmail, 'legal_name' | 'provider
             + `<h1 style="margin:0 0 14px;font:700 24px/1.25 ${font};color:${ink}">${es ? `¡Felicidades! ${listing} ya es tuyo` : `Congratulations! ${listing} is now yours`}</h1>`
             + `<p style="margin:0 0 12px;font:16px/1.55 ${font};color:${ink}">${hi}</p>`
             + `<p style="margin:0 0 18px;font:16px/1.55 ${font};color:${ink}">${es
-                ? `Verificamos tu solicitud. Desde hoy administras <b>${listing}</b> en MedSociety, el directorio donde pacientes de Estados Unidos encuentran atención médica en la frontera.`
-                : `We verified your claim. From today you manage <b>${listing}</b> on MedSociety, the directory where patients from the US find care across the border.`}</p>`
+                ? `Aprobamos tu solicitud. Desde hoy administras <b>${listing}</b> en MedSociety, el directorio donde pacientes de Estados Unidos encuentran atención médica en la frontera.`
+                : `We approved your claim. From today you manage <b>${listing}</b> on MedSociety, the directory where patients from the US find care across the border.`}</p>`
             + `<p style="margin:0 0 22px">${btn(es ? 'Ir a mi panel' : 'Go to my dashboard', dash, true)}${btn(es ? 'Ver mi perfil' : 'See my listing', listingUrl, false)}</p>`
             + `<p style="margin:0 0 12px;font:700 17px/1.3 ${font};color:${ink}">${es ? 'Tus primeros pasos' : 'Your first steps'}</p>`
             + `<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="width:100%">${steps(es ? [
                 { title: 'Sube fotos', body: 'Tu consultorio, tu equipo y tú. Los perfiles con fotos reciben más mensajes.', href: `${dash}?tab=photos`, link: 'Subir fotos' },
-                { title: 'Pon tus horarios', body: 'Para que los pacientes sepan cuándo atiendes.', href: `${dash}?tab=profile`, link: 'Editar horarios' },
-                { title: 'Agrega tus servicios', body: 'Los procedimientos que haces y los idiomas que hablas.', href: `${dash}?tab=profile`, link: 'Editar servicios' },
+                { title: 'Revisa tus datos', body: 'Teléfono, WhatsApp, dirección, redes e idiomas que hablas.', href: `${dash}?tab=profile`, link: 'Editar mi perfil' },
                 { title: 'Conoce los planes', body: 'Destaca tu perfil en las búsquedas y ten tu propio sitio web.', href: `${dash}?tab=plan`, link: 'Ver planes' },
             ] : [
                 { title: 'Add photos', body: 'Your office, your team and you. Listings with photos get more messages.', href: `${dash}?tab=photos`, link: 'Add photos' },
-                { title: 'Set your hours', body: 'So patients know when you see them.', href: `${dash}?tab=profile`, link: 'Edit hours' },
-                { title: 'List your services', body: 'The procedures you do and the languages you speak.', href: `${dash}?tab=profile`, link: 'Edit services' },
+                { title: 'Check your details', body: 'Phone, WhatsApp, address, social links and the languages you speak.', href: `${dash}?tab=profile`, link: 'Edit my profile' },
                 { title: 'Look at the plans', body: 'Stand out in search and get a website of your own.', href: `${dash}?tab=plan`, link: 'See plans' },
             ])}</table>`
             + `<p style="margin:8px 0 0;font:14px/1.5 ${font};color:${muted}">${es
@@ -290,17 +295,34 @@ export function renderEmail(e: QueuedEmail, site: string): { subject: string; ht
             };
         case 'team_auto_approved':
             return {
-                subject: `Claim auto-approved: ${listing}`,
+                subject: `New doctor approved: ${listing}`,
                 html: page([{
-                    heading: 'A claim was approved automatically',
+                    heading: 'The automatic check approved a claim',
                     paragraphs: [
                         `Listing: ${listing}${e.provider_city ? ` (${e.provider_city}${e.provider_country ? `, ${e.provider_country}` : ''})` : ''}`,
                         `Claimant: ${name || 'no name given'} · ${e.claimant_role ?? 'role not given'} · ${e.claimant_email ?? 'unknown account'}`,
-                        'It met every auto-approval rule (ADR 0024). No person has looked at the ID document yet. Open the claim to see the evidence, mark it audited, or undo it.',
+                        'It passed every rule (ADR 0024), and the doctor has been told and can edit the listing. No person has looked at the ID yet. Please look at it today, then mark the claim audited or undo it.',
                     ],
                     button: { label: 'Audit it in the Claims queue', href: `${site}/admin?tab=claims` },
                 }]),
             };
+        case 'team_needs_person': {
+            const why = (e.auto_reasons ?? []).filter((r) => typeof r === 'string' && r.trim());
+            return {
+                subject: `Claim needs you: ${listing}`,
+                html: page([{
+                    heading: 'The automatic check could not approve this claim',
+                    paragraphs: [
+                        `Listing: ${listing}${e.provider_city ? ` (${e.provider_city}${e.provider_country ? `, ${e.provider_country}` : ''})` : ''}`,
+                        `Claimant: ${name || 'no name given'} · ${e.claimant_role ?? 'role not given'} · ${e.claimant_email ?? 'unknown account'}`,
+                        ...(why.length ? ['Why it was left to a person:'] : []),
+                    ],
+                    quote: why.length ? why.map((r) => `• ${r}`).join('\n') : undefined,
+                    after: ['Nothing has changed on the listing, and the doctor knows a person is checking. Check the ID and the licence, confirm with the clinic, then decide. Do not forward ID documents by e-mail.'],
+                    button: { label: 'Open the Claims queue', href: `${site}/admin?tab=claims` },
+                }]),
+            };
+        }
         case 'claimant_rejected': {
             // "The reason:" introduces the reviewer's note, so the note comes right after it and the
             // 30-day line after the note. Without a note, the sentence ends instead of pointing at nothing.
@@ -454,7 +476,7 @@ export async function drain(cfg: Cfg): Promise<{ sent: number; failed: number; s
     let sent = 0, failed = 0, skipped = 0;
     for (const e of rows ?? []) {
         const { subject, html } = renderEmail(e, cfg.site);
-        const toTeam = e.kind === 'team_new_claim' || e.kind === 'team_auto_approved';
+        const toTeam = e.kind.startsWith('team_');
         const recipients = toTeam ? cfg.team : (e.claimant_email ? [e.claimant_email.toLowerCase()] : []);
         if (recipients.length === 0) {
             skipped++;
@@ -479,7 +501,7 @@ export async function drain(cfg: Cfg): Promise<{ sent: number; failed: number; s
 export interface PendingDigest {
     needs_info: number;
     pending: { claim_id: string; provider_name: string; city: string | null; country: string | null; legal_name: string | null;
-        claimant_role: string | null; submitted_at: string | null; waiting_days: number; rules: 'approve' | 'hold' | null }[];
+        claimant_role: string | null; submitted_at: string | null; waiting_days: number; rules: 'approve' | 'hold' | null; rule_reasons?: string[] | null }[];
 }
 
 /** The daily team e-mail: every claim waiting for a person, oldest first. No addresses, ID numbers or documents. Exported for the self-test. */
@@ -488,7 +510,7 @@ export function renderPendingDigest(d: PendingDigest, site: string): { subject: 
     const line = (c: PendingDigest['pending'][number]) =>
         `${c.provider_name}${c.city ? ` (${c.city})` : ''} · ${c.legal_name || 'no name given'} · ${c.claimant_role ?? 'role not given'} · `
         + `waiting ${c.waiting_days === 0 ? 'since today' : `${c.waiting_days} day${c.waiting_days === 1 ? '' : 's'}`}`
-        + (c.rules === 'approve' ? ' · rules: would approve' : c.rules === 'hold' ? ' · rules: held' : '');
+        + (c.rules === 'approve' ? ' · rules: would approve' : c.rules === 'hold' ? ` · rules: held${c.rule_reasons?.length ? ` (${c.rule_reasons.join('; ')})` : ''}` : '');
     const oldest = Math.max(0, ...d.pending.map((c) => c.waiting_days));
     return {
         subject: `MedSociety: ${n} claim${n === 1 ? '' : 's'} waiting for review${oldest >= 2 ? ` (oldest ${oldest} days)` : ''}`,
@@ -520,25 +542,29 @@ export async function pendingReminder(cfg: Cfg): Promise<{ pending: number; sent
 
 // ── Auto-approval (ADR 0024, migration 0081) ────────────────────────────────
 
-export interface AutoOutcome { mode: AutoMode; evaluated: number; approved: number; held: number; notApplied: number; errors: number; documentsRead?: number }
+export interface AutoOutcome { mode: AutoMode; evaluated: number; approved: number; held: number; notApplied: number; errors: number; documentsRead?: number; /** Not started: out of time, judged on the next run. */ left?: number }
 
 /**
  * Judges pending claims not yet judged in this mode with the rules in
  * shared/claimRules.ts and records each verdict. In "on" mode the database
  * applies an approval (re-checking state and the daily cap) and queues the
  * approval e-mail, which the drain right after sends. Off: does nothing.
- * Never throws for one bad claim; the next run picks it up again.
+ * Never throws for one bad claim; the next run picks it up again. Starts no
+ * new claim after `budgetMs`, so the e-mails behind it still go out in this
+ * run; what is left is judged on the next one.
  *
  * With CLAIM_DOC_READ=on the `idcheck` rule applies too. The documents are
  * read only for a claim that passes every other rule; any other claim is held
  * with "Documents were not read", and so is every claim if ANTHROPIC_API_KEY
  * is missing.
  */
-export async function autoApprove(cfg: Cfg): Promise<AutoOutcome> {
+export async function autoApprove(cfg: Cfg, budgetMs = 20_000): Promise<AutoOutcome> {
+    const until = Date.now() + budgetMs;
     const out: AutoOutcome = { mode: cfg.auto, evaluated: 0, approved: 0, held: 0, notApplied: 0, errors: 0 };
     if (cfg.auto === 'off') return out;
     const rows = await rpc<{ claim_id: string; submitted_at: string | null }[]>(cfg, 'claim_auto_candidates', { p_mode: cfg.auto, p_limit: BATCH });
     for (const row of rows ?? []) {
+        if (Date.now() >= until) { out.left = (out.left ?? 0) + 1; continue; }
         try {
             const facts = await rpc<ClaimFacts | null>(cfg, 'claim_auto_facts', { p_claim: row.claim_id });
             if (!facts) continue;
@@ -685,7 +711,7 @@ export async function drainDoctorRequests(cfg: Cfg): Promise<{ sent: number; fai
 }
 
 export default async function handler(req: Req, res: Res) {
-    const cfg = config();
+    const cfg = claimConfig();
     const job = Array.isArray(req.query?.job) ? req.query?.job[0] : req.query?.job;
     if (!cfg.url || !cfg.key || (!cfg.pit && job !== 'cleanup')) {
         console.error('claim-notify: missing VITE_SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY or GHL_PIT_MEDSOCIETY');

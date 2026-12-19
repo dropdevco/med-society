@@ -385,7 +385,7 @@ function AutoSection({ id, decisions, status, onChanged }: { id: string; decisio
             ))}
             {live && status === 'approved' && (
                 <div className="adm-decide">
-                    <p className="adm-fb-why">No person has checked the photo ID on this claim. Open the documents above, then mark it audited, or undo it.</p>
+                    <p className="adm-fb-why">No person has checked the photo ID on this claim. Open the documents above, then mark it audited, or undo it. Undoing also removes everyone this owner added, their open invitations and any clinic links made since.</p>
                     <textarea className="adm-input adm-input-lg" rows={2} placeholder="Why you are undoing it (internal, required to undo)" value={reason} onChange={(e) => setReason(e.target.value)} />
                     {error && <p className="adm-err" role="alert">{error}</p>}
                     <div className="adm-fb-acts">
