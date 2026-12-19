@@ -51,7 +51,7 @@ UnoTV); the June 2025 member list (Diario Tijuana). Counts differ by outlet, so 
 - The current certified list, a photo of each center with permission.
 - The criteria, fee and validity of the seal.
 - Membership requirements and fee.
-- Whether "Certified" can be shown as a badge. It must not reuse "Verified" (ADR 0005 is open).
+- Whether "Certified" can be shown as a badge. It must not reuse "Verified", which means a person checked a doctor's licence (ADR 0005).
 
 ## Not built yet
 Membership form storing to Supabase, report form (currently `mailto:`), privacy notice,
