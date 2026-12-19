@@ -326,7 +326,7 @@ questions: what depends on the `Provider` type (`src/types/provider.ts`, the hig
 Plan streams E (verification) and J (organization badges), owned by Emilio. Recurring reads of outside directories (hospitals, consejos, colegios, regulators) live in `scripts/sources/`, separate from the Doctoralia importer, and run as one Docker image (`docker compose run --rm sources --source=<slug>`).
 
 - Roadmap and phase status: [`docs/roadmap/verification-and-badges.md`](docs/roadmap/verification-and-badges.md)
-- Decisions: [`docs/adr/`](docs/adr/README.md), including the open "Verified" conflict (0005)
+- Decisions: [`docs/adr/`](docs/adr/README.md), including what "Verified" means (0005, accepted 18 Dec 2026, partly built)
 - Which sources we may read, and on what basis: [`docs/sources/README.md`](docs/sources/README.md)
 - How to run or add a source: [`scripts/sources/README.md`](scripts/sources/README.md)
 

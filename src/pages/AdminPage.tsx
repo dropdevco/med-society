@@ -17,6 +17,7 @@ import { fetchDoctorRequests } from '../lib/addDoctor';
 import { HotelsPanel } from '../components/admin/HotelsPanel';
 import { TripActivitiesPanel, TripRequestsPanel } from '../components/admin/TripsAdminPanel';
 import { InquiryQueuePanel } from '../components/admin/InquiryQueuePanel';
+import { PilotScoreboard } from '../components/admin/PilotScoreboard';
 import { fetchInquiryQueue } from '../lib/inquiryQueue';
 import { queueCounts, type QueueCounts } from '../utils/inquiryQueue';
 import { SEGMENTS, SEGMENT_LABEL, regionName } from '../components/admin/labels';
@@ -192,6 +193,8 @@ function Overview({ forms, site, feedback, claimsPending, doctorsToCheck, inquir
                     <ul className="adm-attn">{attention.map((a) => <li key={a}>{a}</li>)}</ul>
                 </Card>
             )}
+
+            <PilotScoreboard load={fetchInquiryQueue} />
 
             <div className="adm-grid2">
                 <Card title="Form visits and submissions" hint="last 90 days">

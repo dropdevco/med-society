@@ -2,6 +2,7 @@ import { useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { ReviewItem } from '../../types/review';
 import { IconStar, IconChevronLeft, IconChevronRight } from '../icons/Icons';
+import { GOOGLE_ATTRIBUTION_TEXT, GOOGLE_MAPS_MARK, attributionLang, googleAuthorUrl, hasGoogleReview } from '../../utils/googleAttribution';
 
 interface ReviewCarouselProps {
     reviews: ReviewItem[];
@@ -9,7 +10,8 @@ interface ReviewCarouselProps {
 }
 
 export function ReviewCarousel({ reviews, loading }: ReviewCarouselProps) {
-    const { t } = useTranslation();
+    const { t, i18n } = useTranslation();
+    const lang = attributionLang(i18n.language);
     const scrollRef = useRef<HTMLDivElement>(null);
     const [canScrollLeft, setCanScrollLeft] = useState(false);
     const [canScrollRight, setCanScrollRight] = useState(true);
@@ -64,6 +66,12 @@ export function ReviewCarousel({ reviews, loading }: ReviewCarouselProps) {
                 )}
             </div>
 
+            {hasGoogleReview(reviews) && (
+                <p data-google-note style={{ fontSize: '0.75rem', color: 'var(--gray-500)', margin: '-0.35rem 0 0' }}>
+                    {GOOGLE_ATTRIBUTION_TEXT[lang].note}
+                </p>
+            )}
+
             <div
                 ref={scrollRef}
                 onScroll={updateScrollButtons}
@@ -80,7 +88,7 @@ export function ReviewCarousel({ reviews, loading }: ReviewCarouselProps) {
                 }}
             >
                 {reviews.map((review, idx) => (
-                    <ReviewCard key={idx} review={review} />
+                    <ReviewCard key={idx} review={review} lang={lang} />
                 ))}
             </div>
         </div>
@@ -105,10 +113,11 @@ function SectionHeading({ children }: { children: React.ReactNode }) {
 }
 
 /* ── Individual review card ───────────────────────────────────────────── */
-function ReviewCard({ review }: { review: ReviewItem }) {
+function ReviewCard({ review, lang }: { review: ReviewItem; lang: 'en' | 'es' }) {
     const { t } = useTranslation();
     const [expanded, setExpanded] = useState(false);
     const isLong = review.text.length > 120;
+    const authorUrl = googleAuthorUrl(review);
 
     return (
         <div
@@ -161,7 +170,17 @@ function ReviewCard({ review }: { review: ReviewItem }) {
                             whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis',
                         }}
                     >
-                        {review.author_name}
+                        {authorUrl ? (
+                            <a
+                                href={authorUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                aria-label={`${GOOGLE_ATTRIBUTION_TEXT[lang].authorLink} ${review.author_name}`}
+                                style={{ color: 'inherit', textDecoration: 'underline', textDecorationColor: 'var(--border-strong)' }}
+                            >
+                                {review.author_name}
+                            </a>
+                        ) : review.author_name}
                     </div>
                     <div style={{ fontSize: '0.72rem', color: 'var(--gray-500)' }}>
                         {review.relative_time_description}
@@ -169,16 +188,27 @@ function ReviewCard({ review }: { review: ReviewItem }) {
                 </div>
             </div>
 
-            {/* Stars */}
-            <div style={{ display: 'flex', gap: '2px' }} aria-label={`${review.rating} / 5`}>
-                {Array.from({ length: 5 }).map((_, i) => (
-                    <IconStar
-                        key={i}
-                        size={13}
-                        filled={i < review.rating}
-                        style={{ color: i < review.rating ? 'var(--star)' : 'var(--gray-700)' }}
-                    />
-                ))}
+            {/* Stars, and the Google Maps mark on reviews that come from Google */}
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.5rem' }}>
+                <div style={{ display: 'flex', gap: '2px' }} aria-label={`${review.rating} / 5`}>
+                    {Array.from({ length: 5 }).map((_, i) => (
+                        <IconStar
+                            key={i}
+                            size={13}
+                            filled={i < review.rating}
+                            style={{ color: i < review.rating ? 'var(--star)' : 'var(--gray-700)' }}
+                        />
+                    ))}
+                </div>
+                {review.source === 'google' && (
+                    <span
+                        data-google-mark
+                        translate="no"
+                        style={{ fontSize: '0.7rem', fontWeight: 600, color: 'var(--gray-500)', whiteSpace: 'nowrap' }}
+                    >
+                        {GOOGLE_MAPS_MARK}
+                    </span>
+                )}
             </div>
 
             <p
