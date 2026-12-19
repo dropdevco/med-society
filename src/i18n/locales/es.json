@@ -753,6 +753,8 @@
     "fieldName": "Nombre de la clínica o del profesional",
     "fieldPhone": "Teléfono",
     "fieldEmail": "Correo",
+    "contactOwnerOnly": "Solo un propietario de este perfil puede cambiar su teléfono y correo.",
+    "contactDoctorOwns": "Este médico ya reclamó su perfil, así que su teléfono y correo los cambia él. Deshaz esos dos cambios para guardar lo demás.",
     "fieldWebsite": "Sitio web",
     "fieldAddress": "Dirección",
     "fieldAddressHint": "Aparece en tu perfil. Cambiarla no mueve tu pin en el mapa.",
@@ -932,6 +934,7 @@
     "gateNote": "Una cuenta gratis nos permite contactarte con seguridad y evita el spam a las clínicas. Guardamos tu mensaje mientras te registras.",
     "welcomeBack": "Iniciaste sesión como {{email}}. Tu mensaje está listo: revisa tus datos y envíalo.",
     "errorAuth": "Tu sesión terminó. Inicia sesión de nuevo y tu mensaje seguirá aquí.",
+    "errorUnconfirmed": "Primero confirma tu correo: abre el enlace que te enviamos y vuelve a enviarlo. Tu mensaje seguirá aquí.",
     "startersLabel": "Preguntas rápidas",
     "starterPrices": "Precios",
     "starterPricesText": "¿Cuánto cuesta una primera consulta?",
@@ -1092,40 +1095,6 @@
       "gateClaim": "Busca y reclama tu perfil",
       "gateSignIn": "¿Ya estás verificado? Inicia sesión",
       "gatePatients": "¿Buscas respuestas como paciente? Pregunta al Doctor"
-    }
-  },
-  "feedback": {
-    "open": "Comentarios",
-    "openLabel": "Enviar comentarios",
-    "title": "Enviar comentarios",
-    "close": "Cerrar",
-    "kindLabel": "¿Sobre qué es?",
-    "kinds": {
-      "bug": "Algo no funciona",
-      "content": "Información incorrecta",
-      "idea": "Una idea",
-      "other": "Otra cosa"
-    },
-    "messageLabel": "Cuéntanos qué pasó",
-    "placeholder": {
-      "bug": "¿Qué intentaste y qué pasó en su lugar?",
-      "content": "¿Qué está mal y qué debería decir?",
-      "idea": "¿Qué haría que MedSociety te sirviera más?",
-      "other": "Cuéntanos lo que quieras."
-    },
-    "emailLabel": "Correo (opcional, solo si quieres una respuesta)",
-    "privacy": "Por favor, no incluyas datos médicos ni otra información de salud personal.",
-    "send": "Enviar",
-    "sending": "Enviando…",
-    "thanks": "Gracias, lo recibimos.",
-    "thanksSub": "Nuestro equipo revisa cada reporte.",
-    "done": "Listo",
-    "errors": {
-      "generic": "No pudimos enviarlo. Inténtalo de nuevo en un momento.",
-      "tooMany": "Ya enviaste varios reportes. Inténtalo más tarde.",
-      "tooShort": "Escribe un poco más (al menos 5 caracteres).",
-      "tooLong": "Es demasiado largo. Usa menos de 2000 caracteres.",
-      "badEmail": "Ese correo no parece válido."
     }
   },
   "analytics": {
@@ -1343,6 +1312,8 @@
     "joined": "Ahora apareces en esta clínica",
     "declined": "Rechazada",
     "letClinicEdit": "Permitir que el equipo de la clínica edite mi perfil",
+    "ownerAccepts": "Un propietario de este perfil puede aceptar.",
+    "ownerLetsEdit": "Solo un propietario de este perfil puede dejar que una clínica lo edite.",
     "managedSaved": "Guardado",
     "leaveClinic": "Salir",
     "leftClinic": "Saliste de esta clínica",
@@ -1369,10 +1340,12 @@
       "listing_not_found": "Ese perfil no está disponible.",
       "too_many_practitioners": "Esta clínica llegó al límite de médicos.",
       "clinic_not_live": "Podrás agregar perfiles nuevos cuando el perfil de tu clínica esté publicado.",
+      "clinic_not_published": "Esta clínica no está publicada en este momento, así que no puede editar tu perfil.",
       "bad_name": "Escribe el nombre completo (al menos 3 letras).",
       "owner_only": "Solo un propietario puede hacer eso.",
       "bad_kind": "Elige clínica o médico individual.",
       "kind_locked": "Nuestro equipo define el tipo de este perfil. Escríbenos para cambiarlo.",
+      "not_doctor_listing": "Solo el perfil propio de un médico puede dejar que una clínica lo edite, no el de una clínica.",
       "not_configured": "Algo falló de nuestro lado. Intenta más tarde."
     },
     "inviteDoctorHint": "Confirmará su identidad (identificación y cédula o NPI) antes de que el perfil sea suyo. Nuestro equipo lo revisa a mano.",
@@ -2077,5 +2050,607 @@
     "oauthDeny": "No permitir",
     "oauthBad": "Este enlace venció o no es válido. Empieza otra vez desde tu asistente de IA.",
     "oauthLoading": "Revisando la solicitud…"
+  },
+  "messaging": {
+    "summaryNow": {
+      "startedOn": "empezó el {{date}}",
+      "views": "Vista del resumen",
+      "view": {
+        "now": "Ahora",
+        "history": "Historial"
+      },
+      "since": "Desde {{date}}",
+      "lastChecked_one": "Revisado por última vez hace {{count}} mes.",
+      "lastChecked_other": "Revisado por última vez hace {{count}} meses.",
+      "stillTaking": "¿Lo sigue tomando?",
+      "stillTrue": "Sí, sigue igual",
+      "bringBack": "Reactivar",
+      "bringBackTitle": "Reactivar esta entrada",
+      "withdraw": "Retirar",
+      "withdrawPrompt": "¿Retirar «{{entry}}»? Úsalo cuando se anotó por error y nunca fue cierto. Sale del resumen y queda en el historial.",
+      "withdrawReason": "Motivo (opcional)",
+      "sinceLabel": "¿Desde cuándo? (opcional)",
+      "sinceHint": "Con el mes y el año basta. Si se deja vacío, el resumen muestra el día en que se anotó.",
+      "sinceIncomplete": "Elige un mes y un año, no posteriores a este mes, o deja ambos vacíos.",
+      "earlierAssessments_one": "{{count}} valoración anterior",
+      "earlierAssessments_other": "{{count}} valoraciones anteriores",
+      "endedOn": "terminó en {{date}}",
+      "filterSections": "Mostrar una sección",
+      "allSections": "Todas las secciones",
+      "history": {
+        "added": "Agregado",
+        "corrected": "Corregido",
+        "withdrew": "Retirado",
+        "broughtBack": "Reactivado"
+      },
+      "historyNote": "Cada cambio, del más reciente al más antiguo. Busca un medicamento o síntoma para ver cuándo empezó y terminó. Nada se edita ni se borra: una corrección, un fin o una reactivación es una línea nueva.",
+      "searchHistory": "Buscar en el historial",
+      "noHistoryMatch": "Nada en el historial coincide con «{{q}}»."
+    },
+    "summaryEnd": {
+      "verb": {
+        "medication": "Suspendido",
+        "symptom": "Resuelto",
+        "reason": "Hecho",
+        "logistics": "Hecho"
+      },
+      "title": {
+        "medication": "Marcar como suspendido",
+        "symptom": "Marcar como resuelto",
+        "reason": "Marcar como hecho",
+        "logistics": "Marcar como hecho"
+      },
+      "when": {
+        "medication": "¿Cuándo dejó {{patient}} de tomarlo?",
+        "symptom": "¿Cuándo desapareció?",
+        "reason": "¿Cuándo se terminó?",
+        "logistics": "¿Cuándo se terminó?"
+      },
+      "confirm": {
+        "medication": "Marcar suspendido",
+        "symptom": "Marcar resuelto",
+        "reason": "Marcar hecho",
+        "logistics": "Marcar hecho"
+      },
+      "after": {
+        "medication": "Sale de Ahora. Nada se borra: el historial guarda cuándo empezó y terminó, y desde ahí puedes reactivarlo.",
+        "symptom": "Sale de Ahora. Nada se borra: el historial guarda cuándo empezó y terminó, y desde ahí puedes reactivarlo.",
+        "reason": "Sale de Ahora. Nada se borra: el historial guarda cuándo empezó y terminó, y desde ahí puedes reactivarlo.",
+        "logistics": "Sale de Ahora. Nada se borra: el historial guarda cuándo empezó y terminó, y desde ahí puedes reactivarlo."
+      },
+      "historyVerb": {
+        "medication": "Suspendido",
+        "symptom": "Resuelto",
+        "reason": "Hecho",
+        "logistics": "Hecho"
+      },
+      "month": "Mes",
+      "year": "Año",
+      "unsure": "Basta con el mes y el año. Si no lo sabes con certeza, deja este mes.",
+      "note": "Nota (opcional)"
+    },
+    "title": "Mensajes",
+    "searchPatients": "Buscar pacientes",
+    "clearSearch": "Borrar la búsqueda",
+    "searchAll": "Buscando en todas las conversaciones, incluidas las resueltas y archivadas.",
+    "noMatches": "Ningún paciente coincide con “{{q}}”.",
+    "takeOff": "Quitar",
+    "scope": {
+      "label": "Qué pacientes",
+      "mine": "Mis pacientes",
+      "all": "Todos los pacientes",
+      "emptyMine": "Todavía no tienes pacientes aquí. En Todos los pacientes ves a todos los de la clínica."
+    },
+    "take": "Atender a este paciente",
+    "takeHint": "Eres médico de esta clínica, pero no estás en el equipo de atención de {{patient}}. Atiéndelo, o simplemente escríbele: escribir te agrega.",
+    "takeDone": "Estás en el equipo de atención de {{patient}}.",
+    "patientButton": "Paciente",
+    "moreActions": "Más acciones",
+    "closePanel": "Cerrar el panel del paciente",
+    "moreViews": "Más vistas",
+    "more": "Más",
+    "inbox": "Bandeja",
+    "views": "Vistas",
+    "loading": "Cargando…",
+    "loadFailed": "No se pudieron cargar los mensajes. Inténtalo de nuevo en un momento.",
+    "unavailable": {
+      "title": "Los mensajes no están disponibles por el momento",
+      "body": "Tus conversaciones están a salvo. Vuelve a intentarlo en un rato: esta página lo revisa sola y vuelve en cuanto regresen los mensajes.",
+      "box": "Lo que escribas se queda aquí, y podrás enviarlo cuando vuelvan los mensajes."
+    },
+    "dev": {
+      "tag": "Dev",
+      "note": "Los mensajes se quedan en esta computadora"
+    },
+    "signInFirst": "Inicia sesión para ver tus mensajes.",
+    "confirmFirst": "Primero confirma tu correo: abre el enlace que te enviamos y regresa aquí.",
+    "pickOne": "Elige una conversación para leerla.",
+    "notFound": "Esta conversación no existe o no puedes verla.",
+    "back": "Volver a mensajes",
+    "you": "Tú",
+    "frontDesk": "Recepción",
+    "whoReads": "Leen esta conversación la recepción y los médicos de la clínica.",
+    "withDoctors": "Recepción y {{names}}",
+    "aClinic": "La clínica",
+    "aDoctor": "Un médico",
+    "noMessages": "Aún sin mensajes",
+    "removedMessage": "Mensaje eliminado",
+    "unread": "{{count}} sin leer",
+    "unreadMenu_one": "{{count}} conversación con mensajes sin leer",
+    "unreadMenu_other": "{{count}} conversaciones con mensajes sin leer",
+    "showMore": "Mostrar más conversaciones",
+    "showMoreFull": "Se muestran las {{count}} más recientes. Busca por nombre del paciente para encontrar las anteriores.",
+    "showMoreFullPatient": "Se muestran tus {{count}} conversaciones más recientes.",
+    "aColleague": "Alguien del equipo",
+    "alerts": {
+      "title": "Avisos",
+      "intro": "Cuando algo está esperando, enviamos un aviso breve a estos números y correos. Nunca incluye el mensaje, el nombre del paciente ni quién escribió.",
+      "teamOnly": "Los avisos son para el equipo de una clínica y sus médicos.",
+      "notSending": "Los avisos se están registrando aquí, pero aún no se envían.",
+      "testing": "Modo de prueba: no se envía nada a los números y correos de esta lista. Los avisos van al destinatario de prueba, y un tipo sin destinatario de prueba no se envía.",
+      "sent": "Enviado",
+      "sentTest": "Enviado al destinatario de prueba",
+      "recorded": "Registrado, no enviado",
+      "notSent": {
+        "no_whatsapp_template": "No enviado: aún no hay plantilla de WhatsApp",
+        "no_test_recipient": "No enviado: no hay destinatario de prueba para este tipo",
+        "token": "No enviado: GHL no aceptó el token",
+        "other": "No enviado ({{code}})"
+      },
+      "frontDesk": "Recepción",
+      "yours": "Tus avisos",
+      "frontDeskHelp": "Todos los de esta lista reciben aviso cuando un paciente escribe sin pedir a un médico en particular, o cuando alguien pide a recepción. Para un mensaje marcado urgente, solo reciben aviso los contactos marcados con \"Avisos urgentes\", o todos si no hay ninguno marcado.",
+      "yoursHelp": "Aquí recibes aviso cuando te agregan al equipo de atención de un paciente, o cuando alguien te pide en una conversación.",
+      "kind": "Teléfono o correo",
+      "channel": { "phone": "Teléfono", "email": "Correo" },
+      "none": "Aún no hay nada agregado.",
+      "fallbackListing": "Hasta que agregues uno, los avisos van a los del perfil: {{list}}.",
+      "fallbackClinic": "Hasta que agregues uno, tus avisos van a la recepción de la clínica, porque tu perfil no tiene teléfono ni correo.",
+      "fallbackNone": "Este perfil tampoco tiene teléfono ni correo, así que nadie recibe aviso. Agrega uno.",
+      "valuePhone": "Número de teléfono, con código de país",
+      "valueEmail": "Correo electrónico",
+      "label": "¿De quién es? (opcional)",
+      "add": "Agregar",
+      "remove": "Quitar",
+      "urgentToggle": "Avisos urgentes",
+      "urgentSome": "Solo los contactos marcados con \"Avisos urgentes\" reciben aviso de un mensaje marcado urgente.",
+      "urgentNone": "Ningún contacto está marcado para avisos urgentes, así que todos reciben aviso de un mensaje marcado urgente.",
+      "confirmRemove": "¿Dejar de enviar avisos a {{value}}?",
+      "badPhone": "Eso no parece un número de teléfono. Usa dígitos, con el código de país si lo tienes.",
+      "badEmail": "Eso no parece un correo electrónico.",
+      "already": "Ese ya está en la lista.",
+      "tooMany": "La lista está llena (10). Quita uno primero.",
+      "recent": "Últimos avisos",
+      "noRecent": "Aún no hay avisos.",
+      "reason": {
+        "patient_wrote": "Un paciente espera respuesta",
+        "mentioned": "Alguien te pidió",
+        "connected": "Te agregaron al equipo de atención de un paciente",
+        "urgent": "Se marcó un mensaje como urgente",
+        "clinic_wrote": "La clínica respondió"
+      },
+      "forDoctor": "para {{doctor}}",
+      "to": "a {{to}}",
+      "source": {
+        "settings": "de esta lista",
+        "listing": "los del perfil",
+        "clinic": "la lista de la clínica, porque el médico no tiene",
+        "account": "correo de la cuenta"
+      },
+      "opened": "Abierto",
+      "waiting": "Sin abrir"
+    },
+    "typing_one": "{{names}} está escribiendo…",
+    "typing_other": "{{names}} están escribiendo…",
+    "needsReply": "Por responder",
+    "needsFirstReply": "Por responder · primer mensaje",
+    "waitingOn": "Esperando a {{who}} · {{hours}} h",
+    "waitingOnShort": "Esperando a {{who}}",
+    "view": {
+      "all": "Todas",
+      "needs_reply": "Por responder",
+      "closed": "Cerradas"
+    },
+    "empty": {
+      "all": "No hay conversaciones abiertas. Las cerradas están en Más.",
+      "needs_reply": "Nada espera respuesta.",
+      "closed": "Todavía no hay nada cerrado.",
+      "patient": "Aún no tienes mensajes. Escribe a una clínica desde su página."
+    },
+    "stepOff": "Dejar a este paciente",
+    "confirmDisconnect": "¿Quitar a {{doctor}} del equipo de atención de {{patient}}? {{doctor}} ya no recibe avisos de los mensajes de {{patient}}, pero como médico de la clínica puede seguir abriendo la conversación.",
+    "confirmStepOff": "¿Salir del equipo de atención de {{patient}}? Deja de aparecer en Mis pacientes y ya no te avisamos de sus mensajes. Puedes seguir abriéndolos en Todos los pacientes.",
+    "event": {
+      "connected": "{{doctor}} se unió a la conversación",
+      "youJoined": "Te uniste a la conversación",
+      "addedByYou": "Agregaste a {{doctor}} a la conversación",
+      "addedBackByYou": "Volviste a agregar a {{doctor}} a la conversación",
+      "disconnected": "{{doctor}} dejó la conversación",
+      "takenOffByYou": "Quitaste a {{doctor}} de la conversación",
+      "youSteppedOff": "Saliste de la atención de este paciente",
+      "reconnected": "{{doctor}} volvió a la conversación",
+      "youRejoined": "Volviste a la conversación",
+      "reopened": "Reabierta",
+      "reopened_byYou": "Reabriste la conversación",
+      "closed_finished": "Cerrada: atención terminada",
+      "closed_finished_byYou": "La cerraste: atención terminada",
+      "closed_not_a_fit": "Cerrada: no es buen candidato",
+      "closed_not_a_fit_byYou": "La cerraste: no es buen candidato",
+      "closed_no_response": "Se cerró sola: el paciente no respondió en 30 días",
+      "flagged": "Se marcó un mensaje como urgente",
+      "flagged_byYou": "Marcaste un mensaje como urgente",
+      "unflagged": "Un mensaje urgente se marcó como resuelto",
+      "unflagged_byYou": "Marcaste como resuelto un mensaje urgente",
+      "ask_done": "Marcado como hecho: lo que se le pidió a {{who}}",
+      "ask_done_byYou": "Marcaste como hecho lo que se le pidió a {{who}}"
+    },
+    "aboutDoctor": "Sobre {{doctor}}",
+    "sending": "Enviando…",
+    "notSent": "No enviado.",
+    "writeTo": "Escribe a {{who}}",
+    "replyTo": "Responder a {{who}}",
+    "send": "Enviar",
+    "takeBack": {
+      "do": "Deshacer envío",
+      "confirm": "¿Deshacer el envío de este mensaje? Todos en la conversación verán que se eliminó un mensaje.",
+      "tooLate": "Solo puedes deshacer el envío en los primeros 10 minutos.",
+      "inSummary": "La clínica ya añadió este mensaje a tu resumen, así que no puede retirarse. Escríbeles si algo no es correcto."
+    },
+    "note": {
+      "tag": "Nota del equipo · {{patient}} no la ve",
+      "short": "Nota del equipo",
+      "panelHead": "Notas del equipo",
+      "writeOne": "Escribir una nota del equipo",
+      "placeholder": "Nota para tu equipo. {{patient}} no la verá.",
+      "send": "Agregar la nota",
+      "composeNote": "Solo el equipo de la clínica y sus médicos ven las notas. {{patient}} no recibe aviso.",
+      "added": "Nota agregada. Aparece en la conversación, marcada como nota del equipo.",
+      "failed": "La nota no se agregó. Inténtalo de nuevo."
+    },
+    "ask": {
+      "label": "Avisar a:",
+      "alerted": "Le avisaremos a {{names}}."
+    },
+    "careTeam": {
+      "frontDeskNote": "Lee y responde toda la conversación"
+    },
+    "cite": {
+      "add": "Agregar al resumen",
+      "title": "Agregar al resumen",
+      "noteLabel": "Tu nota (opcional)",
+      "goTo": "Ir a este mensaje en la conversación",
+      "cannot": "Ese mensaje no se puede agregar: puede que se haya deshecho su envío."
+    },
+    "close": {
+      "reopen": "Reabrir",
+      "do": {
+        "finished": "Cerrar: atención terminada",
+        "not_a_fit": "Cerrar: no es buen candidato"
+      },
+      "confirm": {
+        "finished": "¿Cerrar la conversación con {{patient}} como atención terminada? Sale de tus listas abiertas y se vuelve a abrir si {{patient}} escribe. {{patient}} no recibe aviso.",
+        "not_a_fit": "¿Cerrar la conversación con {{patient}} como no es buen candidato? Sale de tus listas abiertas y se vuelve a abrir si {{patient}} escribe. {{patient}} no recibe aviso."
+      },
+      "status": {
+        "finished": "Cerrada: atención terminada",
+        "not_a_fit": "Cerrada: no es buen candidato",
+        "no_response": "Cerrada: sin respuesta"
+      }
+    },
+    "urgent": {
+      "tag": "Urgente",
+      "do": "Marcar urgente",
+      "clear": "Quitar urgente",
+      "confirm": "¿Marcar este mensaje de {{patient}} como urgente? Los contactos de urgencia de la clínica reciben aviso de inmediato (el aviso nunca incluye el mensaje). {{patient}} no recibe aviso.",
+      "bar_one": "El mensaje de {{patient}} de las {{time}} está marcado como urgente.",
+      "bar_other": "{{count}} mensajes de {{patient}} están marcados como urgentes, el primero de las {{time}}.",
+      "goTo": "Ir al mensaje",
+      "resolve": "Marcar resuelto",
+      "resolveConfirm": "¿Marcar como resuelto lo urgente con {{patient}}? La marca de urgente se quita de todos los mensajes aquí y la conversación deja de ir primero en las listas. Queda en el historial. {{patient}} no recibe aviso."
+    },
+    "asked": {
+      "byDoctor": "{{doctor}} te pidió aquí · {{hours}} h",
+      "byFrontDesk": "Recepción te pidió aquí · {{hours}} h",
+      "pill": "{{doctor}} te pidió",
+      "pillFrontDesk": "Recepción te pidió",
+      "done": "Marcar como hecho",
+      "youAsked": "Le pediste a {{who}} · {{hours}} h"
+    },
+    "quick": {
+      "label": "Sugerencias",
+      "careDone": "Todos los motivos del resumen están marcados como hechos:",
+      "quiet_one": "Sin respuesta desde hace {{count}} día:",
+      "quiet_other": "Sin respuesta desde hace {{count}} días:",
+      "followUp": "Dar seguimiento",
+      "followUpDraft": "Hola, {{name}}: solo queremos saber cómo vas. ¿Tienes alguna pregunta o te gustaría agendar una fecha? Estamos para ayudarte.",
+      "followUpDue": "Dar seguimiento a {{patient}}",
+      "noResponse_one": "Sin respuesta · {{count}} día",
+      "noResponse_other": "Sin respuesta · {{count}} días"
+    },
+    "hint": {
+      "check": "Un médico confirma que es correcto a día de hoy. Revisarlo más adelante indica que sigue siendo cierto.",
+      "edit": "Corrige la redacción. La versión anterior queda en el Historial.",
+      "end": "Fue cierto y terminó (se trató, dejó de tomarlo, se hizo). Pasa al Historial con el mes en que terminó.",
+      "withdraw": "Se escribió por error y nunca fue cierto."
+    },
+    "composeNotePatient": "Tus mensajes se quedan en MedSociety. El aviso que recibe la clínica nunca incluye tus palabras. No envíes números de tarjeta ni contraseñas.",
+    "emergency": "¿Es una emergencia médica? Llama al 911 ahora. Estos mensajes no se atienden las 24 horas.",
+    "composeNoteClinic": "{{patient}} recibe un aviso de que respondiste, nunca el texto.",
+    "cannotReply": "No puedes escribir en esta conversación.",
+    "noAnswer": {
+      "text": "{{who}} todavía no ha respondido. Tu mensaje sigue en espera.",
+      "others": "Ver otros médicos en {{city}}",
+      "othersAnywhere": "Ver otros médicos"
+    },
+    "patientPanel": "{{patient}} en esta clínica",
+    "connectedOn": "Agregado el {{date}}",
+    "stage": {
+      "waiting_on_clinic": "Esperando a recepción",
+      "waiting_on_doctor": "Esperando a {{who}}",
+      "waiting_on_patient": "Esperando a {{patient}}",
+      "waitingOnYou": "Esperando tu respuesta"
+    },
+    "connectDoctor": "Agregar a un médico",
+    "bringColleague": "Agregar a un colega",
+    "connect": "Agregar",
+    "noDoctorsToConnect": "No hay otros médicos de esta clínica para agregar.",
+    "connectNote": "Se une al equipo de atención de este paciente y recibe un aviso.",
+    "notAtClinic": "Ese médico no trabaja en esta clínica.",
+    "actionFailed": "No se pudo. Inténtalo de nuevo.",
+    "summary": "Resumen del paciente",
+    "summaryNoAccess": "Ya no ves el resumen de este paciente.",
+    "section": {
+      "reason": "Motivo",
+      "symptom": "Síntomas",
+      "history": "Antecedentes",
+      "medication": "Medicamentos",
+      "allergy": "Alergias",
+      "assessment": "Valoración",
+      "logistics": "Logística"
+    },
+    "sectionLabel": "Sección",
+    "entryLabel": "Qué agregar",
+    "notAsked": "Aún no se ha preguntado",
+    "nothingYet": "Nada aún",
+    "noneReported": "Nada reportado",
+    "author": {
+      "you": "Tú",
+      "front_desk": "De recepción",
+      "doctor": "De un médico"
+    },
+    "checkedByDoctor": "Revisado por un médico",
+    "checkedByYou": "Revisado por ti",
+    "markChecked": "Marcar como revisado",
+    "correctEntry": "Corregir esta entrada",
+    "assessmentsHidden": "Las valoraciones médicas solo las ven los médicos y el paciente.",
+    "assessmentNote": "Las valoraciones las ven los médicos y el paciente, nunca la recepción.",
+    "add": "Agregar al resumen",
+    "addOrAssess": "Agregar al resumen o valoración",
+    "save": "Guardar",
+    "alreadyReplaced": "Alguien lo corrigió hace un momento. Recarga y corrige la versión más reciente.",
+    "checkEntry": "Revisa la entrada e inténtalo de nuevo.",
+    "greeting": "¡Hola! ¿Qué te gustaría preguntar? Nuestro equipo te responde aquí en MedSociety.",
+    "greetingDoctor": "¡Hola! Pregúntanos lo que quieras sobre una cita con {{doctor}}. Nuestro equipo te responde aquí.",
+    "doctorHint": "La recepción ve con quién quieres atenderte y puede agregarlo a tu conversación.",
+    "sendTo": "Enviar a",
+    "sendToFrontDesk": "{{clinic}} · recepción",
+    "privacy": "La recepción y los médicos de la clínica leen tu mensaje. El aviso que reciben nunca incluye tus palabras. Te avisamos por correo cuando respondan.",
+    "sentReply": "¡Gracias, {{name}}! {{clinic}} tiene tu mensaje. Te avisamos por correo cuando respondan; si nadie responde, te sugerimos otros médicos.",
+    "continue": "Continuar en Mensajes",
+    "existing": "Ya tienes una conversación con esta clínica.",
+    "open": "Abrir",
+    "idle": {
+      "warn_one": "¿Sigues ahí? Para proteger la información de los pacientes, cerraremos tu sesión en {{count}} segundo.",
+      "warn_other": "¿Sigues ahí? Para proteger la información de los pacientes, cerraremos tu sesión en {{count}} segundos.",
+      "stay": "Mantener la sesión iniciada",
+      "out": "Cerramos tu sesión tras {{minutes}} minutos sin actividad, para proteger la información de los pacientes.",
+      "signIn": "Iniciar sesión de nuevo"
+    },
+    "consent": {
+      "dialog": {
+        "title": "Antes de enviar: tu privacidad",
+        "intro": "Lo que escribes a una clínica puede incluir información sobre tu salud. La ley pide tu consentimiento expreso antes de que la guardemos.",
+        "p1": "MedSociety guarda tus mensajes y los entrega a la clínica a la que escribes. Los leen su recepción y sus médicos.",
+        "p2": "Se usan para responderte y organizar tu atención. No se usan para publicidad y nunca se venden.",
+        "p3": "Te avisamos por correo cuando una respuesta te espera. Ese correo nunca incluye la respuesta.",
+        "p4": "Puedes retirar tu consentimiento en cualquier momento desde tu página de Mensajes.",
+        "agree": "Leí el aviso de privacidad para mensajes y acepto que MedSociety guarde lo que escribo, incluida información sobre mi salud, y lo comparta con las clínicas a las que escribo y sus médicos."
+      },
+      "notice": {
+        "title": "Aviso de privacidad para mensajes",
+        "s1": {
+          "title": "Quién es responsable",
+          "body": "DROPDEV LLC, que opera como MedSociety, con domicilio en 619 E Nevada Ave, El Paso, TX 79902, Estados Unidos, es responsable de la información que aquí se describe. Este aviso cubre los mensajes entre tú y las clínicas y médicos en MedSociety. Nuestra Política de Privacidad general cubre el resto del sitio."
+        },
+        "s2": {
+          "title": "Qué guardamos",
+          "body": "El nombre que nos das, el correo de tu cuenta, los mensajes que envías y recibes, el resumen que la clínica lleva de tu caso (por qué escribiste, síntomas, antecedentes, medicamentos, alergias, la valoración de un médico y datos de viaje o de cita) y un registro de quién abrió o cambió algo de esto. Parte de esta información es sobre tu salud, que la ley considera sensible."
+        },
+        "s3": {
+          "title": "Para qué se usa",
+          "body": "Para llevar tus mensajes a la clínica y sus respuestas a ti, de modo que la clínica y sus médicos puedan responderte y organizar tu atención; para avisarte por correo que una respuesta te espera; y para mantener seguro el servicio. No se usa para publicidad y nunca se vende."
+        },
+        "s4": {
+          "title": "Quién la recibe",
+          "body": "El equipo de la clínica a la que escribes y los médicos de esa clínica. Todos leen la misma conversación contigo y el resumen de tu caso; solo los médicos ven la valoración de un médico. El equipo de la clínica también puede escribirse notas sobre tu atención que tú no ves. Las empresas que alojan el servicio y envían nuestros correos, siguiendo nuestras instrucciones: la empresa de correo recibe tu dirección, nunca tus mensajes. MedSociety está en Estados Unidos y las clínicas en México, por lo que tu información se guarda y se transfiere entre ambos países."
+        },
+        "s5": {
+          "title": "Tus derechos",
+          "body": "Puedes pedir ver la información que tenemos sobre ti, que se corrija o se elimine, y oponerte a cómo se usa (en México, tus derechos ARCO). Desde tu página de Mensajes puedes descargar una copia de tus mensajes y resúmenes, y pedir que se eliminen: se eliminan 7 días después de que lo pidas, y puedes cancelarlo hasta entonces. Solo conservamos el registro de lo que aceptaste, un registro de quién abrió o cambió tu información y, si te avisamos por correo que una clínica respondió, tu dirección de correo en el servicio que envía esos avisos. Las copias de seguridad guardan la información eliminada hasta 7 días más. Si retiras un mensaje, la clínica deja de verlo, pero sus palabras se guardan para el registro de la clínica; aparecen en tu copia, y eliminar tus mensajes las borra. Puedes retirar tu consentimiento en cualquier momento desde tu página de Mensajes: a partir de entonces no podrás enviar mensajes nuevos hasta que vuelvas a aceptar, y lo que ya enviaste permanece con las clínicas a las que escribiste salvo que pidas que se elimine. Para cualquier otra solicitud, escribe al contacto que aparece en nuestra Política de Privacidad."
+        },
+        "s6": {
+          "title": "Cambios",
+          "body": "Si este aviso cambia, te mostramos el nuevo y te pedimos aceptar de nuevo antes de tu siguiente mensaje."
+        }
+      },
+      "ui": {
+        "version": "Versión del {{date}}",
+        "policy": "Política de Privacidad general de MedSociety",
+        "backToMessages": "Volver a Mensajes",
+        "read": "Leer el aviso de privacidad para mensajes",
+        "readShort": "Leerlo",
+        "agreeSend": "Aceptar y enviar",
+        "agreeOnly": "Aceptar",
+        "notNow": "Ahora no",
+        "saving": "Guardando…",
+        "failed": "No se pudo registrar tu consentimiento. Inténtalo de nuevo.",
+        "changed": "El aviso de privacidad cambió desde que se abrió esta página. Recarga la página para leer el actual.",
+        "reload": "Recargar",
+        "lineAgreed": "Aceptaste el aviso de privacidad para mensajes el {{date}}.",
+        "lineWithdrawn": "Retiraste tu consentimiento el {{date}}. Puedes leer tus conversaciones, pero no enviar mensajes.",
+        "lineOutdated": "El aviso de privacidad para mensajes cambió. Te pediremos aceptar de nuevo antes de tu siguiente mensaje.",
+        "withdraw": "Retirar mi consentimiento",
+        "agreeAgain": "Aceptar de nuevo",
+        "confirmWithdraw": "¿Retirar tu consentimiento? No podrás enviar mensajes hasta que vuelvas a aceptar. Lo que ya enviaste permanece con las clínicas a las que escribiste.",
+        "withdrawFailed": "No se pudo registrar. Inténtalo de nuevo."
+      }
+    },
+    "rights": {
+      "download": "Descargar una copia de mis mensajes",
+      "delete": "Eliminar mis mensajes",
+      "deleteIn": "Eliminar en {{days}} días",
+      "confirmDelete": "¿Eliminar todo lo que mensajería guarda sobre ti como paciente? En {{days}} días se eliminan definitivamente tus conversaciones, mensajes y resúmenes en todas las clínicas, y las clínicas dejan de verlos. Hasta entonces puedes cancelarlo. Se conserva: el registro de tu aceptación del aviso de privacidad, el registro de quién abrió tu información, el registro de esta solicitud y, si te avisamos por correo que una clínica respondió, tu dirección de correo en el servicio que envía esos avisos.",
+      "scheduled": "Tus mensajes y resúmenes se eliminarán el {{date}}.",
+      "cancel": "Cancelar la eliminación",
+      "failed": "No funcionó. Inténtalo de nuevo."
+    },
+    "demo": {
+      "tag": "Demo",
+      "signInAs": "Entrar como",
+      "signOut": "Salir",
+      "note": "Demo local con personas inventadas. Elige quién ser.",
+      "apiDown": "La API de mensajes no está corriendo. Iníciala con: cd messaging/api && MESSAGING_DEMO=1 npm run dev"
+    },
+    "patients": {
+      "connectedDone": "Agregaste a {{doctor}}. Se le envió un aviso.",
+      "range": "{{from}}–{{to}} de {{total}}",
+      "pages": "Páginas",
+      "prev": "Página anterior",
+      "next": "Página siguiente",
+      "page": "Página {{n}}",
+      "perPage": "Por página",
+      "youSuffix": "(tú)",
+      "searchDoctors": "Buscar médicos por nombre",
+      "noDoctorMatch": "Ningún médico coincide con «{{q}}».",
+      "moreDoctors_one": "{{count}} más: escribe para acotar",
+      "moreDoctors_other": "{{count}} más: escribe para acotar",
+      "waitingOnYou": "Esperando tu respuesta · {{hours}} h",
+      "countDoctor_one": "{{count}} paciente en tu equipo de atención en {{clinic}}",
+      "countDoctor_other": "{{count}} pacientes en tu equipo de atención en {{clinic}}",
+      "emptyDoctor": {
+        "all": "Aún no tienes pacientes conectados aquí. Recepción te conecta cuando un paciente te necesita.",
+        "needs_reply": "Nadie espera tu respuesta.",
+        "urgent": "No hay mensajes urgentes de tus pacientes.",
+        "to_check": "Nada por revisar. Ya revisaste todo lo que recepción anotó en los resúmenes de tus pacientes.",
+        "closed": "Todavía no hay nada cerrado."
+      },
+      "toCheck": "{{count}} por revisar",
+      "onePatient": "Paciente",
+      "switchLabel": "Clínica",
+      "title": "Pacientes",
+      "teamOnly": "La pantalla de Pacientes es para el equipo de una clínica y sus médicos.",
+      "toMessages": "Ir a Mensajes",
+      "clinic": "Clínica",
+      "count_one": "{{count}} persona ha escrito a {{clinic}}",
+      "count_other": "{{count}} personas han escrito a {{clinic}}",
+      "sortBy": "Ordenar",
+      "sort": {
+        "recent": "Último contacto",
+        "waiting": "Más tiempo esperando",
+        "name": "Nombre"
+      },
+      "searchAll": "Buscando en todos los pacientes, incluidos resueltos y archivados.",
+      "filters": "Filtrar pacientes",
+      "filter": {
+        "waiting_on_you": "Esperando tu respuesta",
+        "all": "Todos",
+        "needs_reply": "Por responder",
+        "urgent": "Urgentes",
+        "to_check": "Por revisar",
+        "with_doctor": "Con médico",
+        "no_doctor": "Sin médico aún",
+        "no_response": "Sin respuesta",
+        "closed": "Cerrados"
+      },
+      "empty": {
+        "all": "Nadie ha escrito a la clínica todavía.",
+        "needs_reply": "Nadie está esperando respuesta.",
+        "urgent": "No hay mensajes urgentes.",
+        "with_doctor": "Ningún paciente tiene un médico conectado.",
+        "no_doctor": "Todos los pacientes abiertos tienen médico.",
+        "no_response": "Todos los pacientes respondieron en menos de una semana.",
+        "closed": "Todavía no hay nada cerrado."
+      },
+      "col": {
+        "patient": "Paciente",
+        "reason": "Motivo",
+        "standing": "Cómo va",
+        "doctors": "Médicos",
+        "last": "Último contacto"
+      },
+      "noReason": "Sin anotar aún",
+      "noDoctor": "Sin médico aún",
+      "openPage": "Abrir la página del paciente",
+      "needsReplyFor": "Por responder · {{hours}} h",
+      "notFound": "Este paciente no ha escrito a esta clínica, o no puedes verlo.",
+      "all": "Todos los pacientes",
+      "firstWrote": "Escribió por primera vez el {{date}}",
+      "firstWroteFrom": "Escribió por primera vez el {{date}}, desde la página de {{doctor}}",
+      "message": "Escribir a {{name}}",
+      "sections": "Secciones",
+      "tab": {
+        "team": "Equipo",
+        "summary": "Resumen",
+        "activity": "Actividad"
+      },
+      "atAGlance": "De un vistazo",
+      "noAllergies": "Sin alergias reportadas",
+      "allergicTo": "Alergia a {{what}}",
+      "checked": "revisado",
+      "careTeam": "Equipo de atención",
+      "activity": "Actividad",
+      "activityNote": "Solo quién y cuándo, nunca lo que se dijo.",
+      "noActivity": "Nada todavía.",
+      "todayAt": "Hoy {{time}}"
+    },
+    "activity": {
+      "connectedYou": "Te conectaron con {{patient}}",
+      "connectedSelf": "Te uniste a la atención de {{patient}}",
+      "disconnectedYou": "Te retiraron de {{patient}}",
+      "disconnectedSelf": "Te retiraste de {{patient}}",
+      "reconnectedYou": "Te volvieron a conectar con {{patient}}",
+      "reconnectedSelf": "Volviste a la atención de {{patient}}",
+      "theFrontDesk": "recepción",
+      "first": "{{patient}} escribió por primera vez",
+      "patientWroteLast": "{{patient}} escribió por última vez",
+      "clinicWrote": "La clínica escribió por última vez a {{patient}}",
+      "firstFrom": "{{patient}} escribió por primera vez, desde la página de {{doctor}}",
+      "saved": "{{who}} guardó {{sections}} en el resumen",
+      "you": "Tú",
+      "role": {
+        "front_desk": "Recepción",
+        "doctor": "Un médico"
+      },
+      "connected": "Conectaron a {{doctor}}",
+      "connectedByYou": "Conectaste a {{doctor}}",
+      "disconnected": "Retiraron a {{doctor}}",
+      "disconnectedByYou": "Retiraste a {{doctor}}",
+      "disconnectedByDoctor": "{{doctor}} se retiró",
+      "reconnected": "Volvieron a conectar a {{doctor}}",
+      "reconnectedByYou": "Volviste a conectar a {{doctor}}",
+      "reopened": "Se reabrió la conversación de {{patient}}",
+      "reopenedByYou": "Reabriste la conversación de {{patient}}",
+      "closed_finished": "Se cerró la conversación de {{patient}}: atención terminada",
+      "closed_finishedByYou": "Cerraste la conversación de {{patient}}: atención terminada",
+      "closed_not_a_fit": "Se cerró la conversación de {{patient}}: no es buen candidato",
+      "closed_not_a_fitByYou": "Cerraste la conversación de {{patient}}: no es buen candidato",
+      "closed_no_response": "La conversación de {{patient}} se cerró sola: sin respuesta en 30 días",
+      "flagged": "Se marcó como urgente un mensaje de {{patient}}",
+      "flaggedByYou": "Marcaste como urgente un mensaje de {{patient}}",
+      "unflagged": "Un mensaje urgente de {{patient}} se marcó como resuelto",
+      "unflaggedByYou": "Marcaste como resuelto un mensaje urgente de {{patient}}",
+      "ask_done": "Se marcó como hecho lo que se le pidió a {{who}} sobre {{patient}}",
+      "ask_doneByYou": "Marcaste como hecho lo que se le pidió a {{who}} sobre {{patient}}"
+    }
   }
 }

@@ -269,7 +269,30 @@ export interface ClaimDetail {
     other_claims: { id: string; status: string; provider_name: string; created_at: string }[];
     rival_claims: { id: string; status: string; legal_name: string | null; email: string | null }[];
 }
-export interface ClaimChecks { id_matches_name: boolean; credential_verified: boolean; contact_confirmed: boolean }
+export interface ClaimChecks {
+    id_matches_name: boolean; credential_verified: boolean; contact_confirmed: boolean;
+    /** Check 3 by video call, when the listing's own phone and e-mail can't be trusted (0085). */
+    video_call_verified?: boolean;
+    /** An existing owner of the listing agreed to this claimant joining them (0085). */
+    existing_owner_consent?: boolean;
+}
+/** Whether check 3 may use the listing's own phone and e-mail, and whether the listing already has an owner (0085). */
+export interface ClaimContactCheck {
+    contact_trusted: boolean;
+    doubts: ('set_by_a_person' | 'self_listed' | 'linked_to_a_clinic' | 'edited_before_tracking')[];
+    /** Someone else is already on the listing's team: approving needs one of them to agree. */
+    has_team: boolean;
+}
+/**
+ * null only when the database doesn't have 0085 yet (PostgREST can't find the function): the
+ * screen then works as before. Any other failure is thrown, so a dropped request never turns
+ * the stricter checks off.
+ */
+export const fetchClaimContactCheck = (id: string) =>
+    rpc<ClaimContactCheck>('admin_claim_contact_check', { p_claim: id }).catch((e: Error) => {
+        if (/could not find the function/i.test(e.message)) return null;
+        throw e;
+    });
 export const fetchClaimQueue = () => rpc<ClaimQueue>('admin_claims_queue');
 export const fetchClaimDetail = (id: string) => rpc<ClaimDetail>('admin_claim_detail', { p_claim: id });
 export async function decideClaim(id: string, decision: 'approve' | 'reject' | 'needs_info', message: string, note: string, checks: ClaimChecks) {

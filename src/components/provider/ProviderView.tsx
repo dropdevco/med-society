@@ -124,7 +124,11 @@ export function ProviderView({ provider, titleId, focusTitle = false }: {
     const inquiry = (
         <div data-section="inquiry">
             <ReplyTime providerId={provider.id} />
-            <InquiryForm provider={provider} doctors={isClinic ? team.practitioners : undefined} />
+            <InquiryForm
+                provider={provider}
+                doctors={isClinic ? team.practitioners : undefined}
+                clinics={isClinic ? undefined : team.clinics}
+            />
         </div>
     );
     // One list, latest first, whatever the rating and wherever it came from: a

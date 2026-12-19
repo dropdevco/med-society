@@ -119,6 +119,11 @@ export function stripQuery(s: string): string {
     return s.replace(/(https?:\/\/[^\s?#'")]+|\/[\w./-]+)[?#][^\s'")]*/g, '$1');
 }
 
+/** On messaging's pages and its API, ids name conversations, patients and clinics: they become `:id`. */
+export function withoutMessagingIds(s: string): string {
+    return /\/messages(\/|$)|messaging-api/.test(s) ? s.replace(UUID_G, ':id') : s;
+}
+
 /** `/providers/<uuid>` → `/providers/:id`, so reports about different clinics' pages still group by page type. */
 export function pageKey(path: string): string {
     const p = path.split(/[?#]/)[0].replace(UUID_G, ':id').replace(/\/\d+(?=\/|$)/g, '/:n').toLowerCase();
@@ -170,14 +175,15 @@ export function parseFeedback(body: unknown): Parsed {
     if (emailRaw && !EMAIL.test(emailRaw)) return { ok: false, honeypot: false, error: 'bad_email' };
 
     const rawPath = clean(b.path, 200);
-    const path = rawPath.startsWith('/') ? rawPath.split(/[?#]/)[0] : '';
+    // Messaging's addresses name conversations and patients: kept only as their page type.
+    const path = rawPath.startsWith('/') ? withoutMessagingIds(rawPath.split(/[?#]/)[0]) : '';
 
     const errors: ClientError[] = [];
     if (Array.isArray(b.errors)) {
         for (const e of b.errors.slice(0, 8)) {
             const o = (e && typeof e === 'object' ? e : {}) as Record<string, unknown>;
             const type = o.type === 'error' || o.type === 'rejection' || o.type === 'http' ? o.type : null;
-            const msg = stripQuery(clean(o.msg, 300));
+            const msg = withoutMessagingIds(stripQuery(clean(o.msg, 300)));
             const ePath = clean(o.path, 200);
             if (type && msg) errors.push({ type, msg, path: ePath.startsWith('/') ? pageKey(ePath) : '' });
         }
