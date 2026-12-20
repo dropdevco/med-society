@@ -1,17 +1,19 @@
-import { lazy, Suspense } from 'react';
+import { lazy, Suspense, useEffect } from 'react';
 import { BOOKING_ON } from './utils/hotelBooking';
 import { RECORDS_ON, TRIPS_ON } from './utils/trips';
 import { TRIP_AI_ACCOUNT_ON } from './lib/tripPlanner';
 import { FLIGHT_BOOKING_ON, FLIGHT_LIVE } from './utils/flightSearch';
 import { MESSAGING_DEMO, MESSAGING_DEV, MESSAGING_ON } from './lib/messaging';
 import { MessagingGate } from './components/messages/Unavailable';
-import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
+import { BrowserRouter, Routes, Route, Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { Navbar } from './components/layout/Navbar';
 import { Footer } from './components/layout/Footer';
 import { SearchPage } from './pages/SearchPage';
 import { PricingPage } from './pages/PricingPage';
 import { ContactPage } from './pages/ContactPage';
 import { LoginPage } from './pages/LoginPage';
+import { ResetPasswordPage } from './pages/ResetPasswordPage';
+import { supabase } from './lib/supabase';
 import { ClaimPage } from './pages/ClaimPage';
 import { DashboardPage } from './pages/DashboardPage';
 import { InvitePage } from './pages/InvitePage';
@@ -86,6 +88,7 @@ function AppRoutes() {
         <Route path="/pricing" element={<PricingPage />} />
         <Route path="/contact" element={<ContactPage />} />
         <Route path="/login" element={<LoginPage />} />
+        <Route path="/reset-password" element={<ResetPasswordPage />} />
         <Route path="/claim/:providerId" element={<ClaimPage />} />
         <Route path="/dashboard" element={<DashboardPage />} />
         <Route path="/invite/:token" element={<InvitePage />} />
@@ -174,6 +177,23 @@ function SiteFooter() {
   return <Footer />;
 }
 
+/**
+ * A password-recovery link signs the person in with a one-time session. If the
+ * link landed anywhere but /reset-password (Supabase falls back to the site
+ * root when the address is not on its redirect allowlist), take them there.
+ */
+function RecoveryRedirect() {
+  const navigate = useNavigate();
+  useEffect(() => {
+    if (!supabase) return;
+    const { data } = supabase.auth.onAuthStateChange((event) => {
+      if (event === 'PASSWORD_RECOVERY') navigate('/reset-password', { replace: true });
+    });
+    return () => data.subscription.unsubscribe();
+  }, [navigate]);
+  return null;
+}
+
 export default function App() {
   // acerbac.medsociety.one: the ACERBAC page on every path, without the
   // directory's meta, agent bridge or chrome (see utils/hostSite.ts).
@@ -189,6 +209,7 @@ export default function App() {
   return (
     <BrowserRouter>
       <AnalyticsBridge />
+      <RecoveryRedirect />
       <FormNotices />
       <RouteMeta />
       <AgentBridge />

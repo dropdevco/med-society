@@ -67,8 +67,8 @@
  *   CRON_SECRET              already set for api/forum-notify.ts; Vercel sends it
  *   SUPABASE_SERVICE_ROLE_KEY, VITE_SUPABASE_URL      already set
  *   GHL_PIT_MEDSOCIETY, GHL_LOCATION_MEDSOCIETY       already set (borderhealth-lead)
- *   RESEND_API_KEY, LEAD_NOTIFY_TO, LEAD_NOTIFY_FROM  already set; used for the
- *                            "payment I could not match" alert
+ *   TEAM_NOTIFY_TO           where the team's alerts go (api/_ghlMail.ts); they are sent
+ *                            through GoHighLevel, like every e-mail from the site
  *   PUBLIC_SITE_URL          optional, defaults to https://medsociety.one
  *   STRIPE_SECRET_KEY        sk_test_… (Preview) or sk_live_… (Production); without
  *                            it the Stripe routes answer 500 and the cron skips Stripe
@@ -78,6 +78,8 @@
  */
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { createHash, timingSafeEqual } from 'node:crypto';
+import { ghlMailConfig, ghlSendEmail, htmlFromLines, sendToTeam, teamRecipients } from './_ghlMail.js';
+import { renderPlanEmail } from './_lifecycle.js';
 
 type Req = IncomingMessage & { body?: unknown };
 type Res = ServerResponse & {
@@ -526,28 +528,16 @@ async function syncRow(cfg: Cfg, row: PendingRow): Promise<boolean> {
 
 // ── Alerts ───────────────────────────────────────────────────────────────────
 
-const esc = (v: unknown) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-
+/** The team's alert, through GoHighLevel. Never throws: an alert must not break a webhook. */
 async function alertTeam(subject: string, lines: string[]): Promise<void> {
-    const apiKey = process.env.RESEND_API_KEY;
-    const from = process.env.LEAD_NOTIFY_FROM;
-    const to = (process.env.LEAD_NOTIFY_TO ?? '').split(',').map((a) => a.trim()).filter(Boolean);
-    if (!apiKey || !from || to.length === 0) {
-        console.error('billing: alert not sent (Resend env missing):', subject);
+    const cfg = ghlMailConfig();
+    const to = teamRecipients(process.env);
+    if (!cfg || to.length === 0) {
+        console.error('billing: alert not sent (GHL_PIT_MEDSOCIETY or TEAM_NOTIFY_TO missing):', subject);
         return;
     }
-    const r = await fetch('https://api.resend.com/emails', {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-            from,
-            to,
-            subject,
-            text: lines.join('\n'),
-            html: `<div style="font:14px system-ui,sans-serif">${lines.map((l) => `<p style="margin:0 0 6px">${esc(l)}</p>`).join('')}</div>`,
-        }),
-    });
-    if (!r.ok) console.error('billing: resend failed', r.status, (await r.text().catch(() => '')).slice(0, 200));
+    const r = await sendToTeam(cfg, to, { subject, html: htmlFromLines(lines), source: 'MedSociety team alert' });
+    if (r.failed) console.error('billing: alert failed for', r.failed, 'of', to.length, 'addresses:', r.error);
 }
 
 // ── Handlers ─────────────────────────────────────────────────────────────────
@@ -829,6 +819,14 @@ async function announce(row: PendingRow, what: 'activated' | 'cancelled' | 'refu
         row.paid_through ? `Paid through ${row.paid_through.slice(0, 10)}` : 'No end date',
         `${SITE}/providers/${row.provider_id}`,
     ]);
+    // And the person who pays hears about it too: a plan that switched on, ended or failed should never be a surprise.
+    const cfg = ghlMailConfig();
+    const to = (row.payer_email ?? '').trim();
+    if (cfg && /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(to)) {
+        const m = renderPlanEmail({ what, plan, listing: row.provider_name, providerId: row.provider_id, paidThrough: row.paid_through });
+        try { await ghlSendEmail(cfg, { to, name: null, subject: m.subject, html: m.html, source: 'MedSociety plan' }); }
+        catch (e) { console.error('billing: plan e-mail to the payer failed:', String(e).slice(0, 200)); }
+    }
 }
 
 const WHAT: Record<Kind | StripeKind, 'activated' | 'cancelled' | 'refunded' | 'lapsed'> = {
