@@ -61,7 +61,7 @@ The API says what the site means, instead of leaving an agent to guess:
 
 - **Ratings.** `rating.value` is `null` for never-rated providers (the database stores 0). 94% of Doctoralia ratings are exactly 5.0 from few reviews, so each rating carries `count`, `reliability` (none/low/moderate/high) and `confidence_weighted_score`, the same score the site sorts by.
 - **Paid placement.** Featured, then Promoted, listings rank first by default, exactly as on the site. `listing.sponsored` marks them; `paid_placement=ignore` ranks without payment.
-- **"Verified".** The gold badge is a paid-plan badge (`listing.verified_badge`). The credential fact is `credentials.license_published` (the site's "Verified credentials" filter).
+- **"Verified".** The gold badge is a paid-plan badge (`listing.verified_badge`). The credential fact is `credentials.license_published` (the site's "Licence published" filter). [ADR 0005](adr/0005-meaning-of-verified.md) changes what the badge means: until its billing step ships, a paid plan still sets it.
 - **Languages.** Only reported when a clinic stated them (`languages.status`). Unknown is not "none", and the language filter never matches unstated providers.
 - **Prices.** MXN, usually "from" prices, published by about a third of providers. `null` means none published. USD is approximate (17 MXN/USD, the site's own constant).
 - **Strict inputs.** An invalid value is a 400 naming the parameter and listing the allowed values; unknown parameters come back as `warnings`.

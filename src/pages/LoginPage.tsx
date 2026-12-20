@@ -9,6 +9,9 @@ import { IconArrowRight, IconCheck } from '../components/icons/Icons';
 import { AuthShell, Field } from '../components/account/AuthShell';
 import { authButton } from '../components/account/authStyles';
 
+/** "Forgot your password?" shows only once reset e-mails are switched on (api/password-reset.ts). */
+const RESET_ON = import.meta.env.VITE_PASSWORD_RESET === 'on';
+
 /**
  * One page for both signing in and signing up.
  *
@@ -37,7 +40,7 @@ export function LoginPage() {
             : null);
     const [checkInbox, setCheckInbox] = useState(false);
     // "Forgot your password?": ask for an e-mail link instead of signing in.
-    const [forgot, setForgot] = useState(params.get('forgot') === '1');
+    const [forgot, setForgot] = useState(RESET_ON && params.get('forgot') === '1');
     const [resetSent, setResetSent] = useState(false);
 
     // Same-site path only: this is spliced into redirect URLs below.
@@ -184,7 +187,7 @@ export function LoginPage() {
                         value={password}
                         onChange={(e) => setPassword(e.target.value)}
                     />
-                    {mode === 'in' && (
+                    {mode === 'in' && RESET_ON && (
                         <button type="button" onClick={() => { setForgot(true); setError(null); }}
                             style={{ background: 'none', color: 'var(--accent)', fontSize: '0.82rem', fontWeight: 600, textDecoration: 'underline', alignSelf: 'flex-start', marginTop: '0.35rem' }}>
                             {t('account.forgotPassword')}

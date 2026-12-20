@@ -31,7 +31,7 @@ export function renderWelcome(o: { name?: string | null; listing: string; provid
                 'Tres pasos para que tu perfil trabaje por ti (menos de 10 minutos):',
             ],
             facts: [['1 · Fotos', 'Tu consultorio, tu equipo y tu fachada. Los perfiles con fotos reciben más mensajes.'], ['2 · Idiomas', 'Dile al paciente en qué idioma lo atiendes.'], ['3 · Contacto', 'Confirma tu teléfono y WhatsApp para que te lleguen las solicitudes.']],
-            after: ['¿Dudas? Responde a este correo; una persona de nuestro equipo te contesta.'],
+            after: ['¿Alguien más de tu equipo necesita acceso, como recepción u otro administrador? Invítalo desde la pestaña Equipo de tu panel. No hace falta que envíe su propia solicitud.', '¿Dudas? Responde a este correo; una persona de nuestro equipo te contesta.'],
             button: { label: 'Completar mi perfil', href: dash },
             link: { label: 'Ver cómo se ve mi perfil', href: `${site}/providers/${o.providerId}` },
         },
@@ -42,7 +42,7 @@ export function renderWelcome(o: { name?: string | null; listing: string; provid
                 'Three steps to make your profile work for you (under 10 minutes):',
             ],
             facts: [['1 · Photos', 'Your practice, your team and your front door. Profiles with photos get more messages.'], ['2 · Languages', 'Tell patients which languages you see them in.'], ['3 · Contact', 'Confirm your phone and WhatsApp so requests reach you.']],
-            after: ['Questions? Reply to this e-mail; a person on our team answers.'],
+            after: ['Does anyone else on your team need access, such as the front desk or another administrator? Invite them from the Team tab of your dashboard. They don\'t need to send a claim of their own.', 'Questions? Reply to this e-mail; a person on our team answers.'],
             button: { label: 'Complete my profile', href: dash },
             link: { label: 'See how my profile looks', href: `${site}/providers/${o.providerId}` },
         });

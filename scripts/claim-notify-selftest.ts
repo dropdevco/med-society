@@ -72,6 +72,10 @@ const welcomed = renderEmail({ ...base, kind: 'claimant_approved' }, 'https://me
 check('approved, WELCOME_EMAIL=on: the welcome, with dashboard and profile links', welcomed.subject.includes('Welcome to MedSociety') && welcomed.html.includes('/dashboard') && welcomed.html.includes(`/providers/${base.provider_id}`));
 delete process.env.WELCOME_EMAIL;
 check('approved: links to the dashboard', renderEmail({ ...base, kind: 'claimant_approved' }, 'https://medsociety.one').html.includes('/dashboard'));
+const approved = renderEmail({ ...base, kind: 'claimant_approved' }, 'https://medsociety.one').html;
+check('approved: tells them to invite their team from the Team tab, in both languages, instead of more claims',
+    approved.includes('Invite them from the Team tab') && approved.includes('pestaña Equipo')
+    && approved.includes('a claim of their own') && approved.includes('su propia solicitud'));
 const team = renderEmail({ ...base, kind: 'team_new_claim' }, 'https://medsociety.one');
 check('team: links to the admin queue', team.html.includes('/admin?tab=claims'));
 check('no name: neutral greeting', renderEmail({ ...base, legal_name: null }, 'https://medsociety.one').html.includes('Hola,'));

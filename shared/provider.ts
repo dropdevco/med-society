@@ -135,17 +135,18 @@ export interface Provider {
   languagesConfirmed: boolean;
   promoted: boolean;
   /**
-   * Paid placement. Derived from `tier`, never set on its own — the gold
-   * Verified badge is what a listing buys, so anything that can turn it on
-   * without a plan behind it devalues every badge on the site.
+   * A person checked this doctor's licence at the official registry (ADR 0005).
+   * The database works it out from `licence_checks` (migration 0086); a payment,
+   * an import or a printed licence number cannot set it.
    */
   verified: boolean;
+  /** The date of that check, 'YYYY-MM-DD'. Only on a single profile, not in the directory list. */
+  licenceCheckedOn?: string;
   /** What the clinic is paying for. 'basic' is everyone who has not. */
   tier: ProviderTier;
   /**
-   * A professional licence (cedula profesional) was published on the source
-   * profile. A credential we checked, not a plan we sold — this is what
-   * `verified` used to mean, for 1,720 rows, which is why it meant nothing.
+   * A professional licence number (cédula profesional) is printed on the source
+   * profile. Nobody has checked it: shown as "Licence published", never as Verified.
    */
   licensed: boolean;
   /**

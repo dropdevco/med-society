@@ -1,6 +1,6 @@
 import { supabase } from './supabase';
 import { track } from './posthog';
-import { clearUnclaimedDrafts } from './inquiryDraft';
+import { clearAllDrafts } from './inquiryDraft';
 
 /**
  * Sign-in, sign-up and sign-out, as functions that never throw.
@@ -119,6 +119,16 @@ export async function signInWithGoogle(redirectTo: string): Promise<AuthResult> 
     return { error: error?.message ?? null };
 }
 
+/**
+ * Signed in, but the email isn't confirmed yet. The message box (api/inquiry.ts) and messaging
+ * refuse such an account with the same 401 as a missing session, so screens use this to say
+ * "confirm your email" instead of sending someone already signed in back to sign in.
+ * Anonymous accounts don't count: they have no email to confirm.
+ */
+export function emailUnconfirmed(user: { email_confirmed_at?: string | null; is_anonymous?: boolean } | null | undefined): boolean {
+    return !!user && user.is_anonymous !== true && !user.email_confirmed_at;
+}
+
 /** Whether this browser can do a passkey ceremony at all. */
 export function supportsPasskeys(): boolean {
     return typeof window !== 'undefined' && 'PublicKeyCredential' in window && !isEmbeddedBrowser();
@@ -157,9 +167,14 @@ export async function hasPasskey(): Promise<boolean> {
 
 export async function signOut(): Promise<void> {
     track('sign_out');
-    // A half-written clinic message must not wait for whoever signs in next.
-    clearUnclaimedDrafts();
-    await supabase?.auth.signOut();
+    // A half-written message to a clinic must not wait for whoever signs in next, even under
+    // this account's own name: every kept draft goes.
+    clearAllDrafts();
+    if (!supabase) return;
+    // Signing out everywhere needs Supabase to answer; if it doesn't, the session would stay on
+    // this computer while the person thinks they left. Then sign out here at least.
+    const { error } = await supabase.auth.signOut();
+    if (error) await supabase.auth.signOut({ scope: 'local' });
 }
 
 // Claiming a listing lives in ./claims.ts (claim_submit, migration 0047).

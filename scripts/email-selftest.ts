@@ -129,7 +129,8 @@ console.log('\napi/lead-notify.ts');
 const lead = { id: 'L1', clinic: 'Clinica <b>Uno</b>', contact: 'Ana', email: 'ana@clinic.com', phone: '664 1', message: 'Hola', plan: 'promoted' };
 const rl = renderLead(lead);
 check('lead e-mail: subject names the clinic, markup escaped, address to write back to', rl.subject === 'New listing request: Clinica <b>Uno</b>' && !rl.html.includes('<b>Uno</b>') && rl.html.includes('mailto:ana@clinic.com'), rl.html);
-check('claim requests are recognised (claim-notify handles them)', isClaimLead({ message: 'Claim request awaiting review.\nprovider_id: x' }) && !isClaimLead(lead));
+// The wording and plan the live trigger writes (migration 0047).
+    check('claim requests are recognised (claim-notify handles them)', isClaimLead({ message: 'Claim awaiting review (new).\nListing: x', plan: 'claim' }) && isClaimLead({ message: 'Claim awaiting review (resubmitted).' }) && !isClaimLead(lead));
 
 Object.assign(process.env, {
     VITE_SUPABASE_URL: 'https://db.test', SUPABASE_SERVICE_ROLE_KEY: 'service-key', GHL_PIT_MEDSOCIETY: 'test-token',
@@ -139,7 +140,7 @@ delete process.env.LEAD_NOTIFY_TO;
 const db = { url: 'https://db.test', key: 'service-key' };
 
 reset();
-dbRows['rpc/lead_notify_take'] = [lead, { id: 'L2', clinic: 'Reclamo', message: 'Claim request awaiting review.', contact: 'x', email: 'x@y.com' }];
+dbRows['rpc/lead_notify_take'] = [lead, { id: 'L2', clinic: 'Reclamo', message: 'Claim awaiting review (new).', plan: 'claim', contact: 'x', email: 'x@y.com' }];
 let out = await drainLeads(db, cfg, ['hello@medsociety.one']);
 const done = calls.filter((c) => c.url.includes('rpc/lead_notify_done')).map((c) => c.body as { p_id: string; p_ok: boolean });
 check('drain: a lead is e-mailed to the team address and marked sent', out.sent === 1 && sentMail.length === 1 && sentMail[0].to === 'hello@medsociety.one' && done.some((d) => d.p_id === 'L1' && d.p_ok), { out, done });
@@ -264,10 +265,12 @@ console.log('\nlifecycle e-mails');
     const saveFetch = globalThis.fetch;
     process.env.VITE_SUPABASE_URL = 'https://x.supabase.co'; process.env.SUPABASE_SERVICE_ROLE_KEY = 'svc'; process.env.GHL_PIT_MEDSOCIETY = 'pit'; process.env.GHL_LOCATION_MEDSOCIETY = 'loc';
     let accountExists = true;
+    let isAdmin = false;
     globalThis.fetch = (async (input: RequestInfo | URL) => {
         const url = String(input);
         sent.push({ url });
-        if (url.includes('/auth/v1/admin/generate_link')) return accountExists ? new Response(JSON.stringify({ action_link: 'https://x.supabase.co/verify?token=t', user: { user_metadata: { full_name: 'Ana' } } }), { status: 200 }) : new Response('{}', { status: 404 });
+        if (url.includes('/rest/v1/app_admins')) return new Response(JSON.stringify(isAdmin ? [{ email: 'admin@example.com' }] : []), { status: 200 });
+        if (url.includes('/auth/v1/admin/generate_link')) return accountExists ? new Response(JSON.stringify({ action_link: 'https://x.supabase.co/verify?token=t', user_metadata: { full_name: 'Ana' } }), { status: 200 }) : new Response('{}', { status: 404 });
         if (url.endsWith('/contacts/upsert')) return new Response(JSON.stringify({ contact: { id: 'c1' } }), { status: 200 });
         return new Response('{}', { status: 200 });
     }) as typeof fetch;
@@ -277,7 +280,16 @@ console.log('\nlifecycle e-mails');
         await reset({ method: 'POST', body: { email, lang: 'es' }, headers: { 'x-forwarded-for': ip } } as never, res);
         return { code, body: body as { ok: boolean } };
     };
+    delete process.env.PASSWORD_RESET;
     let r1 = await call('ana@example.com', '1.1.1.1');
+    check('password reset: off unless PASSWORD_RESET=on, and no link is made', r1.code === 404 && sent.length === 0);
+    process.env.PASSWORD_RESET = 'on';
+    isAdmin = true;
+    r1 = await call('admin@example.com', '3.3.3.3');
+    check('password reset: an admin address gets the same 200 and no link', r1.code === 200 && r1.body.ok && !sent.some((c) => c.url.includes('generate_link') || c.url.includes('/conversations/messages')));
+    isAdmin = false;
+    sent.length = 0;
+    r1 = await call('ana@example.com', '1.1.1.1');
     check('password reset: account exists → 200 and a message goes out', r1.code === 200 && r1.body.ok && sent.some((c) => c.url.includes('/conversations/messages')));
     sent.length = 0; accountExists = false;
     r1 = await call('nobody@example.com', '1.1.1.2');

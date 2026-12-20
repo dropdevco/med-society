@@ -1,9 +1,10 @@
-import { lazy, Suspense } from 'react';
+import { lazy, Suspense, useEffect } from 'react';
 import { BOOKING_ON } from './utils/hotelBooking';
 import { RECORDS_ON, TRIPS_ON } from './utils/trips';
 import { TRIP_AI_ACCOUNT_ON } from './lib/tripPlanner';
 import { FLIGHT_BOOKING_ON, FLIGHT_LIVE } from './utils/flightSearch';
-import { useEffect } from 'react';
+import { MESSAGING_DEMO, MESSAGING_DEV, MESSAGING_ON } from './lib/messaging';
+import { MessagingGate } from './components/messages/Unavailable';
 import { BrowserRouter, Routes, Route, Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { Navbar } from './components/layout/Navbar';
 import { Footer } from './components/layout/Footer';
@@ -33,6 +34,14 @@ const JoinTripPage = lazy(() => import('./pages/MyTripsPage').then((m) => ({ def
 const OAuthConsentPage = lazy(() => import('./pages/OAuthConsentPage').then((m) => ({ default: m.OAuthConsentPage })));
 const FlightsPage = lazy(() => import('./pages/FlightsPage').then((m) => ({ default: m.FlightsPage })));
 const FlightBookDonePage = lazy(() => import('./pages/FlightsPage').then((m) => ({ default: m.FlightBookDonePage })));
+const MessagesPage = lazy(() => import('./pages/MessagesPage').then((m) => ({ default: m.MessagesPage })));
+const PatientsPage = lazy(() => import('./pages/PatientsPage').then((m) => ({ default: m.PatientsPage })));
+const AlertSettingsPage = lazy(() => import('./pages/AlertSettingsPage').then((m) => ({ default: m.AlertSettingsPage })));
+const PatientPage = lazy(() => import('./pages/PatientPage').then((m) => ({ default: m.PatientPage })));
+const MessagingPrivacyPage = lazy(() => import('./pages/MessagingPrivacyPage').then((m) => ({ default: m.MessagingPrivacyPage })));
+const IdleSignOut = lazy(() => import('./components/messages/IdleSignOut').then((m) => ({ default: m.IdleSignOut })));
+const DemoBar = lazy(() => import('./components/messages/DemoBar').then((m) => ({ default: m.DemoBar })));
+const DevLabel = lazy(() => import('./components/messages/DevLabel').then((m) => ({ default: m.DevLabel })));
 import { ForumPage } from './pages/ForumPage';
 import { ForumThreadPage } from './pages/ForumThreadPage';
 import { FORUM_PATH } from './lib/forumRoutes';
@@ -92,6 +101,12 @@ function AppRoutes() {
         {FLIGHT_LIVE && <Route path="/flights" element={<Suspense fallback={null}><FlightsPage /></Suspense>} />}
         {FLIGHT_BOOKING_ON && <Route path="/flights/done" element={<Suspense fallback={null}><FlightBookDonePage /></Suspense>} />}
         {RECORDS_ON && <Route path="/reservations" element={<Suspense fallback={null}><ReservationsPage /></Suspense>} />}
+        {MESSAGING_ON && <Route path="/messages" element={<Suspense fallback={null}><MessagingGate><MessagesPage /></MessagingGate></Suspense>} />}
+        {MESSAGING_ON && <Route path="/messages/:threadId" element={<Suspense fallback={null}><MessagingGate><MessagesPage /></MessagingGate></Suspense>} />}
+        {MESSAGING_ON && <Route path="/messages/patients" element={<Suspense fallback={null}><MessagingGate><PatientsPage /></MessagingGate></Suspense>} />}
+        {MESSAGING_ON && <Route path="/messages/privacy" element={<Suspense fallback={null}><MessagingPrivacyPage /></Suspense>} />}
+        {MESSAGING_ON && <Route path="/messages/alerts" element={<Suspense fallback={null}><MessagingGate><AlertSettingsPage /></MessagingGate></Suspense>} />}
+        {MESSAGING_ON && <Route path="/messages/patients/:listingId/:patientId" element={<Suspense fallback={null}><MessagingGate><PatientPage /></MessagingGate></Suspense>} />}
         {TRIPS_ON && <Route path="/trips" element={<Suspense fallback={null}><TripsPage /></Suspense>} />}
         {TRIPS_ON && <Route path="/trips/join/:token" element={<Suspense fallback={null}><JoinTripPage /></Suspense>} />}
         {TRIPS_ON && <Route path="/trips/:id" element={<Suspense fallback={null}><TripPage /></Suspense>} />}
@@ -151,13 +166,14 @@ function SiteNavbar() {
 /** ACERBAC has its own chrome and a sticky mobile CTA the widget would cover. */
 function SiteFeedback() {
   const { pathname } = useLocation();
-  return pathname.startsWith('/acerbac') ? null : <FeedbackWidget />;
+  // Messages: the button would sit on the composer.
+  return pathname.startsWith('/acerbac') || pathname.startsWith('/messages') ? null : <FeedbackWidget />;
 }
 
-/** Same hide rules as the nav; admin keeps a clean chrome without site chrome. */
+/** Same hide rules as the nav; admin keeps a clean chrome without site chrome. Messages fill the screen. */
 function SiteFooter() {
   const { pathname } = useLocation();
-  if (pathname.startsWith('/research') || pathname.startsWith('/acerbac') || pathname.startsWith('/admin') || pathname.startsWith('/add-doctor')) return null;
+  if (pathname.startsWith('/messages') || pathname.startsWith('/research') || pathname.startsWith('/acerbac') || pathname.startsWith('/admin') || pathname.startsWith('/add-doctor')) return null;
   return <Footer />;
 }
 
@@ -201,6 +217,11 @@ export default function App() {
       <AppRoutes />
       <SiteFooter />
       <SiteFeedback />
+      {/* A clinic's team or doctor is signed out after 15 minutes without activity. */}
+      {MESSAGING_ON && <Suspense fallback={null}><IdleSignOut /></Suspense>}
+      {/* Local messaging demo only: "Sign in as" an invented person. */}
+      {MESSAGING_DEMO && <Suspense fallback={null}><DemoBar /></Suspense>}
+      {MESSAGING_DEV && <Suspense fallback={null}><DevLabel /></Suspense>}
     </BrowserRouter>
   );
 }

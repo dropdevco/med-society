@@ -5,7 +5,11 @@
  * the e-mail itself goes through GoHighLevel like every other e-mail, in the
  * premium layout (api/_mail.ts), so it does not depend on Supabase's own mailer.
  *
- * It always answers `{ ok: true }`, whether or not the address has an account, so
+ * Off unless PASSWORD_RESET=on (and VITE_PASSWORD_RESET=on shows the link): the
+ * one-time link would stay readable in the GoHighLevel conversation. Admins are
+ * never sent one even when it is on; they reset from the Supabase dashboard.
+ *
+ * When on, it always answers `{ ok: true }`, whether or not the address has an account, so
  * the form cannot be used to find out who is registered. At most 3 links an hour
  * per address and 10 an hour per IP (in memory, per server instance: it blunts a
  * noisy client, it does not stop a determined one; Supabase has its own limits).
@@ -15,7 +19,8 @@
  * site root and the app sends a recovery session on to /reset-password itself.
  *
  * ── Env ──────────────────────────────────────────────────────────────────────
- *   VITE_SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, GHL_PIT_MEDSOCIETY, EMAIL_FROM
+ *   PASSWORD_RESET ("on" to enable), VITE_SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY,
+ *   GHL_PIT_MEDSOCIETY, EMAIL_FROM
  */
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { ghlMailConfig, ghlSendEmail } from './_ghlMail.js';
@@ -78,6 +83,7 @@ export default async function handler(req: Req, res: Res) {
         res.setHeader('Allow', 'POST');
         return res.status(405).json({ ok: false, error: 'method_not_allowed' });
     }
+    if (process.env.PASSWORD_RESET !== 'on') return res.status(404).json({ ok: false, error: 'not_enabled' });
     const body = await readBody(req);
     const email = String(body.email ?? '').trim().toLowerCase();
     const lang: 'es' | 'en' = body.lang === 'en' ? 'en' : 'es';
@@ -98,6 +104,13 @@ export default async function handler(req: Req, res: Res) {
     const site = (process.env.PUBLIC_SITE_URL || 'https://medsociety.one').replace(/\/$/, '');
 
     try {
+        // Admin rights go by e-mail address. If the list cannot be read, send nothing.
+        const admin = await fetch(`${url}/rest/v1/app_admins?select=email&email=eq.${encodeURIComponent(email)}`, {
+            headers: { apikey: key, Authorization: `Bearer ${key}` },
+            signal: AbortSignal.timeout(4000),
+        });
+        if (!admin.ok || ((await admin.json()) as unknown[]).length > 0) return done();
+
         const r = await fetch(`${url}/auth/v1/admin/generate_link`, {
             method: 'POST',
             headers: { apikey: key, Authorization: `Bearer ${key}`, 'content-type': 'application/json' },
@@ -105,10 +118,10 @@ export default async function handler(req: Req, res: Res) {
             signal: AbortSignal.timeout(6000),
         });
         if (!r.ok) return done(); // no such account (or not allowed): say nothing
-        const data = (await r.json()) as { action_link?: string; user?: { user_metadata?: { full_name?: string; name?: string } } };
+        const data = (await r.json()) as { action_link?: string; user_metadata?: { full_name?: string; name?: string } };
         const link = data.action_link;
         if (!link || !/^https:\/\//.test(link)) return done();
-        const name = data.user?.user_metadata?.full_name ?? data.user?.user_metadata?.name ?? null;
+        const name = data.user_metadata?.full_name ?? data.user_metadata?.name ?? null;
         const { subject, html } = renderReset({ link, name, lang });
         await ghlSendEmail(cfg, { to: email, name, subject, html, source: 'MedSociety password reset' });
     } catch (e) {

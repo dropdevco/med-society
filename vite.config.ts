@@ -109,7 +109,23 @@ function placePhotoDevMiddleware(mode: string): Plugin {
 }
 
 // https://vite.dev/config/
-export default defineConfig(({ mode }) => ({
+// Messaging's local API (the demo's invented people, or development's own database) answers only
+// on this computer: with messaging on, the dev server listens only here and proxies to it; with
+// it off, there is no proxy, so the site on the network never passes requests to that API.
+const messagingOn = (mode: string) => loadEnv(mode, process.cwd(), 'VITE_').VITE_MESSAGING === 'on'
+
+// The messaging demo (invented people, sign-in without Supabase) and development mode run only
+// through the dev server on this computer (messaging/demo.sh, dev.sh). A build with either switch
+// on is refused, so a setting left in Vercel can never ship them.
+function refuseLocalMessagingModes(command: string, mode: string) {
+    if (command !== 'build') return
+    const env = { ...loadEnv(mode, process.cwd(), 'VITE_'), ...process.env }
+    for (const name of ['VITE_MESSAGING_DEMO', 'VITE_MESSAGING_DEV']) {
+        if (env[name] === 'on') throw new Error(`${name}=on is for the local dev server only; a build refuses it.`)
+    }
+}
+
+export default defineConfig(({ mode, command }) => (refuseLocalMessagingModes(command, mode), {
     plugins: [react(), placePhotoDevMiddleware(mode)],
     define: {
         // Stamped into src/utils/providerCache.ts so every deploy invalidates
@@ -127,7 +143,11 @@ export default defineConfig(({ mode }) => ({
         },
     },
     server: {
-        host: true,
+        host: messagingOn(mode) ? 'localhost' : true,
         port: 5174,
+        // Patient–clinic messaging (messaging/api) runs as its own server; development only.
+        // changeOrigin off: the API sees the address the browser used, and in the demo and
+        // development it refuses any that isn't this computer (the short form would rewrite it).
+        proxy: messagingOn(mode) ? { '/messaging-api': { target: 'http://127.0.0.1:5190', changeOrigin: false } } : undefined,
     },
 }))

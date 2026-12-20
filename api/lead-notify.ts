@@ -62,7 +62,7 @@ function esc(value: unknown): string {
 }
 
 /** A claim request: claim-notify tells the team about those. Exported for the self-test. */
-export const isClaimLead = (lead: LeadRecord) => /^Claim request/i.test(lead.message ?? '');
+export const isClaimLead = (lead: LeadRecord) => lead.plan === 'claim' || /^Claim (request|awaiting review)/i.test(lead.message ?? '');
 
 /** Subject and HTML for one lead. GHL cannot set a reply-to, so the lead's address is a link in the body. Exported for the self-test. */
 export function renderEmail(lead: LeadRecord): { subject: string; html: string } {

@@ -172,11 +172,14 @@ export function renderEmail(e: QueuedEmail, site: string): { subject: string; ht
                         `Aprobamos tu solicitud y ya administras ${listing} en MedSociety. Desde tu panel decides lo que ven los pacientes que buscan atención al otro lado de la frontera.`,
                         'Para empezar, en tu panel:',
                         '1. Agrega fotos de tu consultorio y tu equipo.\n2. Indica los idiomas que hablas.\n3. Confirma tu teléfono y tu WhatsApp para que los pacientes te encuentren.',
+                        // One claim per listing (docs/claim-verification.md): everyone else joins by invite.
+                        '¿Alguien más de tu equipo necesita acceso, como recepción u otro administrador? Invítalo desde la pestaña Equipo de tu panel. No hace falta que envíe su propia solicitud.',
                     ], button: { label: 'Ir a mi panel', href: `${site}/dashboard` }, link: { label: 'Ver cómo se ve mi perfil', href: `${site}/providers/${e.provider_id}` }, lang: 'es' },
                     { kicker: 'Welcome', heading: `${listing} is now yours`, greeting: hiEn, paragraphs: [
                         `We approved your claim and you now manage ${listing} on MedSociety. From your dashboard you decide what patients looking for care across the border see.`,
                         'To get started, in your dashboard:',
                         '1. Add photos of your practice and team.\n2. Add the languages you speak.\n3. Confirm your phone and WhatsApp so patients can reach you.',
+                        'Does anyone else on your team need access, such as the front desk or another administrator? Invite them from the Team tab of your dashboard. They don\'t need to send a claim of their own.',
                     ], button: { label: 'Go to my dashboard', href: `${site}/dashboard` }, link: { label: 'See how my profile looks', href: `${site}/providers/${e.provider_id}` }, lang: 'en' },
                 ), { preheader: spanishFirst ? 'Tu perfil ya es tuyo. Así empiezas.' : 'Your listing is yours. Here is how to start.', reason: why }),
             };

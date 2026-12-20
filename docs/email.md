@@ -40,7 +40,7 @@ A change in Vercel only reaches new deployments: redeploy after changing one.
 
 | E-mail | To | Trigger | Code |
 |---|---|---|---|
-| Reset your password | anyone with an account | "Forgot your password?" on /login → `POST /api/password-reset` (link made by Supabase, sent by GHL; same answer whether or not the account exists; 3 an hour per address) | `api/password-reset.ts`, page `/reset-password` |
+| Reset your password | anyone with an account | "Forgot your password?" on /login → `POST /api/password-reset` (link made by Supabase, sent by GHL; same answer whether or not the account exists; 3 an hour per address). **Off** until `PASSWORD_RESET=on` and `VITE_PASSWORD_RESET=on`: the link stays readable in GoHighLevel. Never sent to an admin address | `api/password-reset.ts`, page `/reset-password` |
 | The clinic answered | the patient | Admin → Inquiries → "E-mail the patient the answer" (admins only, after "Clinic replied") | `api/inquiry-answer.ts` |
 | A patient wrote to you | the doctor who manages the listing (approved claim) | a patient sends a question; no medical content | `notifyDoctor` in `api/inquiry.ts` |
 | Plan activated / cancelled / refunded / failed | the payer | the same events that alert the team | `announce` in `api/billing.ts` |
