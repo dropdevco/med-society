@@ -31,12 +31,14 @@ MedSociety (medsociety.one): a bilingual (EN/ES) directory and lead marketplace 
 | `docs/add-doctor-claude.md` | The same by telling Claude: per-admin keys, `/mcp/admin`, limits |
 | `docs/licence-checks.md` | The Verified badge: how a licence is checked, when the badge shows, going live |
 | `docs/hotels.md` | Hotels near the clinics: the Google Places finder, curation, where they show |
+| `docs/email.md` | Every e-mail the site sends: GHL only, one team address, who triggers what, rate limit, how to check |
 | `docs/open-questions.md` | Decisions and checks waiting on someone. Add to it whenever work raises a question that is not answered right away |
 | `docs/wallet-passes.md` | What it takes to add a reservation to Apple, Google or Samsung Wallet (researched, not built) |
 | `docs/travel-booking.md` | Hotels and flights: affiliate sign-ups, what we can do now, and what it takes to let people book from our site |
 
 ## Hard rules
 
+- **E-mail goes through GoHighLevel only** (`api/_ghlMail.ts`); never Resend or any other sender. Team alerts go to `TEAM_NOTIFY_TO`. `npx tsx scripts/email-selftest.ts` checks it. See [`docs/email.md`](docs/email.md).
 - **Contact data never comes from bulk reads.** Provider e-mail, phone, website and socials are revoked from the anon key (migration 0032); read one provider through `provider_public(p_id)` or `src/lib/providerRead.ts`. Never `select *` for contact fields.
 - **Message and summary text stays in the messaging database.** Never in Supabase, GHL, PostHog, logs, e-mail or the audit log, and no screen-recording script on the site; alerts say only that something is waiting ([ADR 0017](docs/adr/0017-messaging-own-database.md)). Who may read what is enforced in that database ([ADR 0020](docs/adr/0020-messaging-one-conversation.md), [ADR 0022](docs/adr/0022-messaging-every-doctor-every-patient.md)): one conversation per patient and clinic, read by the clinic team and every doctor at the clinic (the care team says who is on the patient, not who reads); the patient never sees a team note, and a doctor who leaves the clinic reads nothing there. Demo data is invented; never use real patients.
 - **Secrets stay out.** `SUPABASE_SERVICE_ROLE_KEY` and anything without a `VITE_` prefix never reach client code or this public repository. Never print a secret's value.

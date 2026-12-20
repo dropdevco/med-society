@@ -71,12 +71,12 @@ Every step is e-mailed through GHL (`api/claim-notify.ts`, migration `0048_claim
 | When | To | Says |
 |---|---|---|
 | Claim submitted (or answered after "ask for more") | Claimant | We received it; we check your ID, your credential at the registry, and call the clinic at the listing's phone; 1–3 business days; link to the claim's status |
-| same | Team (`CLAIM_NOTIFY_TO`) | A claim is waiting, with a link to /admin?tab=claims. Never the documents |
+| same | Team (`CLAIM_NOTIFY_TO`, else `TEAM_NOTIFY_TO`) | A claim is waiting, with a link to /admin?tab=claims. Never the documents |
 | Ask for more | Claimant | Your message, and a link to answer and upload |
-| Approved (by a person or by the rules) | Claimant | Congratulations; links to the listing and the dashboard; first steps: photos, contact details, plans |
-| Every day at 15:00 UTC, if any claim is waiting for review | Team (`CLAIM_NOTIFY_TO`) | Each waiting claim (listing, name, days waiting, the rules' verdict), oldest first; nothing is sent when the queue is empty |
-| Auto-approved | Team (`CLAIM_NOTIFY_TO`) | "New doctor approved", instead of "a claim is waiting"; look at the ID, then audit or undo it in /admin?tab=claims |
-| The rules could not approve it (only with `CLAIM_AUTO_APPROVE=on`) | Team (`CLAIM_NOTIFY_TO`) | "Claim needs you", with the reasons, instead of "a claim is waiting" |
+| Approved (by a person or by the rules) | Claimant | The listing is theirs; links to the listing and the dashboard; first steps: photos, languages, phone and WhatsApp; how to invite the team; what to do if they did not ask. With `WELCOME_EMAIL=on`, the welcome e-mail instead |
+| Every day at 16:15 UTC, if any claim is waiting for review | Team (`CLAIM_NOTIFY_TO`, else `TEAM_NOTIFY_TO`) | Each waiting claim (listing, name, days waiting, the rules' verdict), oldest first; nothing is sent when the queue is empty |
+| Auto-approved | Team (`CLAIM_NOTIFY_TO`, else `TEAM_NOTIFY_TO`) | "New doctor approved", instead of "a claim is waiting"; look at the ID, then audit or undo it in /admin?tab=claims |
+| The rules could not approve it (only with `CLAIM_AUTO_APPROVE=on`) | Team (`CLAIM_NOTIFY_TO`, else `TEAM_NOTIFY_TO`) | "Claim needs you", with the reasons, instead of "a claim is waiting" |
 | Rejected | Claimant | Your reason, and that they may try again after 30 days |
 
 The database queues each e-mail in the same transaction as the decision, so none is lost. The page sends it right away, and a daily cron sends anything left over. Each claim's **E-mails** section in the queue shows what was sent and any GHL error.

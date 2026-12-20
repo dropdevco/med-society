@@ -362,3 +362,10 @@ Built, off: with `CLAIM_DOC_READ=on`, Claude (Anthropic API) reads the photo ID 
 | B21 | Activities on a trip: our own curated list, or a supplier? | Our own curated list per city, written and published by the team in Admin → Things to do. No affiliate for now | 29 Nov |
 | T4 | Who confirms a patient's appointment date? Can companions edit a trip? | The MedSociety team, in Admin → Trip requests (clinics still don't see requests). Yes: invite links the owner sends themself, one use each | 29 Nov |
 | E3 | What does "Verified" mean? | A named person checked the doctor's licence at the official registry, on a recorded date. Free, never sold. CONACEM counts only when a person has confirmed it is the same doctor; payment and copied numbers never set it. [ADR 0005](adr/0005-meaning-of-verified.md) says what is built; [licence-checks.md](licence-checks.md) says how to check and how it goes live. Emilio checks, Carlos is backup (19 Dec) | 18 Dec |
+
+## Accepted for the pilot: a saved message can be claimed within 6 hours
+
+A patient's unsent message saved before sign-up (`src/lib/inquiryDraft.ts`) can be picked up by another
+person who uses the same browser, opens the same listing and signs in within 6 hours, if nobody signed
+out in between. The decision council accepted this on 19 Dec 2026 and changed no code. To raise with the
+lawyer, since the text can be about health; shortening the window to 1 hour is a one-line change.

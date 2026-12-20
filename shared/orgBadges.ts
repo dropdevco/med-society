@@ -23,16 +23,35 @@ export const GROUPS: BadgeGroup[] = ['credential', 'facility', 'affiliation'];
 export const groupOf = (b: ProviderBadge): BadgeGroup => GROUP_OF[b.kind] ?? 'affiliation';
 export const idOf = (b: ProviderBadge) => `${b.org}:${b.label}`;
 
-/** Letters for an organization whose logo we may not show yet: "Star Médica" → SM, "CONACEM" → CON. */
+const SMALL_WORDS = new Set(['DE', 'DEL', 'LA', 'LAS', 'LOS', 'EL', 'Y', 'E', 'OF', 'THE', 'AND', 'FOR']);
+
+/**
+ * Letters for an organization whose logo we may not show yet, at most three:
+ * "Joint Commission International" → JCI, "Star Médica" → SM, "CONACEM" → CON.
+ * Small words are skipped: "Padrón Estatal de Salud" → PES.
+ */
 export function monogram(name: string): string {
-    const words = name.normalize('NFD').replace(/[̀-ͯ]/g, '').toUpperCase().split(/\s+/).filter(Boolean);
-    return words.length > 1 ? words.slice(0, 2).map((w) => w[0]).join('') : (words[0] ?? '').slice(0, 3);
+    const words = name.normalize('NFD').replace(/[̀-ͯ]/g, '').toUpperCase().split(/\s+/).filter((w) => w && !SMALL_WORDS.has(w));
+    return words.length > 1 ? words.slice(0, 3).map((w) => w[0]).join('') : (words[0] ?? '').slice(0, 3);
+}
+
+/**
+ * The picture on a tile. An organization with a seal per program (GHA) shows the seal of this
+ * badge's program, else its logo. Both need the logo permission, which is what sets `logo`.
+ */
+export function badgeImage(b: ProviderBadge): string | null {
+    if (!b.logo) return null;
+    const seal = b.facts?.seal;
+    return typeof seal === 'string' && /^[a-z0-9-]+$/.test(seal) ? `/logos/orgs/${b.org}/${seal}.png` : b.logo;
 }
 
 export interface BadgeLink {
     href: string;
-    /** 'source' shows this doctor or clinic; 'about' explains the organization (docs/badges.md). */
-    kind: 'source' | 'about';
+    /**
+     * 'source' shows this doctor or clinic; 'list' is an accreditor's public list of every place
+     * it accredits; 'about' explains the organization (docs/badges.md).
+     */
+    kind: 'source' | 'list' | 'about';
 }
 
 /** These addresses come from scraped pages, so only web links may reach an href. */
@@ -40,7 +59,7 @@ export const isWebLink = (url: unknown): url is string => typeof url === 'string
 
 export function badgeLink(b: ProviderBadge): BadgeLink | null {
     if (isWebLink(b.url)) return { href: b.url, kind: 'source' };
-    if (isWebLink(b.info_url)) return { href: b.info_url, kind: 'about' };
+    if (isWebLink(b.info_url)) return { href: b.info_url, kind: b.kind === 'accreditor' ? 'list' : 'about' };
     return null;
 }
 

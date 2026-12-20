@@ -436,7 +436,7 @@ revoke all on function public.claim_auto_record(uuid, timestamptz, text, text, t
 grant execute on function public.claim_auto_record(uuid, timestamptz, text, text, text, jsonb, jsonb, jsonb, int) to service_role;
 
 -- ── Daily reminder: claims still waiting for a person ──────────────────────
--- For api/claim-notify.ts ?job=pending (daily cron). Listing, name and how
+-- For api/claim-notify.ts ?job=waiting (daily cron). Listing, name and how
 -- long it has waited; never an e-mail address, ID number or document.
 create or replace function public.claim_pending_digest()
 returns jsonb

@@ -160,6 +160,9 @@ async function apiChecks() {
     process.env.CRON_SECRET = 'cron-secret';
     process.env.PUBLIC_SITE_URL = 'https://medsociety.one';
     delete process.env.CLAIM_AUTO_APPROVE;
+    delete process.env.WELCOME_EMAIL;
+    delete process.env.TEAM_NOTIFY_TO;
+    delete process.env.LEAD_NOTIFY_TO;
     const api = await import('../api/claim-notify');
 
     console.log('approval e-mail');
@@ -169,18 +172,17 @@ async function apiChecks() {
         provider_id: 'p-1', provider_name: 'Consultorio Dra. Ejemplo', provider_city: 'Tijuana', provider_country: 'MX',
     };
     const mx = api.renderEmail(base, 'https://medsociety.one');
-    check('subject congratulates, Spanish first', mx.subject.startsWith('¡Felicidades!') && mx.subject.includes('Congratulations'), mx.subject);
-    check('Spanish block before English', mx.html.indexOf('Tus primeros pasos') < mx.html.indexOf('Your first steps') && mx.html.indexOf('Tus primeros pasos') > 0);
+    check('subject says it is theirs, Spanish first', mx.subject.includes('ya es tuyo') && mx.subject.indexOf('ya es tuyo') < mx.subject.indexOf('is now yours'), mx.subject);
+    check('Spanish block before English', mx.html.indexOf('Para empezar') < mx.html.indexOf('To get started') && mx.html.indexOf('Para empezar') > 0);
     check('links to the listing and the dashboard', mx.html.includes('https://medsociety.one/providers/p-1') && mx.html.includes('href="https://medsociety.one/dashboard"'));
-    check('first steps: photos, details, plans', ['?tab=photos', '?tab=profile', '?tab=plan'].every((t) => mx.html.includes(`https://medsociety.one/dashboard${t}`)));
     check('promises nothing the dashboard cannot edit yet (hours, services)', !/horarios|hours|servicios|services/i.test(mx.html));
     check('never says we verified the doctor', !/verificamos|verified/i.test(mx.html));
-    check('both languages name all three steps', ['Sube fotos', 'Revisa tus datos', 'Conoce los planes', 'Add photos', 'Check your details', 'Look at the plans'].every((t) => mx.html.includes(t)));
+    check('both languages name all three steps', ['Agrega fotos', 'idiomas que hablas', 'Confirma tu teléfono', 'Add photos', 'languages you speak', 'Confirm your phone'].every((t) => mx.html.includes(t)));
     check('says what to do if not requested', mx.html.includes('No hiciste esta solicitud') && mx.html.includes('Did not request this'));
-    check('greets by name', mx.html.includes('Hola María Ejemplo:') && mx.html.includes('Hi María Ejemplo,'));
+    check('greets by name', /Hola,? María( Ejemplo)?/.test(mx.html) && /Hi,? María( Ejemplo)?/.test(mx.html));
     check('no e-mail address, cédula or document in the body', !/contacto@|1234567|government_id|INE|claim-documents/.test(mx.html));
     const us = api.renderEmail({ ...base, provider_country: 'US' }, 'https://medsociety.one');
-    check('US listing: English first', us.subject.startsWith('Congratulations') && us.html.indexOf('Your first steps') < us.html.indexOf('Tus primeros pasos'));
+    check('US listing: English first', us.subject.indexOf('is now yours') < us.subject.indexOf('ya es tuyo') && us.html.indexOf('To get started') < us.html.indexOf('Para empezar'));
     const hostile = api.renderEmail({ ...base, provider_name: '<script>x</script>', legal_name: '<img src=x>' }, 'https://medsociety.one');
     check('listing and claimant names are escaped', !hostile.html.includes('<script>') && !hostile.html.includes('<img src=x') && hostile.html.includes('&lt;script&gt;'));
     const team = api.renderEmail({ ...base, kind: 'team_auto_approved' }, 'https://medsociety.one');
@@ -209,6 +211,10 @@ async function apiChecks() {
     let recordStatus = 'approved';
     let queue: unknown[] = [];
     let pendingDigest: unknown = { needs_info: 0, pending: [] };
+    let digestMissing = false;
+    let tokenRejected = false;
+    let oldClaims: unknown[] = [];
+    let parked: unknown[] = [];
     globalThis.fetch = (async (input: string | URL, init?: RequestInit) => {
         const url = String(input);
         const body = init?.body ? JSON.parse(String(init.body)) as Record<string, unknown> : null;
@@ -219,7 +225,10 @@ async function apiChecks() {
             const f = factsById[String(body?.p_claim)];
             return f === 'boom' ? reply(500, { message: 'db down' }) : reply(200, f ?? null);
         }
-        if (url.endsWith('/rpc/claim_pending_digest')) return reply(200, pendingDigest);
+        if (url.includes('/contacts/?locationId=')) return reply(tokenRejected ? 401 : 200, {});
+        if (url.endsWith('/rpc/claim_pending_digest')) return digestMissing ? reply(404, { code: 'PGRST202' }) : reply(200, pendingDigest);
+        if (url.includes('/rest/v1/provider_claims?')) return reply(200, oldClaims);
+        if (url.includes('/rest/v1/claim_emails?')) return reply(200, parked);
         if (url.endsWith('/rpc/claim_auto_record')) return reply(200, { status: body?.p_decision === 'approve' ? recordStatus : 'recorded' });
         if (url.endsWith('/rpc/claim_emails_take')) { const q = queue; queue = []; return reply(200, q); }
         if (url.endsWith('/rpc/claim_emails_done')) return new Response(null, { status: 204 });
@@ -262,24 +271,38 @@ async function apiChecks() {
     const late = await api.autoApprove(api.claimConfig(), 0);
     check('out of time: starts no claim, says how many are left', late.left === 1 && late.evaluated === 0 && rpcCalls('claim_auto_facts').length === 0, late);
 
-    // job=pending: nothing waiting sends nothing; something waiting goes to the team.
+    // job=waiting: nothing waiting sends nothing; something waiting goes to the team.
     calls.length = 0;
     let pcode = 0; let pout: Record<string, unknown> | null = null;
     const pres = { setHeader: () => undefined, status(c: number) { pcode = c; return pres; }, json(b: unknown) { pout = b as Record<string, unknown>; } };
-    await api.default({ method: 'GET', headers: { authorization: 'Bearer cron-secret' }, query: { job: 'pending' } } as never, pres as never);
-    check('pending job: nothing waiting, nothing sent', pcode === 200 && pout?.sent === 0 && !calls.some((c) => c.url.endsWith('/conversations/messages')), pout);
+    await api.default({ method: 'GET', headers: { authorization: 'Bearer cron-secret' }, query: { job: 'waiting' } } as never, pres as never);
+    check('waiting job: nothing waiting, nothing sent', pcode === 200 && pout?.sent === 0 && !calls.some((c) => c.url.endsWith('/conversations/messages')), pout);
     pendingDigest = { needs_info: 0, pending: [{ claim_id: 'c-1', provider_name: 'Dr. Uno', city: 'Juárez', country: 'MX', legal_name: 'Uno', claimant_role: 'doctor', submitted_at: null, waiting_days: 1, rules: null }] };
     calls.length = 0;
-    await api.default({ method: 'GET', headers: { authorization: 'Bearer cron-secret' }, query: { job: 'pending' } } as never, pres as never);
-    check('pending job: sent to the team only', pcode === 200 && pout?.sent === 1
+    await api.default({ method: 'GET', headers: { authorization: 'Bearer cron-secret' }, query: { job: 'waiting' } } as never, pres as never);
+    check('waiting job: sent to the team only', pcode === 200 && pout?.sent === 1
         && JSON.stringify(calls.filter((c) => c.url.endsWith('/contacts/upsert')).map((c) => c.body?.email)) === '["team@example.com"]', pout);
-    check('pending job: does not judge or drain', !calls.some((c) => /claim_auto_|claim_emails_take/.test(c.url)));
-    await api.default({ method: 'GET', headers: {}, query: { job: 'pending' } } as never, pres as never);
-    check('pending job: cron secret required', pcode === 401);
+    check('waiting job: does not judge or drain', !calls.some((c) => /claim_auto_|claim_emails_take/.test(c.url)));
+    await api.default({ method: 'GET', headers: {}, query: { job: 'waiting' } } as never, pres as never);
+    check('waiting job: cron secret required', pcode === 401);
     process.env.CLAIM_NOTIFY_TO = '';
-    await api.default({ method: 'GET', headers: { authorization: 'Bearer cron-secret' }, query: { job: 'pending' } } as never, pres as never);
-    check('pending job: no team address is an error, not silence', pcode === 500, pout);
+    await api.default({ method: 'GET', headers: { authorization: 'Bearer cron-secret' }, query: { job: 'waiting' } } as never, pres as never);
+    check('waiting job: no team address is an error, not silence', pcode === 500, pout);
     process.env.CLAIM_NOTIFY_TO = 'team@example.com';
+    const waitingRun = async () => {
+        calls.length = 0;
+        await api.default({ method: 'GET', headers: { authorization: 'Bearer cron-secret' }, query: { job: 'waiting' } } as never, pres as never);
+        return calls.filter((c) => c.url.endsWith('/conversations/messages')).map((c) => String(c.body?.subject));
+    };
+    digestMissing = true;
+    oldClaims = [{ created_at: '2026-12-01T00:00:00Z', evidence: null, providers: { name: 'Dr. Uno' } }];
+    let subjects = await waitingRun();
+    check('waiting job: before 0081 the older list still goes out, once', pcode === 200 && subjects.length === 1 && subjects[0].includes('waiting more than 2 days'), subjects);
+    digestMissing = false;
+    parked = [{ id: 'e-0', last_error: 'GHL send 401' }];
+    subjects = await waitingRun();
+    check('waiting job: one list of claims, not two, plus the stuck e-mails', subjects.length === 2 && subjects.filter((s) => s.includes('waiting')).length === 1 && subjects.some((s) => s.includes('gave up')), subjects);
+    parked = []; oldClaims = [];
 
     // The whole handler: judge first, then send what got queued.
     calls.length = 0;
@@ -294,6 +317,23 @@ async function apiChecks() {
     check('handler: reports the auto outcome', (out?.auto as { approved?: number })?.approved === 1, out);
     const sentTo = calls.filter((c) => c.url.endsWith('/contacts/upsert')).map((c) => c.body?.email);
     check('handler: approval to the claimant, notice to the team', sentTo.includes('contacto@clinicaejemplo.mx') && sentTo.includes('team@example.com'), sentTo);
+
+    // GHL refuses the token: nothing is judged, so nobody is approved without being told.
+    calls.length = 0;
+    candidates = [{ claim_id: 'c-ok', submitted_at: '2026-12-10T00:00:00Z' }];
+    tokenRejected = true;
+    await api.default({ method: 'GET', headers: { authorization: 'Bearer cron-secret' }, query: { job: 'drain' } } as never, res as never);
+    check('handler: token refused, no claim is judged and no e-mail is taken', code === 503 && !calls.some((c) => /claim_auto_|claim_emails_take/.test(c.url)), { code, out });
+    tokenRejected = false;
+
+    // No team address: every kind of team alert gives its try back.
+    calls.length = 0;
+    candidates = [];
+    process.env.CLAIM_NOTIFY_TO = '';
+    queue = [{ ...base, id: 'e-30', kind: 'team_needs_person', auto_reasons: [] }, { ...base, id: 'e-31', kind: 'team_auto_approved' }];
+    await api.default({ method: 'GET', headers: { authorization: 'Bearer cron-secret' }, query: { job: 'drain' } } as never, res as never);
+    check('handler: team alerts wait, not fail, while no address is set', rpcCalls('claim_emails_release').length === 2 && rpcCalls('claim_emails_done').length === 0, calls.map((c) => c.url));
+    process.env.CLAIM_NOTIFY_TO = 'team@example.com';
 
     // 0081 not applied: the auto step fails, e-mails still go.
     calls.length = 0;

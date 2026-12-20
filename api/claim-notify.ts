@@ -23,7 +23,7 @@
  * Before draining, it can judge pending claims with the auto-approval rules
  * (shared/claimRules.ts, migration 0081, ADR 0024): CLAIM_AUTO_APPROVE=shadow
  * records what the rules would do; =on approves the claims that pass, queues
- * the approval e-mail and a team_auto_approved notice to CLAIM_NOTIFY_TO.
+ * the approval e-mail and a team_auto_approved notice to the team.
  * Unset, it does nothing.
  *
  * Who calls it:
@@ -32,9 +32,11 @@
  *         queued, so a caller cannot make it mail anything else.
  *   GET   ?job=drain, the daily Vercel cron (Authorization: Bearer CRON_SECRET),
  *         for anything the POST missed.
- *   GET   ?job=pending, the daily Vercel cron: one e-mail to CLAIM_NOTIFY_TO
- *         listing every claim still waiting for a person, oldest first.
- *         Nothing waiting, nothing sent. Reads claim_pending_digest (0081).
+ *   GET   ?job=waiting, the daily Vercel cron, to the team (CLAIM_NOTIFY_TO or
+ *         TEAM_NOTIFY_TO): every claim still waiting for a person, oldest first,
+ *         with what the rules said (claim_pending_digest, 0081; until that is
+ *         applied, only claims older than two days), and queued e-mails that
+ *         ran out of tries. Nothing to say, nothing sent.
  *   GET   ?job=review, the daily Vercel cron: one e-mail to REVIEW_ALERT_TO
  *         listing the records the AI match scorer judged in the last day near
  *         the 80 auto-link bar (REVIEW_ALERT_BAND, default 70-89, either side)
@@ -50,11 +52,12 @@
  *   GHL_PIT_MEDSOCIETY       required. The token needs the scopes
  *                            contacts.write and conversations/message.write
  *   GHL_LOCATION_MEDSOCIETY  defaults to the MedSociety location
- *   CLAIM_NOTIFY_TO          team inboxes, comma-separated (falls back to
- *                            TEAM_NOTIFY_TO, then LEAD_NOTIFY_TO). Each becomes a GHL contact.
- *   CLAIM_EMAIL_FROM         optional sender address; GHL's default otherwise
+ *   TEAM_NOTIFY_TO           team inboxes, comma-separated, for every alert (api/_ghlMail.ts).
+ *                            Each becomes a GHL contact.
+ *   CLAIM_NOTIFY_TO          optional: a different list for new-claim alerts only
+ *   CLAIM_EMAIL_FROM         optional sender for these e-mails; EMAIL_FROM, then GHL's default
  *   REVIEW_ALERT_TO          who gets the scorer alert, comma-separated (falls
- *                            back to CLAIM_NOTIFY_TO, then LEAD_NOTIFY_TO)
+ *                            back to CLAIM_NOTIFY_TO, then TEAM_NOTIFY_TO)
  *   REVIEW_ALERT_BAND        "low-high" scores to report, default 70-89
  *   PUBLIC_SITE_URL          defaults to https://medsociety.one
  *   CRON_SECRET              for the daily drain
@@ -72,6 +75,9 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { autoMode, dailyCap, docReadMode, evaluateClaim, type AutoMode, type ClaimEvaluation, type ClaimFacts } from '../shared/claimRules.js';
 import { DEFAULT_DOC_MODEL, readClaimDocuments } from './_claimDocs.js';
+import { ghlTokenRejected, rateLimited, senderFor, teamRecipients } from './_ghlMail.js';
+import { renderClaimsWaiting, renderEmailHealth, renderWelcome } from './_lifecycle.js';
+import { hello, renderMail, type MailPage, type MailSection } from './_mail.js';
 
 type Req = IncomingMessage & { body?: unknown; query?: Record<string, string | string[]> };
 type Res = ServerResponse & { status: (code: number) => Res; json: (body: unknown) => void };
@@ -126,16 +132,15 @@ interface Cfg {
 }
 
 export function claimConfig(): Cfg {
-    const list = (v: string | undefined) => (v ?? '').split(',').map((s) => s.trim().toLowerCase()).filter((s) => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(s));
     return {
         url: (process.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL || '').replace(/\/$/, ''),
         key: process.env.SUPABASE_SERVICE_ROLE_KEY || '',
         pit: process.env.GHL_PIT_MEDSOCIETY || '',
         location: process.env.GHL_LOCATION_MEDSOCIETY || DEFAULT_LOCATION,
-        team: list(process.env.CLAIM_NOTIFY_TO || process.env.TEAM_NOTIFY_TO || process.env.LEAD_NOTIFY_TO),
-        review: list(process.env.REVIEW_ALERT_TO || process.env.CLAIM_NOTIFY_TO || process.env.TEAM_NOTIFY_TO || process.env.LEAD_NOTIFY_TO),
+        team: teamRecipients(process.env, 'CLAIM_NOTIFY_TO'),
+        review: teamRecipients(process.env, 'REVIEW_ALERT_TO', 'CLAIM_NOTIFY_TO'),
         band: parseBand(process.env.REVIEW_ALERT_BAND),
-        from: (process.env.CLAIM_EMAIL_FROM || '').trim() || null,
+        from: senderFor(process.env, 'CLAIM_EMAIL_FROM'),
         site: (process.env.PUBLIC_SITE_URL || 'https://medsociety.one').replace(/\/$/, ''),
         auto: autoMode(process.env.CLAIM_AUTO_APPROVE),
         autoCap: dailyCap(process.env.CLAIM_AUTO_DAILY_CAP),
@@ -154,103 +159,11 @@ export function parseBand(v: string | undefined): { low: number; high: number } 
 }
 
 // ── Rendering ───────────────────────────────────────────────────────────────
-const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
+// The look is api/_mail.ts; this file holds the words.
 
 /** `after`: paragraphs that follow the quote, so text that introduces the quote ("The reason:") sits right above it. */
-interface Block { heading: string; paragraphs: string[]; button?: { label: string; href: string }; quote?: string; after?: string[] }
-
-const para = (p: string) => `<p style="margin:0 0 12px;font:15px/1.55 system-ui,sans-serif;color:#27384a">${esc(p)}</p>`;
-
-function blockHtml(b: Block): string {
-    return [
-        `<h2 style="margin:0 0 12px;font:700 19px/1.3 system-ui,sans-serif;color:#0b1f33">${esc(b.heading)}</h2>`,
-        ...b.paragraphs.map(para),
-        b.quote ? `<blockquote style="margin:0 0 14px;padding:10px 14px;border-left:3px solid #c98a12;background:#fbf6ea;font:15px/1.55 system-ui,sans-serif;color:#27384a;white-space:pre-wrap">${esc(b.quote)}</blockquote>` : '',
-        ...(b.after ?? []).map(para),
-        b.button ? `<p style="margin:16px 0 4px"><a href="${esc(b.button.href)}" style="display:inline-block;padding:11px 18px;border-radius:999px;background:#0e7a5f;color:#fff;font:600 15px system-ui,sans-serif;text-decoration:none">${esc(b.button.label)}</a></p>` : '',
-    ].join('');
-}
-
-function page(blocks: Block[]): string {
-    const body = blocks.map(blockHtml).join('<hr style="border:0;border-top:1px solid #dfe5ea;margin:26px 0">');
-    return `<div style="max-width:560px;margin:0 auto;padding:24px 20px">${body}`
-        + `<p style="margin:28px 0 0;font:12px/1.5 system-ui,sans-serif;color:#6b7b8a">MedSociety · medsociety.one</p></div>`;
-}
-
-/**
- * The "your listing is approved" e-mail: branded, both languages (Spanish
- * first unless the listing is in the US), a link to the listing and the
- * dashboard, and three first steps, each one something the dashboard can do today. The same e-mail whether a person or the
- * auto-approval rules approved the claim. Carries only the listing's name and
- * the claimant's own name: never an ID number, a document or contact data.
- * Table layout and inline styles, so it holds together in Gmail and Outlook.
- */
-export function renderApprovedHtml(e: Pick<QueuedEmail, 'legal_name' | 'provider_id' | 'provider_name' | 'provider_country'>, site: string): string {
-    const ink = '#1b1d22', accent = '#0f6b52', soft = '#e9f5f0', muted = '#5c6670', line = '#e3e7ea';
-    const font = "-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif";
-    const name = (e.legal_name || '').trim();
-    const listingUrl = `${site}/providers/${e.provider_id}`;
-    const dash = `${site}/dashboard`;
-    const spanishFirst = (e.provider_country || 'MX') !== 'US';
-    const listing = esc(e.provider_name);
-
-    const btn = (label: string, href: string, solid: boolean) =>
-        `<a href="${esc(href)}" style="display:inline-block;margin:0 8px 8px 0;padding:12px 20px;border-radius:999px;`
-        + (solid ? `background:${ink};color:#ffffff;border:1px solid ${ink};` : `background:#ffffff;color:${ink};border:1px solid ${ink};`)
-        + `font:600 15px/1 ${font};text-decoration:none">${esc(label)}</a>`;
-
-    const steps = (items: { title: string; body: string; href: string; link: string }[]) => items.map((s, i) =>
-        `<tr><td valign="top" style="padding:0 12px 14px 0;width:28px">`
-        + `<div style="width:26px;height:26px;border-radius:13px;background:${soft};color:${accent};font:700 13px/26px ${font};text-align:center">${i + 1}</div></td>`
-        + `<td valign="top" style="padding:0 0 14px;font:15px/1.5 ${font};color:${ink}"><b>${esc(s.title)}</b><br>`
-        + `<span style="color:${muted}">${esc(s.body)}</span> <a href="${esc(s.href)}" style="color:${accent};font-weight:600;text-decoration:none">${esc(s.link)} →</a></td></tr>`).join('');
-
-    const block = (lang: 'es' | 'en') => {
-        const es = lang === 'es';
-        const hi = es ? (name ? `Hola ${esc(name)}:` : 'Hola:') : (name ? `Hi ${esc(name)},` : 'Hi,');
-        return `<div lang="${lang}">`
-            + `<p style="margin:0 0 6px;font:600 13px/1.4 ${font};letter-spacing:.06em;text-transform:uppercase;color:${accent}">${es ? 'Solicitud aprobada' : 'Claim approved'}</p>`
-            + `<h1 style="margin:0 0 14px;font:700 24px/1.25 ${font};color:${ink}">${es ? `¡Felicidades! ${listing} ya es tuyo` : `Congratulations! ${listing} is now yours`}</h1>`
-            + `<p style="margin:0 0 12px;font:16px/1.55 ${font};color:${ink}">${hi}</p>`
-            + `<p style="margin:0 0 18px;font:16px/1.55 ${font};color:${ink}">${es
-                ? `Aprobamos tu solicitud. Desde hoy administras <b>${listing}</b> en MedSociety, el directorio donde pacientes de Estados Unidos encuentran atención médica en la frontera.`
-                : `We approved your claim. From today you manage <b>${listing}</b> on MedSociety, the directory where patients from the US find care across the border.`}</p>`
-            + `<p style="margin:0 0 22px">${btn(es ? 'Ir a mi panel' : 'Go to my dashboard', dash, true)}${btn(es ? 'Ver mi perfil' : 'See my listing', listingUrl, false)}</p>`
-            + `<p style="margin:0 0 12px;font:700 17px/1.3 ${font};color:${ink}">${es ? 'Tus primeros pasos' : 'Your first steps'}</p>`
-            + `<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="width:100%">${steps(es ? [
-                { title: 'Sube fotos', body: 'Tu consultorio, tu equipo y tú. Los perfiles con fotos reciben más mensajes.', href: `${dash}?tab=photos`, link: 'Subir fotos' },
-                { title: 'Revisa tus datos', body: 'Teléfono, WhatsApp, dirección, redes e idiomas que hablas.', href: `${dash}?tab=profile`, link: 'Editar mi perfil' },
-                { title: 'Conoce los planes', body: 'Destaca tu perfil en las búsquedas y ten tu propio sitio web.', href: `${dash}?tab=plan`, link: 'Ver planes' },
-            ] : [
-                { title: 'Add photos', body: 'Your office, your team and you. Listings with photos get more messages.', href: `${dash}?tab=photos`, link: 'Add photos' },
-                { title: 'Check your details', body: 'Phone, WhatsApp, address, social links and the languages you speak.', href: `${dash}?tab=profile`, link: 'Edit my profile' },
-                { title: 'Look at the plans', body: 'Stand out in search and get a website of your own.', href: `${dash}?tab=plan`, link: 'See plans' },
-            ])}</table>`
-            // One claim per listing (docs/claim-verification.md): everyone else joins by invite.
-            + `<p style="margin:4px 0 14px;font:15px/1.5 ${font};color:${ink}">${es
-                ? '¿Alguien más de tu equipo necesita acceso, como recepción u otro administrador? Invítalo desde la pestaña Equipo de tu panel. No hace falta que envíe su propia solicitud.'
-                : 'Does anyone else on your team need access, such as the front desk or another administrator? Invite them from the Team tab of your dashboard. They don\'t need to send a claim of their own.'}</p>`
-            + `<p style="margin:8px 0 0;font:14px/1.5 ${font};color:${muted}">${es
-                ? '¿No hiciste esta solicitud? Responde a este correo y lo revisamos de inmediato.'
-                : 'Did not request this? Reply to this e-mail and we will look into it right away.'}</p>`
-            + `</div>`;
-    };
-
-    const [first, second] = spanishFirst ? (['es', 'en'] as const) : (['en', 'es'] as const);
-    return `<div style="margin:0;padding:24px 12px;background:#f4f6f7">`
-        + `<table role="presentation" cellpadding="0" cellspacing="0" border="0" align="center" style="width:100%;max-width:580px;margin:0 auto;background:#ffffff;border:1px solid ${line};border-radius:16px">`
-        + `<tr><td style="padding:22px 28px;border-bottom:1px solid ${line}">`
-        + `<span style="font:800 20px/1 ${font};color:${ink};letter-spacing:-.01em">MedSociety</span>`
-        + `<span style="display:inline-block;width:7px;height:7px;margin-left:3px;border-radius:4px;background:${accent}"></span></td></tr>`
-        + `<tr><td style="padding:28px">${block(first)}</td></tr>`
-        + `<tr><td style="padding:0 28px"><div style="border-top:1px solid ${line}"></div></td></tr>`
-        + `<tr><td style="padding:28px">${block(second)}</td></tr>`
-        + `<tr><td style="padding:18px 28px;border-top:1px solid ${line};font:12px/1.5 ${font};color:${muted}">`
-        + `MedSociety · <a href="${esc(site)}" style="color:${muted}">medsociety.one</a> · `
-        + (spanishFirst ? 'Recibes este correo porque solicitaste administrar este perfil. · You get this e-mail because you asked to manage this listing.'
-            : 'You get this e-mail because you asked to manage this listing. · Recibes este correo porque solicitaste administrar este perfil.')
-        + `</td></tr></table></div>`;
-}
+type Block = MailSection;
+const page = (blocks: Block[], extra: Partial<MailPage> = {}) => renderMail({ sections: blocks, ...extra });
 
 /** Subject and HTML for one queued e-mail. Exported for the self-test. */
 export function renderEmail(e: QueuedEmail, site: string): { subject: string; html: string } {
@@ -260,42 +173,62 @@ export function renderEmail(e: QueuedEmail, site: string): { subject: string; ht
     const spanishFirst = (e.provider_country || 'MX') !== 'US';
     const pick = (es: Block, en: Block) => (spanishFirst ? [es, en] : [en, es]);
     const subj = (es: string, en: string) => (spanishFirst ? `${es} · ${en}` : `${en} · ${es}`);
-    const hiEs = name ? `Hola ${name}:` : 'Hola:';
-    const hiEn = name ? `Hi ${name},` : 'Hi,';
+    const hiEs = hello(name, 'es');
+    const hiEn = hello(name, 'en');
+    const why = spanishFirst
+        ? 'Recibes esto porque solicitaste administrar un perfil en MedSociety. · You get this because you asked to manage a listing on MedSociety.'
+        : 'You get this because you asked to manage a listing on MedSociety. · Recibes esto porque solicitaste administrar un perfil en MedSociety.';
 
     switch (e.kind) {
         case 'claimant_received':
             return {
                 subject: subj(`Recibimos tu solicitud para ${listing}`, `We received your claim for ${listing}`),
                 html: page(pick(
-                    { heading: 'Recibimos tu solicitud', paragraphs: [
-                        hiEs,
+                    { kicker: 'Tu solicitud', heading: 'Recibimos tu solicitud', greeting: hiEs, paragraphs: [
                         `Recibimos tu solicitud para administrar ${listing} en MedSociety. Antes de aprobarla, una persona de nuestro equipo revisa tu identificación, verifica tu cédula o licencia en el registro oficial, y llama o manda mensaje a la clínica al teléfono que ya aparece en el perfil. Avísale a tu recepción que esperen nuestra llamada.`,
-                        'Normalmente toma de 1 a 3 días hábiles. Nada cambia en el perfil hasta que se apruebe.',
-                        '¿No hiciste esta solicitud? Responde a este correo y la detenemos.',
-                    ], button: { label: 'Ver el estado de mi solicitud', href: claimUrl } },
-                    { heading: 'We received your claim', paragraphs: [
-                        hiEn,
+                    ], facts: [['Perfil', listing], ['Tiempo habitual', '1 a 3 días hábiles']], after: [
+                        'Nada cambia en el perfil hasta que se apruebe. ¿No hiciste esta solicitud? Responde a este correo y la detenemos.',
+                    ], button: { label: 'Ver el estado de mi solicitud', href: claimUrl }, lang: 'es' },
+                    { kicker: 'Your claim', heading: 'We received your claim', greeting: hiEn, paragraphs: [
                         `We received your request to manage ${listing} on MedSociety. Before approving it, a person on our team reviews your ID, checks your cédula or licence at the official registry, and calls or messages the clinic at the phone already on the listing. Please let your front desk know to expect us.`,
-                        'This usually takes 1–3 business days. Nothing changes on the listing until it is approved.',
-                        'Did not request this? Reply to this e-mail and we will stop it.',
-                    ], button: { label: 'Check my claim', href: claimUrl } },
-                )),
+                    ], facts: [['Listing', listing], ['Usual time', '1–3 business days']], after: [
+                        'Nothing changes on the listing until it is approved. Did not request this? Reply to this e-mail and we will stop it.',
+                    ], button: { label: 'Check my claim', href: claimUrl }, lang: 'en' },
+                ), { preheader: spanishFirst ? 'Una persona de nuestro equipo la revisa; normalmente toma de 1 a 3 días hábiles.' : 'A person on our team reviews it; this usually takes 1–3 business days.', reason: why }),
             };
         case 'claimant_needs_info':
             return {
                 subject: subj(`Necesitamos algo más para verificar ${listing}`, `We need a little more to verify ${listing}`),
                 html: page(pick(
-                    { heading: 'Necesitamos algo más', paragraphs: [hiEs, `Revisamos tu solicitud para ${listing}. Antes de aprobarla, nuestro equipo te pide lo siguiente:`],
-                      quote: e.review_note || undefined, button: { label: 'Responder y subir documentos', href: claimUrl } },
-                    { heading: 'We need a little more', paragraphs: [hiEn, `We reviewed your claim for ${listing}. Before we can approve it, our team asks for the following:`],
-                      quote: e.review_note || undefined, button: { label: 'Answer and upload documents', href: claimUrl } },
-                )),
+                    { kicker: 'Tu solicitud', heading: 'Necesitamos algo más', greeting: hiEs, paragraphs: [`Revisamos tu solicitud para ${listing}. Antes de aprobarla, nuestro equipo te pide lo siguiente:`],
+                      quote: e.review_note || undefined, after: ['Cuando lo tengas, respóndelo desde tu solicitud y seguimos con la revisión.'], button: { label: 'Responder y subir documentos', href: claimUrl }, lang: 'es' },
+                    { kicker: 'Your claim', heading: 'We need a little more', greeting: hiEn, paragraphs: [`We reviewed your claim for ${listing}. Before we can approve it, our team asks for the following:`],
+                      quote: e.review_note || undefined, after: ['Once you have it, answer from your claim and we will pick the review back up.'], button: { label: 'Answer and upload documents', href: claimUrl }, lang: 'en' },
+                ), { preheader: spanishFirst ? 'Falta un dato para terminar la verificación.' : 'One thing is missing to finish verifying you.', reason: why }),
             };
         case 'claimant_approved':
+            // Approval is the moment to welcome them: one e-mail, not two. Held behind a switch until
+            // the team has seen it and said yes (WELCOME_EMAIL=on); until then the plain approval goes out.
+            if (process.env.WELCOME_EMAIL === 'on') {
+                return renderWelcome({ name, listing, providerId: e.provider_id, site, spanishFirst });
+            }
             return {
-                subject: subj(`¡Felicidades! ${listing} ya es tuyo en MedSociety`, `Congratulations! ${listing} is now yours on MedSociety`),
-                html: renderApprovedHtml(e, site),
+                subject: subj(`${listing} ya es tuyo en MedSociety`, `${listing} is now yours on MedSociety`),
+                html: page(pick(
+                    { kicker: 'Te damos la bienvenida', heading: `${listing} ya es tuyo`, greeting: hiEs, paragraphs: [
+                        `Aprobamos tu solicitud y ya administras ${listing} en MedSociety. Desde tu panel decides lo que ven los pacientes que buscan atención al otro lado de la frontera.`,
+                        'Para empezar, en tu panel:',
+                        '1. Agrega fotos de tu consultorio y tu equipo.\n2. Indica los idiomas que hablas.\n3. Confirma tu teléfono y tu WhatsApp para que los pacientes te encuentren.',
+                        // One claim per listing (docs/claim-verification.md): everyone else joins by invite.
+                        '¿Alguien más de tu equipo necesita acceso, como recepción u otro administrador? Invítalo desde la pestaña Equipo de tu panel. No hace falta que envíe su propia solicitud.',
+                    ], after: ['¿No hiciste esta solicitud? Responde a este correo y lo revisamos de inmediato.'], button: { label: 'Ir a mi panel', href: `${site}/dashboard` }, link: { label: 'Ver cómo se ve mi perfil', href: `${site}/providers/${e.provider_id}` }, lang: 'es' },
+                    { kicker: 'Welcome', heading: `${listing} is now yours`, greeting: hiEn, paragraphs: [
+                        `We approved your claim and you now manage ${listing} on MedSociety. From your dashboard you decide what patients looking for care across the border see.`,
+                        'To get started, in your dashboard:',
+                        '1. Add photos of your practice and team.\n2. Add the languages you speak.\n3. Confirm your phone and WhatsApp so patients can reach you.',
+                        'Does anyone else on your team need access, such as the front desk or another administrator? Invite them from the Team tab of your dashboard. They don\'t need to send a claim of their own.',
+                    ], after: ['Did not request this? Reply to this e-mail and we will look into it right away.'], button: { label: 'Go to my dashboard', href: `${site}/dashboard` }, link: { label: 'See how my profile looks', href: `${site}/providers/${e.provider_id}` }, lang: 'en' },
+                ), { preheader: spanishFirst ? 'Tu perfil ya es tuyo. Así empiezas.' : 'Your listing is yours. Here is how to start.', reason: why }),
             };
         case 'team_auto_approved':
             return {
@@ -334,27 +267,28 @@ export function renderEmail(e: QueuedEmail, site: string): { subject: string; ht
             return {
                 subject: subj(`No pudimos aprobar tu solicitud para ${listing}`, `We could not approve your claim for ${listing}`),
                 html: page(pick(
-                    { heading: 'Solicitud no aprobada', paragraphs: [hiEs, `Revisamos tu solicitud para ${listing} y no pudimos aprobarla.${note ? ' El motivo:' : ''}`],
+                    { kicker: 'Tu solicitud', heading: 'No pudimos aprobar tu solicitud', greeting: hiEs, paragraphs: [`Revisamos tu solicitud para ${listing} y no pudimos aprobarla.${note ? ' El motivo:' : ''}`],
                       quote: note,
-                      after: ['Puedes enviar una nueva solicitud para este perfil 30 días después de esta decisión. Si crees que es un error, responde a este correo.'] },
-                    { heading: 'Claim not approved', paragraphs: [hiEn, `We reviewed your claim for ${listing} and could not approve it.${note ? ' The reason:' : ''}`],
+                      after: ['Puedes enviar una nueva solicitud para este perfil 30 días después de esta decisión. Si crees que es un error, responde a este correo y lo revisamos contigo.'], lang: 'es' },
+                    { kicker: 'Your claim', heading: 'We could not approve your claim', greeting: hiEn, paragraphs: [`We reviewed your claim for ${listing} and could not approve it.${note ? ' The reason:' : ''}`],
                       quote: note,
-                      after: ['You can submit a new claim for this listing 30 days after this decision. If you think this is a mistake, reply to this e-mail.'] },
-                )),
+                      after: ['You can submit a new claim for this listing 30 days after this decision. If you think this is a mistake, reply to this e-mail and we will look at it with you.'], lang: 'en' },
+                ), { reason: why }),
             };
         }
         case 'team_new_claim':
             return {
                 subject: `Claim to review: ${listing}`,
                 html: page([{
-                    heading: 'A listing claim is waiting for review',
-                    paragraphs: [
-                        `Listing: ${listing}${e.provider_city ? ` (${e.provider_city}${e.provider_country ? `, ${e.provider_country}` : ''})` : ''}`,
-                        `Claimant: ${name || 'no name given'} · ${e.claimant_role ?? 'role not given'} · ${e.claimant_email ?? 'unknown account'}`,
-                        'Documents and the automatic checks are in the admin queue only. Do not forward ID documents by e-mail.',
+                    kicker: 'Team', heading: 'A listing claim is waiting for review', lang: 'en',
+                    paragraphs: ['Documents and the automatic checks are in the admin queue only. Do not forward ID documents by e-mail. The claimant was told to expect a call to the clinic.'],
+                    facts: [
+                        ['Listing', `${listing}${e.provider_city ? ` (${e.provider_city}${e.provider_country ? `, ${e.provider_country}` : ''})` : ''}`],
+                        ['Claimant', `${name || 'no name given'} · ${e.claimant_role ?? 'role not given'}`],
+                        ['Account', e.claimant_email ?? 'unknown account'],
                     ],
                     button: { label: 'Open the Claims queue', href: `${site}/admin?tab=claims` },
-                }]),
+                }], { lang: 'en', reason: 'You get this because you are on the MedSociety team list.' }),
             };
     }
 }
@@ -447,6 +381,43 @@ export async function reviewAlert(cfg: Cfg, now = new Date()): Promise<{ items: 
     return { items: items.length, sent, failed };
 }
 
+/**
+ * Daily watch for the team (job=waiting): every claim waiting for a person, and queued e-mails that ran
+ * out of tries (so people are not hearing from us). Silent when there is nothing to say. The full list
+ * comes from claim_pending_digest (0081); if that cannot be read, claims older than two days are listed instead.
+ */
+export async function watchAlert(cfg: Cfg, now = new Date()): Promise<{ waiting: number; parked: number; sent: number; failed: number }> {
+    const get = async <T>(path: string): Promise<T[]> => {
+        const r = await fetch(`${cfg.url}/rest/v1/${path}`, { headers: { apikey: cfg.key, Authorization: `Bearer ${cfg.key}` } });
+        return r.ok ? ((await r.json()) as T[]) : [];
+    };
+    const to = cfg.team;
+    let waiting = 0, sent = 0, failed = 0;
+    const alert = async (m: { subject: string; html: string }) => {
+        if (!to.length) return;
+        try { await sendEmail(cfg, to[0], null, m.subject, m.html, 'MedSociety team alert'); sent++; } catch (e) { failed++; console.error('claim-notify waiting:', (e as Error).message); }
+    };
+
+    const digest = await rpc<PendingDigest | null>(cfg, 'claim_pending_digest', {}).catch(() => null);
+    if (digest?.pending) {
+        waiting = digest.pending.length;
+        const r = await sendPendingDigest(cfg, digest);
+        sent += r.sent; failed += r.failed;
+    } else {
+        const cutoff = new Date(now.getTime() - 2 * 24 * 3600_000).toISOString();
+        const claims = await get<{ created_at: string; evidence: string | null; providers: { name: string } | null }>(
+            `provider_claims?select=created_at,evidence,providers(name)&status=eq.pending&created_at=lt.${cutoff}&order=created_at.asc&limit=50`);
+        waiting = claims.length;
+        if (claims.length) await alert(renderClaimsWaiting({ site: cfg.site, waiting: claims.map((c) => ({ listing: c.providers?.name ?? 'listing', days: Math.floor((now.getTime() - Date.parse(c.created_at)) / 86400_000), claimant: 'see the queue' })) }));
+    }
+
+    const parked = await get<{ id: string; last_error: string | null }>(`claim_emails?select=id,last_error&sent_at=is.null&attempts=gte.5&limit=100`);
+    if (parked.length) await alert(renderEmailHealth({ problem: `${parked.length} queued e-mail${parked.length === 1 ? '' : 's'} gave up after 5 tries`, detail: parked[0].last_error ?? 'no error recorded' }));
+    // Something to say and nobody to tell is an error, not silence.
+    if (!to.length && (waiting || parked.length)) throw new Error('TEAM_NOTIFY_TO is not set');
+    return { waiting, parked: parked.length, sent, failed };
+}
+
 // ── Supabase (service role) ─────────────────────────────────────────────────
 async function rpc<T>(cfg: Cfg, fn: string, args: Record<string, unknown>): Promise<T> {
     const r = await fetch(`${cfg.url}/rest/v1/rpc/${fn}`, {
@@ -477,14 +448,26 @@ async function signedIn(cfg: Cfg, header: string | string[] | undefined): Promis
 /** Sends everything queued, up to one batch. Never throws; failures stay queued for the next run. */
 export async function drain(cfg: Cfg): Promise<{ sent: number; failed: number; skipped: number }> {
     const rows = await rpc<QueuedEmail[]>(cfg, 'claim_emails_take', { p_limit: BATCH });
-    let sent = 0, failed = 0, skipped = 0;
+    let sent = 0, failed = 0, skipped = 0, limited = false;
     for (const e of rows ?? []) {
+        if (limited) {
+            // GoHighLevel said 429 (about ten a minute to one contact): give the try back, the next run sends it.
+            await rpc(cfg, 'claim_emails_release', { p_id: e.id }).catch(() => undefined);
+            continue;
+        }
         const { subject, html } = renderEmail(e, cfg.site);
         const toTeam = e.kind.startsWith('team_');
         const recipients = toTeam ? cfg.team : (e.claimant_email ? [e.claimant_email.toLowerCase()] : []);
         if (recipients.length === 0) {
             skipped++;
-            await rpc(cfg, 'claim_emails_done', { p_id: e.id, p_ok: false, p_error: toTeam ? 'CLAIM_NOTIFY_TO is not set' : 'claimant has no e-mail' }).catch(() => undefined);
+            if (toTeam) {
+                // Not the e-mail's fault: give back the try this take used (migration 0083), so it
+                // is not parked at five while nobody has set the team address.
+                console.error('claim-notify: TEAM_NOTIFY_TO is not set; a team alert is waiting');
+                await rpc(cfg, 'claim_emails_release', { p_id: e.id }).catch(() => undefined);
+            } else {
+                await rpc(cfg, 'claim_emails_done', { p_id: e.id, p_ok: false, p_error: 'claimant has no e-mail' }).catch(() => undefined);
+            }
             continue;
         }
         try {
@@ -493,6 +476,11 @@ export async function drain(cfg: Cfg): Promise<{ sent: number; failed: number; s
             await rpc(cfg, 'claim_emails_done', { p_id: e.id, p_ok: true, p_message_id: ids.filter(Boolean).join(',') || null });
             sent++;
         } catch (err) {
+            if (rateLimited(err)) {
+                limited = true;
+                await rpc(cfg, 'claim_emails_release', { p_id: e.id }).catch(() => undefined);
+                continue;
+            }
             failed++;
             await rpc(cfg, 'claim_emails_done', { p_id: e.id, p_ok: false, p_error: (err as Error).message }).catch(() => undefined);
         }
@@ -531,17 +519,15 @@ export function renderPendingDigest(d: PendingDigest, site: string): { subject: 
     };
 }
 
-/** Sends the daily reminder to CLAIM_NOTIFY_TO. Nothing waiting, nothing sent. */
-export async function pendingReminder(cfg: Cfg): Promise<{ pending: number; sent: number; failed: number }> {
-    const d = await rpc<PendingDigest>(cfg, 'claim_pending_digest', {});
-    if (!d?.pending?.length) return { pending: 0, sent: 0, failed: 0 };
-    if (!cfg.team.length) throw new Error('CLAIM_NOTIFY_TO is not set');
-    const { subject, html } = renderPendingDigest(d, cfg.site);
+/** Sends the daily list to the team's addresses. Nothing waiting, nothing sent. Never throws. */
+async function sendPendingDigest(cfg: Cfg, d: PendingDigest): Promise<{ sent: number; failed: number }> {
     let sent = 0, failed = 0;
+    if (!d.pending.length) return { sent, failed };
+    const { subject, html } = renderPendingDigest(d, cfg.site);
     for (const to of cfg.team) {
-        try { await sendEmail(cfg, to, null, subject, html); sent++; } catch (err) { failed++; console.error('claim-notify pending:', (err as Error).message); }
+        try { await sendEmail(cfg, to, null, subject, html, 'MedSociety team alert'); sent++; } catch (err) { failed++; console.error('claim-notify waiting:', (err as Error).message); }
     }
-    return { pending: d.pending.length, sent, failed };
+    return { sent, failed };
 }
 
 // ── Auto-approval (ADR 0024, migration 0081) ────────────────────────────────
@@ -675,22 +661,24 @@ export function renderDoctorEmail(e: QueuedDoctorEmail, site: string): { subject
     const claim = `${site}/claim/${e.provider_id}`;
     const spanishFirst = (e.country || 'MX') !== 'US';
     const es: Block = {
-        heading: 'Su perfil en MedSociety',
+        kicker: 'Tu perfil', heading: 'Su perfil en MedSociety', greeting: `Hola ${name},`, lang: 'es',
         paragraphs: [
-            `Hola ${name}:`,
-            'MedSociety es un directorio para pacientes que buscan atención médica en la frontera entre México y Estados Unidos. Este es su perfil:',
-            listing,
-            ...(e.claimed ? [] : [`Si quiere administrarlo usted mismo (fotos, horarios, servicios), verifique su identidad una sola vez aquí: ${claim}`]),
+            'MedSociety es un directorio para pacientes que buscan atención médica en la frontera entre México y Estados Unidos. Ya tiene un perfil con nosotros, sin costo, y así lo ven los pacientes:',
+        ],
+        link: { label: listing, href: listing },
+        after: [
+            ...(e.claimed ? [] : [`Si quiere administrarlo usted mismo (fotos, horarios, servicios), verifique su identidad una sola vez: ${claim}`]),
             'Si algún dato está mal, o si no desea aparecer, responda a este correo y lo corregimos o lo quitamos.',
         ],
         button: { label: 'Ver mi perfil', href: listing },
     };
     const en: Block = {
-        heading: 'Your MedSociety profile',
+        kicker: 'Your profile', heading: 'Your MedSociety profile', greeting: `Hi ${name},`, lang: 'en',
         paragraphs: [
-            `Hi ${name},`,
-            'MedSociety is a directory for patients looking for care across the US–Mexico border. This is your profile:',
-            listing,
+            'MedSociety is a directory for patients looking for care across the US–Mexico border. You already have a free profile with us, and this is how patients see it:',
+        ],
+        link: { label: listing, href: listing },
+        after: [
             ...(e.claimed ? [] : [`To manage it yourself (photos, hours, services), verify your identity once here: ${claim}`]),
             'If anything is wrong, or you would rather not be listed, reply to this e-mail and we will fix it or take it down.',
         ],
@@ -698,21 +686,30 @@ export function renderDoctorEmail(e: QueuedDoctorEmail, site: string): { subject
     };
     return {
         subject: spanishFirst ? 'Su perfil en MedSociety · Your MedSociety profile' : 'Your MedSociety profile · Su perfil en MedSociety',
-        html: page(spanishFirst ? [es, en] : [en, es]),
+        html: page(spanishFirst ? [es, en] : [en, es], { reason: 'Recibes esto porque un administrador de MedSociety creó o revisó tu perfil. · You get this because a MedSociety admin created or checked your listing.' }),
     };
 }
 
 /** Sends queued profile links, up to one batch. Failures stay queued for the next run. */
 export async function drainDoctorRequests(cfg: Cfg): Promise<{ sent: number; failed: number }> {
     const rows = await rpc<QueuedDoctorEmail[]>(cfg, 'doctor_request_emails_take', { p_limit: BATCH });
-    let sent = 0, failed = 0;
+    let sent = 0, failed = 0, limited = false;
     for (const e of rows ?? []) {
+        if (limited) {
+            await rpc(cfg, 'doctor_request_emails_release', { p_id: e.id }).catch(() => undefined);
+            continue;
+        }
         const { subject, html } = renderDoctorEmail(e, cfg.site);
         try {
             const id = await sendEmail(cfg, e.to_email.toLowerCase(), e.doctor_name, subject, html, 'MedSociety doctor outreach');
             await rpc(cfg, 'doctor_request_emails_done', { p_id: e.id, p_ok: true, p_message_id: id || null });
             sent++;
         } catch (err) {
+            if (rateLimited(err)) {
+                limited = true;
+                await rpc(cfg, 'doctor_request_emails_release', { p_id: e.id }).catch(() => undefined);
+                continue;
+            }
             failed++;
             await rpc(cfg, 'doctor_request_emails_done', { p_id: e.id, p_ok: false, p_error: (err as Error).message }).catch(() => undefined);
         }
@@ -748,16 +745,6 @@ export default async function handler(req: Req, res: Res) {
             return res.status(500).json({ error: 'cleanup_failed' });
         }
     }
-    if (job === 'pending') {
-        if (req.method !== 'GET') return res.status(405).json({ error: 'method_not_allowed' });
-        try {
-            const out = await pendingReminder(cfg);
-            return res.status(out.failed && !out.sent ? 502 : 200).json(out);
-        } catch (err) {
-            console.error('claim-notify pending:', (err as Error).message);
-            return res.status(500).json({ error: 'pending_failed' });
-        }
-    }
     if (job === 'review') {
         if (req.method !== 'GET') return res.status(405).json({ error: 'method_not_allowed' });
         try {
@@ -766,6 +753,25 @@ export default async function handler(req: Req, res: Res) {
             console.error('claim-notify review:', (err as Error).message);
             return res.status(500).json({ error: 'review_failed' });
         }
+    }
+
+    if (job === 'waiting') {
+        if (req.method !== 'GET') return res.status(405).json({ error: 'method_not_allowed' });
+        try {
+            const out = await watchAlert(cfg);
+            return res.status(out.failed && !out.sent ? 502 : 200).json(out);
+        } catch (err) {
+            console.error('claim-notify waiting:', (err as Error).message);
+            return res.status(500).json({ error: 'waiting_failed' });
+        }
+    }
+
+    // A rejected token fails every e-mail and each failure uses up one of its
+    // five tries. Ask first; if GHL says 401, leave the queue as it is. The rules
+    // wait too: nobody is approved while neither they nor the team can be told.
+    if (cfg.pit && await ghlTokenRejected({ pit: cfg.pit, location: cfg.location, from: cfg.from })) {
+        console.error('claim-notify: GHL rejected the token (401); nothing was taken from the queue');
+        return res.status(503).json({ error: 'ghl_token_rejected' });
     }
 
     // Judge claims first, so an approval's e-mail goes out in this same call.
