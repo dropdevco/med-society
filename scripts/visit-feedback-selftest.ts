@@ -10,9 +10,10 @@
 import React, { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router-dom';
+import { readFileSync } from 'node:fs';
 import { VisitFeedbackView, type ViewState, type ViewActions } from '../src/components/provider/VisitFeedbackView';
 import {
-    COMMENT_MAX, COPY, EMPTY, errorKind, feedbackLink, fromSaved, isFeedbackPath, isQuestionId, pickWent, settle, tijuanaToday, toPayload, visitAhead,
+    COMMENT_MAX, COPY, EMPTY, VISIT_FEEDBACK_ON, errorKind, feedbackLink, fromSaved, isFeedbackPath, isQuestionId, pickWent, settle, tijuanaToday, toPayload, visitAhead,
     type Draft, type Lang,
 } from '../src/utils/visitFeedback';
 
@@ -138,6 +139,22 @@ box = settle<S>(box, 'B:q', live, (s) => ({ ...s, kind: 'saved' }), loading);
 check('live update: builds on the live state', box?.key === 'B:q' && box.s.kind === 'saved' && box.s.who === 'B', box);
 const fromOther: Box = settle<S>({ key: 'A:q', s: { kind: 'ready', who: 'A' } }, 'B:q', 'B:q', (s) => s, loading);
 check('live update over another key\'s state: starts from loading, never from A\'s', fromOther?.key === 'B:q' && fromOther.s.kind === 'loading' && fromOther.s.who === undefined, fromOther);
+
+// ── Switched off unless VITE_VISIT_FEEDBACK=on (migration 0074 is not applied) ──
+const src = (f: string) => readFileSync(f, 'utf8');
+check('flag: off when VITE_VISIT_FEEDBACK is not set', VISIT_FEEDBACK_ON === false);
+const page = src('src/pages/ProviderPage.tsx');
+check('flag: the clinic page reads ?visit= only when on, and loads the form lazily',
+    page.includes('const visitId = VISIT_FEEDBACK_ON ? params.get(VISIT_PARAM) : null;')
+    && page.includes("lazy(() => import('../components/provider/VisitFeedback')")
+    && !/^import .*components\/provider\/VisitFeedback/m.test(page) && !page.includes('visitFeedback.css'));
+check('flag: "Copy feedback link" in Admin → Inquiries only when on',
+    src('src/components/admin/InquiryQueuePanel.tsx').includes('{VISIT_FEEDBACK_ON && r.provider_id && <FeedbackLink'));
+check('flag: the sign-in page keeps its usual words unless on',
+    src('src/pages/LoginPage.tsx').includes(': VISIT_FEEDBACK_ON && isFeedbackPath(next)'));
+const callers = ['src/pages/ProviderPage.tsx', 'src/components/admin/InquiryQueuePanel.tsx', 'src/pages/LoginPage.tsx']
+    .filter((f) => src(f).includes('myVisitFeedback'));
+check('flag: the 0074 calls (lib/myVisitFeedback) are reached only through the lazy form', callers.length === 0, callers);
 
 console.log(failures ? `\n${failures} check(s) FAILED` : '\nall visit feedback checks passed');
 process.exit(failures ? 1 : 0);

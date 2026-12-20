@@ -5,6 +5,7 @@ import { useSession } from '../../hooks/useSession';
 import { loadVisitFeedback, saveVisitFeedback, withdrawVisitFeedback } from '../../lib/myVisitFeedback';
 import { errorKind, fromSaved, langOf, settle, tijuanaToday, toPayload, type Saved } from '../../utils/visitFeedback';
 import { VisitFeedbackView, type ViewState } from './VisitFeedbackView';
+import './visitFeedback.css';
 
 /**
  * The patient's "How did your visit go?" form for one question, shown on the

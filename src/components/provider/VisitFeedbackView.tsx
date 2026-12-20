@@ -1,6 +1,10 @@
 import { Link } from 'react-router-dom';
 import { COMMENT_MAX, COPY, dayLabel, pickWent, savedDayLabel, visitAhead, type Draft, type Lang, type LoadError, type Problem, type Saved, type Went } from '../../utils/visitFeedback';
-// Styles: ./visitFeedback.css, imported by ProviderPage. No data calls here, so the self-test renders it in Node.
+import { NO_CAPTURE } from '../../lib/analyticsPrivacy';
+// Styles: ./visitFeedback.css, imported by VisitFeedback.tsx. No data calls here, so the self-test renders it in Node.
+
+/** Every state of the form: kept out of PostHog's click capture with everything inside it. */
+const VF = `vf ${NO_CAPTURE}`;
 
 export type ViewState =
     | { kind: 'loading' }
@@ -23,10 +27,10 @@ const WENT: { v: Went; k: 'wentYes' | 'wentNo' | 'wentRescheduled' }[] = [
 /** The "How did your visit go?" form as it looks in each state (VisitFeedback.tsx loads and saves). */
 export function VisitFeedbackView({ state, lang, today, a }: { state: ViewState; lang: Lang; today: string; a: ViewActions }) {
     const c = COPY[lang];
-    if (state.kind === 'loading') return <section className="vf" aria-busy="true"><p className="vf-muted">{c.loading}</p></section>;
+    if (state.kind === 'loading') return <section className={VF} aria-busy="true"><p className="vf-muted">{c.loading}</p></section>;
     if (state.kind === 'signedOut') {
         return (
-            <section className="vf">
+            <section className={VF}>
                 <p>{c.signIn}</p>
                 <Link className="vf-btn" to={`/login?next=${encodeURIComponent(state.next)}`}>{c.signInButton}</Link>
             </section>
@@ -34,7 +38,7 @@ export function VisitFeedbackView({ state, lang, today, a }: { state: ViewState;
     }
     if (state.kind === 'error') {
         return (
-            <section className="vf" role="alert">
+            <section className={VF} role="alert">
                 <p>{c[state.error]}</p>
                 {state.error === 'failed' && <button type="button" className="vf-btn" onClick={a.onRetry}>{c.retry}</button>}
             </section>
@@ -45,7 +49,7 @@ export function VisitFeedbackView({ state, lang, today, a }: { state: ViewState;
     const titleId = 'vf-title';
     if (saved && !editing) {
         return (
-            <section className="vf" aria-labelledby={titleId}>
+            <section className={VF} aria-labelledby={titleId}>
                 <h2 id={titleId} className="vf-title">{c.title(clinic)}</h2>
                 <p className="vf-ok" role="status">{c.saved}</p>
                 <p className="vf-muted">{c.savedOn(savedDayLabel(saved.updated_at, lang))}</p>
@@ -59,11 +63,11 @@ export function VisitFeedbackView({ state, lang, today, a }: { state: ViewState;
     }
     const problemText = problem === 'notYet' && appointmentOn ? c.notYet(dayLabel(appointmentOn, lang)) : problem && problem !== 'notYet' ? c[problem] : null;
     return (
-        <section className="vf" aria-labelledby={titleId}>
+        <section className={VF} aria-labelledby={titleId}>
             <h2 id={titleId} className="vf-title">{c.title(clinic)}</h2>
             <p className="vf-muted">{c.intro}</p>
             {withdrawn && <p className="vf-ok" role="status">{c.withdrawn}</p>}
-            <form onSubmit={(e) => { e.preventDefault(); a.onSend(); }}>
+            <form className={NO_CAPTURE} onSubmit={(e) => { e.preventDefault(); a.onSend(); }}>
                 <fieldset className="vf-q">
                     <legend>{c.went}</legend>
                     <div className="vf-row">

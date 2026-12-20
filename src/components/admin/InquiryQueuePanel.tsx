@@ -5,7 +5,7 @@ import { Card } from './charts';
 import { Select } from '../form/Select';
 import { emailClinicAnswer } from '../../lib/inquiryAnswer';
 import { confirmDialog } from '../form/confirm';
-import { feedbackLink } from '../../utils/visitFeedback';
+import { VISIT_FEEDBACK_ON, feedbackLink } from '../../utils/visitFeedback';
 
 /**
  * Patient questions and what happened next (migration 0072). The team records
@@ -147,7 +147,7 @@ function QueueItem({ r, late, now, onSaved }: { r: QueueRow; late: boolean; now:
                     ))}
                 </>}
                 <button type="button" className="adm-link" disabled={busy} onClick={() => void run(closed ? 'reopen' : 'closed')}>{closed ? 'Reopen' : 'Close'}</button>
-                {r.provider_id && <FeedbackLink providerId={r.provider_id} inquiryId={r.id} />}
+                {VISIT_FEEDBACK_ON && r.provider_id && <FeedbackLink providerId={r.provider_id} inquiryId={r.id} />}
             </span>
             {problem && <p className="adm-err" role="alert">{problem}</p>}
         </div>

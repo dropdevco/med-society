@@ -1,3 +1,4 @@
+import { lazy, Suspense } from 'react';
 import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { useProvider } from '../hooks/useProvider';
@@ -5,9 +6,11 @@ import { ProviderView } from '../components/provider/ProviderView';
 import { ProviderUnavailable } from '../components/provider/ProviderUnavailable';
 import { usePageMeta } from '../hooks/usePageMeta';
 import { IconChevronLeft } from '../components/icons/Icons';
-import { VisitFeedback } from '../components/provider/VisitFeedback';
-import '../components/provider/visitFeedback.css';
-import { VISIT_PARAM, isQuestionId } from '../utils/visitFeedback';
+import { VISIT_FEEDBACK_ON, VISIT_PARAM, isQuestionId } from '../utils/visitFeedback';
+
+// Loaded only when VITE_VISIT_FEEDBACK=on and the address carries `?visit=`, so with
+// the flag off this page is as it was: no form, no styles, no call to migration 0074.
+const VisitFeedback = lazy(() => import('../components/provider/VisitFeedback').then((m) => ({ default: m.VisitFeedback })));
 
 const NAV_HEIGHT = 68;
 
@@ -25,7 +28,7 @@ export function ProviderPage() {
     const navigate = useNavigate();
     const location = useLocation();
     const [params] = useSearchParams();
-    const visitId = params.get(VISIT_PARAM);
+    const visitId = VISIT_FEEDBACK_ON ? params.get(VISIT_PARAM) : null;
 
     usePageMeta(provider);
 
@@ -73,7 +76,7 @@ export function ProviderPage() {
                     <IconChevronLeft size={16} weight={2} /> {t('providerPage.backToResults')}
                 </button>
                 {/* The "How did your visit go?" link the team sends (Admin → Inquiries). */}
-                {isQuestionId(visitId) && <VisitFeedback inquiryId={visitId} providerId={provider.id} clinicName={provider.name} />}
+                {isQuestionId(visitId) && <Suspense fallback={null}><VisitFeedback inquiryId={visitId} providerId={provider.id} clinicName={provider.name} /></Suspense>}
                 <ProviderView provider={provider} focusTitle={retried} />
             </div>
         </main>

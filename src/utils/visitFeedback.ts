@@ -12,6 +12,14 @@
  * Move them when those land; the self-test checks both languages have every key.
  */
 
+/**
+ * The whole feature is on only in builds with VITE_VISIT_FEEDBACK=on, and needs
+ * migration 0074 applied first. Off (the default), the clinic page ignores
+ * `?visit=`, Admin → Inquiries has no "Copy feedback link", the sign-in page keeps
+ * its usual words, and nothing calls the 0074 functions.
+ */
+export const VISIT_FEEDBACK_ON = import.meta.env?.VITE_VISIT_FEEDBACK === 'on';
+
 export type Went = 'yes' | 'no' | 'rescheduled';
 export type Lang = 'en' | 'es';
 
