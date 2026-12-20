@@ -138,8 +138,10 @@ check('baseline has no factory-repo or node_modules paths', files.every((f) => !
 // The real check on this checkout. CI runs every self-test, so this is what
 // makes a new lint error turn the PR red (the workflow file is not changed).
 const t1 = Date.now();
+// ESLint takes about 35 s in CI and over 100 s on some laptops, so it gets
+// up to 300 s; run-selftests.ts gives this test 360 s (SLOW there).
 const real = spawnSync(process.execPath, ['--import', 'tsx', fileURLToPath(new URL('./lint-ratchet.ts', import.meta.url))], {
-    encoding: 'utf8', timeout: 110_000, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, LINT_TIMEOUT_MS: '100000' },
+    encoding: 'utf8', timeout: 330_000, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, LINT_TIMEOUT_MS: '300000' },
 });
 const realOut = `${real.stdout ?? ''}${real.stderr ?? ''}`.trim();
 console.log(realOut.split('\n').map((l) => `        ${l}`).join('\n'));
