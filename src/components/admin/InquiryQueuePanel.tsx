@@ -3,6 +3,7 @@ import { fetchInquiryQueue, markInquiry, markVisit, type QueueStep, type VisitSt
 import { clinicToday, inView, overdue, queueCounts, stageLine, stepArgs, undoSteps, visitChoices, visitCounts, visitHint, visitLine, type QueueRow, type QueueView } from '../../utils/inquiryQueue';
 import { Card } from './charts';
 import { Select } from '../form/Select';
+import { emailClinicAnswer } from '../../lib/inquiryAnswer';
 import { confirmDialog } from '../form/confirm';
 
 /**
@@ -68,6 +69,12 @@ function QueueItem({ r, late, now, onSaved }: { r: QueueRow; late: boolean; now:
             onSaved();
         } catch (e) { setProblem((e as Error).message); } finally { setBusy(false); }
     };
+    const [sentTo, setSentTo] = useState('');
+    const sendAnswer = async () => {
+        if (!await confirmDialog('E-mail the patient the clinic’s answer?', { confirm: 'Send' })) return;
+        setBusy(true); setProblem('');
+        try { setSentTo(await emailClinicAnswer(r.id)); } catch (e) { setProblem((e as Error).message); } finally { setBusy(false); }
+    };
     const visit = async (step: VisitStep, confirm?: string) => {
         if (confirm && !await confirmDialog(confirm, { confirm: 'Clear', danger: true })) return;
         setBusy(true);
@@ -114,6 +121,8 @@ function QueueItem({ r, late, now, onSaved }: { r: QueueRow; late: boolean; now:
                     </label>
                     <button type="button" className="adm-btn ghost" disabled={busy} onClick={() => void run('contacted')}>{r.contacted_at ? 'Update contact time' : 'Clinic contacted'}</button>
                     <button type="button" className="adm-btn" disabled={busy || !reply.trim()} onClick={() => void run('replied')}>{r.replied_at ? 'Update reply' : 'Clinic replied'}</button>
+                    {r.replied_at && r.clinic_reply && <button type="button" className="adm-btn ghost" disabled={busy} onClick={() => void sendAnswer()}>E-mail the patient the answer</button>}
+                    {sentTo && <span>Sent to {sentTo}.</span>}
                     {undoSteps(r).map((u) => (
                         <button key={u.step} type="button" className="adm-link" disabled={busy}
                             onClick={() => void confirmDialog(u.confirm, { confirm: u.label, danger: true }).then((ok) => { if (ok) void run(u.step); })}>{u.label}</button>
