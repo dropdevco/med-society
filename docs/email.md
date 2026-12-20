@@ -8,7 +8,7 @@ Every e-mail the site sends goes through **GoHighLevel (GHL)**, with one shared 
 |---|---|
 | `GHL_PIT_MEDSOCIETY` | The GHL private-integration token. Scopes: `contacts.write`, `conversations/message.write`. GHL answers 401 when it is wrong or revoked, and then nothing sends. |
 | `GHL_LOCATION_MEDSOCIETY` | The GHL location. Defaults to the MedSociety one. |
-| `TEAM_NOTIFY_TO` | Where every team alert goes (comma-separated for several). Currently `info@dropdev.co`. |
+| `TEAM_NOTIFY_TO` | Where every team alert goes (comma-separated for several). Currently `hello@medsociety.one`. |
 | `EMAIL_FROM` | Optional sender, `MedSociety <address>`. Unset: GHL's default sender (`hello@medsociety.one`). |
 | `CLAIM_NOTIFY_TO`, `REVIEW_ALERT_TO`, `FEEDBACK_NOTIFY_TO`, `LEAD_NOTIFY_TO`, `CLAIM_EMAIL_FROM`, `PATIENT_EMAIL_FROM` | Optional overrides for one job. Not needed. |
 

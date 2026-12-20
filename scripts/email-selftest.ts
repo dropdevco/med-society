@@ -133,29 +133,29 @@ check('claim requests are recognised (claim-notify handles them)', isClaimLead({
 
 Object.assign(process.env, {
     VITE_SUPABASE_URL: 'https://db.test', SUPABASE_SERVICE_ROLE_KEY: 'service-key', GHL_PIT_MEDSOCIETY: 'test-token',
-    TEAM_NOTIFY_TO: 'info@dropdev.co', EMAIL_FROM: 'MedSociety <hi@example.com>', CRON_SECRET: 'cron',
+    TEAM_NOTIFY_TO: 'hello@medsociety.one', EMAIL_FROM: 'MedSociety <hi@example.com>', CRON_SECRET: 'cron',
 });
 delete process.env.LEAD_NOTIFY_TO;
 const db = { url: 'https://db.test', key: 'service-key' };
 
 reset();
 dbRows['rpc/lead_notify_take'] = [lead, { id: 'L2', clinic: 'Reclamo', message: 'Claim request awaiting review.', contact: 'x', email: 'x@y.com' }];
-let out = await drainLeads(db, cfg, ['info@dropdev.co']);
+let out = await drainLeads(db, cfg, ['hello@medsociety.one']);
 const done = calls.filter((c) => c.url.includes('rpc/lead_notify_done')).map((c) => c.body as { p_id: string; p_ok: boolean });
-check('drain: a lead is e-mailed to the team address and marked sent', out.sent === 1 && sentMail.length === 1 && sentMail[0].to === 'info@dropdev.co' && done.some((d) => d.p_id === 'L1' && d.p_ok), { out, done });
+check('drain: a lead is e-mailed to the team address and marked sent', out.sent === 1 && sentMail.length === 1 && sentMail[0].to === 'hello@medsociety.one' && done.some((d) => d.p_id === 'L1' && d.p_ok), { out, done });
 check('drain: a claim request is not e-mailed twice (marked, not sent)', out.skipped === 1 && !sentMail.some((m) => m.subject.includes('Reclamo')) && done.some((d) => d.p_id === 'L2' && d.p_ok));
 
 reset();
 dbRows['rpc/lead_notify_take'] = [lead];
 ghlBehaviour = () => 'fail';
-out = await drainLeads(db, cfg, ['info@dropdev.co']);
+out = await drainLeads(db, cfg, ['hello@medsociety.one']);
 const done2 = calls.filter((c) => c.url.includes('rpc/lead_notify_done')).map((c) => c.body as { p_ok: boolean; p_error: string });
 check('drain: a failed send stays queued with the error written down', out.failed === 1 && out.sent === 0 && done2[0]?.p_ok === false && Boolean(done2[0]?.p_error), { out, done2 });
 
 reset();
 dbRows['rpc/lead_notify_take'] = [lead, { ...lead, id: 'L3' }, { ...lead, id: 'L4' }];
 ghlBehaviour = () => 'limited';
-out = await drainLeads(db, cfg, ['info@dropdev.co']);
+out = await drainLeads(db, cfg, ['hello@medsociety.one']);
 const rel = calls.filter((c) => c.url.includes('rpc/lead_notify_release')).map((c) => (c.body as { p_id: string }).p_id);
 check('drain: when GHL says 429 every taken lead gets its try back and none is marked failed', out.limited && out.failed === 0 && rel.join() === 'L1,L3,L4' && !calls.some((c) => c.url.includes('rpc/lead_notify_done')), { out, rel });
 
@@ -175,11 +175,11 @@ reset();
 delete process.env.TEAM_NOTIFY_TO;
 const noTeam = await lead_call('GET', 'Bearer cron');
 check('no team address → 503 and the queue is not touched', noTeam.code === 503 && !calls.some((c) => c.url.includes('rpc/lead_notify_take')), noTeam);
-process.env.TEAM_NOTIFY_TO = 'info@dropdev.co';
+process.env.TEAM_NOTIFY_TO = 'hello@medsociety.one';
 reset();
 dbRows['rpc/lead_notify_take'] = [lead];
 const ok = await lead_call('GET', 'Bearer cron');
-check('cron run → 200, the lead goes to info@dropdev.co', ok.code === 200 && ok.body.sent === 1 && sentMail[0]?.to === 'info@dropdev.co', ok);
+check('cron run → 200, the lead goes to hello@medsociety.one', ok.code === 200 && ok.body.sent === 1 && sentMail[0]?.to === 'hello@medsociety.one', ok);
 reset();
 dbRows['rpc/lead_notify_take'] = [];
 const first = await lead_call('POST');
@@ -213,7 +213,7 @@ ghlBehaviour = (to) => (to === 'dr@clinic.com' ? 'fail' : 'ok');
 rep = await reports();
 const released = calls.filter((c) => c.method === 'DELETE' && c.url.includes('stats_email_log'));
 check('a failed report gives its period back, so a re-run the same day sends it', rep.body.sent === 0 && rep.body.failed === 1 && released.length === 1 && released[0].url.includes('provider_id=eq.p1') && released[0].url.includes('period=eq.2026-12'), { rep: rep.body, released: released.map((c) => c.url) });
-check('…and the team is told some reports failed', sentMail.some((m) => m.to === 'info@dropdev.co' && m.subject.includes('could not be sent')), sentMail.map((m) => m.to + ': ' + m.subject));
+check('…and the team is told some reports failed', sentMail.some((m) => m.to === 'hello@medsociety.one' && m.subject.includes('could not be sent')), sentMail.map((m) => m.to + ': ' + m.subject));
 arm();
 tokenStatus = 401;
 rep = await reports();
