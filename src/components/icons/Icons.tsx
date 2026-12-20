@@ -258,6 +258,16 @@ export function IconGlobe(p: IconProps) {
     );
 }
 
+/** E-mail: an envelope. */
+export function IconMail(p: IconProps) {
+    return (
+        <Svg {...p}>
+            <rect x="3.2" y="5.6" width="17.6" height="12.8" rx="2" />
+            <path d="M3.8 7l8.2 6 8.2-6" />
+        </Svg>
+    );
+}
+
 /** Language — two scripts side by side. */
 export function IconLanguage(p: IconProps) {
     return (
