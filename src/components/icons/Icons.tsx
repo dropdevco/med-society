@@ -183,6 +183,20 @@ export function IconVerified(p: IconProps) {
     );
 }
 
+/**
+ * Licence published — an ID card with a name and a number on it. No check mark
+ * and no seal: those say someone checked it, and here nobody has (ADR 0005).
+ */
+export function IconLicence(p: IconProps) {
+    return (
+        <Svg {...p}>
+            <rect x="2.8" y="5" width="18.4" height="14" rx="2.4" />
+            <path d="M6.8 10h4.4M6.8 14.4h10.4" />
+            <path d="M15.2 10h2" />
+        </Svg>
+    );
+}
+
 /** Promoted — a signal boost, not a lightning bolt cliché. */
 export function IconPromoted(p: IconProps) {
     return (
@@ -240,6 +254,16 @@ export function IconGlobe(p: IconProps) {
             <circle cx="12" cy="12" r="8.8" />
             <path d="M3.2 12h17.6" />
             <path d="M12 3.2a13.5 13.5 0 010 17.6 13.5 13.5 0 010-17.6z" />
+        </Svg>
+    );
+}
+
+/** E-mail: an envelope. */
+export function IconMail(p: IconProps) {
+    return (
+        <Svg {...p}>
+            <rect x="3.2" y="5.6" width="17.6" height="12.8" rx="2" />
+            <path d="M3.8 7l8.2 6 8.2-6" />
         </Svg>
     );
 }

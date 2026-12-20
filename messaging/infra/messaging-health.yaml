@@ -1,0 +1,111 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >-
+  MedSociety messaging, the part that has to live in us-east-1 (ADR 0023): an outside HTTPS
+  check that the API answers, and e-mail alerts for account-wide permission changes. Route 53
+  reports its checks and IAM reports its changes only in us-east-1. Created by health.sh after
+  the main stack, the DNS record and the first release. About $1-2 a month (the HTTPS check).
+
+Parameters:
+  ApiDomain:
+    Type: String
+    Default: messaging-api.medsociety.one
+    Description: The API's address, the same as the main stack's.
+  AlertEmail:
+    Type: String
+    Description: The same alert address as the main stack. Confirm the subscription e-mail AWS sends.
+
+Resources:
+  # ------------------------------------------------------------------ alerts by e-mail
+  AlertTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: medsociety-messaging-alerts-global
+      Subscription: [{ Protocol: email, Endpoint: !Ref AlertEmail }]
+  AlertTopicPolicy:
+    Type: AWS::SNS::TopicPolicy
+    Properties:
+      Topics: [!Ref AlertTopic]
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: { Service: [events.amazonaws.com, cloudwatch.amazonaws.com] }
+            Action: 'sns:Publish'
+            Resource: !Ref AlertTopic
+            Condition: { StringEquals: { 'aws:SourceAccount': !Ref AWS::AccountId } }
+
+  # ------------------------------------------------------------------ does the API answer?
+  # Route 53's checkers, from several places, ask https://<ApiDomain>/v1/health every 30 seconds.
+  # A 2xx answer within 4 seconds over a valid certificate is healthy. While messaging is paused
+  # the API answers 503, so this alarms too; stop.sh turns the check off, start.sh back on.
+  HealthCheck:
+    Type: AWS::Route53::HealthCheck
+    Properties:
+      HealthCheckConfig:
+        Type: HTTPS
+        FullyQualifiedDomainName: !Ref ApiDomain
+        Port: 443
+        ResourcePath: /v1/health
+        RequestInterval: 30
+        FailureThreshold: 3
+        EnableSNI: true
+      HealthCheckTags: [{ Key: Name, Value: medsociety-messaging-api }]
+  HealthAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: medsociety-messaging-api-unreachable
+      AlarmDescription: !Sub 'https://${ApiDomain}/v1/health has not answered for 2 minutes: patients and clinics see messages as temporarily unavailable (or messaging is paused)'
+      Namespace: AWS/Route53
+      MetricName: HealthCheckStatus
+      Dimensions: [{ Name: HealthCheckId, Value: !Ref HealthCheck }]
+      Statistic: Minimum
+      Period: 60
+      EvaluationPeriods: 2
+      Threshold: 1
+      ComparisonOperator: LessThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlertTopic]
+      OKActions: [!Ref AlertTopic]
+
+  # ------------------------------------------------------------------ who can do what in the account
+  # New sign-ins, keys, roles and permissions, and MFA taken away. Anyone who gains these can
+  # reach the messaging database and its settings. The main stack's trail records them in every
+  # region; IAM sends them to EventBridge only here. Creating or updating a stack makes roles
+  # too (stack.sh, health.sh), so expect an e-mail or two then.
+  PermissionChangeAlerts:
+    Type: AWS::Events::Rule
+    Properties:
+      Description: Account-wide permission changes (IAM users, keys, roles, policies, MFA)
+      EventPattern:
+        detail-type: [AWS API Call via CloudTrail]
+        source: [aws.iam]
+        detail:
+          eventName:
+            - CreateUser
+            - DeleteUser
+            - CreateLoginProfile
+            - UpdateLoginProfile
+            - CreateAccessKey
+            - UpdateAccessKey
+            - AddUserToGroup
+            - AttachUserPolicy
+            - PutUserPolicy
+            - AttachGroupPolicy
+            - PutGroupPolicy
+            - CreateRole
+            - AttachRolePolicy
+            - PutRolePolicy
+            - UpdateAssumeRolePolicy
+            - CreatePolicyVersion
+            - SetDefaultPolicyVersion
+            - DeactivateMFADevice
+            - DeleteVirtualMFADevice
+            - CreateSAMLProvider
+            - CreateOpenIDConnectProvider
+      Targets: [{ Id: email, Arn: !Ref AlertTopic }]
+
+Outputs:
+  HealthCheckId:
+    Value: !Ref HealthCheck
+  AlertTopic:
+    Value: !Ref AlertTopic

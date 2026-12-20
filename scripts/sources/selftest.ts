@@ -21,7 +21,7 @@ import { parseDirectory } from './adapters/hospital-angeles';
 import { dmyToIso, parseDetail, parseList } from './adapters/padron-salud-bc';
 import { doctorUrl, parseCard } from './adapters/starmedica';
 import { entryRow } from './lib/load';
-import { parseDirectory as parseGha, readTerm } from './adapters/gha';
+import { parseDirectory as parseGha, readTerm, sealOf } from './adapters/gha';
 import { appScriptUrl, discoverConfig, isChallenge, jci, searchBody, toEntry as jciToEntry } from './adapters/jci';
 import { municipalityNames, watchEntry } from './adapters/bajahealthtourism-watch';
 import { LABEL as JMT_LABEL, TARGETS as JMT_TARGETS, juarezMedTravel, mergeCards as jmtMerge, parseCards as jmtCards } from './adapters/juarez-med-travel';
@@ -487,12 +487,12 @@ check('similarity: matches pg_trgm on a known pair', Math.abs(similarity('maria 
 // ── Worldwide accreditors (GHA, JCI) and the Baja Health Tourism watch: made-up records ──
 {
     const card = (name: string, seals: string, place: string, extra = '') => `<div role="listitem" class="collection-item-6 w-dyn-item"><div class="directory-card"><div class="directory-card-info"><div class="seals-container-main">${seals}</div><div class="journal-card-description-2"><h2 class="gha-new-h2">${name}</h2><div class="hotel-info-container directory no-line"><div class="address-container"><div class="paragraph-8 padding-top">${place.split('|')[0]}</div><div class="paragraph-8 padding-top margin">|</div><div class="paragraph-8 padding-top">${place.split('|')[1] ?? ''}</div></div></div>${extra}</div></div></div>`;
-    const seal = (program: string, date: string) => `<div class="accreditation-container"><img class="mt-seal"/><div class="gha-new-paragraph bold center white">${program}</div><div class="gha-new-paragraph small white">${date}</div></div>`;
+    const seal = (program: string, date: string, img = '') => `<div class="accreditation-container"><img${img && ` src="https://cdn.example/${img}"`} class="mt-seal"/><div class="gha-new-paragraph bold center white">${program}</div><div class="gha-new-paragraph small white">${date}</div></div>`;
     const page = `<div class="w-tab-menu"><a data-w-tab="Tab 1" class="tab-link-tab-1 w-inline-block w-tab-link"><div>Hospitals with Excellence<br/></div></a><a data-w-tab="Tab 2" class="w-inline-block w-tab-link"><div class="tab-description">Ambulatory Centers</div></a></div>`
         + `<div class="w-tab-content"><div data-w-tab="Tab 1" class="w-tab-pane"><div role="list">`
-        + card('Hospital Ejemplo Uno', seal('Hospital Accreditation', 'Since September 20, 2017'), 'Thailand|Bangkok', '<div class="hotel-info-container directory no-line"><div class="address-container website"><a href="https://uno.example">https://uno.example</a></div></div>')
+        + card('Hospital Ejemplo Uno', seal('Hospital Accreditation', 'Since September 20, 2017', '61a5_New%20GHA%20Seal.svg'), 'Thailand|Bangkok', '<div class="hotel-info-container directory no-line"><div class="address-container website"><a href="https://uno.example">https://uno.example</a></div></div>')
         + `</div></div><div data-w-tab="Tab 2" class="w-tab-pane"><div role="list">`
-        + card('Hospital Ejemplo Uno', seal('Ambulatory Certification', 'Since January 8th, 2025'), 'Thailand|Bangkok')
+        + card('Hospital Ejemplo Uno', seal('Ambulatory Certification', 'Since January 8th, 2025', '62ff_GHA_CERTIFICATE-FOR-EXCELLENCE-SEAL.svg'), 'Thailand|Bangkok')
         + card('Clínica Ejemplo Dos', seal('Ambulatory Accreditation', 'September 18, 2017 – September 18, 2020'), 'Mexico|Tijuana')
         + card('Centro Ejemplo Tres', seal('', 'Since November 24, 2022 - November 24, 2025'), 'USA|El Paso')
         + card('', seal('Empty slot', 'Since May 1, 2020'), 'Mexico|Tijuana')
@@ -506,6 +506,17 @@ check('similarity: matches pg_trgm on a known pair', Math.abs(similarity('maria 
     check('GHA: outside our regions is stored with its country, never a region', uno?.region === null && uno?.extra?.country === 'Thailand' && uno?.extra?.city === 'Bangkok' && uno?.extra?.website === 'https://uno.example');
     check('GHA: a Tijuana clinic gets our region and an ended term a valid_to', dos?.region === 'sandiego-tijuana' && dos?.extra?.validFrom === '2017-09-18' && dos?.extra?.validTo === '2020-09-18', dos?.extra);
     check('GHA: a blank program takes the tab name; "Since a – b" is a term; USA is the United States', tres?.extra?.label === 'Ambulatory Centers' && tres?.extra?.validTo === '2025-11-24' && tres?.region === 'elpaso-juarez' && tres?.extra?.country === 'United States', tres?.extra);
+    check('GHA: a record keeps the seal of the program its badge names; no image, no seal', uno?.extra?.seal === 'medical-travel' && dos?.extra?.seal === null, [uno?.extra?.seal, dos?.extra?.seal]);
+    const hidden = seal('WellHotel for Medical Travel', 'Since November 5, 2022').replace('accreditation-container', 'accreditation-container w-condition-invisible');
+    const hotel = parseGha(page.replace(seal('Ambulatory Accreditation', 'September 18, 2017 – September 18, 2020'), hidden + seal('WellHotel for Well-being', 'Since November 5, 2022', 'x_WellHotel%20for%20WellBeing.svg'))).find((x) => x.name === 'Clínica Ejemplo Dos');
+    check('GHA: a seal the page hides is not read as granted', hotel?.extra?.programs === 'WellHotel for Well-being (since 2022-11-05)' && hotel?.extra?.seal === 'wellhotel-well-being', hotel?.extra);
+    check('GHA: every seal on the page is known, and redrawn files are the same seal', JSON.stringify([
+        '61a537ef8190ad942e17776a_New%20GHA%20Seal.svg', '676edf16b93a44d3899b454d_Hospital%20Accreditation%20for%20Medical%20Travel.png',
+        '62ffd1dcb4026c0fc34726f4_GHA_CERTIFICATE-FOR-EXCELLENCE-SEAL.svg', '6b1fe73b261bff79b081b08b_GHA%20Certificate%20of%20Excellence.png',
+        '692ef72237872065b6ac4424_GHA%20Medical%20Travel%20Facilitator%20Logo%20(1).svg', '6ade73c54bff0d09c4631f2a_Medical%20Travel%20Facilitator%20Certification.png',
+        '6a692566d101c946c579d574_Accreditation%20for%20Healthcare%20Organizations.png',
+        '61a537ef8190ad9b66177ac9_WellHotel%20for%20Medical%20Travel.svg', '61a537ef8190add3ad177ada_WellHotel%20for%20WellBeing.svg', 'x_Something%20New.png',
+    ].map((f) => sealOf(`https://cdn.example/a/${f}`))) === JSON.stringify(['medical-travel', 'medical-travel', 'certification-for-excellence', 'certification-for-excellence', 'facilitator', 'facilitator', 'healthcare-organizations', 'wellhotel-medical-travel', 'wellhotel-well-being', null]));
     check('GHA: date lines read in every form GHA prints', JSON.stringify(['Accredited Since December 10, 2024', 'May 14, 2018 - May 13, 2021', 'Hospital Program'].map(readTerm)) === JSON.stringify([{ since: '2024-12-10', until: null }, { since: '2018-05-14', until: '2021-05-13' }, null]));
     let paged = '';
     try { parseGha(page.replace('<div role="list">', '<div role="list"><a class="w-pagination-next">')); } catch (e) { paged = (e as Error).message; }
@@ -519,6 +530,10 @@ check('similarity: matches pg_trgm on a known pair', Math.abs(similarity('maria 
     const acc = (program: string, decision: string, date: string) => ({ aoProgramName: { program: { title: { value: program } } }, aoStatus: { program: { title: { value: decision } } }, aoStatusFrom: { jsonValue: { value: `${date}T05:00:00Z` } } });
     const j = jciToEntry({ hco_id: '60009999', name: 'Hospital  Ejemplo Cuatro', city: 'Tijuana', country: 'Mexico', web_address: 'http://cuatro.example', acc_org_jci_accreditation: [acc('Hospital Program', 'Accredited', '2025-10-03')], acc_org_jci_certification: [acc('Primary Stroke', 'Certified', '2024-01-02')] }, 't');
     check('JCI: a record keeps its id, programs and dates, and Tijuana gets our region', j?.externalId === '60009999' && j?.name === 'Hospital Ejemplo Cuatro' && j?.region === 'sandiego-tijuana' && j?.extra?.accreditations === 'Hospital Program: Accredited (2025-10-03)' && j?.extra?.certifications === 'Primary Stroke: Certified (2024-01-02)' && j?.extra?.validFrom === '2025-10-03', j);
+    const certItem = { aoProgramName: { targetItem: { title: { value: 'Bariatric Surgery' } } }, aoStatus: { targetItem: { title: { value: 'Certified' } } }, aoStatusFrom: { jsonValue: { value: '2020-09-10T05:00:00Z' } } };
+    const certified = jciToEntry({ hco_id: '60009998', name: 'Clínica Ejemplo Cinco', city: 'Tijuana', country: 'Mexico', acc_org_jci_certification: [certItem] }, 't');
+    check('JCI: a certification is read from its own key, and takes the Certified seal', certified?.extra?.certifications === 'Bariatric Surgery: Certified (2020-09-10)' && certified?.extra?.label === 'Bariatric Surgery' && certified?.extra?.seal === 'certified' && certified?.extra?.validFrom === '2020-09-10', certified?.extra);
+    check('JCI: accreditation wins over certification for the seal; with neither there is none', j?.extra?.seal === 'accredited' && jciToEntry({ hco_id: '1', name: 'x' }, 't')?.extra?.seal === null);
     check('JCI: a record with no id is dropped', jciToEntry({ name: 'x' }, 't') === null);
     check('JCI: the search asks for the page\'s widget, 100 at a time', JSON.stringify(searchBody(200).widget.items[0].search).includes('"limit":100,"offset":200'));
 

@@ -7,7 +7,7 @@ Patients should be able to keep only the listings that carry a kind of badge, fo
 ## What exists already
 
 - **"Hospitals and organizations"** in the filter panel (`FilterBar.tsx`): one checkbox per organization with a count, `?org=` in the URL, a removable chip in `FilterSummary.tsx`. It stays.
-- **"Verified credentials"** under Availability (`verified=1`): this means the cédula is published on a source page. It is not a badge (see question 1).
+- **"Licence published"** (called "Verified credentials" until 18 Dec 2026) under Availability (`verified=1`): this means the cédula is published on a source page. It is not a badge (see question 1).
 - The phone layout uses the same panel inside `FilterModal.tsx`.
 
 ## The new filter
@@ -59,11 +59,11 @@ URL: `?badge=certified&badge=hospital` (repeatable).
 | `filters.badgeHelp.facility` | On a health authority's register | En el registro de una autoridad sanitaria |
 | `filters.badgeEmpty` | No listings have all of these. Try removing one. | Ningún perfil tiene todas. Prueba quitar una. |
 
-Existing keys stay: `filters.orgGroup`, `filters.verified` ("Cédula verificada" in Spanish).
+Existing keys stay: `filters.orgGroup`, `filters.verified` ("Licence published", "Cédula publicada" in Spanish).
 
 ## Open questions for you
 
-1. **"Verified credentials" next to "Board-certified".** Patients may read them as the same thing. Should they sit in one section, and should "Verified" keep its name while [ADR 0005](adr/0005-meaning-of-verified.md) is open? Please don't call the new filter "Verified" until that ADR is decided.
+1. **"Licence published" next to "Board-certified".** Patients may read them as the same thing. Should they sit in one section? Please don't call the new filter "Verified": that word means a person checked the licence ([ADR 0005](adr/0005-meaning-of-verified.md)).
 2. **Badges and organizations:** one section with two parts, or two sections?
 3. **Should options show the badge tile's colour or logo** (`--accent`, `--affil`, `--facility`), so they match the cards?
 4. **A home-page shortcut** such as "Board-certified specialists" as a browse row: wanted?

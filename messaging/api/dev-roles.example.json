@@ -1,0 +1,9 @@
+{
+  "_about": "DEVELOPMENT ONLY (npm run messaging:dev). Copy to dev-roles.json (ignored by git) to lend a test account a clinic role on this computer, without changing who runs what in Supabase. Keyed by the account's confirmed e-mail. frontDesk: listing ids the account answers for as the front desk. doctor: doctor listings it writes as, each at a clinic (clinic) or on its own. Listing ids are the last part of a listing page's address (/providers/<id>). Restart messaging:dev after changing it.",
+  "front-desk-tester@example.com": {
+    "frontDesk": ["00000000-0000-4000-8000-000000000001"]
+  },
+  "doctor-tester@example.com": {
+    "doctor": [{ "listing": "00000000-0000-4000-8000-000000000002", "clinic": "00000000-0000-4000-8000-000000000001" }]
+  }
+}
