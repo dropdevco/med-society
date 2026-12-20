@@ -176,32 +176,46 @@ async function notifyReply(id: string, row?: ReplyRow): Promise<number> {
         if (!contact) return 0; // opted out, or no confirmed email
 
         const lang: Lang = thread.lang === 'es' ? 'es' : 'en';
-        const es = lang === 'es';
         const unsub = unsubscribeUrl(contact.token, 'answers');
         const link = `${SITE}${ASK_PATH}/${thread.id}`;
-        const doctor = reply.author_name;
-        const heading = es ? `${doctor} respondió tu pregunta` : `${doctor} answered your question`;
-        const asked = es ? `Preguntaste: “${thread.title}”` : `You asked: “${thread.title}”`;
-        const cta = es ? 'Ver la respuesta completa' : 'Read the full answer';
-        const note = es
-            ? 'Desde la respuesta puedes ver el perfil del doctor y contactarlo.'
-            : 'From the answer you can open the doctor’s profile and contact them.';
-
-        return await sendMail([{
-            to: contact.email,
-            subject: heading,
-            html: layout({
-                lang, kind: 'answers', heading, unsubscribeUrl: unsub,
-                blocksHtml: para(asked, true) + quote(excerpt(reply.body)) + para(note, true),
-                cta: { label: cta, href: link },
-            }),
-            text: `${asked}\n\n${doctor}:\n${excerpt(reply.body)}\n\n${note}\n${cta}: ${link}` + textFooter(lang, 'answers', unsub),
-            unsubscribeUrl: unsub,
-        }]);
+        return await sendMail([{ to: contact.email, ...renderAnswerMail(reply.author_name, lang, link, unsub), unsubscribeUrl: unsub }]);
     } catch (err) {
         await unclaim('forum_replies', id);
         throw err;
     }
+}
+
+/**
+ * "A doctor answered your question", in the language the patient asked in.
+ *
+ * It names the doctor and links to the answer, and quotes neither the question
+ * nor the answer: both are usually about symptoms or a procedure, and the team
+ * decided on 2026-12-14 that those stay out of e-mail (the same rule the
+ * inquiry alert follows, api/inquiry.ts). The patient reads both on the site.
+ * Exported for scripts/forum-notify-selftest.ts.
+ */
+export function renderAnswerMail(doctor: string, lang: Lang, link: string, unsub: string): { subject: string; html: string; text: string } {
+    const es = lang === 'es';
+    const heading = es ? `${doctor} respondió tu pregunta` : `${doctor} answered your question`;
+    const body = es
+        ? `${doctor} respondió la pregunta que hiciste en Pregunta al Doctor.`
+        : `${doctor} answered the question you asked in Ask a Doctor.`;
+    const note = es
+        ? 'Desde la respuesta puedes ver el perfil del doctor y contactarlo.'
+        : 'From the answer you can open the doctor’s profile and contact them.';
+    const privacy = es
+        ? 'Por tu privacidad, no copiamos preguntas ni respuestas en el correo.'
+        : 'For your privacy, we don’t copy questions or answers into e-mail.';
+    const cta = es ? 'Leer la respuesta' : 'Read the answer';
+    return {
+        subject: heading,
+        html: layout({
+            lang, kind: 'answers', heading, unsubscribeUrl: unsub,
+            blocksHtml: para(body) + para(note, true) + para(privacy, true),
+            cta: { label: cta, href: link },
+        }),
+        text: `${body}\n\n${note}\n${cta}: ${link}\n\n${privacy}` + textFooter(lang, 'answers', unsub),
+    };
 }
 
 // ── 2. Daily digest of unanswered patient questions → clinicians ───────────
