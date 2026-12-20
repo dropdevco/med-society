@@ -102,29 +102,38 @@ export async function listThreads(opts: {
     };
 }
 
-export async function getThread(id: string): Promise<ForumThread | null> {
-    if (!supabase) return null;
-    const { data } = await supabase.from('forum_threads').select(THREAD_COLS).eq('id', id).maybeSingle();
-    return (data as unknown as ForumThread | null) ?? null;
+/**
+ * One thread as the database answered: `error` when the read failed, `data`
+ * null when there is no such thread. src/utils/forumLoad.ts tells them apart.
+ */
+export async function getThread(id: string): Promise<{ data: ForumThread | null; error: unknown }> {
+    if (!supabase) return { data: null, error: null };
+    const { data, error } = await supabase.from('forum_threads').select(THREAD_COLS).eq('id', id).maybeSingle();
+    return { data: (data as unknown as ForumThread | null) ?? null, error };
 }
 
 /**
  * Replies in reading order, with clinician answers first in the patients
  * forum. A patient opening their question wants the doctor's answer, not
- * their own follow-up, at the top.
+ * their own follow-up, at the top. A failed read is `error`, never an empty
+ * list (that would read "Waiting for a doctor's answer").
  */
-export async function listReplies(thread: ForumThread): Promise<ForumReply[]> {
-    if (!supabase) return [];
-    const { data } = await supabase
+export async function listReplies(thread: ForumThread): Promise<{ data: ForumReply[] | null; error: unknown }> {
+    if (!supabase) return { data: [], error: null };
+    const { data, error } = await supabase
         .from('forum_replies')
         .select(REPLY_COLS)
         .eq('thread_id', thread.id)
         .order('created_at', { ascending: true });
+    if (error) return { data: null, error };
     const rows = (data ?? []) as unknown as ForumReply[];
-    if (thread.forum !== 'patients') return rows;
-    return [...rows].sort((a, b) =>
-        Number(!!b.provider_id) - Number(!!a.provider_id) || b.helpful_count - a.helpful_count,
-    );
+    if (thread.forum !== 'patients') return { data: rows, error: null };
+    return {
+        data: [...rows].sort((a, b) =>
+            Number(!!b.provider_id) - Number(!!a.provider_id) || b.helpful_count - a.helpful_count,
+        ),
+        error: null,
+    };
 }
 
 /** The reply ids, out of `ids`, that this user has marked helpful. */
