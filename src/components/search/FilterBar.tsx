@@ -228,7 +228,7 @@ export function FilterBar({ filters, updateFilter, patchFilters, facets }: Filte
             <Section title={t('filters.availabilityGroup', { defaultValue: 'Availability' })}>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '0.1rem' }}>
                     <CheckRow
-                        label={t('filters.verified', { defaultValue: 'Verified credentials' })}
+                        label={t('filters.verified', { defaultValue: 'Licence published' })}
                         count={facets.verified}
                         checked={filters.verifiedOnly}
                         onChange={() => updateFilter('verifiedOnly', !filters.verifiedOnly)}

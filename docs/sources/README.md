@@ -1,6 +1,6 @@
 # Data sources and permissions register
 
-Status: living document · Owner: Emilio · Last updated 30 Nov 2026
+Status: living document · Owner: Emilio · Last updated 18 Dec 2026
 
 Every outside source the pipeline in `scripts/sources/` reads, or plans to read, is listed here. A source is built only when its access is **open** or **permission** is recorded below ([ADR 0002](../adr/0002-source-access-policy.md)). Signed letters are kept in the team vault, never in this repository; this table records only what they allow.
 
@@ -23,13 +23,14 @@ Every outside source the pipeline in `scripts/sources/` reads, or plans to read,
 | CMGO | — | consejo | permission needed | Directory moved behind a doctor login. Its certifications are also in CONACEM | — | — | — | **Dropped** 21 Nov 2026: covered by CONACEM ([ADR 0015](../adr/0015-certifications-from-conacem-only.md)) |
 | CMRI (radiology consejo) | — | consejo | unknown | `cmri.org.mx/radCertificados.php`. Its certifications are also in CONACEM | — | — | — | **Dropped** 21 Nov 2026: covered by CONACEM ([ADR 0015](../adr/0015-certifications-from-conacem-only.md)) |
 | ADM dental council | — | consejo | permission needed | robots.txt bars AI agents. Dental boards are, as far as we know, **not** in CONACEM | — | — | — | **Dropped** 21 Nov 2026: dentists have no certification source now ([ADR 0015](../adr/0015-certifications-from-conacem-only.md)) |
-| JCI (Joint Commission International), worldwide | `jci` | accreditor | permission | Letter of 21 Nov 2026 in the team vault: scrape, store and display until the API exists, finding a way in meanwhile. **Waives:** the Cloudflare block, so a real browser with a standard identity opens the page (still sends `X-Client: MedSocietyBot`). robots.txt allows us and is still read. See [jci.md](jci.md) | D, real browser for the page; B, JSON for the search | No | Weekly | **Built** (21 Nov; 1,087 organizations on 22 Nov) |
+| JCI (Joint Commission International), worldwide | `jci` | accreditor | permission | Letter of 21 Nov 2026 in the team vault: scrape, store and display until the API exists, finding a way in meanwhile. **Waives:** the Cloudflare block, so a real browser with a standard identity opens the page (still sends `X-Client: MedSocietyBot`). robots.txt allows us and is still read. Logo use authorized, see below. See [jci.md](jci.md) | D, real browser for the page; B, JSON for the search | No | Weekly | **Built** (21 Nov; 1,087 organizations on 22 Nov) |
 | ACERBAC | — | association | export | Site down, no public list | F, export | ? | Monthly | Ask for list |
-| GHA (Global Healthcare Accreditation), worldwide | `gha` | accreditor | permission | Letter of 21 Nov 2026 in the team vault: scrape, store and display the accredited and certified organizations until GHA's API exists. Waives nothing. No logo permission. See [gha.md](gha.md) | A, static HTML | No | Weekly | **Built** (21 Nov) |
+| GHA (Global Healthcare Accreditation), worldwide | `gha` | accreditor | permission | Letter of 21 Nov 2026 in the team vault: scrape, store and display the accredited and certified organizations until GHA's API exists. Waives nothing. Logo use authorized, see below. See [gha.md](gha.md) | A, static HTML | No | Weekly | **Built** (21 Nov) |
 | bajahealthtourism.com.mx catalogue, **watch only** | `bajahealthtourism-watch` | regulator | open | The site's public JSON API; robots.txt allows all. Flags new doctors, hospitals, clinics and hotels; makes no badges. The API exposes personal data we never keep. See [bajahealthtourism-watch.md](bajahealthtourism-watch.md) | B, JSON | No | Daily | **Built** (21 Nov) |
 | Google Places, hotels near the clinics | `google-places-hotels` | licensed API (lodging, not doctors) | licensed | Google Maps Platform terms, the same key and basis as the provider sweeps in `scripts/doctoralia/`. Only the place ID may be kept indefinitely; like providers, we also keep name, address, coordinates and rating. Photos are never stored (served through `/api/place-photo`). Not run by `scripts/sources/`: `scripts/hotels/find.ts`, see [docs/hotels.md](../hotels.md) | B, JSON | No | By hand | **Built** (19 Nov 2026) |
 | LiteAPI hotel records (facilities) | `liteapi-hotels` | licensed API (lodging, not doctors) | licensed | LiteAPI (Nuitee) API key and its terms; whether storing facilities is covered is [open question B5](../open-questions.md). Not run by `scripts/sources/`: `scripts/hotels/amenities.ts`, see [docs/hotels.md](../hotels.md#amenities) | B, JSON | No | By hand | **Built** (29 Nov 2026) |
 | Juárez Med Travel (Clúster de Salud y Turismo Médico de Ciudad Juárez), `juarezmedtravel.org` | `juarez-med-travel` | cluster | permission | Written permission on paper, **granted to DropDev; the paper copy is kept by DropDev** (recorded 30 Nov 2026): scrape, store, show a badge, logo use; no conditions. **Waives** robots.txt and access blocks, but neither is used: robots.txt allows the directory, so the adapter reads it and identifies as `MedSocietyBot`. The letter's date is not recorded. Logo use authorized, see below. See [juarez-med-travel.md](juarez-med-travel.md) | A, 14 specialty pages | No | Weekly | **Built** (30 Nov) |
+| Doctoralia (Juárez and Tijuana profiles) | — | commercial directory | permission needed | No permission recorded, and its terms prohibit automated extraction. **No automated reads, single or bulk, until Doctoralia agrees in writing** (decided 18 Dec 2026). Most listings came from earlier runs of `scripts/doctoralia/`, before this register; one more profile was read on 17 Dec 2026 as a one-off. A licence number printed there may set `licensed` only, never `verified` ([ADR 0005](../adr/0005-meaning-of-verified.md)) | — | Printed on some profiles, not checked | None | **Stopped** (18 Dec 2026) |
 | CMMI | — | consejo | export | Statute clause 18.4 promises the directory on request. Its certifications are also in CONACEM | — | — | — | **Dropped** 21 Nov 2026: covered by CONACEM ([ADR 0015](../adr/0015-certifications-from-conacem-only.md)) |
 
 Records outside our two regions are stored too (with no region, never matched to a listing): GHA and JCI are read worldwide. Consejos and colegios other than CONACEM were dropped on 21 Nov 2026 ([ADR 0015](../adr/0015-certifications-from-conacem-only.md)).
@@ -41,7 +42,7 @@ Permissions received on 4 Nov 2026 (Star Médica, CONACEM) are recorded from the
 
 ## Logo use
 
-Authorization to show the logo on medsociety.one, recorded 6 Nov 2026 for the first six organizations below (migration 0045) and 30 Nov 2026 for Juárez Med Travel (migration 0067). A logo shows only when `organizations.logo_permission_at` is set. Any new organization starts without one.
+Authorization to show the logo on medsociety.one, recorded 6 Nov 2026 for the first six organizations below (migration 0045), 30 Nov 2026 for Juárez Med Travel (migration 0067), and 18 Dec 2026 for GHA and JCI (migration 0088). A logo shows only when `organizations.logo_permission_at` is set. Any new organization starts without one.
 
 | Organization | Slug | File | Note |
 |---|---|---|---|
@@ -52,6 +53,8 @@ Authorization to show the logo on medsociety.one, recorded 6 Nov 2026 for the fi
 | Padrón Estatal de Salud | `padron-salud-bc` | `padron-salud-bc.png` | The logo of the Secretaría de Turismo, which runs the site |
 | Baja Health Cluster | `baja-health-cluster` | `baja-health-cluster.png` | |
 | Juárez Med Travel | `juarez-med-travel` | `juarez-med-travel.png` | Recorded 30 Nov 2026 with the source's permission, migration 0067. The cluster's horizontal logo (300×72), as its site serves it |
+| Global Healthcare Accreditation | `gha` | `gha.png` | Confirmed by Emilio 18 Dec 2026, migration 0088; the date and place of the written OK are still to be added. The badge shows the seal of its program, `gha/<seal>.png`, as GHA's page does; `gha.png` is the fallback. See [gha.md](gha.md) |
+| Joint Commission International | `jci` | `jci.png` | Confirmed by Emilio 18 Dec 2026, migration 0088; the date and place of the written OK are still to be added. The badge shows JCI's Gold Seal, `jci/accredited.png` or `jci/certified.png`; `jci.png`, its logo, is the fallback. See [jci.md](jci.md) |
 
 The date is when we recorded the authorization. Each organization's own date and the location of its written OK are still to be added here.
 
