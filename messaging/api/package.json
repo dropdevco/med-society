@@ -1,0 +1,27 @@
+{
+  "name": "medsociety-messaging-api",
+  "private": true,
+  "type": "module",
+  "description": "Patient–clinic messaging API. Talks to the messaging Postgres (not Supabase); uses Supabase only to check who is signed in.",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "tsx watch src/server.ts",
+    "start": "tsx src/server.ts",
+    "selftest": "bash ../db/reset.sh >/dev/null 2>&1 && tsx src/selftest.ts; s=$?; bash ../db/reset.sh >/dev/null 2>&1; exit $s",
+    "selftest:offline": "tsx src/selftest.ts --no-db",
+    "alert-test": "tsx src/alert-test.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@aws-sdk/rds-signer": "3.1180.0",
+    "pg": "8.13.1"
+  },
+  "devDependencies": {
+    "@types/node": "22.10.2",
+    "@types/pg": "8.11.10",
+    "tsx": "4.19.2",
+    "typescript": "5.7.2"
+  }
+}

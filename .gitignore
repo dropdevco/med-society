@@ -51,3 +51,11 @@ supabase/.temp
 
 # Hotel finder runs and Google response cache (scripts/hotels/find.ts; never commit)
 scripts/hotels/.data
+
+# The AWS account the messaging scripts work on (messaging/infra/target.env.example)
+messaging/infra/target.env
+# Messaging development: roles lent to test accounts (their e-mails), see dev-roles.example.json
+messaging/api/dev-roles.json
+# Never committed (AGENTS.md): third-party logos and screenshots; private notes, such as security items not yet fixed
+docs/proposals/
+docs/research/
