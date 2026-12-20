@@ -1,0 +1,878 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >-
+  MedSociety patient-clinic messaging (ADR 0023): RDS PostgreSQL and one API server in a private
+  network, CloudTrail, GuardDuty, e-mail alerts and a budget alert. Create it with
+  messaging/infra/stack.sh; nothing here holds a secret.
+
+Parameters:
+  ApiDomain:
+    Type: String
+    Default: messaging-api.medsociety.one
+    Description: The address the site calls. Its DNS A record must point at the ApiAddress output.
+  SiteOrigins:
+    Type: String
+    Default: https://medsociety.one,https://www.medsociety.one
+    Description: Comma-separated origins the API answers browsers from (CORS).
+  AlertEmail:
+    Type: String
+    AllowedPattern: '^[^@\s]+@[^@\s]+\.[^@\s]+$'
+    Description: Where security alerts and budget alerts go. Confirm the subscription e-mail AWS sends.
+  DbMasterUsername:
+    Type: String
+    Default: msgadmin
+    AllowedPattern: '^[a-z][a-z0-9_]{2,15}$'
+  DbMasterPassword:
+    Type: String
+    NoEcho: true
+    MinLength: 20
+    MaxLength: 64
+    AllowedPattern: '^[A-Za-z0-9!#%^*()_+=.,:-]+$'
+    Description: The admin password. Keep it in a password manager; the API never uses it.
+  MonthlyBudgetUsd:
+    Type: Number
+    Default: 50
+  LatestAmi:
+    Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
+    Default: /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-arm64
+    Description: Amazon Linux 2023 for ARM. A newer image on a stack update replaces the server (it holds no data).
+
+Resources:
+  # ------------------------------------------------------------------ network
+  Vpc:
+    Type: AWS::EC2::VPC
+    Properties:
+      CidrBlock: 10.40.0.0/16
+      EnableDnsSupport: true
+      EnableDnsHostnames: true
+      Tags: [{ Key: Name, Value: medsociety-messaging }]
+  InternetGateway:
+    Type: AWS::EC2::InternetGateway
+  GatewayAttachment:
+    Type: AWS::EC2::VPCGatewayAttachment
+    Properties: { VpcId: !Ref Vpc, InternetGatewayId: !Ref InternetGateway }
+  PublicSubnet:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Vpc
+      CidrBlock: 10.40.0.0/24
+      AvailabilityZone: !Select [0, !GetAZs '']
+      MapPublicIpOnLaunch: false
+      Tags: [{ Key: Name, Value: medsociety-messaging-public }]
+  # The database's subnets have no route to the internet (RDS asks for two zones).
+  PrivateSubnetA:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Vpc
+      CidrBlock: 10.40.10.0/24
+      AvailabilityZone: !Select [0, !GetAZs '']
+      Tags: [{ Key: Name, Value: medsociety-messaging-private-a }]
+  PrivateSubnetB:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Vpc
+      CidrBlock: 10.40.11.0/24
+      AvailabilityZone: !Select [1, !GetAZs '']
+      Tags: [{ Key: Name, Value: medsociety-messaging-private-b }]
+  PublicRouteTable:
+    Type: AWS::EC2::RouteTable
+    Properties: { VpcId: !Ref Vpc }
+  PublicRoute:
+    Type: AWS::EC2::Route
+    DependsOn: GatewayAttachment
+    Properties: { RouteTableId: !Ref PublicRouteTable, DestinationCidrBlock: 0.0.0.0/0, GatewayId: !Ref InternetGateway }
+  PublicSubnetRoutes:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties: { SubnetId: !Ref PublicSubnet, RouteTableId: !Ref PublicRouteTable }
+
+  # Only HTTPS reaches the server; administrators use Session Manager, never SSH.
+  ApiSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Messaging API server - HTTPS only
+      VpcId: !Ref Vpc
+      SecurityGroupIngress:
+        - { IpProtocol: tcp, FromPort: 443, ToPort: 443, CidrIp: 0.0.0.0/0, Description: HTTPS }
+      SecurityGroupEgress:
+        - { IpProtocol: tcp, FromPort: 443, ToPort: 443, CidrIp: 0.0.0.0/0, Description: 'AWS APIs, Supabase, GHL, package downloads, certificates' }
+        - { IpProtocol: tcp, FromPort: 80, ToPort: 80, CidrIp: 0.0.0.0/0, Description: OS package mirrors }
+  ApiToDatabase:
+    Type: AWS::EC2::SecurityGroupEgress
+    Properties:
+      GroupId: !Ref ApiSecurityGroup
+      IpProtocol: tcp
+      FromPort: 5432
+      ToPort: 5432
+      DestinationSecurityGroupId: !Ref DbSecurityGroup
+      Description: The messaging database
+  # The database answers the API server only.
+  DbSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Messaging database - from the API server only
+      VpcId: !Ref Vpc
+      SecurityGroupEgress:
+        - { IpProtocol: '-1', CidrIp: 127.0.0.1/32, Description: No outbound traffic }
+  DatabaseFromApi:
+    Type: AWS::EC2::SecurityGroupIngress
+    Properties:
+      GroupId: !Ref DbSecurityGroup
+      IpProtocol: tcp
+      FromPort: 5432
+      ToPort: 5432
+      SourceSecurityGroupId: !Ref ApiSecurityGroup
+      Description: The messaging API
+
+  # ------------------------------------------------------------------ database
+  DbSubnetGroup:
+    Type: AWS::RDS::DBSubnetGroup
+    Properties:
+      DBSubnetGroupDescription: Messaging database, private subnets only
+      SubnetIds: [!Ref PrivateSubnetA, !Ref PrivateSubnetB]
+  DbParameters:
+    Type: AWS::RDS::DBParameterGroup
+    Properties:
+      Family: postgres17
+      Description: Messaging database - encrypted connections only
+      Parameters:
+        rds.force_ssl: '1'
+        log_connections: '1'
+        log_disconnections: '1'
+  Database:
+    Type: AWS::RDS::DBInstance
+    DeletionPolicy: Snapshot
+    UpdateReplacePolicy: Snapshot
+    Properties:
+      DBInstanceIdentifier: medsociety-messaging
+      Engine: postgres
+      EngineVersion: '17'
+      DBInstanceClass: db.t4g.micro
+      AllocatedStorage: '20'
+      MaxAllocatedStorage: 50
+      StorageType: gp3
+      StorageEncrypted: true          # the AWS-managed key (aws/rds): free
+      DBName: messaging
+      MasterUsername: !Ref DbMasterUsername
+      MasterUserPassword: !Ref DbMasterPassword
+      EnableIAMDatabaseAuthentication: true
+      MultiAZ: false
+      PubliclyAccessible: false
+      DBSubnetGroupName: !Ref DbSubnetGroup
+      VPCSecurityGroups: [!Ref DbSecurityGroup]
+      DBParameterGroupName: !Ref DbParameters
+      BackupRetentionPeriod: 7
+      PreferredBackupWindow: '10:00-10:30'
+      PreferredMaintenanceWindow: 'sun:11:00-sun:11:30'
+      AutoMinorVersionUpgrade: true
+      CopyTagsToSnapshot: true
+      DeletionProtection: true
+      Tags: [{ Key: Name, Value: medsociety-messaging }]
+
+  # ------------------------------------------------------------------ releases (the API's code)
+  ReleaseBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BucketEncryption:
+        ServerSideEncryptionConfiguration: [{ ServerSideEncryptionByDefault: { SSEAlgorithm: AES256 } }]
+      PublicAccessBlockConfiguration: { BlockPublicAcls: true, BlockPublicPolicy: true, IgnorePublicAcls: true, RestrictPublicBuckets: true }
+      OwnershipControls: { Rules: [{ ObjectOwnership: BucketOwnerEnforced }] }
+      LifecycleConfiguration:
+        Rules: [{ Id: old-releases, Status: Enabled, Prefix: releases/, ExpirationInDays: 90 }]
+  ReleaseBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref ReleaseBucket
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: TlsOnly
+            Effect: Deny
+            Principal: '*'
+            Action: 's3:*'
+            Resource: [!GetAtt ReleaseBucket.Arn, !Sub '${ReleaseBucket.Arn}/*']
+            Condition: { Bool: { 'aws:SecureTransport': 'false' } }
+
+  # ------------------------------------------------------------------ the API server
+  ApiRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement: [{ Effect: Allow, Principal: { Service: ec2.amazonaws.com }, Action: 'sts:AssumeRole' }]
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore   # Session Manager and Run Command: no SSH
+      Policies:
+        - PolicyName: messaging-api
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Sid: DatabaseSignIn
+                Effect: Allow
+                Action: 'rds-db:connect'
+                Resource: !Sub 'arn:${AWS::Partition}:rds-db:${AWS::Region}:${AWS::AccountId}:dbuser:${Database.DbiResourceId}/messaging_api'
+              - Sid: Settings
+                Effect: Allow
+                Action: ['ssm:GetParametersByPath', 'ssm:GetParameters', 'ssm:GetParameter']
+                # The path itself as well as what is under it: GetParametersByPath is checked against the path.
+                Resource:
+                  - !Sub 'arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/medsociety/messaging'
+                  - !Sub 'arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/medsociety/messaging/*'
+              # The Session Manager policy above lets an instance read every parameter in the
+              # account: this server reads only messaging's own (and AWS's public ones).
+              - Sid: OnlyMessagingSettings
+                Effect: Deny
+                Action: ['ssm:GetParametersByPath', 'ssm:GetParameters', 'ssm:GetParameter', 'ssm:GetParameterHistory']
+                NotResource:
+                  - !Sub 'arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/medsociety/messaging'
+                  - !Sub 'arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/medsociety/messaging/*'
+                  - !Sub 'arn:${AWS::Partition}:ssm:${AWS::Region}::parameter/aws/*'
+              - Sid: SettingsDecrypt
+                Effect: Allow
+                Action: 'kms:Decrypt'
+                Resource: '*'
+                Condition:
+                  StringEquals: { 'kms:ViaService': !Sub 'ssm.${AWS::Region}.amazonaws.com' }
+                  StringLike: { 'kms:EncryptionContext:PARAMETER_ARN': !Sub 'arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/medsociety/messaging/*' }
+              - Sid: Releases
+                Effect: Allow
+                Action: 's3:GetObject'
+                Resource: !Sub '${ReleaseBucket.Arn}/releases/*'
+              # The CloudWatch agent: the API's own log group, and metrics in its own namespace.
+              - Sid: ShipLog
+                Effect: Allow
+                Action: ['logs:CreateLogStream', 'logs:PutLogEvents', 'logs:DescribeLogStreams']
+                Resource: [!GetAtt LogGroup.Arn, !Sub '${LogGroup.Arn}:log-stream:*']
+              - Sid: FindLogGroup
+                Effect: Allow
+                Action: 'logs:DescribeLogGroups'
+                Resource: '*'
+              - Sid: DiskMetric
+                Effect: Allow
+                Action: 'cloudwatch:PutMetricData'
+                Resource: '*'
+                Condition: { StringEquals: { 'cloudwatch:namespace': MedSociety/Messaging } }
+  ApiInstanceProfile:
+    Type: AWS::IAM::InstanceProfile
+    Properties: { Roles: [!Ref ApiRole] }
+  ApiServer:
+    Type: AWS::EC2::Instance
+    DependsOn: PublicRoute
+    Properties:
+      ImageId: !Ref LatestAmi
+      InstanceType: t4g.micro
+      CreditSpecification: { CPUCredits: standard }   # never billed for bursting past the credits
+      SubnetId: !Ref PublicSubnet
+      SecurityGroupIds: [!Ref ApiSecurityGroup]
+      IamInstanceProfile: !Ref ApiInstanceProfile
+      MetadataOptions: { HttpTokens: required, HttpPutResponseHopLimit: 1, HttpEndpoint: enabled }
+      BlockDeviceMappings:
+        - DeviceName: /dev/xvda
+          Ebs: { VolumeSize: 8, VolumeType: gp3, Encrypted: true, DeleteOnTermination: true }
+      Tags: [{ Key: Name, Value: medsociety-messaging-api }]
+      UserData:
+        Fn::Base64: !Sub |
+          #!/bin/bash
+          # First boot of the messaging API server (ADR 0023). Installs pinned, checksum-verified
+          # Node.js and Caddy, writes the services, and waits for a release (release.sh).
+          set -euo pipefail
+          dnf -y update --security || true
+          dnf -y install tar xz gzip jq logrotate amazon-cloudwatch-agent
+
+          NODE=v22.24.0
+          NODE_SHA256=2c80687029b236cb3db838be270e061391b6cee0bf32ac9aa303a3f15c405152
+          CADDY=2.11.9
+          CADDY_SHA512=9e5e76d7888542924de2c25353ae87c5f77e2a22c5b1198633cae13688922282e05383d142599205c88d8d80eee5e967d291214d7abce4835329a191b20dd6e0
+          cd /tmp
+          curl -fsSLO https://nodejs.org/dist/$NODE/node-$NODE-linux-arm64.tar.xz
+          echo "$NODE_SHA256  node-$NODE-linux-arm64.tar.xz" | sha256sum -c -
+          tar -xJf node-$NODE-linux-arm64.tar.xz -C /opt
+          ln -sfn /opt/node-$NODE-linux-arm64/bin/node /usr/local/bin/node
+          ln -sfn /opt/node-$NODE-linux-arm64/bin/npm /usr/local/bin/npm
+          curl -fsSLO https://github.com/caddyserver/caddy/releases/download/v$CADDY/caddy_"$CADDY"_linux_arm64.tar.gz
+          echo "$CADDY_SHA512  caddy_"$CADDY"_linux_arm64.tar.gz" | sha512sum -c -
+          tar -xzf caddy_"$CADDY"_linux_arm64.tar.gz -C /usr/local/bin caddy
+
+          useradd --system --create-home --home-dir /var/lib/caddy --shell /sbin/nologin caddy || true
+          # The API's user owns nothing it runs: /opt/messaging and its scripts belong to root.
+          useradd --system --no-create-home --home-dir /opt/messaging --shell /sbin/nologin messaging || true
+          mkdir -p /etc/caddy /opt/messaging/releases
+          chown root:messaging /opt/messaging /opt/messaging/releases && chmod 750 /opt/messaging /opt/messaging/releases
+          # The CA that signs RDS certificates, so the API checks it reaches the real database.
+          curl -fsSL -o /opt/messaging/rds-ca.pem https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem
+
+          cat > /etc/caddy/Caddyfile <<'CADDY'
+          {
+            admin off
+            # Only Let's Encrypt (no fallback issuer), to match the domain's CAA record (README).
+            acme_ca https://acme-v02.api.letsencrypt.org/directory
+          }
+          ${ApiDomain} {
+            reverse_proxy 127.0.0.1:5190
+            header {
+              Strict-Transport-Security "max-age=31536000; includeSubDomains"
+              X-Content-Type-Options nosniff
+              Referrer-Policy no-referrer
+              -Server
+            }
+          }
+          CADDY
+
+          # Settings come from Parameter Store at each start: nothing secret is written to disk.
+          cat > /opt/messaging/run.sh <<'RUN'
+          #!/bin/bash
+          set -euo pipefail
+          # Only the settings the API knows: a parameter can't set NODE_OPTIONS or the database.
+          # Read into a variable first, so a failed read stops the start instead of passing silently.
+          params=$(aws ssm get-parameters-by-path --region "$AWS_REGION" --path /medsociety/messaging/ --with-decryption --output json)
+          exports=$(jq -r --argjson known '["SUPABASE_URL","SUPABASE_ANON_KEY","MESSAGING_SITE_URL","MESSAGING_ALERTS_SEND","GHL_PIT_MEDSOCIETY","GHL_LOCATION_MEDSOCIETY","MESSAGING_ALERTS_TEST_EMAIL","MESSAGING_ALERTS_TEST_PHONE","MESSAGING_ALERTS_WHATSAPP_TEMPLATE","MESSAGING_PAUSED"]' \
+            '.Parameters[] | (.Name | split("/") | last) as $n | select($known | index($n)) | "export \($n)=\(.Value | @sh)"' <<<"$params")
+          eval "$exports"
+          # The real path: the API starts only when run as its own file, not through the link.
+          exec /usr/local/bin/node "$(readlink -f /opt/messaging/current)/server.js"
+          RUN
+          chmod 755 /opt/messaging/run.sh
+
+          cat > /opt/messaging/install-release.sh <<'INSTALL'
+          #!/bin/bash
+          # Installs a release uploaded by release.sh: install-release.sh <bucket> <key> <sha256>
+          # The checksum comes with the command, not the bucket: a release swapped in the bucket
+          # afterwards is refused.
+          set -euo pipefail
+          id=$(basename "$2" .tar.gz)
+          dir=/opt/messaging/releases/$id
+          aws s3 cp "s3://$1/$2" /tmp/release.tar.gz --only-show-errors
+          echo "$3  /tmp/release.tar.gz" | sha256sum -c - || { rm -f /tmp/release.tar.gz; exit 1; }
+          mkdir -p "$dir"
+          tar -xzf /tmp/release.tar.gz -C "$dir"
+          rm -f /tmp/release.tar.gz
+          (cd "$dir" && /usr/local/bin/npm ci --omit=dev --ignore-scripts --no-audit --no-fund)
+          chown -R root:messaging "$dir" && chmod -R g-w,o-rwx "$dir"
+          ln -sfn "$dir" /opt/messaging/current
+          systemctl restart messaging-api
+          ls -1dt /opt/messaging/releases/* | tail -n +4 | xargs -r rm -rf
+          INSTALL
+          chmod 750 /opt/messaging/install-release.sh
+
+          cat > /etc/systemd/system/messaging-api.service <<'UNIT'
+          [Unit]
+          Description=MedSociety messaging API
+          After=network-online.target
+          Wants=network-online.target
+          ConditionPathExists=/opt/messaging/current/server.js
+          [Service]
+          User=messaging
+          Group=messaging
+          Environment=NODE_ENV=production
+          Environment=AWS_REGION=${AWS::Region}
+          Environment=MESSAGING_HOST=127.0.0.1
+          Environment=MESSAGING_PORT=5190
+          Environment=MESSAGING_DATABASE_URL=postgres://messaging_api@${Database.Endpoint.Address}:${Database.Endpoint.Port}/messaging
+          Environment=MESSAGING_DB_IAM=on
+          Environment=MESSAGING_DB_CA=/opt/messaging/rds-ca.pem
+          Environment=MESSAGING_ALLOWED_ORIGINS=${SiteOrigins}
+          Environment=HOME=/tmp
+          ExecStart=/opt/messaging/run.sh
+          # To a file the CloudWatch agent ships (request ids and routes only, never text).
+          # systemd opens it, so the sandboxed API itself can't read or change it.
+          StandardOutput=append:/var/log/messaging/api.log
+          StandardError=append:/var/log/messaging/api.log
+          Restart=on-failure
+          RestartSec=5
+          NoNewPrivileges=true
+          ProtectSystem=strict
+          ProtectHome=true
+          PrivateTmp=true
+          PrivateDevices=true
+          ProtectKernelTunables=true
+          ProtectControlGroups=true
+          RestrictSUIDSGID=true
+          [Install]
+          WantedBy=multi-user.target
+          UNIT
+
+          cat > /etc/systemd/system/caddy.service <<'UNIT'
+          [Unit]
+          Description=Caddy (HTTPS in front of the messaging API)
+          After=network-online.target
+          Wants=network-online.target
+          [Service]
+          User=caddy
+          Group=caddy
+          Environment=XDG_DATA_HOME=/var/lib/caddy
+          Environment=XDG_CONFIG_HOME=/var/lib/caddy
+          ExecStart=/usr/local/bin/caddy run --config /etc/caddy/Caddyfile --adapter caddyfile
+          Restart=on-failure
+          AmbientCapabilities=CAP_NET_BIND_SERVICE
+          CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+          NoNewPrivileges=true
+          ProtectSystem=strict
+          ReadWritePaths=/var/lib/caddy
+          ProtectHome=true
+          PrivateTmp=true
+          [Install]
+          WantedBy=multi-user.target
+          UNIT
+
+          # The API's log: a week on the server, a year in CloudWatch (LogGroup below).
+          install -d -m 750 -o root -g root /var/log/messaging
+          cat > /etc/logrotate.d/messaging <<'ROTATE'
+          /var/log/messaging/api.log {
+            daily
+            rotate 7
+            compress
+            missingok
+            notifempty
+            copytruncate
+          }
+          ROTATE
+          # The CloudWatch agent: ships that log, and reports how full the disk is.
+          cat > /opt/aws/amazon-cloudwatch-agent/etc/amazon-cloudwatch-agent.json <<'AGENT'
+          {
+            "agent": { "run_as_user": "root", "metrics_collection_interval": 300 },
+            "metrics": {
+              "namespace": "MedSociety/Messaging",
+              "append_dimensions": { "InstanceId": "${!aws:InstanceId}" },
+              "aggregation_dimensions": [["InstanceId"]],
+              "metrics_collected": { "disk": { "measurement": ["used_percent"], "resources": ["/"], "drop_device": true } }
+            },
+            "logs": {
+              "logs_collected": {
+                "files": { "collect_list": [
+                  { "file_path": "/var/log/messaging/api.log", "log_group_name": "${LogGroup}", "log_stream_name": "{instance_id}" }
+                ] }
+              }
+            }
+          }
+          AGENT
+          /opt/aws/amazon-cloudwatch-agent/bin/amazon-cloudwatch-agent-ctl -a fetch-config -m ec2 -s \
+            -c file:/opt/aws/amazon-cloudwatch-agent/etc/amazon-cloudwatch-agent.json
+          systemctl enable --now logrotate.timer || true
+
+          systemctl daemon-reload
+          systemctl enable --now caddy
+          systemctl enable messaging-api
+  # A fixed address, so the DNS record survives stopping and starting ($3.65 a month either way).
+  # Kept when the stack is deleted or the address replaced: released to AWS while the DNS name
+  # still points at it, it could go to someone else, who could then get a certificate for the
+  # API's name and receive the site's sign-in tokens and messages. Release it by hand once the
+  # DNS record is gone (messaging/infra/README.md).
+  ApiAddress:
+    Type: AWS::EC2::EIP
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    DependsOn: GatewayAttachment
+    Properties:
+      Domain: vpc
+      InstanceId: !Ref ApiServer
+      Tags: [{ Key: Name, Value: medsociety-messaging-api }]
+
+  # ------------------------------------------------------------------ audit trail (CloudTrail)
+  TrailBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BucketEncryption:
+        ServerSideEncryptionConfiguration: [{ ServerSideEncryptionByDefault: { SSEAlgorithm: AES256 } }]
+      PublicAccessBlockConfiguration: { BlockPublicAcls: true, BlockPublicPolicy: true, IgnorePublicAcls: true, RestrictPublicBuckets: true }
+      OwnershipControls: { Rules: [{ ObjectOwnership: BucketOwnerEnforced }] }
+      LifecycleConfiguration:
+        Rules:
+          - Id: keep-six-years
+            Status: Enabled
+            Transitions: [{ StorageClass: GLACIER_IR, TransitionInDays: 90 }]
+            ExpirationInDays: 2192
+  TrailBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref TrailBucket
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: CloudTrailAcl
+            Effect: Allow
+            Principal: { Service: cloudtrail.amazonaws.com }
+            Action: 's3:GetBucketAcl'
+            Resource: !GetAtt TrailBucket.Arn
+            Condition: { StringEquals: { 'aws:SourceArn': !Sub 'arn:${AWS::Partition}:cloudtrail:${AWS::Region}:${AWS::AccountId}:trail/medsociety-messaging' } }
+          - Sid: CloudTrailWrite
+            Effect: Allow
+            Principal: { Service: cloudtrail.amazonaws.com }
+            Action: 's3:PutObject'
+            Resource: !Sub '${TrailBucket.Arn}/AWSLogs/${AWS::AccountId}/*'
+            Condition:
+              StringEquals:
+                's3:x-amz-acl': bucket-owner-full-control
+                'aws:SourceArn': !Sub 'arn:${AWS::Partition}:cloudtrail:${AWS::Region}:${AWS::AccountId}:trail/medsociety-messaging'
+          - Sid: TlsOnly
+            Effect: Deny
+            Principal: '*'
+            Action: 's3:*'
+            Resource: [!GetAtt TrailBucket.Arn, !Sub '${TrailBucket.Arn}/*']
+            Condition: { Bool: { 'aws:SecureTransport': 'false' } }
+  Trail:
+    Type: AWS::CloudTrail::Trail
+    DependsOn: TrailBucketPolicy
+    Properties:
+      TrailName: medsociety-messaging
+      S3BucketName: !Ref TrailBucket
+      IsLogging: true
+      IsMultiRegionTrail: true
+      IncludeGlobalServiceEvents: true
+      EnableLogFileValidation: true
+
+  # ------------------------------------------------------------------ threat detection (GuardDuty)
+  Detector:
+    Type: AWS::GuardDuty::Detector
+    Properties:
+      Enable: true
+      FindingPublishingFrequency: FIFTEEN_MINUTES
+      Features:
+        - { Name: RDS_LOGIN_EVENTS, Status: ENABLED }
+        - { Name: S3_DATA_EVENTS, Status: DISABLED }
+        - { Name: EKS_AUDIT_LOGS, Status: DISABLED }
+        - { Name: EBS_MALWARE_PROTECTION, Status: DISABLED }
+        - { Name: LAMBDA_NETWORK_LOGS, Status: DISABLED }
+        - { Name: RUNTIME_MONITORING, Status: DISABLED }
+
+  # ------------------------------------------------------------------ alerts by e-mail
+  AlertTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: medsociety-messaging-alerts
+      Subscription: [{ Protocol: email, Endpoint: !Ref AlertEmail }]
+  AlertTopicPolicy:
+    Type: AWS::SNS::TopicPolicy
+    Properties:
+      Topics: [!Ref AlertTopic]
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: { Service: [events.amazonaws.com, budgets.amazonaws.com, cloudwatch.amazonaws.com] }
+            Action: 'sns:Publish'
+            Resource: !Ref AlertTopic
+            Condition: { StringEquals: { 'aws:SourceAccount': !Ref AWS::AccountId } }
+  ThreatAlerts:
+    Type: AWS::Events::Rule
+    Properties:
+      Description: GuardDuty findings of medium severity or higher
+      EventPattern:
+        source: [aws.guardduty]
+        detail-type: [GuardDuty Finding]
+        detail: { severity: [{ numeric: ['>=', 4] }] }
+      Targets: [{ Id: email, Arn: !Ref AlertTopic }]
+  RootUseAlerts:
+    Type: AWS::Events::Rule
+    Properties:
+      Description: The account's root user was used (GuardDuty rates this low, so it has its own rule)
+      EventPattern:
+        source: [aws.guardduty]
+        detail-type: [GuardDuty Finding]
+        detail: { type: [{ prefix: 'Policy:IAMUser/RootCredentialUsage' }] }
+      Targets: [{ Id: email, Arn: !Ref AlertTopic }]
+  SensitiveChangeAlerts:
+    Type: AWS::Events::Rule
+    Properties:
+      Description: Changes to network rules and routes, the database, its copies and settings, the audit trail, GuardDuty, S3 access, settings, and shells or commands on the API server, in this region
+      EventPattern:
+        detail-type: [AWS API Call via CloudTrail]
+        source: [aws.ec2, aws.rds, aws.cloudtrail, aws.guardduty, aws.s3, aws.ssm]
+        detail:
+          eventName:
+            - AuthorizeSecurityGroupIngress
+            - AuthorizeSecurityGroupEgress
+            - RevokeSecurityGroupIngress
+            - ModifySecurityGroupRules
+            - CreateSecurityGroup
+            - DeleteSecurityGroup
+            - ModifyInstanceAttribute
+            - DisassociateAddress
+            - CreateNetworkAclEntry
+            - ReplaceNetworkAclEntry
+            - DeleteNetworkAclEntry
+            - CreateRoute
+            - ReplaceRoute
+            - AttachInternetGateway
+            - ModifyDBInstance
+            - DeleteDBInstance
+            - ModifyDBSnapshotAttribute
+            - CreateDBSnapshot
+            - StartExportTask
+            - RestoreDBInstanceToPointInTime
+            - CreateDBInstanceReadReplica
+            - ModifyDBParameterGroup
+            - ResetDBParameterGroup
+            # Someone at a shell on the API server (as root) or running a command there: they could
+            # read what the API can. Each release and pause sends one too, which is expected.
+            - StartSession
+            - ResumeSession
+            - SendCommand
+            # A changed setting (e.g. a test recipient that would get every alert).
+            - PutParameter
+            - CopyDBSnapshot
+            - RestoreDBInstanceFromDBSnapshot
+            - StopLogging
+            - DeleteTrail
+            - UpdateTrail
+            - PutEventSelectors
+            - DeleteDetector
+            - UpdateDetector
+            - CreateFilter
+            - UpdateFilter
+            - CreateIPSet
+            - UpdateIPSet
+            - PutBucketPolicy
+            - DeleteBucketPolicy
+            - PutBucketPublicAccessBlock
+            - DeleteBucketPublicAccessBlock
+      Targets: [{ Id: email, Arn: !Ref AlertTopic }]
+  Budget:
+    Type: AWS::Budgets::Budget
+    Properties:
+      Budget:
+        BudgetName: medsociety-messaging-monthly
+        BudgetType: COST
+        TimeUnit: MONTHLY
+        BudgetLimit: { Amount: !Ref MonthlyBudgetUsd, Unit: USD }
+      NotificationsWithSubscribers:
+        - Notification: { NotificationType: ACTUAL, ComparisonOperator: GREATER_THAN, Threshold: 50, ThresholdType: PERCENTAGE }
+          Subscribers: [{ SubscriptionType: EMAIL, Address: !Ref AlertEmail }]
+        - Notification: { NotificationType: ACTUAL, ComparisonOperator: GREATER_THAN, Threshold: 100, ThresholdType: PERCENTAGE }
+          Subscribers: [{ SubscriptionType: EMAIL, Address: !Ref AlertEmail }]
+        - Notification: { NotificationType: FORECASTED, ComparisonOperator: GREATER_THAN, Threshold: 100, ThresholdType: PERCENTAGE }
+          Subscribers: [{ SubscriptionType: EMAIL, Address: !Ref AlertEmail }]
+
+  # ------------------------------------------------------------------ monitoring (CloudWatch)
+  # The API's log (request ids, routes and statuses; never a message, summary or token), kept a
+  # year. Alarms e-mail the alert address when the server, its disk or the database is in
+  # trouble, or the log says deletions or alerts keep failing. stop.sh silences them while
+  # everything is stopped on purpose, start.sh turns them back on. Within CloudWatch's free
+  # allowance at pilot size (10 alarms, 5 GB of logs a month). The outside HTTPS check of
+  # /v1/health is in messaging-health.yaml (us-east-1, where Route 53 reports).
+  LogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: /medsociety/messaging/api
+      RetentionInDays: 365
+  DeletionsFailingFilter:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: !Ref LogGroup
+      FilterPattern: '"due and failing"'
+      MetricTransformations: [{ MetricNamespace: MedSociety/Messaging, MetricName: DeletionsFailing, MetricValue: '1', DefaultValue: 0 }]
+  AlertFailuresFilter:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: !Ref LogGroup
+      FilterPattern: '?"alert not sent" ?"alert not recorded"'
+      MetricTransformations: [{ MetricNamespace: MedSociety/Messaging, MetricName: AlertFailures, MetricValue: '1', DefaultValue: 0 }]
+  AlertsHeldBackFilter:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: !Ref LogGroup
+      FilterPattern: '"alert held back"'
+      MetricTransformations: [{ MetricNamespace: MedSociety/Messaging, MetricName: AlertsHeldBack, MetricValue: '1', DefaultValue: 0 }]
+  ServerErrorsFilter:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: !Ref LogGroup
+      FilterPattern: '?"failed:" ?"request failed outside its handler"'
+      MetricTransformations: [{ MetricNamespace: MedSociety/Messaging, MetricName: ServerErrors, MetricValue: '1', DefaultValue: 0 }]
+
+  ApiServerAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: medsociety-messaging-api-server
+      AlarmDescription: The API server failed its status checks for 3 minutes (if the fault is AWS's, the recover alarm moves it to healthy hardware)
+      Namespace: AWS/EC2
+      MetricName: StatusCheckFailed
+      Dimensions: [{ Name: InstanceId, Value: !Ref ApiServer }]
+      Statistic: Maximum
+      Period: 60
+      EvaluationPeriods: 3
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlertTopic]
+      OKActions: [!Ref AlertTopic]
+  ApiServerRecover:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: medsociety-messaging-api-recover
+      AlarmDescription: AWS's hardware under the API server failed; the server is recovered onto healthy hardware (same address and disk)
+      Namespace: AWS/EC2
+      MetricName: StatusCheckFailed_System
+      Dimensions: [{ Name: InstanceId, Value: !Ref ApiServer }]
+      Statistic: Maximum
+      Period: 60
+      EvaluationPeriods: 2
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Sub 'arn:${AWS::Partition}:automate:${AWS::Region}:ec2:recover', !Ref AlertTopic]
+  ApiDiskAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: medsociety-messaging-api-disk
+      AlarmDescription: The API server's disk is over 80% full
+      Namespace: MedSociety/Messaging
+      MetricName: disk_used_percent
+      Dimensions: [{ Name: InstanceId, Value: !Ref ApiServer }]
+      Statistic: Maximum
+      Period: 300
+      EvaluationPeriods: 2
+      Threshold: 80
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlertTopic]
+      OKActions: [!Ref AlertTopic]
+  DatabaseStorageAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: medsociety-messaging-db-storage
+      AlarmDescription: The database has less than 2 GB of its 20 GB free
+      Namespace: AWS/RDS
+      MetricName: FreeStorageSpace
+      Dimensions: [{ Name: DBInstanceIdentifier, Value: !Ref Database }]
+      Statistic: Minimum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 2147483648
+      ComparisonOperator: LessThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlertTopic]
+      OKActions: [!Ref AlertTopic]
+  DatabaseCpuAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: medsociety-messaging-db-cpu
+      AlarmDescription: The database has been over 80% CPU for 15 minutes (lists slow down; see open question M18)
+      Namespace: AWS/RDS
+      MetricName: CPUUtilization
+      Dimensions: [{ Name: DBInstanceIdentifier, Value: !Ref Database }]
+      Statistic: Average
+      Period: 300
+      EvaluationPeriods: 3
+      Threshold: 80
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlertTopic]
+      OKActions: [!Ref AlertTopic]
+  DeletionsFailingAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: medsociety-messaging-deletions-failing
+      AlarmDescription: A patient's deletion request is due and keeps failing (messaging.erasure_requests, failed_tries and last_error)
+      Namespace: MedSociety/Messaging
+      MetricName: DeletionsFailing
+      Statistic: Sum
+      Period: 3600
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlertTopic]
+      OKActions: [!Ref AlertTopic]
+  AlertFailuresAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: medsociety-messaging-alerts-failing
+      AlarmDescription: 5 or more alerts in an hour were not sent or not recorded (GHL or Supabase unreachable?); clinics or patients may not know a message is waiting
+      Namespace: MedSociety/Messaging
+      MetricName: AlertFailures
+      Statistic: Sum
+      Period: 3600
+      EvaluationPeriods: 1
+      Threshold: 5
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlertTopic]
+  AlertsHeldBackAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: medsociety-messaging-alerts-held-back
+      AlarmDescription: An alert was held back by an hourly ceiling; at pilot size that suggests someone is flooding a clinic or a number (open question M29)
+      Namespace: MedSociety/Messaging
+      MetricName: AlertsHeldBack
+      Statistic: Sum
+      Period: 3600
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlertTopic]
+  ServerErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: medsociety-messaging-server-errors
+      AlarmDescription: 10 or more requests failed with a server error in 15 minutes (the log says which, by request id)
+      Namespace: MedSociety/Messaging
+      MetricName: ServerErrors
+      Statistic: Sum
+      Period: 900
+      EvaluationPeriods: 1
+      Threshold: 10
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlertTopic]
+      OKActions: [!Ref AlertTopic]
+
+  # ------------------------------------------------------------------ staying stopped between tests
+  # AWS starts a stopped database after 7 days. While the setup is "stopped" (stop.sh turns
+  # this on, start.sh turns it off), this stops the database again every day. A day it is
+  # already stopped, the call fails harmlessly.
+  RestopRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: { Service: scheduler.amazonaws.com }
+            Action: 'sts:AssumeRole'
+            Condition: { StringEquals: { 'aws:SourceAccount': !Ref AWS::AccountId } }
+      Policies:
+        - PolicyName: stop-messaging-database
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: 'rds:StopDBInstance'
+                Resource: !Sub 'arn:${AWS::Partition}:rds:${AWS::Region}:${AWS::AccountId}:db:medsociety-messaging'
+  RestopSchedule:
+    Type: AWS::Scheduler::Schedule
+    Properties:
+      Name: medsociety-messaging-restop
+      Description: Keeps the messaging database stopped between tests (stop.sh / start.sh)
+      ScheduleExpression: cron(0 11 * * ? *)
+      FlexibleTimeWindow: { Mode: 'OFF' }
+      State: DISABLED
+      Target:
+        Arn: arn:aws:scheduler:::aws-sdk:rds:stopDBInstance
+        RoleArn: !GetAtt RestopRole.Arn
+        Input: '{"DbInstanceIdentifier":"medsociety-messaging"}'
+        RetryPolicy: { MaximumRetryAttempts: 0 }
+
+Outputs:
+  ApiAddress:
+    Description: Point the DNS A record for ApiDomain here.
+    Value: !Ref ApiAddress
+  ApiDomain:
+    Value: !Ref ApiDomain
+  ApiServerId:
+    Value: !Ref ApiServer
+  DatabaseId:
+    Value: !Ref Database
+  DatabaseEndpoint:
+    Value: !GetAtt Database.Endpoint.Address
+  ReleaseBucket:
+    Value: !Ref ReleaseBucket
+  TrailBucket:
+    Value: !Ref TrailBucket
+  AlertTopic:
+    Value: !Ref AlertTopic
+  LogGroup:
+    Description: The API's log in CloudWatch (request ids and routes, never message text).
+    Value: !Ref LogGroup

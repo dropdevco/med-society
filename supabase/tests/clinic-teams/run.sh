@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runs 0020b_clinic_teams, 0042-0043 and 0049_clinic_listings in a throwaway local Postgres 17
+# Runs 0020b_clinic_teams, 0042-0043, 0049_clinic_listings, 0078_clinic_link_owner_only and 0085_claims_and_contacts in a throwaway local Postgres 17
 # (never production) with made-up data.
 #   bash supabase/tests/clinic-teams/run.sh
 set -euo pipefail
@@ -17,7 +17,11 @@ psql -f /sql/clinic-teams/stubs.sql
 for m in 0020b_clinic_teams 0042_doctor_identity 0043_sources_and_badges; do psql -f "/migrations/$m.sql"; done
 psql -f /sql/clinic-teams/seed.sql
 psql -f /migrations/0049_clinic_listings.sql && echo "0049 applied"
-out="$(psql -f /sql/clinic-teams/exercise.sql 2>&1)" || { echo "$out"; echo "FAILED: exercise stopped on an error"; exit 1; }
+psql -f /sql/clinic-teams/before-0078.sql
+psql -f /migrations/0078_clinic_link_owner_only.sql && echo "0078 applied"
+psql -f /migrations/0078_clinic_link_owner_only.sql && echo "0078 re-applied"
+psql -f /migrations/0085_claims_and_contacts.sql && psql -f /migrations/0085_claims_and_contacts.sql && echo "0085 applied twice"
+out="$(psql -f /sql/clinic-teams/exercise.sql 2>&1 && psql -f /sql/clinic-teams/claims.sql 2>&1)" || { echo "$out"; echo "FAILED: exercise stopped on an error"; exit 1; }
 echo "$out"
 if echo "$out" | grep -qE ' \| f$'; then echo "FAILED: a check returned false"; exit 1; fi
 echo "all checks passed: $(echo "$out" | grep -cE ' \| t$') true, $(echo "$out" | grep -c 'NOTICE:  ok') refused"

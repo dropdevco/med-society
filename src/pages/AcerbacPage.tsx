@@ -34,6 +34,9 @@ const todo = (s: string) => (SHOW_TODOS && isTodo(s) ? <p className="ac-todo">{s
 /** Fold accents and case so "bella" finds "Bella" and "alicé" finds "Alice". */
 const fold = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
 
+/** The arrow after a call-to-action label. Declared once here, not inside AcerbacPage's render. */
+const Arrow = () => <i aria-hidden="true">→</i>;
+
 /**
  * One certified-center card. The photo comes from Google Places and is only
  * requested once the card is near the viewport; with no photo (or no place_id)
@@ -41,11 +44,11 @@ const fold = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').t
  */
 function CenterCard({ ce, c }: { ce: AcCenter; c: (typeof AC)[AcLang] }) {
     const ref = useRef<HTMLLIElement>(null);
-    const [seen, setSeen] = useState(false);
+    // Without IntersectionObserver (old browsers) the card counts as seen from the start.
+    const [seen, setSeen] = useState(() => typeof IntersectionObserver === 'undefined');
     useEffect(() => {
         const el = ref.current;
         if (!el || seen) return;
-        if (typeof IntersectionObserver === 'undefined') { setSeen(true); return; }
         const io = new IntersectionObserver((e) => { if (e.some((x) => x.isIntersecting)) { setSeen(true); io.disconnect(); } }, { rootMargin: '300px' });
         io.observe(el);
         return () => io.disconnect();
@@ -118,7 +121,6 @@ export function AcerbacPage() {
     const mail = `mailto:${AC_EMAIL}`;
     const subject = (s: string) => `${mail}?subject=${encodeURIComponent(s)}`;
 
-    const Arrow = () => <i aria-hidden="true">→</i>;
     const eyebrowLabel: React.CSSProperties = { font: '600 .72rem/1 Geist,sans-serif', letterSpacing: '.16em', textTransform: 'uppercase', color: 'var(--muted)', margin: '14px 0 0' };
 
     return (

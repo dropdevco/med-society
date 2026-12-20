@@ -22,7 +22,7 @@ create table public.providers (
     tier text default 'basic', verified boolean default false, licensed boolean default false, "featuredRank" integer, "priceFromMxn" numeric,
     insurances text[], languages text[], languages_confirmed boolean default false, source text default 'doctoralia', "imageUrl" text,
     "googlePlaceId" text, services jsonb default '[]', status text default 'live', service_names text[] not null default '{}',
-    kind text check (kind is null or kind in ('stay')));
+    kind text check (kind is null or kind in ('stay', 'clinic')), website text);
 grant select (id, name, specialty, country, city, region, address, lat, lng, "postalCode", rating, "reviewCount", promoted, tier, verified, licensed,
     "featuredRank", "priceFromMxn", insurances, languages, languages_confirmed, source, "imageUrl", "googlePlaceId", services, status,
     service_names, kind)
