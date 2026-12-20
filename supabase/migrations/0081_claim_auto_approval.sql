@@ -290,6 +290,42 @@ $$;
 revoke all on function public.claim_auto_documents(uuid) from public, anon, authenticated;
 grant execute on function public.claim_auto_documents(uuid) to service_role;
 
+-- Each submission's documents leave for the AI at most once per mode. Saved
+-- before anything is sent, so neither a run that is stopped halfway nor two runs
+-- at the same moment send the same ID twice. Answers:
+--   go       this run reads them
+--   busy     another run started in the last 5 minutes (a run lasts 60 s at most): leave it
+--   stopped  a run started and never recorded a verdict: a person takes it
+create table if not exists public.claim_auto_reads (
+    claim_id     uuid not null references public.provider_claims (id) on delete cascade,
+    submitted_at timestamptz not null,
+    mode         text not null check (mode in ('shadow', 'on')),
+    started_at   timestamptz not null default now(),
+    primary key (claim_id, submitted_at, mode)
+);
+alter table public.claim_auto_reads enable row level security;
+revoke all on public.claim_auto_reads from anon, authenticated;
+grant all on public.claim_auto_reads to service_role;
+
+create or replace function public.claim_auto_read_start(p_claim uuid, p_submitted_at timestamptz, p_mode text)
+returns text
+language plpgsql volatile security definer
+set search_path = public, pg_temp
+as $$
+declare
+    v_key     timestamptz := coalesce(p_submitted_at, 'epoch');
+    v_started timestamptz;
+begin
+    insert into public.claim_auto_reads (claim_id, submitted_at, mode) values (p_claim, v_key, p_mode)
+    on conflict do nothing;
+    if found then return 'go'; end if;
+    select started_at into v_started from public.claim_auto_reads
+     where claim_id = p_claim and submitted_at = v_key and mode = p_mode;
+    return case when v_started > now() - interval '5 minutes' then 'busy' else 'stopped' end;
+end $$;
+revoke all on function public.claim_auto_read_start(uuid, timestamptz, text) from public, anon, authenticated;
+grant execute on function public.claim_auto_read_start(uuid, timestamptz, text) to service_role;
+
 -- ── 2. Pending claims not yet judged in this mode ───────────────────────────
 create or replace function public.claim_auto_candidates(p_mode text, p_limit int default 20)
 returns table (claim_id uuid, submitted_at timestamptz)

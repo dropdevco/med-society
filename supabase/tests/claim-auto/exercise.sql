@@ -72,6 +72,13 @@ select 'documents: only photo ID and cédula paths of a pending claim' as check,
   (select count(*) from public.claim_auto_documents('00000000-0000-4000-8000-0000000000c1')) = 2
   and (select bool_and(kind in ('government_id', 'cedula')) from public.claim_auto_documents('00000000-0000-4000-8000-0000000000c1'))
   and (select count(*) from public.claim_auto_documents('00000000-0000-4000-8000-0000000000c2')) = 0 as ok;
+select public.claim_auto_read_start('00000000-0000-4000-8000-0000000000c1', :T, 'on') as first \gset
+select public.claim_auto_read_start('00000000-0000-4000-8000-0000000000c1', :T, 'on') as second \gset
+select 'a document read: one run goes, a second at the same moment waits' as check, :'first' = 'go' and :'second' = 'busy' as ok;
+update public.claim_auto_reads set started_at = now() - interval '6 minutes';
+select 'a read that was stopped is not started again; a new submission is' as check,
+  public.claim_auto_read_start('00000000-0000-4000-8000-0000000000c1', :T, 'on') = 'stopped'
+  and public.claim_auto_read_start('00000000-0000-4000-8000-0000000000c1', :T::timestamptz + interval '1 day', 'on') = 'go' as ok;
 update public.providers set website = 'https://www.hospital.mx/medico-x' where id = :P2;
 select 'facts: a shared hospital domain counts every listing on it' as check,
   (public.claim_auto_facts('00000000-0000-4000-8000-0000000000c2') #>> '{listing,websiteShared}')::int = 5 as ok;
@@ -177,6 +184,8 @@ do $$ begin perform public.claim_pending_digest();
   raise exception 'a user read the digest'; exception when insufficient_privilege then raise notice 'ok: users cannot read the digest'; end $$;
 do $$ begin perform public.claim_auto_facts('00000000-0000-4000-8000-0000000000c1');
   raise exception 'a user read claim facts'; exception when insufficient_privilege then raise notice 'ok: users cannot read facts'; end $$;
+do $$ begin perform public.claim_auto_read_start('00000000-0000-4000-8000-0000000000c1', now(), 'on');
+  raise exception 'a user started a read'; exception when insufficient_privilege then raise notice 'ok: users cannot start a document read'; end $$;
 do $$ begin perform public.claim_auto_documents('00000000-0000-4000-8000-0000000000c1');
   raise exception 'a user read document paths'; exception when insufficient_privilege then raise notice 'ok: users cannot list document paths'; end $$;
 do $$ begin perform public.admin_claim_undo_auto('00000000-0000-4000-8000-0000000000c1', 'not an admin trying');

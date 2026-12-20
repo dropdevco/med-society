@@ -333,6 +333,7 @@ async function docChecks() {
     check('reading: not readable means unreadable', docs.toReading('government_id', { readable: false, fullName: 'X' }).status === 'unreadable');
 
     const seen: { url: string; headers: Headers; body: Record<string, unknown> | null }[] = [];
+    let turn = 'go';
     let answer: (kind: string) => Response = () => claudeReply({});
     let lastKind = '';
     globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
@@ -352,6 +353,7 @@ async function docChecks() {
         }
         if (url.endsWith('/rpc/claim_auto_candidates')) return reply(200, [{ claim_id: 'c-1', submitted_at: '2026-12-17T10:00:00Z' }, { claim_id: 'c-2', submitted_at: '2026-12-17T11:00:00Z' }]);
         if (url.endsWith('/rpc/claim_auto_facts')) return reply(200, body?.p_claim === 'c-1' ? strong() : facts({ claim: { id: 'c-2', role: 'owner' } }));
+        if (url.endsWith('/rpc/claim_auto_read_start')) return reply(200, turn);
         if (url.endsWith('/rpc/claim_auto_documents')) return reply(200, [{ kind: 'government_id', path: 'u1/p1/id.jpg' }, { kind: 'cedula', path: 'u1/p1/ced.pdf' }]);
         if (url.endsWith('/rpc/claim_auto_record')) return reply(200, { status: body?.p_decision === 'approve' ? 'approved' : 'recorded' });
         return reply(404, {});
@@ -415,6 +417,17 @@ async function docChecks() {
     await api.autoApprove(api.claimConfig());
     const r3 = seen.find((c) => c.url.endsWith('/rpc/claim_auto_record') && c.body?.p_claim === 'c-1')?.body;
     check('docs on: an ID with another name holds the claim', r3?.p_decision === 'hold' && (r3?.p_reasons as string[]).some((x) => x.includes('Document check')), r3?.p_reasons);
+
+    const sent = () => seen.some((c) => c.url.includes('anthropic') || c.url.includes('/storage/'));
+    turn = 'busy'; seen.length = 0;
+    const busy = await api.autoApprove(api.claimConfig());
+    check('docs on, another run is reading it: nothing sent, no verdict, left for that run', !sent() && busy.left === 1
+        && !seen.some((c) => c.url.endsWith('/rpc/claim_auto_record') && c.body?.p_claim === 'c-1'), busy);
+    turn = 'stopped'; seen.length = 0;
+    await api.autoApprove(api.claimConfig());
+    const r5 = seen.find((c) => c.url.endsWith('/rpc/claim_auto_record') && c.body?.p_claim === 'c-1')?.body;
+    check('docs on, an earlier run was stopped: nothing sent again, a person takes it', !sent() && r5?.p_decision === 'hold', r5?.p_reasons);
+    turn = 'go';
 
     delete process.env.ANTHROPIC_API_KEY;
     seen.length = 0;

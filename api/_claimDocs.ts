@@ -151,7 +151,8 @@ async function download(cfg: DocCfg, path: string): Promise<Uint8Array | null> {
  * Reads every photo ID and cédula document of one claim (at most MAX_FILES).
  * Never throws for one file: a failure becomes a reading with that status.
  * Files are read side by side and never retried, so one claim takes at most
- * READ_TIMEOUT_MS and a stopped run does not send the same ID twice: a file
+ * READ_TIMEOUT_MS. The caller asks claim_auto_read_start (0081) first, so no
+ * file is sent twice, even by a run that was stopped or two at once: a file
  * that could not be read leaves the claim to a person.
  */
 export async function readClaimDocuments(cfg: DocCfg, files: { kind: string; path: string }[]): Promise<DocReading[]> {

@@ -546,7 +546,7 @@ export async function pendingReminder(cfg: Cfg): Promise<{ pending: number; sent
 
 // ── Auto-approval (ADR 0024, migration 0081) ────────────────────────────────
 
-export interface AutoOutcome { mode: AutoMode; evaluated: number; approved: number; held: number; notApplied: number; errors: number; documentsRead?: number; /** Not started: out of time, judged on the next run. */ left?: number }
+export interface AutoOutcome { mode: AutoMode; evaluated: number; approved: number; held: number; notApplied: number; errors: number; documentsRead?: number; /** Not judged in this run: out of time, or another run is reading its documents. */ left?: number }
 
 /**
  * Judges pending claims not yet judged in this mode with the rules in
@@ -560,7 +560,8 @@ export interface AutoOutcome { mode: AutoMode; evaluated: number; approved: numb
  * With CLAIM_DOC_READ=on the `idcheck` rule applies too. The documents are
  * read only for a claim that passes every other rule; any other claim is held
  * with "Documents were not read", and so is every claim if ANTHROPIC_API_KEY
- * is missing.
+ * is missing. Each submission's files are sent once at most: claim_auto_read_start
+ * notes the start first, and a claim whose earlier read was stopped goes to a person.
  */
 export async function autoApprove(cfg: Cfg, budgetMs = 20_000): Promise<AutoOutcome> {
     const until = Date.now() + budgetMs;
@@ -575,7 +576,12 @@ export async function autoApprove(cfg: Cfg, budgetMs = 20_000): Promise<AutoOutc
             let v: ClaimEvaluation = evaluateClaim(facts);
             if (cfg.docRead === 'on') {
                 let documents = null;
-                if (v.decision === 'approve' && cfg.anthropicKey) {
+                const turn = v.decision === 'approve' && cfg.anthropicKey
+                    ? await rpc<string>(cfg, 'claim_auto_read_start', { p_claim: row.claim_id, p_submitted_at: row.submitted_at, p_mode: cfg.auto })
+                    : null;
+                // Another run is reading this claim now and will record the verdict.
+                if (turn === 'busy') { out.left = (out.left ?? 0) + 1; continue; }
+                if (turn === 'go') {
                     const files = await rpc<{ kind: string; path: string }[]>(cfg, 'claim_auto_documents', { p_claim: row.claim_id });
                     documents = await readClaimDocuments({ url: cfg.url, key: cfg.key, anthropicKey: cfg.anthropicKey, model: cfg.docModel }, files ?? []);
                     out.documentsRead = (out.documentsRead ?? 0) + documents.length;
