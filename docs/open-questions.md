@@ -202,7 +202,7 @@ Emilio (12 Dec): clinic and group IDs already exist in production, are unique on
 Clinic accounts on the messaging pages are signed out after 15 minutes without activity. For records, Emilio's plan asks for a second sign-in step within the last 15 minutes, and David suggested about 75 minutes so a doctor isn't signed out during a consultation (12 Dec). Should messaging and records use the same rule, and which?
 *Why it matters:* too short interrupts care; too long leaves health information open on an unattended screen. *Since 12 Dec.*
 
-**Answer:** Not yet. *15 Dec:* Emilio's EMR has its second sign-in step built: a gate that is the only way into records, with the 15-minute rule.
+**Answer:** Not yet. *15 Dec:* Emilio's EMR has its second sign-in step built: a gate that is the only way into records, with the 15-minute rule. *20 Dec:* PR #166 sets the messaging sign-out to 75 minutes, pending this answer.
 
 ### M26 · What to build next for release
 Listed on 15 Dec to look over; none is started. Which, and in what order?

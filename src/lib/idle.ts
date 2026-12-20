@@ -6,11 +6,12 @@
  * asked whether they are still there. Patients are not signed out this way.
  *
  * 75 minutes, not 15, so a doctor is not signed out during a consultation (the team's
- * goal, 12 Dec suggestion in docs/open-questions.md). What keeps that safe is on the
- * server: the messaging API checks the person's sign-in and their clinic links again
- * on every request, re-read at least once a minute (messaging/api/src/context.ts), so a
- * removed team member or doctor loses access within a minute however long the screen
- * stays open. Records (the EMR) keep their own 15-minute second step.
+ * goal, 12 Dec suggestion in docs/open-questions.md; still open there as M25).
+ * This timer is the only idle limit: nothing on the server shortens how long an
+ * unattended screen stays signed in. The server check does something else: the messaging
+ * API checks the person's sign-in and their clinic links again on every request, re-read
+ * at least once a minute (messaging/api/src/context.ts), so a removed team member or
+ * doctor loses access within a minute. Records (the EMR) keep their own 15-minute second step.
  *
  * The rule is here, with no imports, so it can be checked on its own:
  *   npx tsx scripts/idle-signout-selftest.ts

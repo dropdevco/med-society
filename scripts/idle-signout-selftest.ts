@@ -43,9 +43,10 @@ check('a clock set back does not sign anyone out', () => {
     assert.deepEqual(idleState(START - 3_600_000, START), { phase: 'active' });
 });
 
-// The longer timer is safe only because the server checks access on every request. Drive the
-// messaging API's real resolver (supabaseResolver, what every route calls) with a fake Supabase:
-// a team member removed from the clinic loses it within a minute, however long the screen stays open.
+// The server checks access on every request. That catches removed access within a minute; it does
+// not shorten how long an unattended screen stays signed in (the timer above is the only idle limit).
+// Drive the messaging API's real resolver (supabaseResolver, what every route calls) with a fake
+// Supabase: a team member removed from the clinic loses it within a minute, even with the screen open.
 const CLINIC = '11111111-1111-4111-8111-111111111111';
 let owners: { provider_id: string; role: string }[] = [{ provider_id: CLINIC, role: 'staff' }];
 let clock = START;
