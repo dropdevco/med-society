@@ -11,7 +11,7 @@ const ACTIVITY = ['pointerdown', 'pointermove', 'keydown', 'wheel', 'touchstart'
 const WRITE_EVERY_MS = 2000;
 
 /**
- * Signs a clinic's team or doctor out after 15 minutes without activity (src/lib/idle.ts),
+ * Signs a clinic's team or doctor out after 75 minutes without activity (src/lib/idle.ts),
  * on every page of the site, so a screen left open on a shared computer doesn't stay
  * signed in to patients' conversations. A minute before, it asks whether they are still
  * there; any activity keeps them in. Activity in one tab counts for all of them, and a
