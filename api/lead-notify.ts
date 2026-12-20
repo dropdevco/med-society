@@ -1,43 +1,40 @@
 /**
- * Supabase Database Webhook receiver → email notification via Resend.
+ * E-mail to the team for every "Get listed" / pricing-form submission, through
+ * GoHighLevel (api/_ghlMail.ts). Never Resend.
  *
- * Fires on every INSERT into `public.leads` (see supabase/migrations/0001_leads.sql)
- * so a "Get listed free" submission reaches a human within seconds instead of
- * waiting for someone to open the Supabase table editor.
+ * Rows land in `public.leads` (supabase/migrations/0001_leads.sql) from the
+ * browser. This function drains the ones not yet e-mailed (migration 0083:
+ * lead_notify_take / lead_notify_done), the way api/claim-notify.ts drains its
+ * queue. No Supabase Database Webhook is needed or wanted: with one as well,
+ * every lead would be reported twice.
  *
- * Deployed as a Vercel Serverless Function at POST /api/lead-notify.
+ *   POST /api/lead-notify   the browser asks right after a submission. No sign-in
+ *                           is needed: it carries nothing, and all it can do is send
+ *                           what is already stored, at most once every 15 seconds
+ *                           per server instance.
+ *   GET  /api/lead-notify   the daily cron (Authorization: Bearer CRON_SECRET); it
+ *                           picks up whatever the POST missed.
  *
- * ── Setup ────────────────────────────────────────────────────────────────────
- * 1. Vercel → Project → Settings → Environment Variables (all server-side, no
- *    VITE_ prefix, so they never enter the browser bundle):
- *       RESEND_API_KEY      re_...            (resend.com/api-keys)
- *       LEAD_NOTIFY_SECRET  <random string>   (openssl rand -hex 32)
- *       LEAD_NOTIFY_TO      hello@medsociety.one    (comma-separated for several)
- *       LEAD_NOTIFY_FROM    "MedSociety <leads@medsociety.one>"
- *    LEAD_NOTIFY_FROM must be on a domain verified in Resend, or sends 403.
+ * Claim requests (message starting "Claim request") are not e-mailed from here:
+ * api/claim-notify.ts already alerts the team about each claim.
  *
- * 2. Supabase → Database → Webhooks → Create a new hook:
- *       Table       public.leads
- *       Events      Insert
- *       Type        HTTP Request → POST
- *       URL         https://<your-domain>/api/lead-notify
- *       HTTP Header x-webhook-secret: <same value as LEAD_NOTIFY_SECRET>
- *
- * The secret header is what authenticates the caller — this endpoint is public,
- * so without it anyone could POST a fake lead email. Never log its value.
+ * ── Env (server-only) ────────────────────────────────────────────────────────
+ *   VITE_SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY   required
+ *   GHL_PIT_MEDSOCIETY, TEAM_NOTIFY_TO, EMAIL_FROM  see api/_ghlMail.ts
+ *   LEAD_NOTIFY_TO          optional: a different list for leads only
+ *   CRON_SECRET             for the daily cron
  */
-import { timingSafeEqual } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { ghlMailConfig, ghlTokenRejected, sendToTeam, teamRecipients, type GhlMailConfig } from './_ghlMail.js';
 
-/** The Vercel Node runtime pre-parses JSON bodies onto `req.body`. */
 type Req = IncomingMessage & { body?: unknown };
 type Res = ServerResponse & {
     status: (code: number) => Res;
     json: (body: unknown) => void;
 };
 
-/** Columns we render; mirrors the `leads` table. */
-interface LeadRecord {
+/** Columns we render; mirrors lead_notify_take. */
+export interface LeadRecord {
     id?: string;
     created_at?: string;
     clinic?: string;
@@ -51,36 +48,9 @@ interface LeadRecord {
     plan?: string | null;
 }
 
-interface WebhookPayload {
-    type?: string;
-    table?: string;
-    record?: LeadRecord;
-}
-
-/** Constant-time compare that tolerates unequal lengths without throwing. */
-function secretMatches(provided: string | undefined, expected: string): boolean {
-    if (!provided) return false;
-    const a = Buffer.from(provided);
-    const b = Buffer.from(expected);
-    if (a.length !== b.length) return false;
-    return timingSafeEqual(a, b);
-}
-
-/** Falls back to reading the stream when the runtime did not parse a body. */
-async function readBody(req: Req): Promise<WebhookPayload> {
-    if (req.body && typeof req.body === 'object') return req.body as WebhookPayload;
-
-    const chunks: Buffer[] = [];
-    for await (const chunk of req) chunks.push(chunk as Buffer);
-    const raw = Buffer.concat(chunks).toString('utf8');
-    if (!raw) return {};
-
-    try {
-        return JSON.parse(raw) as WebhookPayload;
-    } catch {
-        return {};
-    }
-}
+const BATCH = 20;
+const MIN_GAP_MS = 15_000;
+let lastBrowserDrain = 0;
 
 /** Escapes interpolated lead text so a submission can't inject HTML. */
 function esc(value: unknown): string {
@@ -91,7 +61,11 @@ function esc(value: unknown): string {
         .replace(/"/g, '&quot;');
 }
 
-function renderEmail(lead: LeadRecord): { subject: string; html: string; text: string } {
+/** A claim request: claim-notify tells the team about those. Exported for the self-test. */
+export const isClaimLead = (lead: LeadRecord) => lead.plan === 'claim' || /^Claim (request|awaiting review)/i.test(lead.message ?? '');
+
+/** Subject and HTML for one lead. GHL cannot set a reply-to, so the lead's address is a link in the body. Exported for the self-test. */
+export function renderEmail(lead: LeadRecord): { subject: string; html: string } {
     const rows: [string, string | null | undefined][] = [
         ['Clinic', lead.clinic],
         ['Contact', lead.contact],
@@ -103,7 +77,6 @@ function renderEmail(lead: LeadRecord): { subject: string; html: string; text: s
         ['Language', lead.locale],
     ];
     const present = rows.filter(([, v]) => v);
-
     const subject = `New listing request: ${lead.clinic ?? 'unknown clinic'}`;
 
     const html =
@@ -122,71 +95,96 @@ function renderEmail(lead: LeadRecord): { subject: string; html: string; text: s
             : '') +
         (lead.email
             ? `<p style="margin:24px 0 0"><a href="mailto:${esc(lead.email)}" ` +
-              `style="font:14px system-ui,sans-serif">Reply to ${esc(lead.contact ?? lead.email)}</a></p>`
+              `style="font:14px system-ui,sans-serif">Write to ${esc(lead.contact ?? lead.email)} (${esc(lead.email)})</a></p>`
             : '');
+    return { subject, html };
+}
 
-    const text =
-        present.map(([label, value]) => `${label}: ${value}`).join('\n') +
-        (lead.message ? `\n\n${lead.message}` : '');
+interface Db { url: string; key: string }
 
-    return { subject, html, text };
+async function rpc<T>(db: Db, fn: string, args: Record<string, unknown>): Promise<T> {
+    const r = await fetch(`${db.url}/rest/v1/rpc/${fn}`, {
+        method: 'POST',
+        headers: { apikey: db.key, Authorization: `Bearer ${db.key}`, 'content-type': 'application/json' },
+        body: JSON.stringify(args),
+    });
+    if (!r.ok) throw new Error(`${fn} ${r.status}: ${(await r.text().catch(() => '')).slice(0, 200)}`);
+    const text = await r.text();
+    return (text ? JSON.parse(text) : null) as T;
+}
+
+/** Sends every lead not yet e-mailed, up to one batch. Never throws for a send; failures stay queued. */
+export async function drainLeads(
+    db: Db, cfg: GhlMailConfig, team: string[], f: typeof fetch = fetch,
+): Promise<{ sent: number; failed: number; skipped: number; limited: boolean }> {
+    const rows = (await rpc<(LeadRecord & { id: string })[]>(db, 'lead_notify_take', { p_limit: BATCH })) ?? [];
+    let sent = 0, failed = 0, skipped = 0, limited = false;
+    for (const lead of rows) {
+        if (limited) {
+            // GHL's limit: give the try back, the next run sends it.
+            await rpc(db, 'lead_notify_release', { p_id: lead.id }).catch(() => undefined);
+            continue;
+        }
+        if (isClaimLead(lead)) {
+            skipped++;
+            await rpc(db, 'lead_notify_done', { p_id: lead.id, p_ok: true }).catch(() => undefined);
+            continue;
+        }
+        const { subject, html } = renderEmail(lead);
+        const r = await sendToTeam(cfg, team, { subject, html, source: 'MedSociety team alert' }, f);
+        if (r.sent > 0) {
+            // One address got it: the team has been told.
+            sent++;
+            await rpc(db, 'lead_notify_done', { p_id: lead.id, p_ok: true }).catch(() => undefined);
+        } else if (r.rateLimited) {
+            limited = true;
+            await rpc(db, 'lead_notify_release', { p_id: lead.id }).catch(() => undefined);
+        } else {
+            failed++;
+            await rpc(db, 'lead_notify_done', { p_id: lead.id, p_ok: false, p_error: r.error ?? 'send failed' }).catch(() => undefined);
+        }
+    }
+    return { sent, failed, skipped, limited };
 }
 
 export default async function handler(req: Req, res: Res) {
-    if (req.method !== 'POST') {
-        res.setHeader('Allow', 'POST');
-        return res.status(405).json({ error: 'Method not allowed' });
+    if (req.method !== 'GET' && req.method !== 'POST') {
+        res.setHeader('Allow', 'GET, POST');
+        return res.status(405).json({ error: 'method_not_allowed' });
     }
 
-    const secret = process.env.LEAD_NOTIFY_SECRET;
-    const apiKey = process.env.RESEND_API_KEY;
-    const to = (process.env.LEAD_NOTIFY_TO ?? '').split(',').map((a) => a.trim()).filter(Boolean);
-    const from = process.env.LEAD_NOTIFY_FROM;
-
-    if (!secret || !apiKey || !from || to.length === 0) {
-        console.error('[lead-notify] misconfigured: missing env vars');
-        return res.status(500).json({ error: 'Notification not configured' });
+    if (req.method === 'GET') {
+        const secret = process.env.CRON_SECRET;
+        if (!secret || req.headers.authorization !== `Bearer ${secret}`) return res.status(401).json({ error: 'unauthorized' });
+    } else {
+        // The browser's ping: at most one drain every MIN_GAP_MS on this instance.
+        const now = Date.now();
+        if (now - lastBrowserDrain < MIN_GAP_MS) return res.status(202).json({ ok: true, throttled: true });
+        lastBrowserDrain = now;
     }
 
-    const header = req.headers['x-webhook-secret'];
-    const provided = Array.isArray(header) ? header[0] : header;
-    if (!secretMatches(provided, secret)) {
-        // Deliberately vague — don't help a prober distinguish missing from wrong.
-        return res.status(401).json({ error: 'Unauthorized' });
+    const db: Db = {
+        url: (process.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL || '').replace(/\/$/, ''),
+        key: process.env.SUPABASE_SERVICE_ROLE_KEY || '',
+    };
+    const cfg = ghlMailConfig();
+    const team = teamRecipients(process.env, 'LEAD_NOTIFY_TO');
+    if (!db.url || !db.key || !cfg || team.length === 0) {
+        console.error('[lead-notify] misconfigured: Supabase, GHL_PIT_MEDSOCIETY or TEAM_NOTIFY_TO is missing');
+        return res.status(503).json({ error: 'not_configured' });
+    }
+    // A rejected token would use up each lead's five tries without sending anything.
+    if (await ghlTokenRejected(cfg)) {
+        console.error('[lead-notify] GHL rejected the token (401); nothing was taken');
+        return res.status(503).json({ error: 'ghl_token_rejected' });
     }
 
-    const payload = await readBody(req);
-    const lead = payload.record;
-    if (!lead || typeof lead !== 'object') {
-        return res.status(400).json({ error: 'No record in payload' });
+    try {
+        const out = await drainLeads(db, cfg, team);
+        if (out.failed) console.error(`[lead-notify] ${out.failed} lead e-mail(s) failed; they stay queued`);
+        return res.status(200).json({ ok: true, ...out });
+    } catch (err) {
+        console.error('[lead-notify]', (err as Error).message);
+        return res.status(500).json({ error: 'drain_failed' });
     }
-
-    const { subject, html, text } = renderEmail(lead);
-
-    const resend = await fetch('https://api.resend.com/emails', {
-        method: 'POST',
-        headers: {
-            Authorization: `Bearer ${apiKey}`,
-            'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-            from,
-            to,
-            subject,
-            html,
-            text,
-            // Hitting reply in the inbox reaches the clinic, not us.
-            ...(lead.email ? { reply_to: lead.email } : {}),
-        }),
-    });
-
-    if (!resend.ok) {
-        const detail = await resend.text();
-        // Surface a 5xx so Supabase records the failed delivery in the webhook log —
-        // the lead row itself is already safely stored either way.
-        console.error('[lead-notify] resend failed:', resend.status, detail);
-        return res.status(502).json({ error: 'Email delivery failed' });
-    }
-
-    return res.status(200).json({ ok: true });
 }
