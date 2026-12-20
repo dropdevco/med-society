@@ -155,7 +155,7 @@ check('featured: busiest hour', wm.text.includes('14:00'));
 check('featured: benchmark', wm.text.includes('80%'));
 
 // ── Daily chase, through the cron's own entry point (GET /api/stats?job=reports) ──
-// fetch is replaced: Supabase answers with made-up rows, Resend calls are recorded.
+// fetch is replaced: Supabase answers with made-up rows, GoHighLevel calls are recorded.
 // The made-up keys below are not secrets; nothing leaves this process.
 {
     const H = 36e5;
@@ -170,7 +170,7 @@ check('featured: benchmark', wm.text.includes('80%'));
         row('d', 'Clinica Contesto', 20, 'contacted', { contacted_at: ago(19), replied_at: ago(2) }),
         row('e', 'Clinica Fecha', 20, 'contacted', { contacted_at: ago(19), appointment_on: '2026-12-20' }),
         row('f', 'Clinica Vieja', 40, 'contacted'),                                              // marked before 0072, no time
-        row('g', 'Clinica Semana', 8 * 24, 'contacted', { contacted_at: ago(8 * 24 - 1) }),      // older than a week
+        row('g', 'Clinica Semana', 31 * 24, 'contacted', { contacted_at: ago(31 * 24 - 1) }),     // older than 30 days
         row('h', 'Clinica Reciente', 10, 'contacted', { contacted_at: ago(9) }),                  // under 12 h
     ];
     let served: ChaseRow[] = ALL;
@@ -180,12 +180,19 @@ check('featured: benchmark', wm.text.includes('80%'));
     globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
         const u = String(input);
         if (u.startsWith('https://db.test/rest/v1/patient_inquiries')) { queries.push(decodeURIComponent(u)); return new Response(JSON.stringify(served), { status: 200 }); }
-        if (u === 'https://api.resend.com/emails') { sent.push(JSON.parse(String(init?.body))); return new Response('{}', { status: 200 }); }
+        if (u.startsWith('https://services.leadconnectorhq.com/contacts/?')) return new Response('{}', { status: 200 }); // the token check
+        if (u.endsWith('/contacts/upsert')) return new Response(JSON.stringify({ contact: { id: `c:${JSON.parse(String(init?.body)).email}` } }), { status: 200 });
+        if (u.endsWith('/conversations/messages')) {
+            const b = JSON.parse(String(init?.body)) as { contactId: string; subject: string; html: string };
+            const text = b.html.replace(/<\/p>/g, '\n').replace(/<[^>]+>/g, '').replace(/&quot;/g, '"').replace(/&gt;/g, '>').replace(/&lt;/g, '<').replace(/&amp;/g, '&').trim();
+            sent.push({ subject: b.subject, text, to: [b.contactId.replace(/^c:/, '')] });
+            return new Response(JSON.stringify({ messageId: 'm1' }), { status: 200 });
+        }
         throw new Error(`unexpected fetch ${u}`);
     }) as typeof fetch;
     Object.assign(process.env, {
         CRON_SECRET: 'test-cron', VITE_SUPABASE_URL: 'https://db.test', SUPABASE_SERVICE_ROLE_KEY: 'test-only',
-        RESEND_API_KEY: 'test-only', LEAD_NOTIFY_FROM: 'team@example.com', LEAD_NOTIFY_TO: 'a@example.com, b@example.com',
+        GHL_PIT_MEDSOCIETY: 'test-only', EMAIL_FROM: 'team@example.com', TEAM_NOTIFY_TO: 'a@example.com, b@example.com',
     });
     const call = async (q: string) => {
         let code = 0; let body: Record<string, unknown> = {};
@@ -201,11 +208,11 @@ check('featured: benchmark', wm.text.includes('80%'));
 
     const live = await call('');
     const m = sent[0];
-    check('chase sends one e-mail to the team', live.team.emailed && sent.length === 1 && m.to.length === 2, { live, sent: sent.length });
+    check('chase sends the e-mail to each team address', live.team.emailed && sent.length === 2 && sent.map((x) => x.to[0]).join() === 'a@example.com,b@example.com', { live, sent: sent.length });
     check('lists the clinic nobody contacted after a day', m?.text.includes('Clinica Nadie — 30h'), m?.text);
     check('lists the clinic contacted with no answer at 12 h+, with the time left', m?.text.includes('Clinica Callada — patient wrote 14h ago, clinic contacted 13h ago, 9h left of the 24'), m?.text);
     for (const [name, why] of [['Clinica Pronto', 'not contacted, under a day'], ['Clinica Contesto', 'clinic replied'], ['Clinica Fecha', 'appointment date recorded'],
-        ['Clinica Vieja', 'contacted before 0072, no time'], ['Clinica Semana', 'over a week old'], ['Clinica Reciente', 'under 12 hours']] as const) {
+        ['Clinica Vieja', 'contacted before 0072, no time'], ['Clinica Semana', 'over 30 days old'], ['Clinica Reciente', 'under 12 hours']] as const) {
         check(`leaves out ${name} (${why})`, !m?.text.includes(name));
     }
     check('subject counts both lists', m?.subject === '2 patient inquiries are waiting', m?.subject);
@@ -223,15 +230,21 @@ check('featured: benchmark', wm.text.includes('80%'));
     const site = (process.env.PUBLIC_SITE_URL || 'https://medsociety.one').replace(/\/$/, '');
     const before = `1 patient inquiry has been waiting over a day with no one marked as contacted:\n\nClinica Redondeo — 31h\n\n`
         + `Press "Clinic contacted" on each in Admin → Inquiries once the clinic has been reached: ${site}/admin?tab=inquiries`;
-    check('only the first list: e-mail is word for word as before', sent[0]?.text === before && sent[0]?.subject === '1 patient inquiry is waiting', sent[0]);
+    check('only the first list: e-mail says the same as before (blank lines aside)', sent[0]?.text === before.split('\n').filter(Boolean).join('\n') && sent[0]?.subject === '1 patient inquiry is waiting', sent[0]);
 
     served = [ALL[1], ALL[3], ALL[7]];
     sent.length = 0;
     const quiet = await call('');
     check('nothing to chase: no e-mail', sent.length === 0 && quiet.team.emailed === false && quiet.team.clinic_silent === 0, quiet);
 
+    // Eight days is no longer too old: the window is 30 days.
+    served = [row('w', 'Clinica Octava', 8 * 24, 'contacted', { contacted_at: ago(8 * 24 - 1) })];
+    sent.length = 0;
+    await call('');
+    check('a question 8 days old is still chased', sent[0]?.text.includes('Clinica Octava'), sent[0]?.text);
+
     served = ALL;
-    delete process.env.LEAD_NOTIFY_TO;
+    delete process.env.TEAM_NOTIFY_TO;
     sent.length = 0;
     const noTo = await call('');
     check('no team inbox set: no e-mail, counts still reported', sent.length === 0 && noTo.team.clinic_silent === 1, noTo);

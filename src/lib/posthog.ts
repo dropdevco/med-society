@@ -91,6 +91,8 @@ export function capturePageview(props: Record<string, unknown>): void {
 /** Every custom event the app sends. Adding one here keeps the dashboard honest. */
 export type AppEvent =
     | 'search_performed'
+    | 'password_reset_requested'
+    | 'password_changed'
     | 'search_server_fallback'
     // How long the first page of a visit took to show its doctors (useWaitTime).
     | 'directory_loaded'

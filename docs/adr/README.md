@@ -27,5 +27,6 @@ One file per decision that had a real alternative. Each has: Context, Decision, 
 | [0021](0021-messaging-status-and-urgent.md) | Status worked out from what happens (open or closed with a reason, follow-up, no response, asks as to-dos); urgent flags and an emergency line | Accepted for development |
 | [0022](0022-messaging-every-doctor-every-patient.md) | Every doctor at a clinic can manage every patient there; the care team says who is on the patient (My patients, mentions, alerts), not who may read | Accepted for development; supersedes 0020's care-team access |
 | [0023](0023-messaging-hosting-on-aws.md) | Messaging runs on one small server and RDS Postgres in AWS us-west-2; AWS-managed keys, database sign-in by AWS identity, Parameter Store; CloudTrail, GuardDuty and alerts, Prowler monthly; off between tests | Accepted for development |
+| [0024](0024-claim-auto-approval.md) | Approve a listing claim without a person only when the cédula, the name and a channel on the listing all agree; off by default, recorded, undoable | Accepted by Carlos 19 Dec; not switched on |
 
 Status values: Proposed, Accepted, Superseded by NNNN. A decision that contradicts an accepted one supersedes it explicitly; never edit an accepted record to mean something else.
