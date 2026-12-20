@@ -1,14 +1,15 @@
 /**
  * Checks for api/review-notify.ts: every e-mail in both languages, no review or
- * reply text, escaping, fixed reasons, auth, the cron's enqueue-then-drain, and
- * the drain with `fetch` stubbed, so nothing reaches Supabase or GHL.
+ * reply text, escaping, fixed reasons, the REVIEWS server flag (off: no database
+ * call, no e-mail), auth, the cron's enqueue-then-drain, and the drain with
+ * `fetch` stubbed, so nothing reaches Supabase or GHL.
  *
- * The queueing itself lives in Postgres (0085_patient_reviews.sql, tested by
+ * The queueing itself lives in Postgres (0090_patient_reviews.sql, tested by
  * supabase/tests/patient-reviews/run.sh).
  *
  *   npx tsx scripts/review-notify-selftest.ts
  */
-import handler, { reasonPhrase, renderEmail, type EmailKind, type QueuedReviewEmail } from '../api/review-notify';
+import handler, { reasonPhrase, renderEmail, reviewsOn, type EmailKind, type QueuedReviewEmail } from '../api/review-notify';
 
 process.env.VITE_SUPABASE_URL = 'https://example.supabase.co';
 process.env.SUPABASE_SERVICE_ROLE_KEY = 'service-key';
@@ -116,8 +117,42 @@ const names = (fn: string) => calls.filter((c) => c.url.endsWith(`/rpc/${fn}`));
 const dones = () => names('review_emails_done').map((c) => c.body);
 const sends = () => calls.filter((c) => c.url.endsWith('/conversations/messages'));
 
-console.log('handler');
+console.log('server flag');
 (async () => {
+    // Off (REVIEWS unset or anything but 'on'): 200 { off: true }, before any setting, database call or e-mail.
+    check('reviewsOn: only the exact value on', reviewsOn({ REVIEWS: 'on' }) && !reviewsOn({}) && !reviewsOn({ REVIEWS: 'ON' }) && !reviewsOn({ REVIEWS: 'true' }) && !reviewsOn({ REVIEWS: '1' }));
+    for (const value of [undefined, '', 'off', 'ON', 'true']) {
+        if (value === undefined) delete process.env.REVIEWS; else process.env.REVIEWS = value;
+        calls = [];
+        queue = [{ ...base, id: 'off-1' }, { ...base, id: 'off-2', kind: 'team_waiting', recipients: [] }];
+        const post = await call('POST', { authorization: 'Bearer abc.def' });
+        const cron = await call('GET', { authorization: 'Bearer cron-secret' }, { job: 'drain' });
+        const anon = await call('POST', {});
+        const label = value === undefined ? 'unset' : JSON.stringify(value);
+        check(`REVIEWS ${label}: POST answers 200 { off: true }`, post.code === 200 && JSON.stringify(post.body) === '{"off":true}', post);
+        check(`REVIEWS ${label}: cron GET answers 200 { off: true }`, cron.code === 200 && JSON.stringify(cron.body) === '{"off":true}', cron);
+        check(`REVIEWS ${label}: even without a token, 200 { off: true } and no sign-in check`, anon.code === 200 && JSON.stringify(anon.body) === '{"off":true}', anon);
+        check(`REVIEWS ${label}: no call at all (no database, no GHL)`, calls.length === 0, calls.map((c) => c.url));
+    }
+    delete process.env.REVIEWS;
+    const offPut = await call('PUT', {});
+    check('REVIEWS off: other methods still get 405', offPut.code === 405, offPut);
+    // Off even with no other setting at all: the flag is read first.
+    const savedUrl = process.env.VITE_SUPABASE_URL;
+    delete process.env.VITE_SUPABASE_URL;
+    calls = [];
+    const bare = await call('POST', {});
+    check('REVIEWS off: 200 even when Supabase is not configured (not 503)', bare.code === 200 && calls.length === 0, bare);
+    process.env.VITE_SUPABASE_URL = savedUrl;
+
+    // On: the function works. Every check below runs with REVIEWS=on.
+    process.env.REVIEWS = 'on';
+    queue = [];
+    calls = [];
+    const onEmpty = await call('POST', { authorization: 'Bearer abc.def' });
+    check('REVIEWS on: POST reaches the database (take) and answers the counts', onEmpty.code === 200 && names('review_emails_take').length === 1 && JSON.stringify(onEmpty.body) === JSON.stringify({ sent: 0, failed: 0, skipped: 0 }), onEmpty);
+
+    console.log('handler');
     let r = await call('POST', {});
     check('POST without a token is refused', r.code === 401, r);
     userOk = false;
@@ -187,15 +222,24 @@ console.log('handler');
     calls = [];
     const saved = process.env.REVIEW_NOTIFY_TO;
     process.env.REVIEW_NOTIFY_TO = '';
-    delete process.env.CLAIM_NOTIFY_TO; delete process.env.LEAD_NOTIFY_TO;
+    delete process.env.TEAM_NOTIFY_TO; delete process.env.CLAIM_NOTIFY_TO; delete process.env.LEAD_NOTIFY_TO;
     queue = [{ ...base, id: 'e-9', kind: 'team_waiting', recipients: [] }];
     r = await call('POST', { authorization: 'Bearer abc.def' });
     check('no team address: recorded as failed, nothing sent', sends().length === 0 && dones().some((x) => x?.p_id === 'e-9' && x?.p_ok === false && String(x?.p_error).includes('REVIEW_NOTIFY_TO')), r);
+    process.env.TEAM_NOTIFY_TO = 'team-all@example.com';
     process.env.CLAIM_NOTIFY_TO = 'claims@example.com';
     calls = [];
     queue = [{ ...base, id: 'e-10', kind: 'team_waiting', recipients: [] }];
     await call('POST', { authorization: 'Bearer abc.def' });
-    check('the team falls back to CLAIM_NOTIFY_TO', calls.some((c) => c.url.endsWith('/contacts/upsert') && c.body?.email === 'claims@example.com'));
+    const teamTo = calls.filter((c) => c.url.endsWith('/contacts/upsert')).map((c) => c.body?.email);
+    check('the team falls back to TEAM_NOTIFY_TO (teamRecipients), not CLAIM_NOTIFY_TO', teamTo.length === 1 && teamTo[0] === 'team-all@example.com', teamTo);
+    delete process.env.TEAM_NOTIFY_TO;
+    process.env.LEAD_NOTIFY_TO = 'leads@example.com';
+    calls = [];
+    queue = [{ ...base, id: 'e-11', kind: 'team_waiting', recipients: [] }];
+    await call('POST', { authorization: 'Bearer abc.def' });
+    check('then to LEAD_NOTIFY_TO', calls.some((c) => c.url.endsWith('/contacts/upsert') && c.body?.email === 'leads@example.com'));
+    delete process.env.CLAIM_NOTIFY_TO; delete process.env.LEAD_NOTIFY_TO;
     process.env.REVIEW_NOTIFY_TO = saved;
 
     // Not configured.

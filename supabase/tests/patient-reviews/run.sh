@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runs 0085_patient_reviews in a throwaway local Postgres 17 (never production) with made-up people and listings.
+# Runs 0090_patient_reviews in a throwaway local Postgres 17 (never production) with made-up people and listings.
 #   bash supabase/tests/patient-reviews/run.sh
 set -euo pipefail
 export MSYS_NO_PATHCONV=1   # Git Bash: keep /sql paths inside the container as written
@@ -17,7 +17,7 @@ psql -f /migrations/0009_patient_inquiries.sql
 psql -f /migrations/0026_patient_inquiries_user.sql
 # The columns the migration reads from later migrations: practitioner_id (0049), appointment_on (0065), visit_outcome (0080).
 psql -c "alter table public.patient_inquiries add column if not exists practitioner_id uuid, add column if not exists appointment_on date, add column if not exists visit_outcome text, add column if not exists visit_outcome_on date"
-psql -f /migrations/0085_patient_reviews.sql && psql -f /migrations/0085_patient_reviews.sql && echo "0085 applied (twice, to prove it re-runs)"
+psql -f /migrations/0090_patient_reviews.sql && psql -f /migrations/0090_patient_reviews.sql && echo "0090 applied (twice, to prove it re-runs)"
 out="$(psql -f /sql/exercise.sql 2>&1)" || { echo "$out"; echo "FAILED: the script stopped on an error"; exit 1; }
 echo "$out"
 if echo "$out" | grep -qE ' \| f?$'; then echo "FAILED: a check returned false or null"; exit 1; fi

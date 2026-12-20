@@ -10,7 +10,7 @@
  * `scripts/search-parity.ts --selftest`. New ones are picked up without editing this file.
  * Each runs in its own plain `node --import tsx` process, one after another (several
  * write to scripts/.cache), with stdin closed and a time limit of 120 s
- * (SELFTEST_TIMEOUT_MS overrides it). A test that hangs is killed and reported as
+ * (SELFTEST_TIMEOUT_MS overrides it; a test listed in SLOW gets at least its own). A test that hangs is killed and reported as
  * TIMEOUT, never waited on. On a failure the last lines of its output are printed.
  * Exit code 0 when every test passed, 1 otherwise.
  *
@@ -28,6 +28,9 @@ const TAIL_LINES = 15;
 
 export type Entry = { name: string; file: string; args: string[] };
 export type Outcome = { entry: Entry; status: 'PASS' | 'FAIL' | 'TIMEOUT'; ms: number; tail: string };
+
+/** Tests that need longer than the default: the lint check runs ESLint over the whole repo. */
+export const SLOW: Record<string, number> = { 'scripts/lint-ratchet-selftest.ts': 360_000 };
 
 /** Extra tests that live in a script with a --selftest flag instead of a *-selftest.ts file. */
 const FLAGGED: { file: string; args: string[] }[] = [{ file: 'search-parity.ts', args: ['--selftest'] }];
@@ -115,7 +118,7 @@ function main(argv: string[]): number {
     const timeoutMs = timeoutFromEnv();
     const bad: Outcome[] = [];
     for (const e of entries) {
-        const o = runOne(e, timeoutMs);
+        const o = runOne(e, Math.max(timeoutMs, SLOW[e.name] ?? 0));
         console.log(`${o.status.padEnd(7)} ${e.name} (${(o.ms / 1000).toFixed(1)} s)`);
         if (o.status !== 'PASS') {
             bad.push(o);

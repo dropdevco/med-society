@@ -1,4 +1,4 @@
--- The little of Supabase that 0009, 0026 and 0085 need.
+-- The little of Supabase that 0009, 0026 and 0090 need.
 create role anon nologin;
 create role authenticated nologin;
 create role service_role nologin bypassrls;

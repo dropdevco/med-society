@@ -2,7 +2,7 @@
  * Patient review e-mails, sent through GHL.
  *
  * The database queues one row in public.review_emails per e-mail-worthy change
- * (migration 0085), in the same transaction as the change. This function takes
+ * (migration 0090), in the same transaction as the change. This function takes
  * the queued rows and sends them:
  *
  *   team_waiting          to REVIEW_NOTIFY_TO: reviews or replies wait for a decision
@@ -25,15 +25,22 @@
  *         queues the review requests (review_requests_enqueue), then sends. If
  *         queueing fails the sending still runs.
  *
+ * Off unless REVIEWS=on: until then every GET and POST answers 200 { off: true }
+ * before any database call or e-mail, so a merged build sends nothing. The daily
+ * cron entry is not in vercel.json while the feature is off; it is added back at
+ * switch-on (docs/patient-reviews.md).
+ *
  * ── Env (server-side) ───────────────────────────────────────────────────────
+ *   REVIEWS                  'on' to run at all (server flag; VITE_REVIEWS is the page's)
  *   VITE_SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY   required
  *   GHL_PIT_MEDSOCIETY       required (see api/_ghlMail.ts); PATIENT_EMAIL_FROM optional sender
- *   REVIEW_NOTIFY_TO         team inboxes, comma-separated (falls back to CLAIM_NOTIFY_TO, then LEAD_NOTIFY_TO)
+ *   REVIEW_NOTIFY_TO         team inboxes, comma-separated; optional, unset means TEAM_NOTIFY_TO
+ *                            (then LEAD_NOTIFY_TO), through teamRecipients like every team alert
  *   PUBLIC_SITE_URL          defaults to https://medsociety.one
  *   CRON_SECRET              for the daily run
  */
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { ghlMailConfig, ghlSendEmail, type GhlMailConfig } from './_ghlMail.js';
+import { ghlMailConfig, ghlSendEmail, teamRecipients, type GhlMailConfig } from './_ghlMail.js';
 
 type Req = IncomingMessage & { body?: unknown; query?: Record<string, string | string[]> };
 type Res = ServerResponse & { status: (code: number) => Res; json: (body: unknown) => void };
@@ -65,13 +72,15 @@ interface Cfg {
     site: string;
 }
 
+/** The server flag. Anything but exactly 'on' keeps the function from doing anything. */
+export const reviewsOn = (env: Record<string, string | undefined> = process.env): boolean => env.REVIEWS === 'on';
+
 export function config(env: Record<string, string | undefined> = process.env): Cfg {
-    const list = (v: string | undefined) => (v ?? '').split(',').map((s) => s.trim().toLowerCase()).filter((s) => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(s));
     return {
         url: (env.VITE_SUPABASE_URL || env.SUPABASE_URL || '').replace(/\/$/, ''),
         key: env.SUPABASE_SERVICE_ROLE_KEY || '',
         ghl: ghlMailConfig(env),
-        team: list(env.REVIEW_NOTIFY_TO || env.CLAIM_NOTIFY_TO || env.LEAD_NOTIFY_TO),
+        team: teamRecipients(env, 'REVIEW_NOTIFY_TO'),
         site: (env.PUBLIC_SITE_URL || 'https://medsociety.one').replace(/\/$/, ''),
     };
 }
@@ -331,7 +340,7 @@ export async function drain(cfg: Cfg): Promise<{ sent: number; failed: number; s
         const recipients = e.kind === 'team_waiting' ? cfg.team : (e.recipients ?? []).map((a) => a.toLowerCase());
         if (!cfg.ghl || recipients.length === 0) {
             skipped++;
-            const why = !cfg.ghl ? 'GHL_PIT_MEDSOCIETY is not set' : e.kind === 'team_waiting' ? 'REVIEW_NOTIFY_TO is not set' : 'no recipient';
+            const why = !cfg.ghl ? 'GHL_PIT_MEDSOCIETY is not set' : e.kind === 'team_waiting' ? 'no team address (REVIEW_NOTIFY_TO or TEAM_NOTIFY_TO)' : 'no recipient';
             await rpc(cfg, 'review_emails_done', { p_id: e.id, p_ok: false, p_error: why }).catch(() => undefined);
             continue;
         }
@@ -358,6 +367,13 @@ export async function drain(cfg: Cfg): Promise<{ sent: number; failed: number; s
 }
 
 export default async function handler(req: Req, res: Res) {
+    // Switched off: answer before reading any setting, calling the database or sending anything.
+    if (!reviewsOn()) {
+        if (req.method === 'GET' || req.method === 'POST') return res.status(200).json({ off: true });
+        res.setHeader('Allow', 'GET, POST');
+        return res.status(405).json({ error: 'method_not_allowed' });
+    }
+
     const cfg = config();
     if (!cfg.url || !cfg.key || !cfg.ghl) {
         console.error('review-notify: missing VITE_SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY or GHL_PIT_MEDSOCIETY');

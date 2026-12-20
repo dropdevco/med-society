@@ -10,7 +10,7 @@
  * instead of becoming a broken link on a live listing.
  *
  * Pure and dependency-free on purpose: other modules (profile display, the
- * scraper backfill) import it, and `socials.test-cases.ts` runs it under Node.
+ * scraper backfill) import it, and `scripts/socials-selftest.ts` runs it under Node.
  */
 
 export type SocialNetwork =

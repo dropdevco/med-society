@@ -22,7 +22,8 @@ How a clinic brings its people and its doctors onto MedSociety, end to end. The 
   - "Create profile" makes a new listing at the clinic's address. The clinic can edit it (`managed`), and it gets a `doctors` row.
   - "Invite the doctor" sends a claim invite; see below.
 - **Suggestions.** "Doctors we think work here" come from Doctoralia doctor pages that name the clinic exactly. Each one has Add or Not here.
-- **Clinics where you practise** (on a doctor's own listing): accept or decline a clinic, let it edit the profile, or leave.
+- **Clinics where you practise** (on a doctor's own listing): accept or decline a clinic, let it edit the profile, or leave. Accepting and letting a clinic edit take an owner of the doctor's listing (0078); staff can decline or untick, and the screens show staff who can. A clinic edits only one doctor's own listing, never another clinic's, and only once it is live. Letting a clinic edit also makes its team answer the listing's patient messages.
+- **Rules that decide who reads patients** (0078; every doctor at a clinic reads every patient there, ADR 0022): adding a listing you run yourself as one of the clinic's doctors takes an owner of the clinic; removing someone from the team also removes, as a doctor, a listing only they own, and cancels the team invitations they sent; only an owner sets whether a listing is a clinic or one doctor. The messaging API counts a clinic link only while both listings are live.
 
 A doctor with a pending clinic link also sees a banner with Accept / Decline on their Overview. They get an e-mail too, if GHL is configured.
 

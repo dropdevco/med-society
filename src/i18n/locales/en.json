@@ -303,19 +303,10 @@
     "validFrom": "Valid from",
     "validTo": "Valid to",
     "source": "See the source",
+    "list": "See the official list",
     "about": "What is {{name}}?",
     "more_one": "+{{count}} more",
-    "more_other": "+{{count}} more",
-    "group": {
-      "credential": "Credential",
-      "affiliation": "Affiliation",
-      "facility": "Facility"
-    },
-    "groups": {
-      "credential": "Credentials",
-      "affiliation": "Affiliations",
-      "facility": "Facility"
-    }
+    "more_other": "+{{count}} more"
   },
   "drawer": {
     "rating": "Rating",
@@ -328,6 +319,7 @@
     "noWrittenReview": "No written review.",
     "promoted": "Promoted",
     "verified": "Verified",
+    "licenceChecked": "Licence checked by our team at Mexico’s official registry (SEP), {{date}}",
     "close": "Close",
     "ciudadJuarez": "Ciudad Juárez",
     "elPaso": "El Paso",
@@ -644,6 +636,7 @@
       "other": "For example a utility bill at the clinic’s address, or a photo of the diploma on the clinic wall."
     },
     "claimDocsPrivacy": "Documents go to a private store that only our verification team can open. They are used only to verify this claim.",
+    "claimDocsPrivacyAi": "Documents go to a private store that only our verification team can open. To approve claims faster, an AI service (Anthropic) may read your ID and cédula to check that the name and cédula number match the listing; we keep only whether they matched. Documents are used only to verify this claim.",
     "claimNoteLabel": "Anything we should know? (optional)",
     "claimNoteHint": "For example, if the phone on the listing is out of date, tell us the right one and how to reach the clinic.",
     "claimConsent": "The information is true, and I authorise MedSociety to verify it, including contacting the clinic through the phone and email on this listing. I understand that claiming a listing that is not mine will be rejected.",
@@ -682,7 +675,7 @@
     "incompleteBody": "You started claiming a listing. Add your details and documents so we can verify it.",
     "rejectedTitle": "Claim not approved",
     "openClaim": "Open my claim",
-    "communityBody": "Ask your question free and get answers from verified doctors and clinics in Tijuana and Ciudad Juárez.",
+    "communityBody": "Ask your question free and get answers from doctors and clinics in Tijuana and Ciudad Juárez.",
     "loading": "Loading…",
     "working": "Working…",
     "email": "Email",
@@ -693,6 +686,23 @@
     "save": "Save changes",
     "saved": "Saved",
     "signInTitle": "Sign in",
+    "forgotPassword": "Forgot your password?",
+    "emailInvalid": "Check the e-mail address.",
+    "resetFailed": "We could not send the link. Try again in a minute.",
+    "resetTitle": "Reset your password",
+    "resetBody": "Enter your email and we will send you a link to choose a new one.",
+    "resetSend": "Send me the link",
+    "resetSentTitle": "Check your email",
+    "resetSentBody": "If {{email}} has an account, a link to choose a new password is on its way. It works once and expires in an hour.",
+    "newPasswordTitle": "Choose a new password",
+    "newPasswordBody": "At least 8 characters. You will be signed in right after.",
+    "newPassword": "New password",
+    "confirmPassword": "Repeat the password",
+    "passwordsDiffer": "The two passwords are not the same.",
+    "passwordSave": "Save my password",
+    "linkExpired": "This link has expired or was already used.",
+    "requestNewLink": "Get a new link",
+    "backToSignIn": "Back to sign in",
     "signInBody": "Manage your clinic’s listing, photos and plan.",
     "signUpTitle": "Create your account",
     "signUpBody": "One account manages every listing you claim. Free, and it stays free.",
@@ -926,6 +936,8 @@
     "fieldName": "Clinic or practitioner name",
     "fieldPhone": "Phone",
     "fieldEmail": "Email",
+    "contactOwnerOnly": "Only an owner of this profile can change its phone and email.",
+    "contactDoctorOwns": "This doctor has claimed their profile, so its phone and email are theirs to change. Undo those two changes to save the rest.",
     "fieldWebsite": "Website",
     "fieldAddress": "Address",
     "fieldAddressHint": "Shown on your listing. Changing it does not move your pin.",
@@ -1105,6 +1117,7 @@
     "gateNote": "A free account lets us reach you reliably and keeps spam away from clinics. We keep your message while you sign up.",
     "welcomeBack": "You're signed in as {{email}}. Your message is ready, check your details and send it.",
     "errorAuth": "Your session ended. Sign in again and your message will still be here.",
+    "errorUnconfirmed": "Confirm your email first: open the link we sent you, then send again. Your message will still be here.",
     "startersLabel": "Quick questions",
     "starterPrices": "Prices",
     "starterPricesText": "How much does a first visit cost?",
@@ -1175,7 +1188,6 @@
   "forum": {
     "teamName": "MedSociety",
     "teamPrompt": "Question from the MedSociety team",
-    "verifiedClinician": "Verified clinician",
     "pinned": "Pinned",
     "patient": "Patient",
     "doctorAnswers_one": "{{count}} doctor answer",
@@ -1217,11 +1229,11 @@
     "deleteConfirm": "Delete this post? This can’t be undone.",
     "helpful": "Helpful",
     "viewDoctorProfile": "View profile",
-    "onlyDoctorsTitle": "Only verified doctors answer here",
+    "onlyDoctorsTitle": "Only doctors and clinics answer here",
     "onlyDoctorsBody": "Every answer comes from a clinic or practitioner who has claimed their MedSociety listing.",
     "askYourOwn": "Ask your own question",
-    "disclaimerShort": "Answers are general information from verified clinicians, not a diagnosis. In an emergency, call 911.",
-    "disclaimer": "Answers on MedSociety are general information shared by verified clinicians and are not a substitute for an in-person consultation, diagnosis or treatment. If you think you have a medical emergency, call 911 in the US or Mexico.",
+    "disclaimerShort": "Answers are general information from doctors and clinics, not a diagnosis. In an emergency, call 911.",
+    "disclaimer": "Answers on MedSociety are general information shared by doctors and clinics and are not a substitute for an in-person consultation, diagnosis or treatment. If you think you have a medical emergency, call 911 in the US or Mexico.",
     "answersFromDoctor": "Answers on MedSociety",
     "answersFromDoctorCount_one": "Has answered {{count}} patient question",
     "answersFromDoctorCount_other": "Has answered {{count}} patient questions",
@@ -1232,8 +1244,8 @@
     "dashSociety": "Open Med Society",
     "ask": {
       "eyebrow": "Ask a Doctor",
-      "title": "Real questions, answered by verified doctors",
-      "lede": "Ask anything about your health, a treatment, or getting care on the other side of the border. Doctors and clinics with verified MedSociety listings answer, for free.",
+      "title": "Real questions, answered by doctors",
+      "lede": "Ask anything about your health, a treatment, or getting care on the other side of the border. Doctors and clinics listed on MedSociety answer, for free.",
       "cta": "Ask a question",
       "search": "Search questions",
       "areYouDoctor": "Are you a doctor? Answer questions",
@@ -1245,7 +1257,7 @@
         "unanswered": "Unanswered"
       },
       "empty": "No questions here yet",
-      "emptyBody": "Be the first to ask. A verified doctor will answer."
+      "emptyBody": "Be the first to ask. Doctors and clinics on MedSociety answer here."
     },
     "society": {
       "eyebrow": "Med Society · Members only",
@@ -1261,44 +1273,10 @@
       "empty": "Nothing here yet",
       "emptyBody": "Start the first discussion. Your colleagues will see it here.",
       "gateTitle": "Med Society is for clinicians",
-      "gateBody": "A members-only forum for doctors and clinics with a verified MedSociety listing. Claim your listing to join. It’s free.",
+      "gateBody": "A members-only forum for doctors and clinics who manage their MedSociety listing. Claim yours to join. It’s free.",
       "gateClaim": "Find and claim your listing",
-      "gateSignIn": "Already verified? Sign in",
+      "gateSignIn": "Already manage a listing? Sign in",
       "gatePatients": "Looking for answers as a patient? Ask a Doctor"
-    }
-  },
-  "feedback": {
-    "open": "Feedback",
-    "openLabel": "Send feedback",
-    "title": "Send feedback",
-    "close": "Close",
-    "kindLabel": "What is this about?",
-    "kinds": {
-      "bug": "Something is broken",
-      "content": "Wrong information",
-      "idea": "An idea",
-      "other": "Something else"
-    },
-    "messageLabel": "Tell us what happened",
-    "placeholder": {
-      "bug": "What did you try, and what happened instead?",
-      "content": "What is wrong, and what should it say?",
-      "idea": "What would make MedSociety better for you?",
-      "other": "Tell us anything."
-    },
-    "emailLabel": "Email (optional, only if you'd like a reply)",
-    "privacy": "Please don't include medical details or other personal health information.",
-    "send": "Send",
-    "sending": "Sending…",
-    "thanks": "Thank you, we've got it.",
-    "thanksSub": "Our team reviews every report.",
-    "done": "Done",
-    "errors": {
-      "generic": "We couldn't send that. Please try again in a moment.",
-      "tooMany": "You've sent a few reports already. Please try again later.",
-      "tooShort": "Please write a little more (at least 5 characters).",
-      "tooLong": "That's too long. Please keep it under 2000 characters.",
-      "badEmail": "That email address doesn't look right."
     }
   },
   "analytics": {
@@ -1388,7 +1366,7 @@
     "filter": {
       "insurance": "Insurance",
       "language": "Language",
-      "verified": "Verified only"
+      "verified": "Licence published"
     },
     "insights": "Suggestions for your profile",
     "insightGo": "Fix it",
@@ -1516,6 +1494,8 @@
     "joined": "You're now listed at this clinic",
     "declined": "Declined",
     "letClinicEdit": "Let the clinic's team edit my profile",
+    "ownerAccepts": "An owner of this profile can accept.",
+    "ownerLetsEdit": "Only an owner of this profile can let a clinic edit it.",
     "managedSaved": "Saved",
     "leaveClinic": "Leave",
     "leftClinic": "You left this clinic",
@@ -1542,10 +1522,12 @@
       "listing_not_found": "That profile isn't available.",
       "too_many_practitioners": "This clinic has reached the limit of doctors.",
       "clinic_not_live": "You can add new profiles once your clinic's profile is published.",
+      "clinic_not_published": "This clinic isn't published right now, so it can't edit your profile.",
       "bad_name": "Enter the full name (at least 3 letters).",
       "owner_only": "Only an owner can do that.",
       "bad_kind": "Pick clinic or individual doctor.",
       "kind_locked": "This listing type is set by our team. Write to us to change it.",
+      "not_doctor_listing": "Only one doctor's own profile can let a clinic edit it, not a clinic's.",
       "not_configured": "Something went wrong on our side. Please try again later."
     },
     "inviteDoctorHint": "They will confirm who they are (ID and cédula or NPI) before the profile becomes theirs. Our team checks it by hand.",
@@ -2250,5 +2232,607 @@
     "oauthDeny": "Don't allow",
     "oauthBad": "This link has expired or is not valid. Start again from your AI assistant.",
     "oauthLoading": "Checking the request…"
+  },
+  "messaging": {
+    "summaryNow": {
+      "startedOn": "started {{date}}",
+      "views": "Summary view",
+      "view": {
+        "now": "Now",
+        "history": "History"
+      },
+      "since": "Since {{date}}",
+      "lastChecked_one": "Last checked {{count}} month ago.",
+      "lastChecked_other": "Last checked {{count}} months ago.",
+      "stillTaking": "Still taking it?",
+      "stillTrue": "Yes, still true",
+      "bringBack": "Bring back",
+      "bringBackTitle": "Bring this back",
+      "withdraw": "Withdraw",
+      "withdrawPrompt": "Withdraw “{{entry}}”? Use this when it was written by mistake and was never true. It leaves the summary and stays in the history.",
+      "withdrawReason": "Why (optional)",
+      "sinceLabel": "Since when? (optional)",
+      "sinceHint": "Month and year are enough. Left empty, the summary shows the day it was written down.",
+      "sinceIncomplete": "Choose a month and a year, not later than this month, or leave both empty.",
+      "earlierAssessments_one": "{{count}} earlier assessment",
+      "earlierAssessments_other": "{{count}} earlier assessments",
+      "endedOn": "ended {{date}}",
+      "filterSections": "Show one section",
+      "allSections": "All sections",
+      "history": {
+        "added": "Added",
+        "corrected": "Corrected",
+        "withdrew": "Withdrew",
+        "broughtBack": "Brought back"
+      },
+      "historyNote": "Every change, newest first. Search a medication or symptom to see when it started and ended. Nothing is edited or deleted: a correction, an end or a return is a new line.",
+      "searchHistory": "Search the history",
+      "noHistoryMatch": "Nothing in the history matches “{{q}}”."
+    },
+    "summaryEnd": {
+      "verb": {
+        "medication": "Stopped",
+        "symptom": "Resolved",
+        "reason": "Done",
+        "logistics": "Done"
+      },
+      "title": {
+        "medication": "Mark as stopped",
+        "symptom": "Mark as resolved",
+        "reason": "Mark as done",
+        "logistics": "Mark as done"
+      },
+      "when": {
+        "medication": "When did {{patient}} stop taking it?",
+        "symptom": "When did it go away?",
+        "reason": "When was it done?",
+        "logistics": "When was it done?"
+      },
+      "confirm": {
+        "medication": "Mark stopped",
+        "symptom": "Mark resolved",
+        "reason": "Mark done",
+        "logistics": "Mark done"
+      },
+      "after": {
+        "medication": "It leaves Now. Nothing is deleted: History keeps when it started and ended, and you can bring it back from there.",
+        "symptom": "It leaves Now. Nothing is deleted: History keeps when it started and ended, and you can bring it back from there.",
+        "reason": "It leaves Now. Nothing is deleted: History keeps when it started and ended, and you can bring it back from there.",
+        "logistics": "It leaves Now. Nothing is deleted: History keeps when it started and ended, and you can bring it back from there."
+      },
+      "historyVerb": {
+        "medication": "Stopped",
+        "symptom": "Resolved",
+        "reason": "Done",
+        "logistics": "Done"
+      },
+      "month": "Month",
+      "year": "Year",
+      "unsure": "Month and year are enough. If you're not sure, leave this month.",
+      "note": "Note (optional)"
+    },
+    "title": "Messages",
+    "searchPatients": "Search patients",
+    "clearSearch": "Clear the search",
+    "searchAll": "Searching every conversation, resolved and archived included.",
+    "noMatches": "No patient matches “{{q}}”.",
+    "takeOff": "Take off",
+    "scope": {
+      "label": "Whose patients",
+      "mine": "My patients",
+      "all": "All patients",
+      "emptyMine": "None of your patients here yet. All patients shows everyone at the clinic."
+    },
+    "take": "Take this patient",
+    "takeHint": "You're a doctor at this clinic, not on {{patient}}'s care team. Take the patient, or just write to them: writing adds you.",
+    "takeDone": "You're on {{patient}}'s care team.",
+    "patientButton": "Patient",
+    "moreActions": "More actions",
+    "closePanel": "Close the patient panel",
+    "moreViews": "More views",
+    "more": "More",
+    "inbox": "Inbox",
+    "views": "Views",
+    "loading": "Loading…",
+    "loadFailed": "Messages couldn't be loaded. Try again in a moment.",
+    "unavailable": {
+      "title": "Messages are temporarily unavailable",
+      "body": "Your conversations are safe. Please try again in a little while: this page checks again by itself and comes back when messages do.",
+      "box": "What you write stays here, and you can send it once messages are back."
+    },
+    "dev": {
+      "tag": "Dev",
+      "note": "Messages stay on this computer"
+    },
+    "signInFirst": "Sign in to see your messages.",
+    "confirmFirst": "Confirm your email first: open the link we sent you, then come back here.",
+    "pickOne": "Pick a conversation to read it.",
+    "notFound": "This conversation doesn't exist, or you can't see it.",
+    "back": "Back to messages",
+    "you": "You",
+    "frontDesk": "Front desk",
+    "whoReads": "The clinic's front desk and its doctors read this conversation.",
+    "withDoctors": "Front desk and {{names}}",
+    "aClinic": "The clinic",
+    "aDoctor": "A doctor",
+    "noMessages": "No messages yet",
+    "removedMessage": "Message removed",
+    "unread": "{{count}} unread",
+    "unreadMenu_one": "{{count}} conversation with unread messages",
+    "unreadMenu_other": "{{count}} conversations with unread messages",
+    "showMore": "Show more conversations",
+    "showMoreFull": "Showing the {{count}} most recent. Search by patient name to find older ones.",
+    "showMoreFullPatient": "Showing your {{count}} most recent conversations.",
+    "aColleague": "A colleague",
+    "alerts": {
+      "title": "Alerts",
+      "intro": "When something is waiting, we send a short notice to these numbers and addresses. It never includes the message, the patient's name or who wrote.",
+      "teamOnly": "Alert settings are for a clinic's team and its doctors.",
+      "notSending": "Alerts are being recorded here but not sent yet.",
+      "testing": "Test mode: nothing is sent to the numbers and addresses listed here. Alerts go to the test recipient, and a kind with no test recipient is not sent.",
+      "sent": "Sent",
+      "sentTest": "Sent to the test recipient",
+      "recorded": "Recorded, not sent",
+      "notSent": {
+        "no_whatsapp_template": "Not sent: no WhatsApp template yet",
+        "no_test_recipient": "Not sent: no test recipient for this kind",
+        "token": "Not sent: GHL did not accept the token",
+        "other": "Not sent ({{code}})"
+      },
+      "frontDesk": "Front desk",
+      "yours": "Your alerts",
+      "frontDeskHelp": "Everyone on this list is told when a patient writes without asking for a particular doctor, or when someone asks for the front desk. For a message flagged urgent, only the contacts marked \"Urgent alerts\" are told, or everyone when none is marked.",
+      "yoursHelp": "You are told here when you're added to a patient's care team, or when someone asks for you in a conversation.",
+      "kind": "Phone or e-mail",
+      "channel": { "phone": "Phone", "email": "E-mail" },
+      "none": "Nothing added yet.",
+      "fallbackListing": "Until you add one, alerts go to the listing's own: {{list}}.",
+      "fallbackClinic": "Until you add one, your alerts go to the clinic's front desk, because your listing has no phone or e-mail.",
+      "fallbackNone": "This listing has no phone or e-mail either, so nobody is told. Add one.",
+      "valuePhone": "Phone number, with country code",
+      "valueEmail": "E-mail address",
+      "label": "Whose is it? (optional)",
+      "add": "Add",
+      "remove": "Remove",
+      "urgentToggle": "Urgent alerts",
+      "urgentSome": "Only the contacts marked \"Urgent alerts\" are told about a message flagged urgent.",
+      "urgentNone": "No contact is marked for urgent alerts, so all of them are told about a message flagged urgent.",
+      "confirmRemove": "Stop sending alerts to {{value}}?",
+      "badPhone": "That doesn't look like a phone number. Use digits, with the country code if you have it.",
+      "badEmail": "That doesn't look like an e-mail address.",
+      "already": "That one is already on the list.",
+      "tooMany": "This list is full (10). Remove one first.",
+      "recent": "Latest alerts",
+      "noRecent": "No alerts yet.",
+      "reason": {
+        "patient_wrote": "A patient is waiting for a reply",
+        "mentioned": "Someone asked for you",
+        "connected": "Added to a patient's care team",
+        "urgent": "A message was marked urgent",
+        "clinic_wrote": "The clinic replied"
+      },
+      "forDoctor": "for {{doctor}}",
+      "to": "to {{to}}",
+      "source": {
+        "settings": "from this list",
+        "listing": "the listing's own",
+        "clinic": "the clinic's list, because the doctor has none",
+        "account": "account e-mail"
+      },
+      "opened": "Opened",
+      "waiting": "Not opened yet"
+    },
+    "typing_one": "{{names}} is typing…",
+    "typing_other": "{{names}} are typing…",
+    "needsReply": "Needs reply",
+    "needsFirstReply": "Needs reply · first message",
+    "waitingOn": "Waiting on {{who}} · {{hours}} h",
+    "waitingOnShort": "Waiting on {{who}}",
+    "view": {
+      "all": "All",
+      "needs_reply": "Needs reply",
+      "closed": "Closed"
+    },
+    "empty": {
+      "all": "No open conversations. Closed ones are under More.",
+      "needs_reply": "Nothing is waiting for a reply.",
+      "closed": "Nothing closed yet.",
+      "patient": "No messages yet. Write to a clinic from its page."
+    },
+    "stepOff": "Step off this patient",
+    "confirmDisconnect": "Take {{doctor}} off {{patient}}'s care team? {{doctor}} is no longer told about {{patient}}'s messages, but as a doctor at the clinic can still open the conversation.",
+    "confirmStepOff": "Step off {{patient}}'s care team? {{patient}} leaves your My patients and you're no longer told about their messages. You can still open them under All patients.",
+    "event": {
+      "connected": "{{doctor}} joined the conversation",
+      "youJoined": "You joined the conversation",
+      "addedByYou": "You added {{doctor}} to the conversation",
+      "addedBackByYou": "You added {{doctor}} back to the conversation",
+      "disconnected": "{{doctor}} left the conversation",
+      "takenOffByYou": "You took {{doctor}} off the conversation",
+      "youSteppedOff": "You stepped off this patient",
+      "reconnected": "{{doctor}} rejoined the conversation",
+      "youRejoined": "You rejoined the conversation",
+      "reopened": "Reopened",
+      "reopened_byYou": "You reopened the conversation",
+      "closed_finished": "Closed: care finished",
+      "closed_finished_byYou": "You closed it: care finished",
+      "closed_not_a_fit": "Closed: not a good fit",
+      "closed_not_a_fit_byYou": "You closed it: not a good fit",
+      "closed_no_response": "Closed by itself: no answer from the patient in 30 days",
+      "flagged": "A message was marked urgent",
+      "flagged_byYou": "You marked a message urgent",
+      "unflagged": "An urgent message was marked resolved",
+      "unflagged_byYou": "You marked an urgent message resolved",
+      "ask_done": "Marked done: what was asked of {{who}}",
+      "ask_done_byYou": "You marked done what was asked of {{who}}"
+    },
+    "aboutDoctor": "About {{doctor}}",
+    "sending": "Sending…",
+    "notSent": "Not sent.",
+    "writeTo": "Write to {{who}}",
+    "replyTo": "Reply to {{who}}",
+    "send": "Send",
+    "takeBack": {
+      "do": "Take back",
+      "confirm": "Take this message back? Everyone in the conversation will see that a message was removed.",
+      "tooLate": "A message can be taken back only in the first 10 minutes.",
+      "inSummary": "The clinic has already added this message to your summary, so it can't be taken back. Write to them if something in it is wrong."
+    },
+    "note": {
+      "tag": "Team note · {{patient}} doesn't see this",
+      "short": "Team note",
+      "panelHead": "Team notes",
+      "writeOne": "Write a team note",
+      "placeholder": "Note for your team. {{patient}} won't see it.",
+      "send": "Add the note",
+      "composeNote": "Only the clinic team and its doctors see notes. {{patient}} is not told.",
+      "added": "Note added. It shows in the conversation, marked as a team note.",
+      "failed": "The note wasn't added. Try again."
+    },
+    "ask": {
+      "label": "Notify:",
+      "alerted": "We'll alert {{names}}."
+    },
+    "careTeam": {
+      "frontDeskNote": "Reads and answers the whole conversation"
+    },
+    "cite": {
+      "add": "Add to summary",
+      "title": "Add to the summary",
+      "noteLabel": "Your note (optional)",
+      "goTo": "Go to this message in the conversation",
+      "cannot": "That message can't be added: it may have been taken back."
+    },
+    "close": {
+      "reopen": "Reopen",
+      "do": {
+        "finished": "Close: care finished",
+        "not_a_fit": "Close: not a good fit"
+      },
+      "confirm": {
+        "finished": "Close the conversation with {{patient}} as care finished? It leaves your open lists and opens again if {{patient}} writes. {{patient}} isn't told.",
+        "not_a_fit": "Close the conversation with {{patient}} as not a good fit? It leaves your open lists and opens again if {{patient}} writes. {{patient}} isn't told."
+      },
+      "status": {
+        "finished": "Closed: care finished",
+        "not_a_fit": "Closed: not a good fit",
+        "no_response": "Closed: no response"
+      }
+    },
+    "urgent": {
+      "tag": "Urgent",
+      "do": "Mark urgent",
+      "clear": "Clear urgent",
+      "confirm": "Mark this message from {{patient}} as urgent? The clinic's urgent contacts are told right away (the alert never includes the message). {{patient}} isn't told.",
+      "bar_one": "{{patient}}'s message from {{time}} is marked urgent.",
+      "bar_other": "{{count}} of {{patient}}'s messages are marked urgent, the first from {{time}}.",
+      "goTo": "Go to the message",
+      "resolve": "Mark resolved",
+      "resolveConfirm": "Mark the urgent matter with {{patient}} resolved? The urgent mark comes off every message here and the conversation leaves the top of the lists. It stays in the history. {{patient}} isn't told."
+    },
+    "asked": {
+      "byDoctor": "{{doctor}} asked you here · {{hours}} h",
+      "byFrontDesk": "The front desk asked you here · {{hours}} h",
+      "pill": "{{doctor}} asked you",
+      "pillFrontDesk": "Front desk asked you",
+      "done": "Mark done",
+      "youAsked": "You asked {{who}} · {{hours}} h"
+    },
+    "quick": {
+      "label": "Suggestions",
+      "careDone": "Every reason in the summary is marked done:",
+      "quiet_one": "Quiet for {{count}} day:",
+      "quiet_other": "Quiet for {{count}} days:",
+      "followUp": "Follow up",
+      "followUpDraft": "Hi {{name}}, just checking in: do you have any questions, or would you like to set a date? We are here to help.",
+      "followUpDue": "Follow up with {{patient}}",
+      "noResponse_one": "No response · {{count}} day",
+      "noResponse_other": "No response · {{count}} days"
+    },
+    "hint": {
+      "check": "A doctor confirms this is right, as of today. Checking again later says it is still true.",
+      "edit": "Correct the wording. The earlier version stays in History.",
+      "end": "It was true and has stopped (treated, stopped taking, done). It moves to History with the month it ended.",
+      "withdraw": "It was written by mistake and was never true."
+    },
+    "composeNotePatient": "Your messages stay on MedSociety. The notice the clinic gets never includes your words. Don't send card numbers or passwords.",
+    "emergency": "Medical emergency? Call 911 now. Messages here are not watched around the clock.",
+    "composeNoteClinic": "{{patient}} gets a notice that you replied, never the text.",
+    "cannotReply": "You can't write in this conversation.",
+    "noAnswer": {
+      "text": "No reply yet from {{who}}. Your message is still waiting for them.",
+      "others": "See other doctors in {{city}}",
+      "othersAnywhere": "See other doctors"
+    },
+    "patientPanel": "{{patient}} at this clinic",
+    "connectedOn": "Added {{date}}",
+    "stage": {
+      "waiting_on_clinic": "Waiting on the front desk",
+      "waiting_on_doctor": "Waiting on {{who}}",
+      "waiting_on_patient": "Waiting on {{patient}}",
+      "waitingOnYou": "Waiting on you"
+    },
+    "connectDoctor": "Add a doctor",
+    "bringColleague": "Bring in a colleague",
+    "connect": "Add",
+    "noDoctorsToConnect": "No other doctors at this clinic to add.",
+    "connectNote": "They join this patient's care team and get an alert.",
+    "notAtClinic": "That doctor doesn't work at this clinic.",
+    "actionFailed": "That didn't work. Try again.",
+    "summary": "Patient summary",
+    "summaryNoAccess": "You no longer see this patient's summary.",
+    "section": {
+      "reason": "Reason",
+      "symptom": "Symptoms",
+      "history": "History",
+      "medication": "Medications",
+      "allergy": "Allergies",
+      "assessment": "Assessment",
+      "logistics": "Logistics"
+    },
+    "sectionLabel": "Section",
+    "entryLabel": "What to add",
+    "notAsked": "Not asked yet",
+    "nothingYet": "Nothing yet",
+    "noneReported": "None reported",
+    "author": {
+      "you": "You",
+      "front_desk": "From the front desk",
+      "doctor": "From a doctor"
+    },
+    "checkedByDoctor": "Checked by a doctor",
+    "checkedByYou": "Checked by you",
+    "markChecked": "Mark as checked",
+    "correctEntry": "Correct this entry",
+    "assessmentsHidden": "Doctors' assessments are shown only to doctors and the patient.",
+    "assessmentNote": "Assessments are seen by doctors and the patient, never the front desk.",
+    "add": "Add to summary",
+    "addOrAssess": "Add to summary or assessment",
+    "save": "Save",
+    "alreadyReplaced": "Someone corrected this a moment ago. Reload and correct the newest version.",
+    "checkEntry": "Check the entry and try again.",
+    "greeting": "Hi! What would you like to ask? Our team answers you here on MedSociety.",
+    "greetingDoctor": "Hi! Ask us anything about seeing {{doctor}}. Our team answers you here.",
+    "doctorHint": "The front desk sees who you'd like to see and can add them to your conversation.",
+    "sendTo": "Send to",
+    "sendToFrontDesk": "{{clinic}} · front desk",
+    "privacy": "The clinic's front desk and its doctors read your message. The notice they get never includes your words. We email you when they reply.",
+    "sentReply": "Thanks, {{name}}! {{clinic}} has your message. We'll email you when they reply; if nobody answers, we'll suggest other doctors.",
+    "continue": "Continue in Messages",
+    "existing": "You already have a conversation with this clinic.",
+    "open": "Open",
+    "idle": {
+      "warn_one": "Still there? To keep patient information private, you'll be signed out in {{count}} second.",
+      "warn_other": "Still there? To keep patient information private, you'll be signed out in {{count}} seconds.",
+      "stay": "Stay signed in",
+      "out": "You were signed out after {{minutes}} minutes without activity, to keep patient information private.",
+      "signIn": "Sign in again"
+    },
+    "consent": {
+      "dialog": {
+        "title": "Before you send: your privacy",
+        "intro": "What you write to a clinic can include information about your health. The law asks for your clear agreement before we keep it.",
+        "p1": "MedSociety keeps your messages and passes them to the clinic you write to. Its front desk and its doctors read them.",
+        "p2": "They are used to answer you and arrange your care. They are not used for advertising and are never sold.",
+        "p3": "We email you when a reply is waiting. That email never includes the reply.",
+        "p4": "You can take your agreement back at any time from your Messages page.",
+        "agree": "I have read the privacy notice for messages and I agree that MedSociety keeps what I write, health information included, and shares it with the clinics I write to and their doctors."
+      },
+      "notice": {
+        "title": "Privacy notice for messages",
+        "s1": {
+          "title": "Who is responsible",
+          "body": "DROPDEV LLC, doing business as MedSociety, 619 E Nevada Ave, El Paso, TX 79902, United States, is responsible for the information described here. This notice covers the messages between you and the clinics and doctors on MedSociety. Our general Privacy Policy covers the rest of the site."
+        },
+        "s2": {
+          "title": "What we keep",
+          "body": "The name you give, the email address of your account, the messages you send and receive, the summary a clinic keeps of your case (why you wrote, symptoms, history, medication, allergies, a doctor's assessment, and travel or booking details), and a record of who opened or changed any of it. Some of this is information about your health, which the law treats as sensitive."
+        },
+        "s3": {
+          "title": "What it is used for",
+          "body": "To carry your messages to the clinic and its answers back to you, so the clinic and its doctors can answer you and arrange your care; to tell you by email that a reply is waiting; and to keep the service secure. It is not used for advertising, and it is never sold."
+        },
+        "s4": {
+          "title": "Who receives it",
+          "body": "The team of the clinic you write to, and that clinic's doctors. They all read the same conversation with you and the summary of your case; only the doctors see a doctor's assessment. The clinic's team can also write notes to each other about your care, which you don't see. The companies that host the service and send our emails, working on our instructions: the email company receives your address, never your messages. MedSociety is in the United States and the clinics are in Mexico, so your information is kept and passed between the two countries."
+        },
+        "s5": {
+          "title": "Your rights",
+          "body": "You can ask to see the information we hold about you, to have it corrected or removed, and to object to how it is used (in Mexico, your ARCO rights). From your Messages page you can download a copy of your messages and summaries, and have them deleted: they are deleted 7 days after you ask, and you can cancel until then. We keep only the record of what you agreed to, a log of who opened or changed your information, and, if we e-mailed you that a clinic answered, your e-mail address in the service that sends those e-mails. Backups hold deleted information for up to 7 more days. If you take a message back, the clinic no longer sees it, but its words are kept for the clinic's record; they are in your copy, and deleting your messages removes them. You can take your agreement back at any time from your Messages page: you then cannot send new messages until you agree again, and what you already sent stays with the clinics you wrote to unless you have it deleted. For any other request, write to the contact in our Privacy Policy."
+        },
+        "s6": {
+          "title": "Changes",
+          "body": "If this notice changes, we show you the new one and ask you to agree again before your next message."
+        }
+      },
+      "ui": {
+        "version": "Version of {{date}}",
+        "policy": "MedSociety's general Privacy Policy",
+        "backToMessages": "Back to Messages",
+        "read": "Read the privacy notice for messages",
+        "readShort": "Read it",
+        "agreeSend": "Agree and send",
+        "agreeOnly": "Agree",
+        "notNow": "Not now",
+        "saving": "Saving…",
+        "failed": "Your agreement couldn't be recorded. Try again.",
+        "changed": "The privacy notice has changed since this page was opened. Reload the page to read the current one.",
+        "reload": "Reload",
+        "lineAgreed": "You agreed to the privacy notice for messages on {{date}}.",
+        "lineWithdrawn": "You took back your agreement on {{date}}. You can read your conversations, but not send messages.",
+        "lineOutdated": "The privacy notice for messages has changed. You'll be asked to agree again before your next message.",
+        "withdraw": "Take back my agreement",
+        "agreeAgain": "Agree again",
+        "confirmWithdraw": "Take back your agreement? You won't be able to send messages until you agree again. What you already sent stays with the clinics you wrote to.",
+        "withdrawFailed": "That couldn't be recorded. Try again."
+      }
+    },
+    "rights": {
+      "download": "Download a copy of my messages",
+      "delete": "Delete my messages",
+      "deleteIn": "Delete in {{days}} days",
+      "confirmDelete": "Delete everything messaging holds about you as a patient? In {{days}} days your conversations, messages and summaries at every clinic are deleted for good, and the clinics no longer see them. Until then you can cancel. What is kept: the record of your agreement to the privacy notice, the record of who opened your information, the record of this request, and, if we e-mailed you that a clinic answered, your e-mail address in the service that sends those e-mails.",
+      "scheduled": "Your messages and summaries will be deleted on {{date}}.",
+      "cancel": "Cancel the deletion",
+      "failed": "That didn't work. Try again."
+    },
+    "demo": {
+      "tag": "Demo",
+      "signInAs": "Sign in as",
+      "signOut": "Sign out",
+      "note": "Local demo with invented people. Pick who to be.",
+      "apiDown": "The messaging API isn't running. Start it with: cd messaging/api && MESSAGING_DEMO=1 npm run dev"
+    },
+    "patients": {
+      "connectedDone": "Added {{doctor}}. They've been sent an alert.",
+      "range": "{{from}}–{{to}} of {{total}}",
+      "pages": "Pages",
+      "prev": "Previous page",
+      "next": "Next page",
+      "page": "Page {{n}}",
+      "perPage": "Per page",
+      "youSuffix": "(you)",
+      "searchDoctors": "Search doctors by name",
+      "noDoctorMatch": "No doctor matches “{{q}}”.",
+      "moreDoctors_one": "{{count}} more: type to narrow",
+      "moreDoctors_other": "{{count}} more: type to narrow",
+      "waitingOnYou": "Waiting on you · {{hours}} h",
+      "countDoctor_one": "{{count}} patient on your care team at {{clinic}}",
+      "countDoctor_other": "{{count}} patients on your care team at {{clinic}}",
+      "emptyDoctor": {
+        "all": "No patients are connected with you here yet. The front desk connects you when a patient needs you.",
+        "needs_reply": "Nobody is waiting on you.",
+        "urgent": "No urgent messages from your patients.",
+        "to_check": "Nothing to check. You have checked everything the front desk wrote in your patients' summaries.",
+        "closed": "Nothing closed yet."
+      },
+      "toCheck": "{{count}} to check",
+      "onePatient": "Patient",
+      "switchLabel": "Clinic",
+      "title": "Patients",
+      "teamOnly": "The Patients screen is for a clinic's team and its doctors.",
+      "toMessages": "Go to Messages",
+      "clinic": "Clinic",
+      "count_one": "{{count}} person has written to {{clinic}}",
+      "count_other": "{{count}} people have written to {{clinic}}",
+      "sortBy": "Sort",
+      "sort": {
+        "recent": "Last contact",
+        "waiting": "Waiting longest",
+        "name": "Name"
+      },
+      "searchAll": "Searching every patient, resolved and archived included.",
+      "filters": "Filter patients",
+      "filter": {
+        "waiting_on_you": "Waiting on you",
+        "all": "All",
+        "needs_reply": "Needs reply",
+        "urgent": "Urgent",
+        "to_check": "To check",
+        "with_doctor": "With a doctor",
+        "no_doctor": "No doctor yet",
+        "no_response": "No response",
+        "closed": "Closed"
+      },
+      "empty": {
+        "all": "Nobody has written to the clinic yet.",
+        "needs_reply": "Nobody is waiting for a reply.",
+        "urgent": "No urgent messages.",
+        "with_doctor": "No patient has a doctor connected.",
+        "no_doctor": "Every open patient has a doctor.",
+        "no_response": "Every patient has answered within a week.",
+        "closed": "Nothing closed yet."
+      },
+      "col": {
+        "patient": "Patient",
+        "reason": "Reason",
+        "standing": "Where things stand",
+        "doctors": "Doctors",
+        "last": "Last contact"
+      },
+      "noReason": "Not noted yet",
+      "noDoctor": "No doctor yet",
+      "openPage": "Open patient page",
+      "needsReplyFor": "Needs reply · {{hours}} h",
+      "notFound": "This patient hasn't written to this clinic, or you can't see them.",
+      "all": "All patients",
+      "firstWrote": "First wrote {{date}}",
+      "firstWroteFrom": "First wrote {{date}}, from {{doctor}}'s page",
+      "message": "Message {{name}}",
+      "sections": "Sections",
+      "tab": {
+        "team": "Care team",
+        "summary": "Summary",
+        "activity": "Activity"
+      },
+      "atAGlance": "At a glance",
+      "noAllergies": "No allergies reported",
+      "allergicTo": "Allergic to {{what}}",
+      "checked": "checked",
+      "careTeam": "Care team",
+      "activity": "Activity",
+      "activityNote": "Who and when only, never what was said.",
+      "noActivity": "Nothing yet.",
+      "todayAt": "Today {{time}}"
+    },
+    "activity": {
+      "connectedYou": "You were connected with {{patient}}",
+      "connectedSelf": "You joined {{patient}}'s care",
+      "disconnectedYou": "You were taken off {{patient}}",
+      "disconnectedSelf": "You stepped off {{patient}}",
+      "reconnectedYou": "You were connected with {{patient}} again",
+      "reconnectedSelf": "You rejoined {{patient}}'s care",
+      "theFrontDesk": "the front desk",
+      "first": "{{patient}} first wrote",
+      "patientWroteLast": "{{patient}} last wrote",
+      "clinicWrote": "The clinic last wrote to {{patient}}",
+      "firstFrom": "{{patient}} first wrote, from {{doctor}}'s page",
+      "saved": "{{who}} saved {{sections}} to the summary",
+      "you": "You",
+      "role": {
+        "front_desk": "The front desk",
+        "doctor": "A doctor"
+      },
+      "connected": "{{doctor}} was connected",
+      "connectedByYou": "You connected {{doctor}}",
+      "disconnected": "{{doctor}} was taken off",
+      "disconnectedByYou": "You took {{doctor}} off",
+      "disconnectedByDoctor": "{{doctor}} stepped off",
+      "reconnected": "{{doctor}} was connected again",
+      "reconnectedByYou": "You connected {{doctor}} again",
+      "reopened": "{{patient}}'s conversation was reopened",
+      "reopenedByYou": "You reopened {{patient}}'s conversation",
+      "closed_finished": "{{patient}}'s conversation was closed: care finished",
+      "closed_finishedByYou": "You closed {{patient}}'s conversation: care finished",
+      "closed_not_a_fit": "{{patient}}'s conversation was closed: not a good fit",
+      "closed_not_a_fitByYou": "You closed {{patient}}'s conversation: not a good fit",
+      "closed_no_response": "{{patient}}'s conversation closed by itself: no answer in 30 days",
+      "flagged": "A message from {{patient}} was marked urgent",
+      "flaggedByYou": "You marked a message from {{patient}} urgent",
+      "unflagged": "An urgent message from {{patient}} was marked resolved",
+      "unflaggedByYou": "You marked an urgent message from {{patient}} resolved",
+      "ask_done": "What was asked of {{who}} about {{patient}} was marked done",
+      "ask_doneByYou": "You marked done what was asked of {{who}} about {{patient}}"
+    }
   }
 }

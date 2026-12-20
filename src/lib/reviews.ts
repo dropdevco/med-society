@@ -1,12 +1,12 @@
 import { supabase } from './supabase';
 
 /**
- * Patient reviews (docs/patient-reviews.md, migration 0085). Everything the
+ * Patient reviews (docs/patient-reviews.md, migration 0090). Everything the
  * browser does with them goes through the functions below; nothing reads the
  * tables. Off in builds without VITE_REVIEWS=on.
  */
 
-/** Patient reviews are shown, written and checked only in builds with VITE_REVIEWS=on (needs migration 0085). */
+/** Patient reviews are shown, written and checked only in builds with VITE_REVIEWS=on (needs migration 0090). */
 export const REVIEWS_ON = import.meta.env?.VITE_REVIEWS === 'on';
 
 export type ReviewStatus = 'pending' | 'published' | 'rejected';

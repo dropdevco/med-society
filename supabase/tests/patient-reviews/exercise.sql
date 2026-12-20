@@ -792,7 +792,7 @@ select 'one review per listing and writer', t.state($$insert into public.patient
 create temp table counts_before as select
     (select count(*) from public.patient_reviews) as reviews, (select count(*) from public.patient_review_submissions) as subs,
     (select count(*) from public.patient_review_reports) as reports;
-\i /migrations/0085_patient_reviews.sql
+\i /migrations/0090_patient_reviews.sql
 select 'applying the migration again changes no data', (select b.reviews = (select count(*) from public.patient_reviews) and b.subs = (select count(*) from public.patient_review_submissions) and b.reports = (select count(*) from public.patient_review_reports) from counts_before b);
 :as_anon
 select 'and the doors are still shut afterwards', t.state('select * from public.patient_reviews') = '42501' and t.msg($$select * from public.patient_reviews_public('00000000-0000-0000-0000-0000000000a1')$$) = 'NO ERROR';

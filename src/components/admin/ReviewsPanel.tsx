@@ -46,7 +46,7 @@ const friendly = (e: unknown) => {
 };
 
 /**
- * Patient reviews waiting for a person (migration 0085). A review or a
+ * Patient reviews waiting for a person (migration 0090). A review or a
  * doctor's reply shows only after someone publishes it here. The text is never
  * edited. A low rating is never a reason to refuse: only the fixed reasons are.
  */
@@ -62,7 +62,7 @@ export function ReviewsPanel({ onChanged }: { onChanged?: () => void }) {
     const changed = () => { load(view); onChanged?.(); };
 
     if (error && !data) {
-        return <p className="adm-err" role="alert">Could not load reviews: {error}. If this is the first time, apply supabase/migrations/0085_patient_reviews.sql.</p>;
+        return <p className="adm-err" role="alert">Could not load reviews: {error}. If this is the first time, apply supabase/migrations/0090_patient_reviews.sql.</p>;
     }
     if (!data) return <p className="adm-empty">Loading reviews…</p>;
 

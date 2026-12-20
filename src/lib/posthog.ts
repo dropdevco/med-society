@@ -1,4 +1,5 @@
 import posthog from 'posthog-js';
+import { PRIVATE_URLS, guardMessagingEvent } from './analyticsPrivacy';
 
 /**
  * PostHog product analytics.
@@ -10,7 +11,8 @@ import posthog from 'posthog-js';
  * This is a medical directory, so the rule for what goes in an event is: ids,
  * counts, booleans and enum-like labels only. Never the text of a search or
  * symptom description, an inquiry message, a name, an email or a phone number.
- * Session replay is off for the same reason.
+ * Session replay is off for the same reason, and nothing at all is sent from the
+ * patient–clinic messaging pages or the patient review pages (see analyticsPrivacy.ts).
  *
  * In production events go through `/ingest` (a Vercel rewrite to PostHog, see
  * vercel.json) so ad blockers that match posthog.com do not drop them.
@@ -38,6 +40,12 @@ export function initAnalytics(language?: string): void {
             person_profiles: 'identified_only',
             respect_dnt: true,
             disable_session_recording: true,
+            // Patient–clinic messaging and the patient review pages are off limits: no clicks
+            // recorded on their pages, and every event passes guardMessagingEvent, which drops
+            // what comes from them and removes their addresses (thread and patient ids, which
+            // listing someone reviewed) from everything else.
+            autocapture: { url_ignorelist: PRIVATE_URLS },
+            before_send: (event) => guardMessagingEvent(event, window.location.pathname),
             // Keep what autocapture records from carrying page text.
             mask_all_text: false,
             mask_all_element_attributes: false,
@@ -84,6 +92,8 @@ export function capturePageview(props: Record<string, unknown>): void {
 /** Every custom event the app sends. Adding one here keeps the dashboard honest. */
 export type AppEvent =
     | 'search_performed'
+    | 'password_reset_requested'
+    | 'password_changed'
     | 'search_server_fallback'
     // How long the first page of a visit took to show its doctors (useWaitTime).
     | 'directory_loaded'

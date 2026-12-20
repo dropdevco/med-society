@@ -14,7 +14,8 @@ import en from '../src/i18n/locales/en.json';
 import es from '../src/i18n/locales/es.json';
 import type { Provider, ProviderBadge } from '../src/types/provider';
 import { normalizeProvider } from '../src/utils/normalizeProvider';
-import { badgeLink, cardRow, currentBadges, GROUPS, groupOf, idOf, isWebLink, monogram, orgName, verifiedAsOf } from '../src/utils/orgBadges';
+import { GHA_SEALS } from './sources/adapters/gha';
+import { badgeImage, badgeLink, cardRow, currentBadges, GROUPS, groupOf, idOf, isWebLink, monogram, licenceCheckedText, orgName, verifiedAsOf } from '../src/utils/orgBadges';
 import { buildFacets } from '../src/utils/facets';
 import { countActiveFilters, defaultFilters, matchesFilters } from '../src/utils/filters';
 import { providerJsonLd } from '../src/utils/structuredData';
@@ -59,6 +60,10 @@ check('CONACEM links to what it is, never the empty search', badgeLink(conacem)?
 for (const bad of ['javascript:alert(1)', 'JAVASCRIPT:alert(1)', 'data:text/html,x', 'vbscript:x', '//evil.test', 'www.example.test', ' ', 'https://a b']) {
     check(`a scraped address never becomes a link: ${bad}`, !isWebLink(bad) && badgeLink({ ...cluster, url: bad, info_url: null }) === null);
 }
+for (const slug of ['gha', 'jci']) {
+    const b = badge(slug, orgName(slug), 'accreditor', 'Programa de prueba', null, `https://${slug}.example.test/list`);
+    check(`${slug}: links to its official list`, badgeLink(b)?.kind === 'list' && badgeLink(b)?.href === b.info_url, badgeLink(b));
+}
 check('a bad doctor link falls back to the information page', badgeLink({ ...cluster, url: 'javascript:x', info_url: 'https://example.test/about' })?.kind === 'about');
 check('http and https are links', isWebLink('http://example.test/a?b=1') && isWebLink('HTTPS://example.test'));
 check('agent: a scraped script address is not passed on', __test.organizationsOf([{ ...cluster, url: 'javascript:x', info_url: 'data:x' }])[0].source_url === null && __test.organizationsOf([{ ...cluster, url: 'javascript:x', info_url: 'data:x' }])[0].organization_url === null);
@@ -66,7 +71,9 @@ check('no link at all when nothing is known', badgeLink({ ...cluster, url: null,
 check('every badge has its own key', new Set(all.map(idOf)).size === all.length);
 
 // ── Letters, until a logo may show ───────────────────────────────────────────
-check('monograms', [monogram('Hospital Ángeles'), monogram('Star Médica'), monogram('CONACEM'), monogram('Baja Health Cluster')].join() === 'HA,SM,CON,BH');
+check('monograms', [monogram('Hospital Ángeles'), monogram('Star Médica'), monogram('CONACEM'), monogram('Baja Health Cluster')].join() === 'HA,SM,CON,BHC');
+check('monograms: the accreditors read GHA and JCI', [monogram(orgName('gha')), monogram(orgName('jci'))].join() === 'GHA,JCI');
+check('monograms: small words are skipped', monogram('Padrón Estatal de Salud') === 'PES');
 
 // ── The card ─────────────────────────────────────────────────────────────────
 const doctor = cardRow([angeles, star, conacem]);
@@ -99,12 +106,11 @@ check('agent: a register keeps its expiry and page', out[3].valid_until === '202
 check('agent: bad data becomes an empty list', __test.organizationsOf(null).length === 0);
 
 // ── Both languages ───────────────────────────────────────────────────────────
-for (const key of ['title', 'type', 'consejo', 'certificate', 'register', 'verifiedAsOf', 'validFrom', 'validTo', 'source', 'about']) {
+for (const key of ['title', 'type', 'consejo', 'certificate', 'register', 'verifiedAsOf', 'validFrom', 'validTo', 'source', 'list', 'about']) {
     check(`text "${key}" in English and Spanish`, !!(en.badges as Record<string, unknown>)[key] && !!(es.badges as Record<string, unknown>)[key]);
 }
-for (const g of ['credential', 'affiliation', 'facility'] as const) {
-    check(`group "${g}" named in both`, !!en.badges.group[g] && !!es.badges.group[g] && !!en.badges.groups[g] && !!es.badges.groups[g]);
-}
+check('one section: "Credentials and affiliations", with no sub-headings', en.badges.title === 'Credentials and affiliations' && es.badges.title === 'Credenciales y afiliaciones'
+    && !('groups' in en.badges) && !('groups' in es.badges) && !/<h4|ms-orggroup/.test(readFileSync(new URL('../src/components/provider/OrgBadges.tsx', import.meta.url), 'utf-8')));
 check('the "about" link names the organization', en.badges.about.includes('{{name}}') && es.badges.about.includes('{{name}}'));
 
 // ── Nothing left out ─────────────────────────────────────────────────────────
@@ -143,6 +149,25 @@ for (const b of all) {
     check('juarez-med-travel: its logo use is in the register', /\| Juárez Med Travel \| `juarez-med-travel` \| `juarez-med-travel\.png` \|/.test(register));
 }
 
+{
+    const m = read('supabase/migrations/0088_accreditor_logos.sql');
+    for (const [slug, name] of [['gha', 'Global Healthcare Accreditation'], ['jci', 'Joint Commission International']]) {
+        const file = new URL(`../public/logos/orgs/${slug}.png`, import.meta.url);
+        check(`${slug}: logo turned on, its file ships and is small enough for a card`, m.includes(`'${slug}'`) && existsSync(file) && statSync(file).size < 40_000);
+        check(`${slug}: its logo use is in the register`, register.includes(`| ${name} | \`${slug}\` | \`${slug}.png\` |`));
+    }
+}
+for (const [org, key] of [...GHA_SEALS.map(([, k]) => ['gha', k]), ['jci', 'accredited'], ['jci', 'certified']]) {
+    const file = new URL(`../public/logos/orgs/${org}/${key}.png`, import.meta.url);
+    check(`${org} seal ${key}: the file ships and is small enough for a card`, existsSync(file) && statSync(file).size < 60_000);
+}
+{
+    const gha = { ...badge('gha', 'Global Healthcare Accreditation', 'accreditor', 'Ambulatory Center Accreditation for Medical Travel', null, 'https://example.test'), logo: '/logos/orgs/gha.png' };
+    check('gha: a badge shows its program\'s seal', badgeImage({ ...gha, facts: { seal: 'medical-travel' } }) === '/logos/orgs/gha/medical-travel.png');
+    check('gha: no seal known, the logo shows', badgeImage(gha) === '/logos/orgs/gha.png');
+    check('gha: without permission neither shows', badgeImage({ ...gha, logo: null, facts: { seal: 'medical-travel' } }) === null);
+    check('gha: a strange seal value never becomes an address', badgeImage({ ...gha, facts: { seal: '../../x' } }) === '/logos/orgs/gha.png');
+}
 check('logos ship with the site', !read('.gitignore').includes('public/logos/orgs'));
 
 // ── A doctor is never asked for the internal ID ───────────────────────────
@@ -150,7 +175,11 @@ check('logos ship with the site', !read('.gitignore').includes('public/logos/org
     const walk = (dir: string): string[] => readdirSync(new URL(`../${dir}`, import.meta.url), { withFileTypes: true })
         .flatMap((e) => (e.isDirectory() ? walk(`${dir}/${e.name}`) : [`${dir}/${e.name}`]));
     const publicCode = walk('src').filter((f) => /\.tsx?$/.test(f) && !f.includes('/admin/') && f !== 'src/lib/adminApi.ts');
-    const leaks = publicCode.filter((f) => /doctor_id|doctorId|doctors\.id/.test(read(f)));
+    // In patient–clinic messaging `doctorId` is the doctor's listing (providers.id, what /providers/:id
+    // shows; messaging.care_team.practitioner_id), never doctors.id. Only that one name is let through, only there.
+    const messagingCode = (f: string) => f.startsWith('src/components/messages/') || f === 'src/lib/messaging.ts'
+        || ['MessagesPage', 'PatientPage', 'PatientsPage'].some((p) => f === `src/pages/${p}.tsx`);
+    const leaks = publicCode.filter((f) => (messagingCode(f) ? /doctor_id|doctors\.id/ : /doctor_id|doctorId|doctors\.id/).test(read(f)));
     check('no public page or form uses the doctor ID', leaks.length === 0, leaks);
     check('the agent API never sends the doctor ID', !/doctor_id|doctorId/.test(read('api/agent.ts')));
     check('neither language asks for a doctor ID', ![en, es].some((l) => /doctor id|id del doctor|id de doctor|uuid/i.test(JSON.stringify(l))));
@@ -159,7 +188,7 @@ check('logos ship with the site', !read('.gitignore').includes('public/logos/org
 // ── Migrations ────────────────────────────────────────────────────────────
 {
     const files = readdirSync(new URL('../supabase/migrations', import.meta.url)).filter((f) => f.endsWith('.sql'));
-    const ours = ['0042_doctor_identity.sql', '0043_sources_and_badges.sql', '0044_facility_badges.sql', '0045_organization_logos.sql', '0046_facility_candidates_index.sql', '0050_organization_groups.sql', '0051_match_scores.sql', '0055_review_compare.sql', '0067_juarez_med_travel.sql'];
+    const ours = ['0042_doctor_identity.sql', '0043_sources_and_badges.sql', '0044_facility_badges.sql', '0045_organization_logos.sql', '0046_facility_candidates_index.sql', '0050_organization_groups.sql', '0051_match_scores.sql', '0055_review_compare.sql', '0067_juarez_med_travel.sql', '0088_accreditor_logos.sql', '0089_accreditor_listings.sql'];
     for (const f of ours) {
         check(`${f}: exists and no other file has its number`, files.filter((x) => x.startsWith(f.slice(0, 4))).join() === f);
         check(`${f}: says how to undo it`, /rollback/i.test(read(`supabase/migrations/${f}`)));
@@ -174,7 +203,7 @@ check('logos ship with the site', !read('.gitignore').includes('public/logos/org
     // A view can only gain columns at the end: badges must follow production's last columns (0040_providers_kind).
     const view = /create or replace view public\.provider_list[\s\S]*?from public\.providers p/.exec(read('supabase/migrations/0043_sources_and_badges.sql'))?.[0] ?? '';
     check('provider_list keeps service_names and kind, then adds badges last', /"googlePlaceId",\s*service_names,\s*kind,\s*badges\s*from/.test(view));
-    // Every migration in `ours` is in production (schema_migrations, checked 30 Nov 2026: 0067 applied that day, the last).
+    // Every migration in `ours` that is not in `unapplied` is in production (schema_migrations, checked 30 Nov 2026: 0067 applied that day, the last).
     // A new badge migration goes in `unapplied` until it is applied: it must be numbered after every other file, or
     // production would run it out of order. Before choosing a number, check production and open PRs (AGENTS.md).
     const unapplied: string[] = [];
@@ -312,7 +341,7 @@ check('logos ship with the site', !read('.gitignore').includes('public/logos/org
 {
     const src = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
     for (const [lang, text] of [['en', en], ['es', es]] as const) {
-        check(`${lang}: a printed licence is never called verified`, ![text.drawer.licensed, text.filters.verified].some((label) => /verif/i.test(label)), [text.drawer.licensed, text.filters.verified]);
+        check(`${lang}: a printed licence is never called verified`, ![text.drawer.licensed, text.filters.verified, text.analytics.filter.verified].some((label) => /verif/i.test(label)), [text.drawer.licensed, text.filters.verified, text.analytics.filter.verified]);
         check(`${lang}: no plan sells a Verified badge`, !Object.values(text.account.plan).some((line) => /verif/i.test(line)));
     }
     const written = [...src('scripts/doctoralia/load.ts').matchAll(/^\s*verified:\s*(.+?),/gm)].map((m) => m[1]);
@@ -321,6 +350,26 @@ check('logos ship with the site', !read('.gitignore').includes('public/logos/org
         const line = src(file).split('\n').find((l) => l.includes("t('drawer.licensed')")) ?? '';
         check(`${file.split('/').pop()}: a printed licence has its own icon`, line.includes('<IconLicence') && !line.includes('<IconVerified'));
     }
+}
+
+// ── Verified comes only from a stored licence check (ADR 0005, migration 0086) ──
+{
+    const src = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
+    const words = i18next.createInstance();
+    await words.init({ lng: 'en', resources: { en: { translation: en }, es: { translation: es } }, interpolation: { escapeValue: false } });
+    for (const lang of ['en', 'es'] as const) {
+        const text = licenceCheckedText('2026-12-04', lang, words.getFixedT(lang)) ?? '';
+        check(`${lang}: the badge says where and when the licence was checked`, text.includes('SEP') && /2026/.test(text) && /\b4\b/.test(text), text);
+    }
+    check('no date, no sentence', licenceCheckedText(undefined, 'en', words.getFixedT('en')) === null && licenceCheckedText('not a date', 'en', words.getFixedT('en')) === null);
+    check('the profile reads the date from the row', normalizeProvider({ licence_checked_on: '2026-12-04', badges: [] }).licenceCheckedOn === '2026-12-04');
+    const forum = (text: object) => JSON.stringify(text).match(/verif[a-z]*/gi) ?? [];
+    check('the forum calls nobody verified, in both languages', forum(en.forum).length === 0 && forum(es.forum).length === 0, [forum(en.forum), forum(es.forum)]);
+    check('a forum post shows the badge only for a checked doctor', /clinic\.verified && \(\s*<span className="forum-verified"/.test(src('src/components/forum/ForumParts.tsx')) && src('src/lib/forum.ts').includes('city, verified)'));
+    check('forum e-mails call nobody verified', !/verified clinician|profesional verificado/i.test(src('api/forum-notify.ts')));
+    check('AI tools are not told the badge is paid', !/paid.{0,20}badge|badge is part of a paid plan|paid-plan badge/i.test(src('api/agent.ts')) && src('api/agent.ts').includes('no plan includes it'));
+    const plan = src('supabase/migrations/0086_licence_checks.sql').match(/function public\.recompute_provider_plan[\s\S]*?\$\$;/)?.[0] ?? '';
+    check('billing sets the tier and never the badge', plan.includes('tier = want') && !plan.includes('verified'));
 }
 
 console.log(failures ? `\n${failures} check(s) FAILED` : '\nall checks passed');

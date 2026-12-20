@@ -19,6 +19,7 @@ import { TripActivitiesPanel, TripRequestsPanel } from '../components/admin/Trip
 import { ReviewsPanel } from '../components/admin/ReviewsPanel';
 import { REVIEWS_ON, fetchAdminReviews } from '../lib/reviews';
 import { InquiryQueuePanel } from '../components/admin/InquiryQueuePanel';
+import { LicencePanel } from '../components/admin/LicencePanel';
 import { PilotScoreboard } from '../components/admin/PilotScoreboard';
 import { fetchInquiryQueue } from '../lib/inquiryQueue';
 import { queueCounts, type QueueCounts } from '../utils/inquiryQueue';
@@ -34,6 +35,7 @@ const TABS = [
     ['accounts', 'Accounts & leads'],
     ['claims', 'Claims'],
     ['reviews', 'Reviews'],
+    ['licences', 'Licence checks'],
     ['doctors', 'Added doctors'],
     ['feedback', 'Feedback'],
     ['verification', 'Verification'],
@@ -78,7 +80,7 @@ export function AdminPage() {
     // Patient questions waiting for the clinic; null until loaded or if migration 0072 is not applied.
     const [inquiries, setInquiries] = useState<QueueCounts | null>(null);
 
-    // Patient reviews waiting; null until loaded, if the feature is off, or if migration 0085 is not applied.
+    // Patient reviews waiting; null until loaded, if the feature is off, or if migration 0090 is not applied.
     const [reviewCounts, setReviewCounts] = useState<{ waiting: number; replies: number; reported: number; failed_emails: number } | null>(null);
 
     const userId = user?.id ?? null;
@@ -139,7 +141,7 @@ export function AdminPage() {
             </nav>
 
             {error && <p className="adm-err" role="alert">Could not load data: {error}</p>}
-            {!error && tab !== 'clinic' && tab !== 'billing' && tab !== 'feedback' && tab !== 'verification' && tab !== 'claims' && tab !== 'doctors' && tab !== 'hotels' && tab !== 'inquiries' && tab !== 'reviews' && (!forms || !site) && <p className="adm-empty">Loading data…</p>}
+            {!error && tab !== 'clinic' && tab !== 'billing' && tab !== 'feedback' && tab !== 'verification' && tab !== 'claims' && tab !== 'licences' && tab !== 'doctors' && tab !== 'hotels' && tab !== 'inquiries' && tab !== 'reviews' && (!forms || !site) && <p className="adm-empty">Loading data…</p>}
 
             {forms && site && tab === 'overview' && <Overview forms={forms} site={site} feedback={feedback} claimsPending={claimsPending} doctorsToCheck={doctorsToCheck} inquiries={inquiries} reviewCounts={reviewCounts} go={(t) => setParams({ tab: t }, { replace: true })} />}
             {forms && tab === 'traffic' && <TrafficPanel data={forms} />}
@@ -149,6 +151,7 @@ export function AdminPage() {
             {tab === 'feedback' && <FeedbackPanel data={feedback} onChanged={loadFeedback} />}
             {tab === 'claims' && <ClaimsPanel onChanged={loadClaims} />}
             {tab === 'reviews' && <ReviewsPanel onChanged={loadReviews} />}
+            {tab === 'licences' && <LicencePanel />}
             {tab === 'doctors' && <DoctorRequestsPanel onChanged={loadDoctors} />}
             {tab === 'verification' && <VerificationPanel />}
             {tab === 'billing' && <BillingPanel />}

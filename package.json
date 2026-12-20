@@ -5,6 +5,9 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "messaging:demo": "bash messaging/demo.sh",
+    "messaging:dev": "bash messaging/dev.sh",
+    "messaging:alert-test": "cd messaging/api && npm run -s alert-test --",
     "build": "tsc -b && vite build",
     "lint": "eslint .",
     "preview": "vite preview",
@@ -26,6 +29,7 @@
     "sources:check": "tsc -p scripts/sources"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.22.0",
     "@googlemaps/js-api-loader": "^2.0.2",
     "@supabase/supabase-js": "^2.119.2",
     "@tanstack/react-virtual": "^3.13.23",

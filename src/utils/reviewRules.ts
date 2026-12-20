@@ -1,7 +1,7 @@
 /**
  * The rules a patient review and a doctor's reply must meet before we send
  * them, in one place and without the browser, so they can be tested. They
- * mirror what the database checks (docs/patient-reviews.md, migration 0085);
+ * mirror what the database checks (docs/patient-reviews.md, migration 0090);
  * the database stays the authority, this only saves a round trip and says
  * what is wrong in the patient's words.
  */

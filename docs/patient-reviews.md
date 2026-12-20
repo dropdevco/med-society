@@ -1,6 +1,13 @@
 # Patient reviews
 
-Patients write a review of a doctor or clinic on MedSociety, the team checks it, it appears on the profile, and the doctor is told and can reply. Off until `VITE_REVIEWS=on`; needs migration `0085_patient_reviews.sql`.
+Patients write a review of a doctor or clinic on MedSociety, the team checks it, it appears on the profile, and the doctor is told and can reply.
+
+**Merged switched off (20 Dec 2026).** Two flags, both unset in production:
+
+- `VITE_REVIEWS=on` (the page): without it nothing new renders or fetches. No route for `/providers/:id/review` or `/my-reviews`, no menu entry, no reviews bar on the profile, no Dashboard or Admin tab, no call to the review functions or to `api/review-notify`.
+- `REVIEWS=on` (the server): without it `api/review-notify.ts` answers every GET and POST with 200 `{ off: true }` before reading any setting, calling the database or sending anything.
+
+Needs migration `0080_visit_outcome.sql`, then `0090_patient_reviews.sql` (numbered 0085 until 20 Dec; main's 0085 is `claims_and_contacts`). Neither is applied by merging. The daily cron is not in `vercel.json` while the feature is off.
 
 ## Rules
 
@@ -29,11 +36,11 @@ Different from `visit_feedback` (issue #90, PR #98): that one is private to the 
 
 ## E-mails
 
-`review_emails` is an outbox filled in the same transaction as the change, as `claim_emails` (0048) is. `api/review-notify.ts` sends it through `api/_ghlMail.ts`: POST right after a change by any signed-in user (it only sends what is queued), GET by the daily cron.
+`review_emails` is an outbox filled in the same transaction as the change, as `claim_emails` (0048) is. `api/review-notify.ts` sends it through `api/_ghlMail.ts` (GoHighLevel, like every e-mail the site sends; [email.md](email.md)): POST right after a change by any signed-in user (it only sends what is queued), GET by the daily cron. Nothing runs unless `REVIEWS=on`.
 
 | Kind | To | When |
 |---|---|---|
-| `team_waiting` | `REVIEW_NOTIFY_TO`, else `CLAIM_NOTIFY_TO`, else `LEAD_NOTIFY_TO` | A review or reply starts waiting. At most one unsent at a time |
+| `team_waiting` | `teamRecipients(env, 'REVIEW_NOTIFY_TO')`: `REVIEW_NOTIFY_TO` if set, else `TEAM_NOTIFY_TO`, else `LEAD_NOTIFY_TO` | A review or reply starts waiting. At most one unsent at a time |
 | `writer_published` | Writer | Published |
 | `writer_rejected` | Writer | Not published: the reason, and a link to edit it |
 | `writer_reply` | Writer | The doctor's reply is published |
@@ -43,7 +50,7 @@ Different from `visit_feedback` (issue #90, PR #98): that one is private to the 
 
 Writer and patient e-mails are in their own language. Owner e-mails are in both, Spanish first unless the listing is in the US. Unclaimed doctors get no e-mail. The GHL token must be valid. A row that went stale before sending (edited, taken down, repeated) is dropped, not mailed.
 
-## Database contract (0085)
+## Database contract (0090)
 
 All tables: RLS on, no policies, all grants revoked from `public, anon, authenticated`; `grant all` to `service_role`. Every function: `security definer`, `set search_path = ''`, execute revoked from `public, anon, authenticated` and granted only as listed. Re-runnable.
 
@@ -74,13 +81,19 @@ Admin rows: `id, provider_id, provider_name, provider_city, author_name, show_na
 
 Errors the page reads, raised as the exception message: `sign_in`, `confirm_email`, `not_found`, `own_listing`, `too_many`, `bad_rating`, `bad_body`, `bad_name`, `bad_month`, `bad_language`, `bad_reason`, `not_owner`, `admins_only`, `changed`, `bad_decision`, `bad_view`. A listing or review that isn't the caller's gives `not_found`.
 
+## Analytics
+
+Nothing is sent to PostHog from `/providers/:id/review` or `/my-reviews` (only the sign-in bookkeeping, without the address), click capture ignores them, and elsewhere a write-a-review address is cut back to `/review`, so analytics never learns who reviewed which listing. See `src/lib/analyticsPrivacy.ts`; `scripts/analytics-privacy-selftest.ts` checks it. Session replay is off site-wide (PR 127).
+
 ## Turning it on
 
-1. Apply 0080 (visit outcome), then 0085, to production.
-2. Check that the GHL token works and set `REVIEW_NOTIFY_TO` in Vercel.
-3. Set `VITE_REVIEWS=on` in Vercel and redeploy.
-4. Remove the session-replay scripts in `index.html` (or mask the form) first: they can record what a patient types.
-5. Decide who checks **Admin → Reviews**, and how often.
+All of these, in this order:
+
+1. **The decisions.** A moderator is named for **Admin → Reviews**, with how often they check (R1 in [open-questions.md](open-questions.md)). The review rules are confirmed (R2: who may write, "Visit confirmed", team approval of every review, e-mail only to claimed doctors, our stars beside the imported rating without changing search order). A lawyer has read the consent text on the write page (R3; `patientReviews.write.consent` in both locale files).
+2. **The database, on Carlos's yes, after the AWS move.** Check production's `schema_migrations` first. Apply `0080_visit_outcome.sql`, then `0090_patient_reviews.sql`. Run `bash supabase/tests/patient-reviews/run.sh` before.
+3. **E-mail.** Check that the GHL token works (`GHL_PIT_MEDSOCIETY`), and that `TEAM_NOTIFY_TO` (or `REVIEW_NOTIFY_TO`) holds the moderator's address.
+4. **The cron.** Add back to `crons` in `vercel.json`: `{ "path": "/api/review-notify?job=drain", "schedule": "45 13 * * *" }`.
+5. **The flags.** Set `REVIEWS=on` and `VITE_REVIEWS=on` in Vercel and redeploy.
 
 ## Not built
 

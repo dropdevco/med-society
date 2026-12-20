@@ -63,3 +63,6 @@ export function flattenAnswer(seg: string, qid: string, val: unknown): string {
     if (val && typeof val === 'object') return JSON.stringify(val);
     return answerLabel(seg, qid, String(val ?? ''));
 }
+
+/** Mexico's public registry of professional licences. A person searches it by hand. */
+export const SEP_LOOKUP = 'https://www.cedulaprofesional.sep.gob.mx/cedula/presidencia/indexAvanzada.action';

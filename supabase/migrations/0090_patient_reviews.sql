@@ -12,7 +12,9 @@
 --   review_emails.skipped_at    set when a row went stale before it was sent (the review was
 --                               edited, taken down, deleted...). It is not mailed and not retried.
 --
--- Needs 0049 (practitioner_id), 0065 (appointment_on) and 0080 (visit_outcome) first.
+-- Needs 0049 (practitioner_id), 0065 (appointment_on) and 0080 (visit_outcome) applied first.
+-- Numbered 0085 until 20 Dec 2026; renamed because main's 0085 is claims_and_contacts.
+-- Not applied anywhere. Apply only with the switch-on checklist in docs/patient-reviews.md.
 --
 -- Timestamps: updated_at (writer's last edit) and reply_at (last change to the reply) are
 -- kept to the millisecond so they survive a trip through JSON and JavaScript Date unchanged.

@@ -43,14 +43,16 @@ type Tab = 'overview' | 'insights' | 'profile' | 'photos' | 'website' | 'team' |
 export function DashboardPage() {
     const { t } = useTranslation();
     const { user, loading: sessionLoading } = useSession();
-    const { owned, access, pendingLinks, claims, loading, reload } = useMyClinic(user?.id ?? null);
+    const { owned, access, canEditContact, pendingLinks, claims, loading, reload } = useMyClinic(user?.id ?? null);
     const location = useLocation();
     const [params] = useSearchParams();
     // The pricing page sends `?tab=plan&buy=<plan>`; the payment page sends the
-    // customer back to `?tab=plan&paid=<plan>`. Read once, at mount.
+    // customer back to `?tab=plan&paid=<plan>`; the claim-approved e-mail links
+    // to `?tab=profile` and `?tab=photos`. Read once, at mount.
     const [tab, setTab] = useState<Tab>(() => {
         const wanted = params.get('tab');
-        return wanted === 'plan' || wanted === 'insights' || wanted === 'website' || wanted === 'team' || (wanted === 'reviews' && REVIEWS_ON) ? wanted : 'overview';
+        return wanted === 'plan' || wanted === 'insights' || wanted === 'website' || wanted === 'team'
+            || wanted === 'profile' || wanted === 'photos' || (wanted === 'reviews' && REVIEWS_ON) ? wanted : 'overview';
     });
     const planParam = (key: string): PlanKey | null => {
         const v = params.get(key);
@@ -251,10 +253,15 @@ export function DashboardPage() {
             {myPending.map((l) => (
                 <div key={l.clinic_id} className="acct-banner acct-row" role="status">
                     <span style={{ flex: '1 1 240px' }}>{t('team.pendingBanner', { clinic: l.clinic_name, city: l.clinic_city ?? '' })}</span>
-                    <button type="button" className="acct-btn acct-btn--sm"
-                        onClick={() => void updatePractitionerLink(l.clinic_id, clinic.id, { accept: true }).then(() => reload())}>
-                        {t('team.accept')}
-                    </button>
+                    {/* Only the listing's owner says yes to a clinic (0078); staff may decline. */}
+                    {access[clinic.id] === 'owner' ? (
+                        <button type="button" className="acct-btn acct-btn--sm"
+                            onClick={() => void updatePractitionerLink(l.clinic_id, clinic.id, { accept: true }).then(() => reload())}>
+                            {t('team.accept')}
+                        </button>
+                    ) : (
+                        <span className="acct-hint">{t('team.ownerAccepts')}</span>
+                    )}
                     <button type="button" className="acct-link"
                         onClick={() => void updatePractitionerLink(l.clinic_id, clinic.id, { accept: false }).then(() => reload())}>
                         {t('team.decline')}
@@ -313,7 +320,7 @@ export function DashboardPage() {
                 />
             )}
             {activeTab === 'profile' && (
-                <ClinicProfileForm key={clinic.id} clinic={clinic} onSaved={reload} onDirtyChange={setDirty} />
+                <ClinicProfileForm key={clinic.id} clinic={clinic} onSaved={reload} onDirtyChange={setDirty} canSetKind={access[clinic.id] === 'owner'} canEditContact={canEditContact(clinic.id)} />
             )}
             {activeTab === 'photos' && (
                 <ClinicPhotoManager
