@@ -35,13 +35,24 @@
  * `name` alone prove nothing (cédulas are public on SEP and Doctoralia); they
  * only stop a channel holder from claiming a listing that is not theirs.
  *
+ * With CLAIM_DOC_READ on, the documents are the proof instead (ADR 0024,
+ * amended 20 Dec 2026): `idcheck` is required, `channel` is not, and
+ * `confirmed` (the sign-in e-mail is confirmed) takes its place. A claim from
+ * the listing's own e-mail still needs a matching ID: a mismatch holds it.
+ *
  * Kept free of browser and Node APIs, like the rest of shared/.
  */
 
 export const CLAIM_RULE_VERSION = 'claim-auto-v1';
 
-/** Appended to the rule version when the documents were read: `claim-auto-v1+claim-docs-v1`. */
-export const DOC_RULE_VERSION = 'claim-docs-v1';
+/**
+ * Appended to the rule version when the documents were read: `claim-auto-v1+claim-docs-v2`.
+ * v2 (20 Dec 2026): the documents replace the listing-channel rule instead of adding to it.
+ */
+export const DOC_RULE_VERSION = 'claim-docs-v2';
+
+/** Every reason the `idcheck` rule gives starts with this. */
+export const DOC_REASON_PREFIX = 'Document check:';
 
 /** How many listings may share one e-mail address or website domain before it stops counting. */
 export const MAX_SHARED_CHANNEL = 3;
@@ -175,6 +186,8 @@ export interface ClaimEvaluation {
     /** What the decision rested on. Booleans and public facts only: no ID numbers, no addresses. */
     evidence: {
         channel: 'listing_email' | 'website_domain' | null;
+        /** What tied the claimant to the doctor: the listing's own channel, the documents an AI read, or both. */
+        proof: 'channel' | 'documents' | 'channel+documents' | null;
         emailDomain: string | null;
         websiteHost: string | null;
         nameTokensMatched: number;
@@ -356,7 +369,14 @@ export function evaluateClaim(f: ClaimFacts, opts: EvaluateOptions = {}): ClaimE
     const viaDomain = dom.ok && domainShared <= MAX_SHARED_CHANNEL;
     const channel: ClaimEvaluation['evidence']['channel'] = exact ? 'listing_email' : viaDomain ? 'website_domain' : null;
     const doubts = f.listing.contactDoubts ?? ['not_checked'];
-    rule('channel', f.account.emailConfirmed && channel !== null && doubts.length === 0,
+    const channelOk = f.account.emailConfirmed && channel !== null && doubts.length === 0;
+    const docMode = !!opts.requireDocumentRead;
+    // With the documents read, they are the proof and the channel is a bonus;
+    // the sign-in e-mail must still be confirmed.
+    if (docMode) {
+        if (channelOk) passed.push('channel');
+        rule('confirmed', f.account.emailConfirmed, 'Sign-in e-mail not confirmed');
+    } else rule('channel', channelOk,
         !f.account.emailConfirmed ? 'Sign-in e-mail not confirmed'
             : channel !== null ? `Someone else may have set the listing's e-mail or website: ${doubts.map((d) => CONTACT_DOUBT[d] ?? d).join(', ')}`
             : accountEmail && listingEmail && accountEmail === listingEmail ? `Listing e-mail is shared by ${f.listing.emailShared} listings`
@@ -375,16 +395,20 @@ export function evaluateClaim(f: ClaimFacts, opts: EvaluateOptions = {}): ClaimE
     if (f.claim.previouslyUndone) blockers.push('an admin undid an earlier auto-approval of this claim');
     rule('clean', blockers.length === 0, `Needs a person: ${blockers.join('; ')}`);
 
-    const docCheck = opts.requireDocumentRead ? checkDocuments(f, opts.documents) : null;
-    if (docCheck) rule('idcheck', docCheck.ok, `Document check: ${docCheck.reasons.join('; ')}`);
+    const docCheck = docMode ? checkDocuments(f, opts.documents) : null;
+    if (docCheck) rule('idcheck', docCheck.ok, `${DOC_REASON_PREFIX} ${docCheck.reasons.join('; ')}`);
+    const proof: ClaimEvaluation['evidence']['proof'] = docCheck?.ok
+        ? (channelOk ? 'channel+documents' : 'documents')
+        : !docMode && channelOk ? 'channel' : null;
 
     return {
-        ruleVersion: opts.requireDocumentRead ? `${CLAIM_RULE_VERSION}+${DOC_RULE_VERSION}` : CLAIM_RULE_VERSION,
+        ruleVersion: docMode ? `${CLAIM_RULE_VERSION}+${DOC_RULE_VERSION}` : CLAIM_RULE_VERSION,
         decision: reasons.length === 0 ? 'approve' : 'hold',
         passed,
         reasons,
         evidence: {
             channel,
+            proof,
             emailDomain: channel === 'website_domain' ? dom.domain : null,
             websiteHost: dom.host,
             nameTokensMatched: name.matched,
@@ -394,4 +418,14 @@ export function evaluateClaim(f: ClaimFacts, opts: EvaluateOptions = {}): ClaimE
             ...(docCheck ? { documentCheck: opts.documents?.length ? docCheck.evidence : null } : {}),
         },
     };
+}
+
+/**
+ * With CLAIM_DOC_READ on: the claim passes every rule but the document check,
+ * so reading its documents could approve it. Only such claims have their
+ * photo ID and cédula sent to the AI.
+ */
+export function readyForDocuments(f: ClaimFacts): boolean {
+    const v = evaluateClaim(f, { requireDocumentRead: true, documents: null });
+    return v.reasons.length > 0 && v.reasons.every((r) => r.startsWith(DOC_REASON_PREFIX));
 }

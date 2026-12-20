@@ -364,6 +364,13 @@ const RULE_LABEL: Record<string, string> = {
     registry: 'Listing linked to one registry doctor', cedula: 'Cédula on file for that doctor, no one else',
     name: 'Legal name contains the registry name', channel: 'Sign-in e-mail is the listing’s channel',
     documents: 'Photo ID and cédula uploaded', clean: 'No owner, rival or earlier rejection',
+    confirmed: 'Sign-in e-mail confirmed', idcheck: 'AI read the ID and cédula: name and number match',
+};
+
+const PROOF_LABEL: Record<string, string> = {
+    channel: 'the listing’s own e-mail or website',
+    documents: 'the photo ID and cédula document (read by AI, not yet by a person)',
+    'channel+documents': 'the listing’s own e-mail, and the photo ID and cédula document (read by AI)',
 };
 
 /**
@@ -400,6 +407,7 @@ function AutoSection({ id, decisions, status, onChanged }: { id: string; decisio
                         {d.passed.map((r) => <Chip key={r} ok label={RULE_LABEL[r] ?? r} />)}
                         {d.reasons.map((r) => <span key={r} className="adm-badge bad">{r}</span>)}
                     </div>
+                    {d.evidence.proof && <p className="adm-fb-why">Approved on: {PROOF_LABEL[d.evidence.proof] ?? d.evidence.proof}</p>}
                     {d.evidence.channel && (
                         <p className="adm-fb-why">
                             Channel: {d.evidence.channel === 'listing_email' ? 'sign-in e-mail is the listing’s e-mail' : `sign-in e-mail on @${d.evidence.emailDomain ?? '?'}, the website ${d.evidence.websiteHost ?? '?'}`}

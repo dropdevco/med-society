@@ -463,6 +463,7 @@
       "other": "Por ejemplo, un recibo de luz con la dirección de la clínica, o una foto del título en la pared del consultorio."
     },
     "claimDocsPrivacy": "Los documentos se guardan en un almacenamiento privado que solo nuestro equipo de verificación puede abrir. Solo se usan para verificar esta solicitud.",
+    "claimDocsPrivacyAi": "Los documentos se guardan en un almacenamiento privado que solo nuestro equipo de verificación puede abrir. Para aprobar las solicitudes más rápido, un servicio de IA (Anthropic) puede leer tu identificación y tu cédula para comprobar que el nombre y el número de cédula coinciden con el perfil; solo guardamos si coincidieron. Los documentos solo se usan para verificar esta solicitud.",
     "claimNoteLabel": "¿Algo que debamos saber? (opcional)",
     "claimNoteHint": "Por ejemplo, si el teléfono del perfil ya no es el correcto, dinos cuál es y cómo contactar a la clínica.",
     "claimConsent": "La información es verdadera y autorizo a MedSociety a verificarla, incluso contactando a la clínica por el teléfono y el correo de este perfil. Entiendo que una solicitud por un perfil que no es mío será rechazada.",
