@@ -36,7 +36,7 @@
  *     confirmed languages count. api/ files may import from shared/ (with a .js
  *     extension) but never from src/.
  *   • Honest about what a field means. A rating of 0 is "unrated", `verified`
- *     is a paid badge, `languages` may be unknown, prices are "from" prices in
+ *     means a person checked the licence, `languages` may be unknown, prices are "from" prices in
  *     MXN. The response says so instead of leaving an agent to guess.
  *   • Untrusted text stays labelled. Reviews and clinic-written copy are third
  *     party content; responses carry a notice so an agent treats them as data.
@@ -1055,7 +1055,7 @@ const SEARCH_PARAMS: readonly ParamDef[] = [
     },
     {
         name: 'licensed_only', type: 'boolean',
-        description: 'Only providers whose professional licence (cédula profesional) is published on their source profile. This is the "Verified credentials" filter on the site (URL parameter verified=1).',
+        description: 'Only providers whose professional licence (cédula profesional) is published on their source profile. The number is printed there; nobody has checked it. This is the "Licence published" filter on the site (URL parameter verified=1).',
     },
     {
         name: 'priced_only', type: 'boolean',
@@ -1713,8 +1713,8 @@ async function metaEnvelope() {
                 rating: RATING_NOTE,
                 languages: LANGUAGE_FIELD_NOTE,
                 'listing.sponsored': 'True for clinics on a paid Promoted or Featured plan. They rank first by default.',
-                'listing.verified_badge': 'The gold "Verified" badge is part of a paid plan. It is not a credential check; use credentials.license_published for that.',
-                'credentials.license_published': 'The provider\'s professional licence (cédula profesional) is published on their source profile.',
+                'listing.verified_badge': 'The "Verified" badge: a person at MedSociety checked this doctor\'s licence at Mexico\'s official registry (SEP), on a recorded date. It is free and no plan includes it. False only means nobody has checked yet, not that something is wrong.',
+                'credentials.license_published': 'The provider\'s professional licence number (cédula profesional) is published on their source profile. Nobody at MedSociety has checked it; see listing.verified_badge.',
                 'credentials.organizations': 'Hospitals, certifying boards and health registers that list this doctor or clinic, confirmed against that organization\'s own directory. valid_until is the end of a board certification; confirmed_at is when we last saw it there.',
                 'price_from': 'The cheapest published service price in MXN. Many providers publish none, so null means "no price published", not free.',
             },
@@ -2030,7 +2030,7 @@ function openApiSpec(): Record<string, unknown> {
                         languages: { type: 'object', description: LANGUAGE_FIELD_NOTE, properties: { codes: { type: 'array', items: { type: 'string' } }, status: { type: 'string', enum: ['stated_by_clinic', 'unknown'] } } },
                         insurances: { type: 'array', items: { type: 'string' } },
                         credentials: { type: 'object', properties: { license_published: { type: 'boolean' }, organizations: { type: 'array', description: 'Confirmed hospital affiliations, board certifications and health registrations.', items: { type: 'object', properties: { slug: { type: 'string' }, organization: { type: 'string' }, kind: { type: 'string' }, label: { type: 'string' }, confirmed_at: { type: ['string', 'null'] }, valid_until: { type: ['string', 'null'] }, source_url: { type: ['string', 'null'], description: 'The page for this doctor at the source. Null when the source has no page per doctor.' }, organization_url: { type: ['string', 'null'], description: 'What the organization is.' }, board: { type: ['string', 'null'], description: 'The specialty board behind a board certification.' } } } } } },
-                        listing: { type: 'object', properties: { tier: { type: 'string', enum: ['basic', 'promoted', 'featured'] }, sponsored: { type: 'boolean' }, verified_badge: { type: 'boolean', description: 'A paid-plan badge, not a credential check.' } } },
+                        listing: { type: 'object', properties: { tier: { type: 'string', enum: ['basic', 'promoted', 'featured'] }, sponsored: { type: 'boolean' }, verified_badge: { type: 'boolean', description: 'A person at MedSociety checked this doctor\'s licence at the official registry (SEP). Never sold. False means not checked yet.' } } },
                         photo_url: { type: ['string', 'null'] },
                         distance_km: { type: 'number', description: 'Present when a location was given.' },
                     },
@@ -2942,7 +2942,7 @@ async function llmsText(full: boolean): Promise<string> {
         '',
         `- ${RATING_NOTE}`,
         `- ${PAID_PLACEMENT_NOTE}`,
-        '- The gold "Verified" badge is part of a paid plan. It does not mean MedSociety checked credentials. Use `credentials.license_published` (the provider\'s cédula profesional is published on their source profile) for that, and tell the person to confirm licences themselves.',
+        '- The "Verified" badge: a person at MedSociety checked this doctor\'s licence at Mexico\'s official registry (SEP), on a recorded date. It is free and no plan includes it. False only means nobody has checked yet, not that something is wrong. `credentials.license_published` is weaker: the licence number is printed on the source profile and nobody checked it. When `verified_badge` is false, tell the person to confirm the licence themselves.',
         `- ${LANGUAGE_FIELD_NOTE}`,
         '- Prices are Mexican pesos, usually "from" prices, and only about a third of providers publish any. A missing price means "none published", not free. USD figures are approximate (about 17 MXN per USD).',
         '- Cross-border care: a provider\'s `country` says which side it is on. US and Mexican providers differ in licensing, insurance and price; do not assume US insurance is accepted on the Mexican side.',
@@ -3107,7 +3107,7 @@ const MCP_TOOLS = [
     {
         name: 'get_directory_info',
         title: 'About the directory',
-        description: 'Regions with live provider counts, specialty ids with English and Spanish names, sort modes, and a glossary of what each field means (ratings, sponsored listings, the paid Verified badge, languages, prices). Call this first if unsure what to filter on.',
+        description: 'Regions with live provider counts, specialty ids with English and Spanish names, sort modes, and a glossary of what each field means (ratings, sponsored listings, the Verified badge, languages, prices). Call this first if unsure what to filter on.',
         inputSchema: { type: 'object', properties: {}, additionalProperties: false },
         annotations: READ_ONLY,
     },

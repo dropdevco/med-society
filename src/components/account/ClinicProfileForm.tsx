@@ -54,10 +54,14 @@ const snapshot = (d: Draft) => JSON.stringify({ ...d, languages: [...d.languages
 const sameLanguages = (a: string[], b: string[]) =>
     a.length === b.length && [...a].sort().every((v, i) => v === [...b].sort()[i]);
 
-export function ClinicProfileForm({ clinic, onSaved, onDirtyChange }: {
+export function ClinicProfileForm({ clinic, onSaved, onDirtyChange, canSetKind = true, canEditContact = true }: {
     clinic: Provider;
     onSaved: () => void;
     onDirtyChange?: (dirty: boolean) => void;
+    /** Only an owner says whether the listing is a clinic or one doctor. */
+    canSetKind?: boolean;
+    /** Whether this user may change the listing's phone and e-mail (useMyClinic: owners only once 0085 is applied). */
+    canEditContact?: boolean;
 }) {
     const { t } = useTranslation();
     const toast = useToast();
@@ -98,7 +102,8 @@ export function ClinicProfileForm({ clinic, onSaved, onDirtyChange }: {
     const websiteRes = normalizeWebsite(draft.website);
     const errors: Record<string, string | undefined> = {
         name: draft.name.trim() ? undefined : t('account.errNameRequired'),
-        email: draft.email.trim() && !EMAIL_RE.test(draft.email.trim()) ? t('account.errEmail') : undefined,
+        // Only when they can fix it: a stored address in a bad format must not block staff from saving the rest.
+        email: canEditContact && draft.email.trim() && !EMAIL_RE.test(draft.email.trim()) ? t('account.errEmail') : undefined,
         website: websiteRes.error ? t('account.errWebsite') : undefined,
     };
     const show = (key: string) => (touched.has(key) || attempted) && errors[key];
@@ -128,9 +133,7 @@ export function ClinicProfileForm({ clinic, onSaved, onDirtyChange }: {
         // is the idiom throughout, and "" would render an empty contact row.
         const patch: Record<string, string | null | string[]> = {
             name: draft.name.trim(),
-            phone: draft.phone.trim() || null,
             website: websiteRes.url ?? null,
-            email: draft.email.trim() || null,
             address: draft.address.trim() || null,
             description: draft.description.trim() || null,
             updated_at: new Date().toISOString(),
@@ -140,11 +143,19 @@ export function ClinicProfileForm({ clinic, onSaved, onDirtyChange }: {
         // specified" into a stated fact, and re-sending it unchanged is noise.
         const languagesChanged = !sameLanguages(draft.languages, saved.languages);
         if (languagesChanged) patch.languages = draft.languages;
+        // Phone and e-mail only when changed, and only from someone who may change them: saving the
+        // rest never trips the owner-only rule, nor records a contact change nobody made (0085).
+        if (canEditContact && draft.phone.trim() !== saved.phone.trim()) patch.phone = draft.phone.trim() || null;
+        if (canEditContact && draft.email.trim() !== saved.email.trim()) patch.email = draft.email.trim() || null;
 
         const { error: err } = await supabase.from('providers').update(patch).eq('id', clinic.id);
         if (err) {
             setBusy(false);
-            setError(err.message);
+            // Refused although this form let them try: a doctor profile the clinic manages whose doctor
+            // has claimed it, so the phone and e-mail are the doctor's own.
+            setError(err.message.includes('owner_only')
+                ? t(canEditContact ? 'account.contactDoctorOwns' : 'team.err.owner_only')
+                : err.message);
             toast(t('account.saveFailed'), 'error');
             return;
         }
@@ -206,7 +217,7 @@ export function ClinicProfileForm({ clinic, onSaved, onDirtyChange }: {
     return (
         <form onSubmit={submit} className="acct-form" noValidate>
             <ClinicAvatarUploader clinic={clinic} onChanged={onSaved} />
-            <ListingKindCard clinic={clinic} onSaved={onSaved} />
+            <ListingKindCard clinic={clinic} onSaved={onSaved} canChange={canSetKind} />
 
             <section className="acct-card" aria-labelledby="acct-basics-title">
                 <h2 id="acct-basics-title" className="acct-card-title">{t('account.sectionBasics')}</h2>
@@ -227,13 +238,16 @@ export function ClinicProfileForm({ clinic, onSaved, onDirtyChange }: {
                         <label htmlFor="acct-phone">{t('account.fieldPhone')}</label>
                         <input
                             id="acct-phone" type="tel" inputMode="tel" value={draft.phone}
+                            readOnly={!canEditContact} aria-describedby={canEditContact ? undefined : 'acct-contact-owner'}
                             onChange={(e) => set('phone', e.target.value)}
                         />
+                        {!canEditContact && <p id="acct-contact-owner" className="acct-hint">{t('account.contactOwnerOnly')}</p>}
                     </div>
                     <div className="acct-field">
                         <label htmlFor="acct-email">{t('account.fieldEmail')}</label>
                         <input
                             id="acct-email" type="email" value={draft.email}
+                            readOnly={!canEditContact} aria-describedby={canEditContact ? undefined : 'acct-contact-owner'}
                             aria-invalid={!!show('email') || undefined}
                             onChange={(e) => set('email', e.target.value)}
                             onBlur={() => touch('email')}

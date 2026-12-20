@@ -97,3 +97,118 @@ select public.practitioner_link(:CN, :DRG) \g /dev/null
 reset role;
 select 'linking marks the listing a clinic again' as check,
   (select kind = 'clinic' from public.providers where id = :CN) as ok;
+
+-- 0078: only a doctor's owner says yes or lets a clinic edit; "let it edit" is for one doctor's
+-- own listing, from a live clinic; removing someone revokes the invites they sent.
+\set PEND '''00000000-0000-4000-8000-0000000000c5'''
+reset role;
+select '0078 took "let it edit" off a clinic''s listing, and off a link from a clinic not live' as check,
+  (select count(*) = 0 from public.clinic_practitioners where managed and practitioner_id in (:CN, :ROSA)) as ok;
+select 'they stay linked' as check,
+  (select count(*) = 2 from public.clinic_practitioners
+    where (clinic_id, practitioner_id) in ((:CS::uuid, :CN::uuid), (:PEND::uuid, :ROSA::uuid))) as ok;
+insert into auth.users (id, email, email_confirmed_at) values
+  ('00000000-0000-4000-8000-0000000000e6', 'desk@luis.test', now()),     -- front desk on Luis's own listing
+  ('00000000-0000-4000-8000-0000000000e7', 'someone@new.test', now());   -- runs Clínica Pendiente, not yet reviewed
+insert into public.provider_owners (provider_id, user_id, role) values
+  (:LUIS, '00000000-0000-4000-8000-0000000000e6', 'staff'),
+  (:PEND, '00000000-0000-4000-8000-0000000000e7', 'owner'),
+  (:CS, '00000000-0000-4000-8000-0000000000e6', 'staff');
+set role authenticated;
+
+select set_config('test.uid', '00000000-0000-4000-8000-0000000000e7', false) \g /dev/null
+do $$ begin perform public.practitioner_link('00000000-0000-4000-8000-0000000000c5', '00000000-0000-4000-8000-0000000000c1');
+  raise exception 'a clinic not yet live asked for a link'; exception when insufficient_privilege then raise notice 'ok: a clinic waiting for review cannot ask anyone for a link'; end $$;
+
+-- Clínica Norte's link to Luis waits for him (from the checks above). His front desk can't say yes for him.
+select set_config('test.uid', '00000000-0000-4000-8000-0000000000e6', false) \g /dev/null
+do $$ begin perform public.practitioner_update_link('00000000-0000-4000-8000-0000000000c1', '00000000-0000-4000-8000-0000000000d2', true, null);
+  raise exception 'staff accepted a clinic'; exception when insufficient_privilege then raise notice 'ok: a doctor''s front desk cannot accept a clinic'; end $$;
+do $$ begin perform public.practitioner_update_link('00000000-0000-4000-8000-0000000000c1', '00000000-0000-4000-8000-0000000000d2', null, true);
+  raise exception 'staff let a clinic edit'; exception when insufficient_privilege then raise notice 'ok: nor let it edit the doctor''s profile'; end $$;
+select set_config('test.uid', '00000000-0000-4000-8000-0000000000e3', false) \g /dev/null
+select public.practitioner_update_link(:CN, :LUIS, true, true) \g /dev/null
+reset role;
+select 'Luis, the owner, accepts and lets the clinic edit' as check,
+  (select status = 'active' and managed from public.clinic_practitioners where clinic_id = :CN and practitioner_id = :LUIS) as ok;
+set role authenticated;
+
+-- A clinic's own listing can't be "edited by" another clinic, even by its owner.
+select set_config('test.uid', '00000000-0000-4000-8000-0000000000e1', false) \g /dev/null
+do $$ begin perform public.practitioner_update_link('00000000-0000-4000-8000-0000000000c1', '00000000-0000-4000-8000-0000000000c3', true, true);
+  raise exception 'a clinic let another edit it'; exception when invalid_parameter_value then raise notice 'ok: a clinic''s listing is never managed by another clinic'; end $$;
+
+-- Luis's owner can't let a clinic that isn't published edit; the refusal has words of its own.
+reset role;
+insert into public.clinic_practitioners (clinic_id, practitioner_id, status, managed) values (:PEND, :LUIS, 'active', false);
+set role authenticated;
+select set_config('test.uid', '00000000-0000-4000-8000-0000000000e3', false) \g /dev/null
+do $$ begin perform public.practitioner_update_link('00000000-0000-4000-8000-0000000000c5', '00000000-0000-4000-8000-0000000000d2', null, true);
+  raise exception 'a clinic not live was let edit'; exception when insufficient_privilege then
+    if sqlerrm <> 'clinic_not_published' then raise; end if; raise notice 'ok: a clinic that isn''t published cannot be let edit'; end $$;
+reset role;
+delete from public.clinic_practitioners where clinic_id = :PEND and practitioner_id = :LUIS;
+set role authenticated;
+
+-- Someone removed from a team takes the invitations they sent with them.
+select set_config('test.uid', '00000000-0000-4000-8000-0000000000e6', false) \g /dev/null
+select public.team_invite(:CS, 'second@luis.test', 'staff') \g /dev/null
+select set_config('test.uid', '00000000-0000-4000-8000-0000000000e1', false) \g /dev/null
+select public.team_remove_member(:CS, '00000000-0000-4000-8000-0000000000e6') \g /dev/null
+reset role;
+select 'removing someone revokes the invitations they sent' as check,
+  (select count(*) = 1 and bool_and(revoked_at is not null) from public.provider_invites
+    where clinic_id = :CS and email = 'second@luis.test') as ok;
+
+-- 0078, second review: front desk can't make a listing of their own one of the clinic's doctors,
+-- nor stay one after being removed; and only an owner says what kind a listing is.
+\set MINE '''00000000-0000-4000-8000-0000000000c6'''
+reset role;
+insert into auth.users (id, email, email_confirmed_at) values
+  ('00000000-0000-4000-8000-0000000000e8', 'desk2@sur.test', now());       -- front desk at Centro Médico Sur, runs a listing of their own
+insert into public.providers (id, name, source, specialty, city, lat, lng, status) values
+  (:MINE, 'Dr. Propio', 'self', '{general}', 'Tijuana', 32.5, -117.0, 'live');
+insert into public.provider_owners (provider_id, user_id, role) values
+  (:CS, '00000000-0000-4000-8000-0000000000e8', 'staff'),
+  (:MINE, '00000000-0000-4000-8000-0000000000e8', 'owner');
+set role authenticated;
+select set_config('test.uid', '00000000-0000-4000-8000-0000000000e8', false) \g /dev/null
+do $$ begin perform public.practitioner_link('00000000-0000-4000-8000-0000000000c3', '00000000-0000-4000-8000-0000000000c6');
+  raise exception 'front desk added their own listing as a doctor'; exception when insufficient_privilege then raise notice 'ok: front desk cannot make a listing they run one of the clinic''s doctors'; end $$;
+do $$ begin perform public.set_listing_kind('00000000-0000-4000-8000-0000000000c3', null);
+  raise exception 'staff changed the kind'; exception when insufficient_privilege then raise notice 'ok: staff cannot say what kind the clinic is'; end $$;
+-- The clinic's owner adds it, the listing's owner accepts: a doctor there, as before.
+select set_config('test.uid', '00000000-0000-4000-8000-0000000000e1', false) \g /dev/null
+select public.practitioner_link(:CS, :MINE) \g /dev/null
+select set_config('test.uid', '00000000-0000-4000-8000-0000000000e8', false) \g /dev/null
+select public.practitioner_update_link(:CS, :MINE, true, null) \g /dev/null
+reset role;
+select 'an owner of the clinic can add it, and its owner accepts' as check,
+  (select status = 'active' from public.clinic_practitioners where clinic_id = :CS and practitioner_id = :MINE) as ok;
+set role authenticated;
+select set_config('test.uid', '00000000-0000-4000-8000-0000000000e1', false) \g /dev/null
+select public.team_remove_member(:CS, '00000000-0000-4000-8000-0000000000e8') \g /dev/null
+reset role;
+select 'removed from the team, the listing they alone run is no longer one of its doctors' as check,
+  not exists (select 1 from public.clinic_practitioners where clinic_id = :CS and practitioner_id = :MINE) as ok;
+select 'the clinic''s other doctors stay' as check,
+  exists (select 1 from public.clinic_practitioners where clinic_id = :CS and practitioner_id = :ROSA) as ok;
+-- Again, sharing the listing with a co-owner first (a second account of theirs): the link still goes.
+insert into public.provider_owners (provider_id, user_id, role) values
+  (:CS, '00000000-0000-4000-8000-0000000000e8', 'staff'),
+  (:MINE, '00000000-0000-4000-8000-0000000000e5', 'owner');
+insert into public.clinic_practitioners (clinic_id, practitioner_id, status, managed) values (:CS, :MINE, 'active', false);
+set role authenticated;
+select set_config('test.uid', '00000000-0000-4000-8000-0000000000e1', false) \g /dev/null
+select public.team_remove_member(:CS, '00000000-0000-4000-8000-0000000000e8') \g /dev/null
+reset role;
+select 'a co-owner on their listing doesn''t keep it one of the clinic''s doctors after they go' as check,
+  not exists (select 1 from public.clinic_practitioners where clinic_id = :CS and practitioner_id = :MINE) as ok;
+-- Naming someone who isn't on the team changes nothing: Rosa's listing has an owner who never joined.
+insert into public.provider_owners (provider_id, user_id, role) values (:ROSA, '00000000-0000-4000-8000-0000000000e6', 'owner');
+set role authenticated;
+select set_config('test.uid', '00000000-0000-4000-8000-0000000000e1', false) \g /dev/null
+select public.team_remove_member(:CS, '00000000-0000-4000-8000-0000000000e6') \g /dev/null
+reset role;
+select 'removing someone who isn''t on the team leaves their listings as the clinic''s doctors' as check,
+  exists (select 1 from public.clinic_practitioners where clinic_id = :CS and practitioner_id = :ROSA and status = 'active') as ok;

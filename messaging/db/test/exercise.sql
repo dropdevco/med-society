@@ -1,0 +1,2728 @@
+-- Access rules, run as the API role against the invented seed. Each check prints
+-- "label | t"; run.sh fails on any "| f" and on any refusal that did not happen.
+-- The people and IDs are listed at the top of seed.sql. One conversation per patient and
+-- listing, the care team inside it (ADR 0020); every doctor at a clinic reads and answers
+-- every patient there (ADR 0022).
+\set ON_ERROR_STOP 1
+\pset tuples_only on
+\pset format unaligned
+\pset fieldsep ' | '
+
+-- "This person has just written here" (mentioning these listings), for tests that queue an
+-- alert: queue_alert() tells only of a message its caller just wrote. Written as the owner,
+-- so the test's own rules don't stand in the way; the writer is whoever the test is acting as.
+create function pg_temp.wrote(conv uuid, mentioned uuid[] default '{}') returns void
+language sql security definer as $$
+    insert into messaging.messages (conversation_id, sender_user_id, sender_side, body, mentions)
+    select c.id, current_setting('app.user_id')::uuid,
+           case when c.patient_user_id = current_setting('app.user_id')::uuid then 'patient' else 'clinic' end,
+           'written for an alert test', mentioned
+      from messaging.conversations c where c.id = conv;
+$$;
+grant execute on function pg_temp.wrote(uuid, uuid[]) to messaging_app;
+
+set role messaging_app;
+
+-- Expect a permission, row-level security, check or uniqueness refusal; anything else stops the run.
+create or replace function pg_temp.refused(label text, stmt text) returns void language plpgsql as $$
+begin
+    execute stmt;
+    raise exception 'NOT REFUSED: %', label;
+exception
+    when insufficient_privilege or check_violation or unique_violation then raise notice 'ok %', label;
+    when others then
+        if sqlerrm like '%row-level security%' then raise notice 'ok %', label;
+        else raise; end if;
+end $$;
+
+-- Expect a refusal with one named SQLSTATE (for example 22023, "too late").
+create or replace function pg_temp.refused_with(label text, stmt text, state text) returns void language plpgsql as $$
+begin
+    execute stmt;
+    raise exception 'NOT REFUSED: %', label;
+exception
+    when others then
+        if sqlstate = state then raise notice 'ok %', label;
+        else raise; end if;
+end $$;
+
+-- The request context the API sets, for the rest of the transaction. app.doctor_clinics is
+-- worked out from the links, as the API does (messaging/api/src/db.ts doctorClinics()).
+create or replace function pg_temp.act_as(who text, providers text default '', links text default '')
+returns void language sql as $$
+    select set_config('app.user_id', who, true),
+           set_config('app.provider_ids', providers, true),
+           set_config('app.doctor_links', links, true),
+           set_config('app.doctor_clinics', coalesce((
+               select '{' || string_agg(distinct split_part(l, ':', 1), ',') || '}'
+                 from unnest(nullif(links, '')::text[]) l
+                where split_part(l, ':', 1) <> split_part(l, ':', 2)), ''), true);
+$$;
+
+-- The seed's alert contacts have random IDs: look them up once, as the owner, for the sections below.
+reset role;
+select id as c_phone from messaging.alert_contacts where owner_kind = 'listing' and owner_id = 'c1000000-0000-4000-8000-000000000001' and channel = 'phone' \gset
+select id as c_mail  from messaging.alert_contacts where owner_kind = 'listing' and owner_id = 'c1000000-0000-4000-8000-000000000001' and channel = 'email' \gset
+select id as c_ana   from messaging.alert_contacts where owner_kind = 'patient' and owner_id = 'b1000000-0000-4000-8000-000000000001' \gset
+set role messaging_app;
+
+-- ============================================================ nobody signed in
+begin;
+select 'anonymous sees no conversations', count(*) = 0 from messaging.conversations;
+select 'anonymous sees no messages', count(*) = 0 from messaging.messages;
+select 'anonymous sees no care teams', count(*) = 0 from messaging.care_team;
+select 'anonymous sees no summaries', count(*) = 0 from messaging.patient_summaries;
+select 'anonymous sees no conversation events', count(*) = 0 from messaging.conversation_events;
+select 'anonymous sees no read markers', count(*) = 0 from messaging.read_markers;
+select 'anonymous sees no alerts or alert contacts', (select count(*) from messaging.alerts) + (select count(*) from messaging.alert_contacts) = 0;
+select 'anonymous sees no consents', count(*) = 0 from messaging.consents;
+select pg_temp.refused('anonymous cannot add a doctor', $q$select messaging.add_doctor('a0000000-0000-4000-8000-000000000001', 'd1000000-0000-4000-8000-000000000002')$q$);
+select pg_temp.refused('anonymous cannot remove a doctor', $q$select messaging.remove_doctor('a0000000-0000-4000-8000-000000000001', 'd1000000-0000-4000-8000-000000000001')$q$);
+select pg_temp.refused_with('anonymous cannot close a conversation', $q$select messaging.set_conversation_status('a0000000-0000-4000-8000-000000000001', 'closed', 'finished')$q$, '42501');
+select pg_temp.refused_with('anonymous cannot reopen one', $q$select messaging.set_conversation_status('a0000000-0000-4000-8000-000000000001', 'open')$q$, '42501');
+select pg_temp.refused_with('anonymous is refused before any status is looked at', $q$select messaging.set_conversation_status('a0000000-0000-4000-8000-000000000001', 'archived')$q$, '42501');
+select pg_temp.refused_with('anonymous cannot flag a message', $q$select messaging.flag_message('9e000000-0000-4000-8000-000000000005', true)$q$, '42501');
+select pg_temp.refused_with('anonymous cannot clear a flag', $q$select messaging.flag_message('9e000000-0000-4000-8000-000000000005', false)$q$, '42501');
+select pg_temp.refused_with('anonymous cannot mark a contact as urgent', format($f$select messaging.set_contact_urgent(%L, true)$f$, :'c_phone'), '42501');
+select pg_temp.refused_with('anonymous cannot raise an urgent alert', $q$select messaging.queue_alert('a0000000-0000-4000-8000-000000000001', 'urgent')$q$, '42501');
+select 'anonymous sees no flag on any message', count(*) = 0 from messaging.messages where flagged_at is not null;
+select pg_temp.refused('anonymous cannot take a message back', $q$select messaging.take_back_message('9e000000-0000-4000-8000-000000000004')$q$);
+select pg_temp.refused('anonymous cannot queue an alert', $q$select messaging.queue_alert('a0000000-0000-4000-8000-000000000001', 'patient_wrote')$q$);
+select pg_temp.refused('anonymous cannot mark an alert sent', $q$select messaging.alert_sent('a0000000-0000-4000-8000-000000000001', null, false)$q$);
+select pg_temp.refused('anonymous cannot write a message',
+    $q$insert into messaging.messages (conversation_id, sender_user_id, sender_side, body)
+       values ('a0000000-0000-4000-8000-000000000001', 'b1000000-0000-4000-8000-000000000001', 'patient', 'x')$q$);
+select pg_temp.refused('anonymous cannot open a conversation',
+    $q$insert into messaging.conversations (provider_id, patient_user_id, patient_display_name, opened_by)
+       values ('c1000000-0000-4000-8000-000000000002', 'b1000000-0000-4000-8000-000000000001', 'x', 'b1000000-0000-4000-8000-000000000001')$q$);
+select pg_temp.refused('anonymous cannot write to the audit log',
+    $q$insert into messaging.audit_log (actor_user_id, action) values ('b1000000-0000-4000-8000-000000000001', 'conversation.list')$q$);
+rollback;
+
+-- ============================================================ patient Ana
+begin;
+select pg_temp.act_as('b1000000-0000-4000-8000-000000000001') \g /dev/null
+select 'Ana sees her 2 conversations (Juárez, Tijuana)', count(*) = 2 from messaging.conversations;
+select 'Ana does not see Luis''s conversations',
+       count(*) = 0 from messaging.conversations where patient_user_id = 'b1000000-0000-4000-8000-000000000002';
+select 'Ana reads 7 messages: all of hers but the team note', count(*) = 7 from messaging.messages;
+select 'Ana never sees the team note', count(*) = 0 from messaging.messages where id = '9e000000-0000-4000-8000-000000000010';
+select 'Ana sees no team note at all', count(*) = 0 from messaging.messages where team_only;
+select 'Ana sees who wrote: Front desk twice, Dr. López once',
+       count(*) filter (where sender_side = 'clinic' and sender_practitioner_id is null) = 2
+       and count(*) filter (where sender_practitioner_id = 'd1000000-0000-4000-8000-000000000001') = 1
+  from messaging.messages;
+select 'Ana sees her care team: Dr. López', count(*) = 1 and bool_and(practitioner_id = 'd1000000-0000-4000-8000-000000000001' and removed_at is null) from messaging.care_team;
+select 'Ana sees her whole summary, assessment included (6)', count(*) = 6 from messaging.summary_entries;
+select 'Ana sees that Dr. López checked her allergy', count(*) = 1 from messaging.summary_entry_checks;
+select 'Ana sees Dr. López was added', count(*) = 1 from messaging.conversation_events where kind = 'connected' and practitioner_id = 'd1000000-0000-4000-8000-000000000001';
+-- Writing: in the one conversation, to the front desk (no mention) or to a doctor on her care team.
+insert into messaging.messages (conversation_id, sender_user_id, sender_side, body, mentions)
+    values ('a0000000-0000-4000-8000-000000000001', 'b1000000-0000-4000-8000-000000000001', 'patient', 'Thank you, doctor. (test)', '{d1000000-0000-4000-8000-000000000001}');
+select 'Ana writes in her conversation and mentions Dr. López', true;
+insert into messaging.messages (conversation_id, sender_user_id, sender_side, body, mentions)
+    values ('a0000000-0000-4000-8000-000000000001', 'b1000000-0000-4000-8000-000000000001', 'patient', 'And a question for the front desk. (test)', '{c1000000-0000-4000-8000-000000000001}');
+select 'Ana mentions the front desk (the listing itself)', true;
+select 'sending moves last_message_at and last_patient_message_at',
+       last_message_at > now() - interval '1 minute' and last_patient_message_at > now() - interval '1 minute'
+  from messaging.conversations where id = 'a0000000-0000-4000-8000-000000000001';
+select 'her message leaves the conversation needing a reply', needs_response from messaging.conversations where id = 'a0000000-0000-4000-8000-000000000001';
+-- Retries and two messages at once.
+insert into messaging.messages (conversation_id, sender_user_id, sender_side, body, client_id)
+    values ('a0000000-0000-4000-8000-000000000002', 'b1000000-0000-4000-8000-000000000001', 'patient', 'First (test)', '0c000000-0000-4000-8000-000000000001');
+insert into messaging.messages (conversation_id, sender_user_id, sender_side, body, client_id)
+    values ('a0000000-0000-4000-8000-000000000002', 'b1000000-0000-4000-8000-000000000001', 'patient', 'First (test)', '0c000000-0000-4000-8000-000000000001')
+    on conflict (sender_user_id, client_id) do nothing;
+select 'a retried send is stored once', count(*) = 1 from messaging.messages where client_id = '0c000000-0000-4000-8000-000000000001';
+insert into messaging.messages (conversation_id, sender_user_id, sender_side, body)
+    values ('a0000000-0000-4000-8000-000000000002', 'b1000000-0000-4000-8000-000000000001', 'patient', 'Second (test)');
+select 'two messages at the same moment keep their order',
+       (array_agg(body order by seq))[1:2] = array['First (test)', 'Second (test)']
+       and min(created_at) = max(created_at)
+  from messaging.messages where conversation_id = 'a0000000-0000-4000-8000-000000000002' and created_at = now();
+-- One conversation per patient and listing.
+insert into messaging.conversations (provider_id, patient_user_id, patient_display_name, opened_by)
+    values ('d1000000-0000-4000-8000-000000000003', 'b1000000-0000-4000-8000-000000000001', 'Ana Prueba', 'b1000000-0000-4000-8000-000000000001');
+select 'Ana opens a conversation with a new listing', true;
+select 'now she has 3', count(*) = 3 from messaging.conversations;
+insert into messaging.conversations (provider_id, patient_user_id, patient_display_name, opened_by)
+    values ('c1000000-0000-4000-8000-000000000001', 'b1000000-0000-4000-8000-000000000001', 'Ana Prueba', 'b1000000-0000-4000-8000-000000000001')
+    on conflict do nothing;
+select 'no second conversation with the same clinic',
+       count(*) = 1 from messaging.conversations where provider_id = 'c1000000-0000-4000-8000-000000000001' and patient_user_id = 'b1000000-0000-4000-8000-000000000001';
+select pg_temp.refused('a second conversation with the same listing is refused',
+    $q$insert into messaging.conversations (provider_id, patient_user_id, patient_display_name, opened_by)
+       values ('c1000000-0000-4000-8000-000000000001', 'b1000000-0000-4000-8000-000000000001', 'Ana again', 'b1000000-0000-4000-8000-000000000001')$q$);
+update messaging.conversations set patient_display_name = 'Ana P.' where id = 'a0000000-0000-4000-8000-000000000001';
+select 'Ana changes her display name', patient_display_name = 'Ana P.' from messaging.conversations where id = 'a0000000-0000-4000-8000-000000000001';
+select pg_temp.refused('Ana cannot open a conversation for someone else',
+    $q$insert into messaging.conversations (provider_id, patient_user_id, patient_display_name, opened_by)
+       values ('c1000000-0000-4000-8000-000000000002', 'b1000000-0000-4000-8000-000000000002', 'x', 'b1000000-0000-4000-8000-000000000001')$q$);
+select pg_temp.refused('Ana cannot open one in someone else''s name',
+    $q$insert into messaging.conversations (provider_id, patient_user_id, patient_display_name, opened_by)
+       values ('d1000000-0000-4000-8000-000000000002', 'b1000000-0000-4000-8000-000000000001', 'x', 'b1000000-0000-4000-8000-000000000002')$q$);
+-- Who may add, remove, close and reopen.
+select pg_temp.refused('Ana cannot add a doctor', $q$select messaging.add_doctor('a0000000-0000-4000-8000-000000000001', 'd1000000-0000-4000-8000-000000000002')$q$);
+select pg_temp.refused('Ana cannot remove Dr. López', $q$select messaging.remove_doctor('a0000000-0000-4000-8000-000000000001', 'd1000000-0000-4000-8000-000000000001')$q$);
+select pg_temp.refused_with('Ana cannot close the conversation', $q$select messaging.set_conversation_status('a0000000-0000-4000-8000-000000000001', 'closed', 'finished')$q$, '42501');
+select pg_temp.refused_with('Ana cannot reopen it', $q$select messaging.set_conversation_status('a0000000-0000-4000-8000-000000000001', 'open')$q$, '42501');
+select pg_temp.refused_with('Ana is refused for who she is, before the status is looked at', $q$select messaging.set_conversation_status('a0000000-0000-4000-8000-000000000001', 'closed')$q$, '42501');
+select pg_temp.refused('Ana cannot change a status column directly',
+    $q$update messaging.conversations set status = 'closed', close_reason = 'finished' where id = 'a0000000-0000-4000-8000-000000000001'$q$);
+select pg_temp.refused('Ana cannot set a close reason directly',
+    $q$update messaging.conversations set close_reason = 'finished' where id = 'a0000000-0000-4000-8000-000000000001'$q$);
+select pg_temp.refused_with('Ana cannot flag her own message as urgent', $q$select messaging.flag_message('9e000000-0000-4000-8000-000000000005', true)$q$, '42501');
+select pg_temp.refused_with('Ana cannot clear a flag', $q$select messaging.flag_message('9e000000-0000-4000-8000-000000000005', false)$q$, '42501');
+select pg_temp.refused('Ana cannot set a flag straight into the table',
+    $q$update messaging.messages set flagged_at = now(), flagged_by = 'b1000000-0000-4000-8000-000000000001' where id = '9e000000-0000-4000-8000-000000000005'$q$);
+select pg_temp.refused_with('Ana cannot mark a clinic contact as urgent', format($f$select messaging.set_contact_urgent(%L, true)$f$, :'c_phone'), '42501');
+select pg_temp.refused_with('nor her own e-mail', format($f$select messaging.set_contact_urgent(%L, true)$f$, :'c_ana'), '42501');
+select pg_temp.refused('Ana cannot set an urgent mark straight into the table', $q$update messaging.alert_contacts set urgent = true$q$);
+select pg_temp.refused_with('Ana cannot raise an urgent alert', $q$select messaging.queue_alert('a0000000-0000-4000-8000-000000000001', 'urgent')$q$, '42501');
+select pg_temp.refused('Ana cannot write an urgent alert herself',
+    $q$insert into messaging.alerts (conversation_id, provider_id, recipient_kind, recipient_id, reason, channel, destination, source)
+       values ('a0000000-0000-4000-8000-000000000002', 'c1000000-0000-4000-8000-000000000002', 'listing', 'c1000000-0000-4000-8000-000000000002', 'urgent', 'phone', '+12025550000', 'settings')$q$);
+select pg_temp.refused('Ana cannot delete a conversation', $q$delete from messaging.conversations where id = 'a0000000-0000-4000-8000-000000000001'$q$);
+select pg_temp.refused('nobody writes the care team directly',
+    $q$insert into messaging.care_team (conversation_id, practitioner_id, added_by) values ('a0000000-0000-4000-8000-000000000001', 'd1000000-0000-4000-8000-000000000002', 'b1000000-0000-4000-8000-000000000001')$q$);
+select pg_temp.refused('nobody changes the care team directly',
+    $q$update messaging.care_team set removed_at = now(), removed_by = 'b1000000-0000-4000-8000-000000000001'$q$);
+select pg_temp.refused('nobody deletes from the care team', $q$delete from messaging.care_team$q$);
+select pg_temp.refused('nobody writes conversation events directly',
+    $q$insert into messaging.conversation_events (conversation_id, kind, actor_user_id) values ('a0000000-0000-4000-8000-000000000001', 'closed', 'b1000000-0000-4000-8000-000000000001')$q$);
+select pg_temp.refused('nobody writes a flag event directly',
+    $q$insert into messaging.conversation_events (conversation_id, kind, actor_user_id, message_id) values ('a0000000-0000-4000-8000-000000000001', 'flagged', 'b1000000-0000-4000-8000-000000000001', '9e000000-0000-4000-8000-000000000005')$q$);
+-- What she may write.
+select pg_temp.refused('Ana cannot write as the clinic',
+    $q$insert into messaging.messages (conversation_id, sender_user_id, sender_side, body)
+       values ('a0000000-0000-4000-8000-000000000001', 'b1000000-0000-4000-8000-000000000001', 'clinic', 'x')$q$);
+select pg_temp.refused('Ana cannot write a team note',
+    $q$insert into messaging.messages (conversation_id, sender_user_id, sender_side, body, team_only)
+       values ('a0000000-0000-4000-8000-000000000001', 'b1000000-0000-4000-8000-000000000001', 'patient', 'x', true)$q$);
+select pg_temp.refused('Ana cannot sign a message as Dr. López',
+    $q$insert into messaging.messages (conversation_id, sender_user_id, sender_side, body, sender_practitioner_id)
+       values ('a0000000-0000-4000-8000-000000000001', 'b1000000-0000-4000-8000-000000000001', 'patient', 'x', 'd1000000-0000-4000-8000-000000000001')$q$);
+select pg_temp.refused('Ana cannot write under another user id',
+    $q$insert into messaging.messages (conversation_id, sender_user_id, sender_side, body)
+       values ('a0000000-0000-4000-8000-000000000001', 'b1000000-0000-4000-8000-000000000002', 'patient', 'x')$q$);
+select pg_temp.refused('Ana cannot write into Luis''s conversation',
+    $q$insert into messaging.messages (conversation_id, sender_user_id, sender_side, body)
+       values ('a0000000-0000-4000-8000-000000000003', 'b1000000-0000-4000-8000-000000000001', 'patient', 'x')$q$);
+select pg_temp.refused('Ana cannot mention Dra. Ruiz, who is not on her care team',
+    $q$insert into messaging.messages (conversation_id, sender_user_id, sender_side, body, mentions)
+       values ('a0000000-0000-4000-8000-000000000001', 'b1000000-0000-4000-8000-000000000001', 'patient', 'x', '{d1000000-0000-4000-8000-000000000002}')$q$);
+select pg_temp.refused('Ana cannot mention someone who is not in the conversation at all',
+    $q$insert into messaging.messages (conversation_id, sender_user_id, sender_side, body, mentions)
+       values ('a0000000-0000-4000-8000-000000000001', 'b1000000-0000-4000-8000-000000000001', 'patient', 'x', '{99999999-0000-4000-8000-000000000009}')$q$);
+select pg_temp.refused('Ana cannot mention the Tijuana listing in a Juárez conversation',
+    $q$insert into messaging.messages (conversation_id, sender_user_id, sender_side, body, mentions)
+       values ('a0000000-0000-4000-8000-000000000001', 'b1000000-0000-4000-8000-000000000001', 'patient', 'x', '{c1000000-0000-4000-8000-000000000002}')$q$);
+select pg_temp.refused('a mention list holds no empty value',
+    $q$insert into messaging.messages (conversation_id, sender_user_id, sender_side, body, mentions)
+       values ('a0000000-0000-4000-8000-000000000001', 'b1000000-0000-4000-8000-000000000001', 'patient', 'x', array[null]::uuid[])$q$);
+select pg_temp.refused('nobody inserts a message with no body',
+    $q$insert into messaging.messages (conversation_id, sender_user_id, sender_side, body)
+       values ('a0000000-0000-4000-8000-000000000001', 'b1000000-0000-4000-8000-000000000001', 'patient', null)$q$);
+select pg_temp.refused('nobody inserts a message already taken back (no body)',
+    $q$insert into messaging.messages (conversation_id, sender_user_id, sender_side, body, taken_back_at)
+       values ('a0000000-0000-4000-8000-000000000001', 'b1000000-0000-4000-8000-000000000001', 'patient', null, now())$q$);
+select pg_temp.refused('nobody inserts a message already taken back (with a body)',
+    $q$insert into messaging.messages (conversation_id, sender_user_id, sender_side, body, taken_back_at)
+       values ('a0000000-0000-4000-8000-000000000001', 'b1000000-0000-4000-8000-000000000001', 'patient', 'x', now())$q$);
+select pg_temp.refused('nobody writes an empty message',
+    $q$insert into messaging.messages (conversation_id, sender_user_id, sender_side, body)
+       values ('a0000000-0000-4000-8000-000000000001', 'b1000000-0000-4000-8000-000000000001', 'patient', '   ')$q$);
+select pg_temp.refused('nobody edits a message', $q$update messaging.messages set body = 'changed'$q$);
+select pg_temp.refused('nobody deletes a message', $q$delete from messaging.messages$q$);
+-- The summary is the clinic's to write: she reads it and cannot add to it, under any role.
+select pg_temp.refused('Ana cannot add to her own summary',
+    $q$insert into messaging.summary_entries (summary_id, section, body, author_user_id, author_role)
+       values ('5a000000-0000-4000-8000-000000000001', 'medication', 'Metformin 500 mg (test)', 'b1000000-0000-4000-8000-000000000001', 'patient')$q$);
+select pg_temp.refused('Ana cannot add to her summary as if she were a doctor',
+    $q$insert into messaging.summary_entries (summary_id, section, body, author_user_id, author_role)
+       values ('5a000000-0000-4000-8000-000000000001', 'medication', 'Metformin 500 mg (test)', 'b1000000-0000-4000-8000-000000000001', 'doctor')$q$);
+select pg_temp.refused('Ana cannot start a summary at a clinic',
+    $q$insert into messaging.patient_summaries (provider_id, patient_user_id) values ('c1000000-0000-4000-8000-000000000002', 'b1000000-0000-4000-8000-000000000001')$q$);
+select pg_temp.refused('Ana cannot write as the front desk',
+    $q$insert into messaging.summary_entries (summary_id, section, body, author_user_id, author_role)
+       values ('5a000000-0000-4000-8000-000000000001', 'symptom', 'x', 'b1000000-0000-4000-8000-000000000001', 'front_desk')$q$);
+select pg_temp.refused('Ana cannot write an assessment',
+    $q$insert into messaging.summary_entries (summary_id, section, body, author_user_id, author_role)
+       values ('5a000000-0000-4000-8000-000000000001', 'assessment', 'x', 'b1000000-0000-4000-8000-000000000001', 'patient')$q$);
+select pg_temp.refused('Ana cannot correct Dr. López''s assessment',
+    $q$insert into messaging.summary_entries (summary_id, section, kind, author_user_id, author_role, replaces_id)
+       values ('5a000000-0000-4000-8000-000000000001', 'assessment', 'retraction', 'b1000000-0000-4000-8000-000000000001', 'patient', '5e000000-0000-4000-8000-000000000005')$q$);
+select pg_temp.refused('Ana cannot check an entry',
+    $q$insert into messaging.summary_entry_checks (entry_id, doctor_user_id) values ('5e000000-0000-4000-8000-000000000002', 'b1000000-0000-4000-8000-000000000001')$q$);
+select pg_temp.refused('nobody edits a summary entry', $q$update messaging.summary_entries set body = 'changed'$q$);
+select pg_temp.refused('nobody deletes a summary entry', $q$delete from messaging.summary_entries$q$);
+-- The clinic's alerts and contacts are not hers.
+select 'Ana sees only her own alert e-mail', count(*) = 1 and bool_and(owner_kind = 'patient') from messaging.alert_contacts;
+select 'Ana sees no alerts about the clinic', count(*) = 0 from messaging.alerts;
+rollback;
+
+-- ============================================================ patient Luis, and Dra. Soto's own listing
+begin;
+select pg_temp.act_as('b1000000-0000-4000-8000-000000000002') \g /dev/null
+select 'Luis sees his 2 conversations (Juárez, Dra. Soto)', count(*) = 2 from messaging.conversations;
+select 'Luis reads his 2 messages and none of Ana''s', count(*) = 2 from messaging.messages;
+select 'Luis sees no care team in his conversations', count(*) = 0 from messaging.care_team;
+select 'Luis does not see Ana''s summary', count(*) = 0 from messaging.patient_summaries;
+select pg_temp.refused('Luis cannot write into Ana''s conversation',
+    $q$insert into messaging.messages (conversation_id, sender_user_id, sender_side, body)
+       values ('a0000000-0000-4000-8000-000000000001', 'b1000000-0000-4000-8000-000000000002', 'patient', 'x')$q$);
+select pg_temp.refused('Luis cannot mention Dr. López in a conversation where he is not on the care team',
+    $q$insert into messaging.messages (conversation_id, sender_user_id, sender_side, body, mentions)
+       values ('a0000000-0000-4000-8000-000000000003', 'b1000000-0000-4000-8000-000000000002', 'patient', 'x', '{d1000000-0000-4000-8000-000000000001}')$q$);
+insert into messaging.messages (conversation_id, sender_user_id, sender_side, body, mentions)
+    values ('a0000000-0000-4000-8000-000000000005', 'b1000000-0000-4000-8000-000000000002', 'patient', 'Thank you. (test)', '{d1000000-0000-4000-8000-000000000003}');
+select 'on a doctor''s own listing Luis can mention the doctor (the listing itself)', true;
+rollback;
+
+-- ============================================================ Juárez front desk
+begin;
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000001', '{c1000000-0000-4000-8000-000000000001}') \g /dev/null
+select 'front desk sees its 2 Juárez conversations (Ana, Luis)', count(*) = 2 from messaging.conversations;
+select 'front desk sees nothing from Tijuana',
+       count(*) = 0 from messaging.conversations where provider_id = 'c1000000-0000-4000-8000-000000000002';
+select 'front desk sees nothing of Dra. Soto''s own listing',
+       count(*) = 0 from messaging.conversations where provider_id = 'd1000000-0000-4000-8000-000000000003';
+select 'front desk reads all 8 messages, team note included', count(*) = 8 from messaging.messages;
+select 'front desk reads the team note', count(*) = 1 from messaging.messages where id = '9e000000-0000-4000-8000-000000000010';
+select 'front desk reads what Dr. López wrote', count(*) = 1 from messaging.messages where id = '9e000000-0000-4000-8000-000000000004';
+select 'front desk sees the care team', count(*) = 1 from messaging.care_team;
+select 'front desk sees who added Dr. López',
+       count(*) = 1 from messaging.conversation_events where kind = 'connected' and practitioner_id = 'd1000000-0000-4000-8000-000000000001' and actor_user_id = 'f1000000-0000-4000-8000-000000000001';
+select 'front desk sees Ana''s summary without the assessment (5)', count(*) = 5 from messaging.summary_entries;
+select 'front desk''s inbox: both Ana and Luis wait for a reply',
+       array_agg(id order by id) = array['a0000000-0000-4000-8000-000000000001'::uuid, 'a0000000-0000-4000-8000-000000000003'::uuid]
+  from messaging.conversations where needs_response;
+-- Answering as the front desk.
+insert into messaging.messages (conversation_id, sender_user_id, sender_side, body, sender_name)
+    values ('a0000000-0000-4000-8000-000000000003', 'f1000000-0000-4000-8000-000000000001', 'clinic', 'Yes, until 13:00. (test)', 'Sofía Demo');
+select 'front desk answers, and Luis''s conversation needs no reply', not needs_response from messaging.conversations where id = 'a0000000-0000-4000-8000-000000000003';
+-- A team note changes nothing the patient could see.
+select last_message_at as lm0 from messaging.conversations where id = 'a0000000-0000-4000-8000-000000000001' \gset
+insert into messaging.messages (conversation_id, sender_user_id, sender_side, body, team_only, mentions)
+    values ('a0000000-0000-4000-8000-000000000001', 'f1000000-0000-4000-8000-000000000001', 'clinic', 'Please book radiology. (test team note)', true, '{d1000000-0000-4000-8000-000000000001}');
+select 'front desk writes a team note mentioning Dr. López', true;
+select 'a team note does not move the conversation or settle the reply Ana is owed',
+       last_message_at = :'lm0' and needs_response from messaging.conversations where id = 'a0000000-0000-4000-8000-000000000001';
+select pg_temp.act_as('b1000000-0000-4000-8000-000000000001') \g /dev/null
+select 'Ana does not see the front desk''s team note', count(*) = 0 from messaging.messages where body like '%test team note%';
+select 'nor any team note', count(*) = 0 from messaging.messages where team_only;
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000001', '{c1000000-0000-4000-8000-000000000001}') \g /dev/null
+select 'the front desk still sees it', count(*) = 1 from messaging.messages where body like '%test team note%';
+-- What the front desk may not write.
+select pg_temp.refused('front desk cannot write as Dr. López',
+    $q$insert into messaging.messages (conversation_id, sender_user_id, sender_side, body, sender_practitioner_id)
+       values ('a0000000-0000-4000-8000-000000000001', 'f1000000-0000-4000-8000-000000000001', 'clinic', 'x', 'd1000000-0000-4000-8000-000000000001')$q$);
+select pg_temp.refused('front desk cannot write as the listing''s own doctor (Clínica Juárez is not one)',
+    $q$insert into messaging.messages (conversation_id, sender_user_id, sender_side, body, sender_practitioner_id)
+       values ('a0000000-0000-4000-8000-000000000001', 'f1000000-0000-4000-8000-000000000001', 'clinic', 'x', 'c1000000-0000-4000-8000-000000000001')$q$);
+select pg_temp.refused('front desk cannot write as a doctor not on the care team',
+    $q$insert into messaging.messages (conversation_id, sender_user_id, sender_side, body, sender_practitioner_id)
+       values ('a0000000-0000-4000-8000-000000000001', 'f1000000-0000-4000-8000-000000000001', 'clinic', 'x', 'd1000000-0000-4000-8000-000000000002')$q$);
+select pg_temp.refused('front desk cannot write as the patient',
+    $q$insert into messaging.messages (conversation_id, sender_user_id, sender_side, body)
+       values ('a0000000-0000-4000-8000-000000000003', 'f1000000-0000-4000-8000-000000000001', 'patient', 'x')$q$);
+select pg_temp.refused('front desk cannot write under another user id',
+    $q$insert into messaging.messages (conversation_id, sender_user_id, sender_side, body)
+       values ('a0000000-0000-4000-8000-000000000003', 'f1000000-0000-4000-8000-000000000002', 'clinic', 'x')$q$);
+select pg_temp.refused('front desk cannot reply at Tijuana',
+    $q$insert into messaging.messages (conversation_id, sender_user_id, sender_side, body)
+       values ('a0000000-0000-4000-8000-000000000002', 'f1000000-0000-4000-8000-000000000001', 'clinic', 'x')$q$);
+select pg_temp.refused('front desk cannot mention a doctor who is not on the care team',
+    $q$insert into messaging.messages (conversation_id, sender_user_id, sender_side, body, mentions)
+       values ('a0000000-0000-4000-8000-000000000001', 'f1000000-0000-4000-8000-000000000001', 'clinic', 'x', '{d1000000-0000-4000-8000-000000000002}')$q$);
+select pg_temp.refused('front desk cannot mention the Tijuana listing',
+    $q$insert into messaging.messages (conversation_id, sender_user_id, sender_side, body, mentions)
+       values ('a0000000-0000-4000-8000-000000000001', 'f1000000-0000-4000-8000-000000000001', 'clinic', 'x', '{c1000000-0000-4000-8000-000000000002}')$q$);
+select pg_temp.refused('front desk cannot open a conversation as a patient',
+    $q$insert into messaging.conversations (provider_id, patient_user_id, patient_display_name, opened_by)
+       values ('c1000000-0000-4000-8000-000000000001', 'b1000000-0000-4000-8000-000000000003', 'x', 'f1000000-0000-4000-8000-000000000001')$q$);
+update messaging.conversations set patient_display_name = 'x' where id = 'a0000000-0000-4000-8000-000000000003';
+select 'the clinic cannot rename the patient', patient_display_name = 'Luis Ejemplo' from messaging.conversations where id = 'a0000000-0000-4000-8000-000000000003';
+-- Adding a doctor.
+select 'front desk adds Dra. Ruiz to Luis', messaging.add_doctor('a0000000-0000-4000-8000-000000000003', 'd1000000-0000-4000-8000-000000000002') = 'added';
+select 'adding her again changes nothing', messaging.add_doctor('a0000000-0000-4000-8000-000000000003', 'd1000000-0000-4000-8000-000000000002') = 'already';
+select 'one event, naming the doctor and who added her',
+       count(*) = 1 and bool_and(practitioner_id = 'd1000000-0000-4000-8000-000000000002' and actor_user_id = 'f1000000-0000-4000-8000-000000000001' and not by_doctor)
+  from messaging.conversation_events where conversation_id = 'a0000000-0000-4000-8000-000000000003' and kind = 'connected';
+select 'she is on Luis''s care team', count(*) = 1 and bool_and(added_by = 'f1000000-0000-4000-8000-000000000001' and removed_at is null)
+  from messaging.care_team where conversation_id = 'a0000000-0000-4000-8000-000000000003' and practitioner_id = 'd1000000-0000-4000-8000-000000000002';
+select 'adding a doctor does not touch whose turn it is', not needs_response from messaging.conversations where id = 'a0000000-0000-4000-8000-000000000003';
+select pg_temp.refused('front desk cannot add the listing itself', $q$select messaging.add_doctor('a0000000-0000-4000-8000-000000000001', 'c1000000-0000-4000-8000-000000000001')$q$);
+select pg_temp.refused('front desk cannot add nobody', $q$select messaging.add_doctor('a0000000-0000-4000-8000-000000000001', null)$q$);
+select pg_temp.refused('front desk cannot add a doctor at Tijuana', $q$select messaging.add_doctor('a0000000-0000-4000-8000-000000000002', 'd1000000-0000-4000-8000-000000000002')$q$);
+select pg_temp.refused('front desk cannot add to a conversation that does not exist',
+    $q$select messaging.add_doctor('a0000000-0000-4000-8000-0000000000ee', 'd1000000-0000-4000-8000-000000000002')$q$);
+select pg_temp.refused('front desk cannot remove a doctor who was never on the care team', $q$select messaging.remove_doctor('a0000000-0000-4000-8000-000000000001', 'd1000000-0000-4000-8000-000000000002')$q$);
+select pg_temp.refused('front desk cannot remove a doctor at Tijuana', $q$select messaging.remove_doctor('a0000000-0000-4000-8000-000000000002', 'd1000000-0000-4000-8000-000000000001')$q$);
+select pg_temp.refused_with('front desk cannot close at Tijuana', $q$select messaging.set_conversation_status('a0000000-0000-4000-8000-000000000002', 'closed', 'finished')$q$, '42501');
+select pg_temp.refused_with('front desk cannot reopen at Tijuana', $q$select messaging.set_conversation_status('a0000000-0000-4000-8000-000000000002', 'open')$q$, '42501');
+select pg_temp.refused_with('front desk cannot set a status that does not exist', $q$select messaging.set_conversation_status('a0000000-0000-4000-8000-000000000003', 'deleted')$q$, '22023');
+select pg_temp.refused_with('front desk cannot flag a message at Tijuana', $q$select messaging.flag_message('9e000000-0000-4000-8000-000000000006', true)$q$, '42501');
+-- A doctor added without a link to the clinic sees nothing: the database guarantees that much.
+select 'front desk adds Dra. Soto, who has no link to this clinic', messaging.add_doctor('a0000000-0000-4000-8000-000000000003', 'd1000000-0000-4000-8000-000000000003') = 'added';
+select pg_temp.act_as('e1000000-0000-4000-8000-000000000003', '{d1000000-0000-4000-8000-000000000003}', '{d1000000-0000-4000-8000-000000000003:d1000000-0000-4000-8000-000000000003}') \g /dev/null
+select 'Dra. Soto, without a link, still sees only her own conversation', count(*) = 1 and bool_and(provider_id = 'd1000000-0000-4000-8000-000000000003') from messaging.conversations;
+select 'and reads nothing of Luis''s Juárez messages', count(*) = 0 from messaging.messages where conversation_id = 'a0000000-0000-4000-8000-000000000003';
+rollback;
+
+-- ============================================================ Dr. López, a doctor at Juárez (on Ana's care team)
+-- Every doctor at a clinic reads and answers every patient there (ADR 0022); the care team
+-- says who is on a patient.
+begin;
+select pg_temp.act_as('e1000000-0000-4000-8000-000000000001', '', '{c1000000-0000-4000-8000-000000000001:d1000000-0000-4000-8000-000000000001}') \g /dev/null
+select 'Dr. López sees both Juárez conversations (Ana, Luis), nothing else', count(*) = 2 and bool_and(provider_id = 'c1000000-0000-4000-8000-000000000001') from messaging.conversations;
+select 'Dr. López reads all 8 Juárez messages, the team note included', count(*) = 8 from messaging.messages;
+select 'he reads what was said before he was added (Ana''s first message)',
+       count(*) = 2 from messaging.messages where id in ('9e000000-0000-4000-8000-000000000001', '9e000000-0000-4000-8000-000000000002');
+select 'he reads the team note', count(*) = 1 from messaging.messages where id = '9e000000-0000-4000-8000-000000000010';
+select 'he reads Luis''s message too, though he is not on Luis''s care team', count(*) = 1 from messaging.messages where conversation_id = 'a0000000-0000-4000-8000-000000000003';
+select 'Dr. López sees the care team and the conversations'' events', (select count(*) from messaging.care_team) = 1
+       and (select count(*) from messaging.conversation_events) = 1;
+select 'Dr. López sees Ana''s whole summary (6)', count(*) = 6 from messaging.summary_entries;
+select 'he sees nothing at Tijuana', count(*) = 0 from messaging.messages where conversation_id = 'a0000000-0000-4000-8000-000000000002';
+-- Answering under his own name.
+insert into messaging.messages (conversation_id, sender_user_id, sender_side, body, sender_practitioner_id, sender_name)
+    values ('a0000000-0000-4000-8000-000000000001', 'e1000000-0000-4000-8000-000000000001', 'clinic', 'Yes, same day. (test)', 'd1000000-0000-4000-8000-000000000001', 'Dr. Demo López');
+select 'Dr. López answers under his own name, and the conversation needs no reply',
+       not needs_response from messaging.conversations where id = 'a0000000-0000-4000-8000-000000000001';
+select 'writing where he is already on the care team adds nothing to it', count(*) = 1 from messaging.conversation_events where conversation_id = 'a0000000-0000-4000-8000-000000000001';
+insert into messaging.messages (conversation_id, sender_user_id, sender_side, body, sender_practitioner_id, team_only, mentions)
+    values ('a0000000-0000-4000-8000-000000000001', 'e1000000-0000-4000-8000-000000000001', 'clinic', 'Front desk: please book it. (test)', 'd1000000-0000-4000-8000-000000000001', true, '{c1000000-0000-4000-8000-000000000001}');
+select 'Dr. López writes a team note mentioning the front desk (the listing itself)', true;
+select pg_temp.refused('Dr. López cannot write as the front desk',
+    $q$insert into messaging.messages (conversation_id, sender_user_id, sender_side, body)
+       values ('a0000000-0000-4000-8000-000000000001', 'e1000000-0000-4000-8000-000000000001', 'clinic', 'x')$q$);
+select pg_temp.refused('Dr. López cannot write as the listing itself',
+    $q$insert into messaging.messages (conversation_id, sender_user_id, sender_side, body, sender_practitioner_id)
+       values ('a0000000-0000-4000-8000-000000000001', 'e1000000-0000-4000-8000-000000000001', 'clinic', 'x', 'c1000000-0000-4000-8000-000000000001')$q$);
+select pg_temp.refused('Dr. López cannot write as Dra. Ruiz',
+    $q$insert into messaging.messages (conversation_id, sender_user_id, sender_side, body, sender_practitioner_id)
+       values ('a0000000-0000-4000-8000-000000000001', 'e1000000-0000-4000-8000-000000000001', 'clinic', 'x', 'd1000000-0000-4000-8000-000000000002')$q$);
+select pg_temp.refused('Dr. López cannot write as a patient',
+    $q$insert into messaging.messages (conversation_id, sender_user_id, sender_side, body)
+       values ('a0000000-0000-4000-8000-000000000001', 'e1000000-0000-4000-8000-000000000001', 'patient', 'x')$q$);
+select pg_temp.refused('Dr. López cannot write at Tijuana',
+    $q$insert into messaging.messages (conversation_id, sender_user_id, sender_side, body, sender_practitioner_id)
+       values ('a0000000-0000-4000-8000-000000000002', 'e1000000-0000-4000-8000-000000000001', 'clinic', 'x', 'd1000000-0000-4000-8000-000000000001')$q$);
+select pg_temp.refused('Dr. López cannot mention Dra. Ruiz before she is on the care team',
+    $q$insert into messaging.messages (conversation_id, sender_user_id, sender_side, body, sender_practitioner_id, mentions)
+       values ('a0000000-0000-4000-8000-000000000001', 'e1000000-0000-4000-8000-000000000001', 'clinic', 'x', 'd1000000-0000-4000-8000-000000000001', '{d1000000-0000-4000-8000-000000000002}')$q$);
+-- Luis, whose care team he is not on: a team note there leaves it as it was; writing to Luis puts him on it.
+insert into messaging.messages (conversation_id, sender_user_id, sender_side, body, sender_practitioner_id, team_only)
+    values ('a0000000-0000-4000-8000-000000000003', 'e1000000-0000-4000-8000-000000000001', 'clinic', 'I can see him on Friday. (test team note)', 'd1000000-0000-4000-8000-000000000001', true);
+select 'a team note in Luis''s conversation does not put Dr. López on his care team',
+       count(*) = 0 from messaging.care_team where conversation_id = 'a0000000-0000-4000-8000-000000000003';
+insert into messaging.messages (conversation_id, sender_user_id, sender_side, body, sender_practitioner_id)
+    values ('a0000000-0000-4000-8000-000000000003', 'e1000000-0000-4000-8000-000000000001', 'clinic', 'Hi Luis, I am Dr. López. (test)', 'd1000000-0000-4000-8000-000000000001');
+select 'writing to Luis puts Dr. López on his care team, added by himself',
+       count(*) = 1 and bool_and(practitioner_id = 'd1000000-0000-4000-8000-000000000001' and added_by = 'e1000000-0000-4000-8000-000000000001' and removed_at is null)
+  from messaging.care_team where conversation_id = 'a0000000-0000-4000-8000-000000000003';
+select 'with one "connected" event, by him',
+       count(*) = 1 and bool_and(practitioner_id = 'd1000000-0000-4000-8000-000000000001' and actor_user_id = 'e1000000-0000-4000-8000-000000000001')
+  from messaging.conversation_events where conversation_id = 'a0000000-0000-4000-8000-000000000003' and kind = 'connected';
+insert into messaging.messages (conversation_id, sender_user_id, sender_side, body, sender_practitioner_id)
+    values ('a0000000-0000-4000-8000-000000000003', 'e1000000-0000-4000-8000-000000000001', 'clinic', 'Friday works. (test)', 'd1000000-0000-4000-8000-000000000001');
+select 'writing again adds no second event', count(*) = 1 from messaging.conversation_events where conversation_id = 'a0000000-0000-4000-8000-000000000003' and kind = 'connected';
+select 'Dr. López adds Dra. Ruiz to Luis''s conversation', messaging.add_doctor('a0000000-0000-4000-8000-000000000003', 'd1000000-0000-4000-8000-000000000002') = 'added';
+select messaging.set_conversation_status('a0000000-0000-4000-8000-000000000003', 'closed', 'finished') \g /dev/null
+select 'and closes it', status = 'closed' from messaging.conversations where id = 'a0000000-0000-4000-8000-000000000003';
+select pg_temp.refused('Dr. López cannot add the listing itself', $q$select messaging.add_doctor('a0000000-0000-4000-8000-000000000001', 'c1000000-0000-4000-8000-000000000001')$q$);
+select pg_temp.refused('Dr. López cannot add a doctor at Tijuana', $q$select messaging.add_doctor('a0000000-0000-4000-8000-000000000002', 'd1000000-0000-4000-8000-000000000002')$q$);
+select pg_temp.refused('Dr. López cannot remove a doctor who is not on the care team', $q$select messaging.remove_doctor('a0000000-0000-4000-8000-000000000001', 'd1000000-0000-4000-8000-000000000002')$q$);
+-- Doctor to doctor.
+select 'Dr. López adds Dra. Ruiz to Ana''s care team', messaging.add_doctor('a0000000-0000-4000-8000-000000000001', 'd1000000-0000-4000-8000-000000000002') = 'added';
+select 'the event names her and who added her',
+       count(*) = 1 and bool_and(practitioner_id = 'd1000000-0000-4000-8000-000000000002' and actor_user_id = 'e1000000-0000-4000-8000-000000000001' and not by_doctor)
+  from messaging.conversation_events where conversation_id = 'a0000000-0000-4000-8000-000000000001' and kind = 'connected' and practitioner_id = 'd1000000-0000-4000-8000-000000000002';
+select pg_temp.refused('Dr. López cannot take Dra. Ruiz off (only the team, or she herself)', $q$select messaging.remove_doctor('a0000000-0000-4000-8000-000000000001', 'd1000000-0000-4000-8000-000000000002')$q$);
+select messaging.set_conversation_status('a0000000-0000-4000-8000-000000000001', 'closed', 'finished') \g /dev/null
+select 'Dr. López closes it as finished', status = 'closed' and close_reason = 'finished' from messaging.conversations where id = 'a0000000-0000-4000-8000-000000000001';
+-- The summary: a doctor at the clinic writes assessments and checks entries.
+insert into messaging.summary_entries (summary_id, section, body, author_user_id, author_role)
+    values ('5a000000-0000-4000-8000-000000000001', 'assessment', 'X-ray same day as consultation (test)', 'e1000000-0000-4000-8000-000000000001', 'doctor');
+select 'Dr. López writes an assessment', true;
+insert into messaging.summary_entries (summary_id, section, body, author_user_id, author_role, replaces_id)
+    values ('5a000000-0000-4000-8000-000000000001', 'assessment', 'Bone loss confirmed on X-ray (test)', 'e1000000-0000-4000-8000-000000000001', 'doctor', '5e000000-0000-4000-8000-000000000005');
+select 'Dr. López corrects his own assessment', true;
+insert into messaging.summary_entry_checks (entry_id, doctor_user_id) values ('5e000000-0000-4000-8000-000000000002', 'e1000000-0000-4000-8000-000000000001');
+insert into messaging.summary_entry_checks (entry_id, doctor_user_id) values ('5e000000-0000-4000-8000-000000000002', 'e1000000-0000-4000-8000-000000000001');
+select 'Dr. López checks the symptom, and again later: each check is kept', count(*) = 2 from messaging.summary_entry_checks where entry_id = '5e000000-0000-4000-8000-000000000002';
+select pg_temp.refused('Dr. López cannot check as someone else',
+    $q$insert into messaging.summary_entry_checks (entry_id, doctor_user_id) values ('5e000000-0000-4000-8000-000000000004', 'e1000000-0000-4000-8000-000000000002')$q$);
+select pg_temp.refused('Dr. López cannot write as the front desk',
+    $q$insert into messaging.summary_entries (summary_id, section, body, author_user_id, author_role)
+       values ('5a000000-0000-4000-8000-000000000001', 'logistics', 'x', 'e1000000-0000-4000-8000-000000000001', 'front_desk')$q$);
+rollback;
+
+-- ============================================================ Dra. Ruiz, a doctor at Juárez on no care team
+begin;
+select pg_temp.act_as('e1000000-0000-4000-8000-000000000002', '', '{c1000000-0000-4000-8000-000000000001:d1000000-0000-4000-8000-000000000002}') \g /dev/null
+select 'Dra. Ruiz, on no care team, sees both Juárez conversations', count(*) = 2 from messaging.conversations;
+select 'she reads all 8 Juárez messages, the team note included', count(*) = 8 from messaging.messages;
+select 'she sees the care teams and the events', (select count(*) from messaging.care_team) = 1 and (select count(*) from messaging.conversation_events) = 1;
+select 'she sees Ana''s whole summary, the assessment included (6)', count(*) = 6 from messaging.summary_entries;
+insert into messaging.read_markers (conversation_id, user_id) values ('a0000000-0000-4000-8000-000000000001', 'e1000000-0000-4000-8000-000000000002');
+select 'she keeps a read marker', count(*) = 1 from messaging.read_markers where user_id = 'e1000000-0000-4000-8000-000000000002';
+insert into messaging.summary_entry_checks (entry_id, doctor_user_id) values ('5e000000-0000-4000-8000-000000000002', 'e1000000-0000-4000-8000-000000000002');
+select 'she checks an entry', count(*) = 1 from messaging.summary_entry_checks where doctor_user_id = 'e1000000-0000-4000-8000-000000000002';
+select pg_temp.refused('Dra. Ruiz cannot remove Dr. López', $q$select messaging.remove_doctor('a0000000-0000-4000-8000-000000000001', 'd1000000-0000-4000-8000-000000000001')$q$);
+select pg_temp.refused_with('Dra. Ruiz cannot raise an urgent alert without having flagged', $q$select messaging.queue_alert('a0000000-0000-4000-8000-000000000001', 'urgent')$q$, '42501');
+select pg_temp.refused('Dra. Ruiz cannot write as Dr. López',
+    $q$insert into messaging.messages (conversation_id, sender_user_id, sender_side, body, sender_practitioner_id)
+       values ('a0000000-0000-4000-8000-000000000001', 'e1000000-0000-4000-8000-000000000002', 'clinic', 'x', 'd1000000-0000-4000-8000-000000000001')$q$);
+select pg_temp.refused('Dra. Ruiz cannot write as the front desk',
+    $q$insert into messaging.messages (conversation_id, sender_user_id, sender_side, body)
+       values ('a0000000-0000-4000-8000-000000000001', 'e1000000-0000-4000-8000-000000000002', 'clinic', 'x')$q$);
+select pg_temp.refused('Dra. Ruiz cannot mention Dra. Soto, who is not on the care team',
+    $q$insert into messaging.messages (conversation_id, sender_user_id, sender_side, body, sender_practitioner_id, mentions)
+       values ('a0000000-0000-4000-8000-000000000001', 'e1000000-0000-4000-8000-000000000002', 'clinic', 'x', 'd1000000-0000-4000-8000-000000000002', '{d1000000-0000-4000-8000-000000000003}')$q$);
+-- Taking a patient herself.
+select 'Dra. Ruiz takes Luis herself', messaging.add_doctor('a0000000-0000-4000-8000-000000000003', 'd1000000-0000-4000-8000-000000000002') = 'added';
+select 'the event says she added herself',
+       count(*) = 1 and bool_and(practitioner_id = 'd1000000-0000-4000-8000-000000000002' and actor_user_id = 'e1000000-0000-4000-8000-000000000002')
+  from messaging.conversation_events where conversation_id = 'a0000000-0000-4000-8000-000000000003' and kind = 'connected';
+-- Writing to Ana puts her on Ana's care team.
+insert into messaging.messages (conversation_id, sender_user_id, sender_side, body, sender_practitioner_id, mentions)
+    values ('a0000000-0000-4000-8000-000000000001', 'e1000000-0000-4000-8000-000000000002', 'clinic', 'Hello Ana, I am Dra. Ruiz. (test)', 'd1000000-0000-4000-8000-000000000002', '{d1000000-0000-4000-8000-000000000001}');
+select 'Dra. Ruiz writes to Ana under her own name, mentioning Dr. López, and joins Ana''s care team',
+       count(*) = 1 from messaging.care_team where conversation_id = 'a0000000-0000-4000-8000-000000000001' and practitioner_id = 'd1000000-0000-4000-8000-000000000002' and removed_at is null;
+insert into messaging.summary_entries (summary_id, section, body, author_user_id, author_role)
+    values ('5a000000-0000-4000-8000-000000000001', 'assessment', 'Gums healthy; fit for implants (test)', 'e1000000-0000-4000-8000-000000000002', 'doctor');
+select 'two doctors each keep their own assessment', count(distinct author_user_id) = 2 from messaging.summary_entries where section = 'assessment';
+select pg_temp.refused('Dra. Ruiz cannot correct Dr. López''s assessment',
+    $q$insert into messaging.summary_entries (summary_id, section, body, author_user_id, author_role, replaces_id)
+       values ('5a000000-0000-4000-8000-000000000001', 'assessment', 'x', 'e1000000-0000-4000-8000-000000000002', 'doctor', '5e000000-0000-4000-8000-000000000005')$q$);
+select pg_temp.act_as('b1000000-0000-4000-8000-000000000001') \g /dev/null
+select 'Ana sees Dra. Ruiz''s message under her name', count(*) = 1 from messaging.messages where sender_practitioner_id = 'd1000000-0000-4000-8000-000000000002';
+select 'and that she joined', count(*) = 1 from messaging.conversation_events where kind = 'connected' and practitioner_id = 'd1000000-0000-4000-8000-000000000002';
+rollback;
+
+-- ============================================================ taking a doctor off, stepping off, adding again
+-- Off the care team, a doctor at the clinic still reads and answers (ADR 0022): it only says
+-- he is no longer on the patient. Writing to the patient puts him back on.
+begin;
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000001', '{c1000000-0000-4000-8000-000000000001}') \g /dev/null
+select messaging.remove_doctor('a0000000-0000-4000-8000-000000000001', 'd1000000-0000-4000-8000-000000000001') \g /dev/null
+select messaging.remove_doctor('a0000000-0000-4000-8000-000000000001', 'd1000000-0000-4000-8000-000000000001') \g /dev/null
+select 'front desk takes Dr. López off (twice records one event, by the team)',
+       (select removed_by = 'f1000000-0000-4000-8000-000000000001' and removed_at is not null from messaging.care_team where conversation_id = 'a0000000-0000-4000-8000-000000000001' and practitioner_id = 'd1000000-0000-4000-8000-000000000001')
+       and (select count(*) = 1 and bool_and(not by_doctor and actor_user_id = 'f1000000-0000-4000-8000-000000000001' and practitioner_id = 'd1000000-0000-4000-8000-000000000001')
+              from messaging.conversation_events where conversation_id = 'a0000000-0000-4000-8000-000000000001' and kind = 'disconnected');
+insert into messaging.messages (conversation_id, sender_user_id, sender_side, body)
+    values ('a0000000-0000-4000-8000-000000000001', 'f1000000-0000-4000-8000-000000000001', 'clinic', 'After he is off. (test)');
+insert into messaging.messages (conversation_id, sender_user_id, sender_side, body, team_only)
+    values ('a0000000-0000-4000-8000-000000000001', 'f1000000-0000-4000-8000-000000000001', 'clinic', 'After he is off, a team note. (test)', true);
+select pg_temp.act_as('e1000000-0000-4000-8000-000000000001', '', '{c1000000-0000-4000-8000-000000000001:d1000000-0000-4000-8000-000000000001}') \g /dev/null
+select 'off the care team, Dr. López still reads everything, what came after included', count(*) = 2 from messaging.messages where body like 'After he is off%';
+select 'and the summary', count(*) = 6 from messaging.summary_entries;
+select 'he sees that he was taken off', count(*) = 1 from messaging.conversation_events where kind = 'disconnected';
+-- Ana.
+select pg_temp.act_as('b1000000-0000-4000-8000-000000000001') \g /dev/null
+select 'Ana sees that Dr. López was taken off',
+       count(*) = 1 from messaging.care_team where practitioner_id = 'd1000000-0000-4000-8000-000000000001' and removed_at is not null;
+select pg_temp.refused('Ana cannot mention him while he is off',
+    $q$insert into messaging.messages (conversation_id, sender_user_id, sender_side, body, mentions)
+       values ('a0000000-0000-4000-8000-000000000001', 'b1000000-0000-4000-8000-000000000001', 'patient', 'x', '{d1000000-0000-4000-8000-000000000001}')$q$);
+insert into messaging.messages (conversation_id, sender_user_id, sender_side, body)
+    values ('a0000000-0000-4000-8000-000000000001', 'b1000000-0000-4000-8000-000000000001', 'patient', 'Still there? (test)');
+select 'Ana can still write to the clinic', true;
+-- Adding him again.
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000001', '{c1000000-0000-4000-8000-000000000001}') \g /dev/null
+select 'front desk adds Dr. López again: he is added back', messaging.add_doctor('a0000000-0000-4000-8000-000000000001', 'd1000000-0000-4000-8000-000000000001') = 'readded';
+select 'the history reads connected, disconnected, reconnected',
+       array_agg(kind order by id) = array['connected', 'disconnected', 'reconnected']
+  from messaging.conversation_events where conversation_id = 'a0000000-0000-4000-8000-000000000001' and practitioner_id = 'd1000000-0000-4000-8000-000000000001';
+-- Stepping off: the doctor himself.
+select pg_temp.act_as('e1000000-0000-4000-8000-000000000001', '', '{c1000000-0000-4000-8000-000000000001:d1000000-0000-4000-8000-000000000001}') \g /dev/null
+select messaging.remove_doctor('a0000000-0000-4000-8000-000000000001', 'd1000000-0000-4000-8000-000000000001') \g /dev/null
+select 'the history tells "taken off" from "stepped off"',
+       array_agg(by_doctor order by id) = array[false, true]
+  from messaging.conversation_events where conversation_id = 'a0000000-0000-4000-8000-000000000001' and kind = 'disconnected';
+insert into messaging.messages (conversation_id, sender_user_id, sender_side, body, sender_practitioner_id, team_only)
+    values ('a0000000-0000-4000-8000-000000000001', 'e1000000-0000-4000-8000-000000000001', 'clinic', 'Note after stepping off. (test)', 'd1000000-0000-4000-8000-000000000001', true);
+select 'having stepped off, a team note leaves him off', removed_at is not null from messaging.care_team where conversation_id = 'a0000000-0000-4000-8000-000000000001' and practitioner_id = 'd1000000-0000-4000-8000-000000000001';
+insert into messaging.messages (conversation_id, sender_user_id, sender_side, body, sender_practitioner_id)
+    values ('a0000000-0000-4000-8000-000000000001', 'e1000000-0000-4000-8000-000000000001', 'clinic', 'I am back on your case. (test)', 'd1000000-0000-4000-8000-000000000001');
+select 'writing to Ana puts him back on, as "reconnected" by himself',
+       (select removed_at is null and added_by = 'e1000000-0000-4000-8000-000000000001' from messaging.care_team where conversation_id = 'a0000000-0000-4000-8000-000000000001' and practitioner_id = 'd1000000-0000-4000-8000-000000000001')
+       and (select (array_agg(kind order by id desc))[1] = 'reconnected' and (array_agg(actor_user_id order by id desc))[1] = 'e1000000-0000-4000-8000-000000000001'
+              from messaging.conversation_events where conversation_id = 'a0000000-0000-4000-8000-000000000001' and practitioner_id = 'd1000000-0000-4000-8000-000000000001');
+-- Someone else, or nobody, cannot take him off.
+select pg_temp.act_as('e1000000-0000-4000-8000-000000000002', '', '{c1000000-0000-4000-8000-000000000001:d1000000-0000-4000-8000-000000000002}') \g /dev/null
+select pg_temp.refused('Dra. Ruiz cannot take another doctor off', $q$select messaging.remove_doctor('a0000000-0000-4000-8000-000000000001', 'd1000000-0000-4000-8000-000000000001')$q$);
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000003', '{c1000000-0000-4000-8000-000000000002}') \g /dev/null
+select pg_temp.refused('the Tijuana owner cannot take a doctor off at Juárez', $q$select messaging.remove_doctor('a0000000-0000-4000-8000-000000000001', 'd1000000-0000-4000-8000-000000000001')$q$);
+select pg_temp.refused('the Tijuana owner cannot add a doctor at Juárez', $q$select messaging.add_doctor('a0000000-0000-4000-8000-000000000001', 'd1000000-0000-4000-8000-000000000002')$q$);
+rollback;
+
+-- ============================================================ care team: doctors step off each other's
+begin;
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000001', '{c1000000-0000-4000-8000-000000000001}') \g /dev/null
+select messaging.add_doctor('a0000000-0000-4000-8000-000000000001', 'd1000000-0000-4000-8000-000000000002') \g /dev/null
+select pg_temp.act_as('e1000000-0000-4000-8000-000000000001', '', '{c1000000-0000-4000-8000-000000000001:d1000000-0000-4000-8000-000000000001}') \g /dev/null
+select pg_temp.refused('a doctor on the care team cannot take another doctor off', $q$select messaging.remove_doctor('a0000000-0000-4000-8000-000000000001', 'd1000000-0000-4000-8000-000000000002')$q$);
+select pg_temp.act_as('e1000000-0000-4000-8000-000000000002', '', '{c1000000-0000-4000-8000-000000000001:d1000000-0000-4000-8000-000000000002}') \g /dev/null
+select pg_temp.refused('nor can the other', $q$select messaging.remove_doctor('a0000000-0000-4000-8000-000000000001', 'd1000000-0000-4000-8000-000000000001')$q$);
+select messaging.remove_doctor('a0000000-0000-4000-8000-000000000001', 'd1000000-0000-4000-8000-000000000002') \g /dev/null
+select messaging.remove_doctor('a0000000-0000-4000-8000-000000000001', 'd1000000-0000-4000-8000-000000000002') \g /dev/null
+select 'a doctor can step off herself, and again without a second event',
+       (select count(*) = 1 and bool_and(by_doctor and actor_user_id = 'e1000000-0000-4000-8000-000000000002') from messaging.conversation_events where kind = 'disconnected' and practitioner_id = 'd1000000-0000-4000-8000-000000000002');
+rollback;
+
+-- ============================================================ leaving the clinic, or a wrong link
+begin;
+select pg_temp.act_as('e1000000-0000-4000-8000-000000000001') \g /dev/null
+select 'having left the clinic (no link), Dr. López sees no conversation', count(*) = 0 from messaging.conversations;
+select 'he reads no message, his own included', count(*) = 0 from messaging.messages;
+select 'he sees no summary', count(*) = 0 from messaging.patient_summaries;
+select 'nor any care team', count(*) = 0 from messaging.care_team;
+select pg_temp.refused('having left, he cannot step off', $q$select messaging.remove_doctor('a0000000-0000-4000-8000-000000000001', 'd1000000-0000-4000-8000-000000000001')$q$);
+select pg_temp.refused('having left, he cannot add a doctor', $q$select messaging.add_doctor('a0000000-0000-4000-8000-000000000001', 'd1000000-0000-4000-8000-000000000002')$q$);
+select pg_temp.refused('having left, he cannot write',
+    $q$insert into messaging.messages (conversation_id, sender_user_id, sender_side, body, sender_practitioner_id)
+       values ('a0000000-0000-4000-8000-000000000001', 'e1000000-0000-4000-8000-000000000001', 'clinic', 'x', 'd1000000-0000-4000-8000-000000000001')$q$);
+select pg_temp.act_as('e1000000-0000-4000-8000-000000000001', '', '{c1000000-0000-4000-8000-000000000002:d1000000-0000-4000-8000-000000000001}') \g /dev/null
+select 'a link to another clinic opens nothing at Juárez', count(*) = 0 from messaging.conversations where provider_id = 'c1000000-0000-4000-8000-000000000001';
+select pg_temp.act_as('e1000000-0000-4000-8000-000000000001', '', '{c1000000-0000-4000-8000-000000000001:d1000000-0000-4000-8000-000000000002}') \g /dev/null
+select pg_temp.refused('a link names the doctor: with another doctor''s link he cannot write as himself',
+    $q$insert into messaging.messages (conversation_id, sender_user_id, sender_side, body, sender_practitioner_id)
+       values ('a0000000-0000-4000-8000-000000000001', 'e1000000-0000-4000-8000-000000000001', 'clinic', 'x', 'd1000000-0000-4000-8000-000000000001')$q$);
+rollback;
+
+-- ============================================================ taking a message back
+begin;
+select pg_temp.act_as('b1000000-0000-4000-8000-000000000001') \g /dev/null
+insert into messaging.messages (id, conversation_id, sender_user_id, sender_side, body)
+    values ('9e000000-0000-4000-8000-0000000000f1', 'a0000000-0000-4000-8000-000000000001', 'b1000000-0000-4000-8000-000000000001', 'patient', 'Sorry, I meant to write to another clinic. (test)');
+insert into messaging.messages (id, conversation_id, sender_user_id, sender_side, body)
+    values ('9e000000-0000-4000-8000-0000000000f2', 'a0000000-0000-4000-8000-000000000001', 'b1000000-0000-4000-8000-000000000001', 'patient', 'Second message to take back. (test)');
+select pg_temp.refused('Ana cannot take back Dr. López''s message', $q$select messaging.take_back_message('9e000000-0000-4000-8000-000000000004')$q$);
+select pg_temp.refused('Ana cannot take back the front desk''s message', $q$select messaging.take_back_message('9e000000-0000-4000-8000-000000000002')$q$);
+select pg_temp.refused('a message that does not exist cannot be taken back',
+    $q$select messaging.take_back_message('9e000000-0000-4000-8000-0000000000ee')$q$);
+select messaging.take_back_message('9e000000-0000-4000-8000-0000000000f1') \g /dev/null
+select messaging.take_back_message('9e000000-0000-4000-8000-0000000000f1') \g /dev/null
+select 'Ana takes a message back (twice is the same as once)',
+       body is null and taken_back_at is not null from messaging.messages where id = '9e000000-0000-4000-8000-0000000000f1';
+select 'it is still in the conversation, as a removed message', count(*) = 1 from messaging.messages where id = '9e000000-0000-4000-8000-0000000000f1';
+select 'her other message is untouched', body is not null and taken_back_at is null from messaging.messages where id = '9e000000-0000-4000-8000-0000000000f2';
+select pg_temp.refused('nobody edits the message back in', $q$update messaging.messages set body = 'again' where id = '9e000000-0000-4000-8000-0000000000f1'$q$);
+select pg_temp.refused('nobody writes the text back into the message table',
+    $q$update messaging.messages set body = 'again', taken_back_at = null where id = '9e000000-0000-4000-8000-0000000000f1'$q$);
+do $$ begin
+    perform count(*) from messaging.taken_back_messages;
+    raise exception 'NOT REFUSED: reading taken_back_messages';
+exception when insufficient_privilege then raise notice 'ok the API role cannot read taken_back_messages at all';
+end $$;
+do $$ begin
+    insert into messaging.taken_back_messages (message_id, body) values ('9e000000-0000-4000-8000-0000000000f2', 'x');
+    raise exception 'NOT REFUSED: writing taken_back_messages';
+exception when insufficient_privilege then raise notice 'ok nor write to it';
+end $$;
+-- The text is kept, for the clinic's record.
+reset role;
+select 'the text sits in taken_back_messages, once',
+       count(*) = 1 and bool_and(body = 'Sorry, I meant to write to another clinic. (test)') from messaging.taken_back_messages where message_id = '9e000000-0000-4000-8000-0000000000f1';
+set role messaging_app;
+-- Everyone who could read it sees it removed.
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000001', '{c1000000-0000-4000-8000-000000000001}') \g /dev/null
+select 'the front desk sees "message removed", no text', body is null and taken_back_at is not null from messaging.messages where id = '9e000000-0000-4000-8000-0000000000f1';
+select pg_temp.act_as('e1000000-0000-4000-8000-000000000001', '', '{c1000000-0000-4000-8000-000000000001:d1000000-0000-4000-8000-000000000001}') \g /dev/null
+select 'Dr. López sees "message removed", no text', body is null and taken_back_at is not null from messaging.messages where id = '9e000000-0000-4000-8000-0000000000f1';
+select pg_temp.refused('Dr. López cannot take back Ana''s message', $q$select messaging.take_back_message('9e000000-0000-4000-8000-0000000000f2')$q$);
+-- A message cannot be cited in the summary once taken back.
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000001', '{c1000000-0000-4000-8000-000000000001}') \g /dev/null
+select pg_temp.refused('a taken-back message cannot be cited in the summary',
+    $q$insert into messaging.summary_entries (summary_id, section, message_id, author_user_id, author_role)
+       values ('5a000000-0000-4000-8000-000000000001', 'reason', '9e000000-0000-4000-8000-0000000000f1', 'f1000000-0000-4000-8000-000000000001', 'front_desk')$q$);
+select pg_temp.refused('the front desk cannot take back Ana''s message', $q$select messaging.take_back_message('9e000000-0000-4000-8000-0000000000f2')$q$);
+-- The front desk takes back her own, and the 10-minute limit.
+insert into messaging.messages (id, conversation_id, sender_user_id, sender_side, body)
+    values ('9e000000-0000-4000-8000-0000000000f3', 'a0000000-0000-4000-8000-000000000001', 'f1000000-0000-4000-8000-000000000001', 'clinic', 'Wrong patient. (test)');
+select messaging.take_back_message('9e000000-0000-4000-8000-0000000000f3') \g /dev/null
+select 'the front desk takes back its own message',
+       body is null and taken_back_at is not null from messaging.messages where id = '9e000000-0000-4000-8000-0000000000f3';
+select pg_temp.refused_with('the front desk cannot take back a message from days ago', $q$select messaging.take_back_message('9e000000-0000-4000-8000-000000000002')$q$, '22023');
+select pg_temp.act_as('e1000000-0000-4000-8000-000000000001', '', '{c1000000-0000-4000-8000-000000000001:d1000000-0000-4000-8000-000000000001}') \g /dev/null
+select pg_temp.refused_with('Dr. López cannot take back his message from two days ago', $q$select messaging.take_back_message('9e000000-0000-4000-8000-000000000004')$q$, '22023');
+insert into messaging.messages (id, conversation_id, sender_user_id, sender_side, body, sender_practitioner_id)
+    values ('9e000000-0000-4000-8000-0000000000f4', 'a0000000-0000-4000-8000-000000000001', 'e1000000-0000-4000-8000-000000000001', 'clinic', 'Eleven minutes ago. (test)', 'd1000000-0000-4000-8000-000000000001'),
+           ('9e000000-0000-4000-8000-0000000000f5', 'a0000000-0000-4000-8000-000000000001', 'e1000000-0000-4000-8000-000000000001', 'clinic', 'Nine minutes ago. (test)', 'd1000000-0000-4000-8000-000000000001');
+reset role;
+update messaging.messages set created_at = now() - interval '11 minutes' where id = '9e000000-0000-4000-8000-0000000000f4';
+update messaging.messages set created_at = now() - interval '9 minutes' where id = '9e000000-0000-4000-8000-0000000000f5';
+set role messaging_app;
+select pg_temp.refused_with('after 10 minutes it is too late', $q$select messaging.take_back_message('9e000000-0000-4000-8000-0000000000f4')$q$, '22023');
+select messaging.take_back_message('9e000000-0000-4000-8000-0000000000f5') \g /dev/null
+select 'at 9 minutes it still works', taken_back_at is not null from messaging.messages where id = '9e000000-0000-4000-8000-0000000000f5';
+select 'the late one keeps its text', body is not null from messaging.messages where id = '9e000000-0000-4000-8000-0000000000f4';
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000003', '{c1000000-0000-4000-8000-000000000002}') \g /dev/null
+select pg_temp.refused('a stranger cannot take a message back', $q$select messaging.take_back_message('9e000000-0000-4000-8000-0000000000f4')$q$);
+rollback;
+
+-- ============================================================ closing and reopening, and what the patient is not shown
+begin;
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000001', '{c1000000-0000-4000-8000-000000000001}') \g /dev/null
+select 'a conversation starts open, with no reason, and Luis waits for a reply',
+       status = 'open' and close_reason is null and needs_response from messaging.conversations where id = 'a0000000-0000-4000-8000-000000000003';
+select messaging.set_conversation_status('a0000000-0000-4000-8000-000000000003', 'closed', 'finished') \g /dev/null
+select messaging.set_conversation_status('a0000000-0000-4000-8000-000000000003', 'closed', 'finished') \g /dev/null
+select 'front desk closes Luis''s conversation as finished (twice records one event, by the front desk, with the reason)',
+       (select status = 'closed' and close_reason = 'finished' from messaging.conversations where id = 'a0000000-0000-4000-8000-000000000003')
+       and (select count(*) = 1 and bool_and(reason = 'finished' and actor_user_id = 'f1000000-0000-4000-8000-000000000001' and message_id is null and practitioner_id is null)
+              from messaging.conversation_events where conversation_id = 'a0000000-0000-4000-8000-000000000003' and kind = 'closed');
+select 'a closed conversation owes no reply', not needs_response from messaging.conversations where id = 'a0000000-0000-4000-8000-000000000003';
+select 'closing leaves the messages as they were', count(*) = 1 from messaging.messages where conversation_id = 'a0000000-0000-4000-8000-000000000003';
+select messaging.set_conversation_status('a0000000-0000-4000-8000-000000000003', 'closed', 'not_a_fit') \g /dev/null
+select 'closing again with another reason changes the reason and records it',
+       (select status = 'closed' and close_reason = 'not_a_fit' from messaging.conversations where id = 'a0000000-0000-4000-8000-000000000003')
+       and (select array_agg(reason order by id) = array['finished', 'not_a_fit'] from messaging.conversation_events where conversation_id = 'a0000000-0000-4000-8000-000000000003' and kind = 'closed');
+select messaging.set_conversation_status('a0000000-0000-4000-8000-000000000003', 'closed', 'not_a_fit') \g /dev/null
+select 'the same reason again records nothing', count(*) = 2 from messaging.conversation_events where conversation_id = 'a0000000-0000-4000-8000-000000000003' and kind = 'closed';
+insert into messaging.messages (conversation_id, sender_user_id, sender_side, body, team_only)
+    values ('a0000000-0000-4000-8000-000000000003', 'f1000000-0000-4000-8000-000000000001', 'clinic', 'Filing note. (test team note)', true);
+select 'a team note does not reopen it, nor clear the reason', status = 'closed' and close_reason = 'not_a_fit' from messaging.conversations where id = 'a0000000-0000-4000-8000-000000000003';
+insert into messaging.messages (conversation_id, sender_user_id, sender_side, body)
+    values ('a0000000-0000-4000-8000-000000000003', 'f1000000-0000-4000-8000-000000000001', 'clinic', 'Sorry we cannot help. (test)');
+select 'nor does the clinic''s own answer', status = 'closed' and close_reason = 'not_a_fit' from messaging.conversations where id = 'a0000000-0000-4000-8000-000000000003';
+select messaging.set_conversation_status('a0000000-0000-4000-8000-000000000003', 'open') \g /dev/null
+select 'the clinic reopens it by hand: open, the reason gone',
+       status = 'open' and close_reason is null from messaging.conversations where id = 'a0000000-0000-4000-8000-000000000003';
+select 'and that is recorded as "reopened" by the front desk, with no reason',
+       (select array_agg(kind order by id) = array['closed', 'closed', 'reopened'] from messaging.conversation_events where conversation_id = 'a0000000-0000-4000-8000-000000000003')
+       and (select count(*) = 1 and bool_and(reason is null and actor_user_id = 'f1000000-0000-4000-8000-000000000001')
+              from messaging.conversation_events where conversation_id = 'a0000000-0000-4000-8000-000000000003' and kind = 'reopened');
+select messaging.set_conversation_status('a0000000-0000-4000-8000-000000000003', 'open') \g /dev/null
+select 'opening an open conversation records nothing', count(*) = 3 from messaging.conversation_events where conversation_id = 'a0000000-0000-4000-8000-000000000003' and kind in ('closed', 'reopened');
+-- A bad status, or a bad status and reason together, is 22023 and changes nothing.
+select pg_temp.refused_with('closing needs a reason', $q$select messaging.set_conversation_status('a0000000-0000-4000-8000-000000000003', 'closed')$q$, '22023');
+select pg_temp.refused_with('closing with an explicit no reason', $q$select messaging.set_conversation_status('a0000000-0000-4000-8000-000000000003', 'closed', null)$q$, '22023');
+select pg_temp.refused_with('closing with an empty reason', $q$select messaging.set_conversation_status('a0000000-0000-4000-8000-000000000003', 'closed', '')$q$, '22023');
+select pg_temp.refused_with('closing with a reason that does not exist', $q$select messaging.set_conversation_status('a0000000-0000-4000-8000-000000000003', 'closed', 'resolved')$q$, '22023');
+select pg_temp.refused_with('opening with a reason (finished)', $q$select messaging.set_conversation_status('a0000000-0000-4000-8000-000000000003', 'open', 'finished')$q$, '22023');
+select pg_temp.refused_with('opening with a reason (not a fit)', $q$select messaging.set_conversation_status('a0000000-0000-4000-8000-000000000003', 'open', 'not_a_fit')$q$, '22023');
+select pg_temp.refused_with('the old status "resolved" is gone', $q$select messaging.set_conversation_status('a0000000-0000-4000-8000-000000000003', 'resolved')$q$, '22023');
+select pg_temp.refused_with('and so is "archived"', $q$select messaging.set_conversation_status('a0000000-0000-4000-8000-000000000003', 'archived', 'finished')$q$, '22023');
+select pg_temp.refused_with('a status in capitals is not a status', $q$select messaging.set_conversation_status('a0000000-0000-4000-8000-000000000003', 'CLOSED', 'finished')$q$, '22023');
+select pg_temp.refused_with('no status at all', $q$select messaging.set_conversation_status('a0000000-0000-4000-8000-000000000003', null, null)$q$, '22023');
+select 'refused, nothing changed', (select status = 'open' and close_reason is null from messaging.conversations where id = 'a0000000-0000-4000-8000-000000000003')
+       and (select count(*) = 3 from messaging.conversation_events where conversation_id = 'a0000000-0000-4000-8000-000000000003' and kind in ('closed', 'reopened'));
+select messaging.set_conversation_status('a0000000-0000-4000-8000-000000000003', 'closed', 'finished') \g /dev/null
+select pg_temp.refused_with('a closed conversation is not opened with a reason either', $q$select messaging.set_conversation_status('a0000000-0000-4000-8000-000000000003', 'open', 'finished')$q$, '22023');
+select pg_temp.refused_with('nor closed again without one', $q$select messaging.set_conversation_status('a0000000-0000-4000-8000-000000000003', 'closed')$q$, '22023');
+select 'it is still closed, as finished', status = 'closed' and close_reason = 'finished' from messaging.conversations where id = 'a0000000-0000-4000-8000-000000000003';
+-- Luis, the patient.
+select pg_temp.act_as('b1000000-0000-4000-8000-000000000002') \g /dev/null
+select 'Luis is not shown that it was closed or reopened', count(*) = 0 from messaging.conversation_events where conversation_id = 'a0000000-0000-4000-8000-000000000003';
+select pg_temp.refused_with('Luis cannot close it himself', $q$select messaging.set_conversation_status('a0000000-0000-4000-8000-000000000003', 'closed', 'finished')$q$, '42501');
+select pg_temp.refused_with('nor reopen it', $q$select messaging.set_conversation_status('a0000000-0000-4000-8000-000000000003', 'open')$q$, '42501');
+insert into messaging.messages (conversation_id, sender_user_id, sender_side, body)
+    values ('a0000000-0000-4000-8000-000000000003', 'b1000000-0000-4000-8000-000000000002', 'patient', 'One more question. (test)');
+select 'Luis writing reopens it (finished), clears the reason, and it needs a reply again',
+       status = 'open' and close_reason is null and needs_response from messaging.conversations where id = 'a0000000-0000-4000-8000-000000000003';
+select 'he is still not shown the reopening', count(*) = 0 from messaging.conversation_events where conversation_id = 'a0000000-0000-4000-8000-000000000003' and kind in ('closed', 'reopened');
+insert into messaging.messages (conversation_id, sender_user_id, sender_side, body)
+    values ('a0000000-0000-4000-8000-000000000003', 'b1000000-0000-4000-8000-000000000002', 'patient', 'And another. (test)');
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000001', '{c1000000-0000-4000-8000-000000000001}') \g /dev/null
+select 'the clinic sees the reopening, by Luis, once (writing to an open conversation reopens nothing)',
+       count(*) = 2 and count(*) filter (where actor_user_id = 'b1000000-0000-4000-8000-000000000002') = 1
+  from messaging.conversation_events where conversation_id = 'a0000000-0000-4000-8000-000000000003' and kind = 'reopened';
+select 'the clinic''s last event is Luis''s reopening',
+       (array_agg(actor_user_id order by id desc))[1] = 'b1000000-0000-4000-8000-000000000002' and (array_agg(kind order by id desc))[1] = 'reopened'
+  from messaging.conversation_events where conversation_id = 'a0000000-0000-4000-8000-000000000003';
+-- Closed as "not a fit", then the patient writes again: reopened just the same.
+select messaging.set_conversation_status('a0000000-0000-4000-8000-000000000003', 'closed', 'not_a_fit') \g /dev/null
+select pg_temp.act_as('b1000000-0000-4000-8000-000000000002') \g /dev/null
+insert into messaging.messages (conversation_id, sender_user_id, sender_side, body)
+    values ('a0000000-0000-4000-8000-000000000003', 'b1000000-0000-4000-8000-000000000002', 'patient', 'Maybe you can help after all. (test)');
+select 'Luis writing to a conversation closed as not a fit reopens it and clears that reason too',
+       status = 'open' and close_reason is null and needs_response from messaging.conversations where id = 'a0000000-0000-4000-8000-000000000003';
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000001', '{c1000000-0000-4000-8000-000000000001}') \g /dev/null
+select 'that is a third "reopened"', count(*) = 3 from messaging.conversation_events where conversation_id = 'a0000000-0000-4000-8000-000000000003' and kind = 'reopened';
+-- Doctors at the clinic.
+select pg_temp.act_as('e1000000-0000-4000-8000-000000000001', '', '{c1000000-0000-4000-8000-000000000001:d1000000-0000-4000-8000-000000000001}') \g /dev/null
+select messaging.set_conversation_status('a0000000-0000-4000-8000-000000000001', 'closed', 'finished') \g /dev/null
+select 'Dr. López, a doctor at Juárez, closes Ana''s conversation as finished',
+       (select status = 'closed' and close_reason = 'finished' and not needs_response from messaging.conversations where id = 'a0000000-0000-4000-8000-000000000001')
+       and (select count(*) = 1 and bool_and(actor_user_id = 'e1000000-0000-4000-8000-000000000001' and reason = 'finished') from messaging.conversation_events
+             where conversation_id = 'a0000000-0000-4000-8000-000000000001' and kind = 'closed');
+select messaging.set_conversation_status('a0000000-0000-4000-8000-000000000001', 'closed', 'not_a_fit') \g /dev/null
+select 'and changes the reason', close_reason = 'not_a_fit' from messaging.conversations where id = 'a0000000-0000-4000-8000-000000000001';
+select pg_temp.act_as('b1000000-0000-4000-8000-000000000001') \g /dev/null
+select 'Ana sees the doctor was added but not that it was closed',
+       count(*) = 1 and bool_and(kind = 'connected') from messaging.conversation_events where conversation_id = 'a0000000-0000-4000-8000-000000000001';
+select pg_temp.refused_with('Ana cannot reopen it', $q$select messaging.set_conversation_status('a0000000-0000-4000-8000-000000000001', 'open')$q$, '42501');
+insert into messaging.messages (conversation_id, sender_user_id, sender_side, body)
+    values ('a0000000-0000-4000-8000-000000000001', 'b1000000-0000-4000-8000-000000000001', 'patient', 'Hello again. (test)');
+select 'Ana writing reopens a closed conversation, and it needs a reply', status = 'open' and close_reason is null and needs_response from messaging.conversations where id = 'a0000000-0000-4000-8000-000000000001';
+select 'Ana is shown no reopening either', count(*) = 1 and bool_and(kind = 'connected') from messaging.conversation_events where conversation_id = 'a0000000-0000-4000-8000-000000000001';
+select pg_temp.act_as('e1000000-0000-4000-8000-000000000001', '', '{c1000000-0000-4000-8000-000000000001:d1000000-0000-4000-8000-000000000001}') \g /dev/null
+select 'Dr. López sees both: closed twice and reopened by Ana',
+       array_agg(kind order by id) = array['connected', 'closed', 'closed', 'reopened'] from messaging.conversation_events where conversation_id = 'a0000000-0000-4000-8000-000000000001';
+select messaging.set_conversation_status('a0000000-0000-4000-8000-000000000001', 'closed', 'finished') \g /dev/null
+select messaging.set_conversation_status('a0000000-0000-4000-8000-000000000001', 'open') \g /dev/null
+select 'Dr. López can also reopen it by hand', status = 'open' and close_reason is null from messaging.conversations where id = 'a0000000-0000-4000-8000-000000000001';
+-- The clinic's owner is on the team like the front desk.
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000002', '{c1000000-0000-4000-8000-000000000001}') \g /dev/null
+select messaging.set_conversation_status('a0000000-0000-4000-8000-000000000001', 'closed', 'not_a_fit') \g /dev/null
+select 'the Juárez owner closes and reopens too',
+       (select status = 'closed' and close_reason = 'not_a_fit' from messaging.conversations where id = 'a0000000-0000-4000-8000-000000000001');
+select messaging.set_conversation_status('a0000000-0000-4000-8000-000000000001', 'open') \g /dev/null
+select 'the owner reopens it', (select status = 'open' from messaging.conversations where id = 'a0000000-0000-4000-8000-000000000001')
+       and (select count(*) = 1 from messaging.conversation_events where kind = 'closed' and actor_user_id = 'f1000000-0000-4000-8000-000000000002' and reason = 'not_a_fit');
+-- A doctor at the clinic on no care team, and others.
+select pg_temp.act_as('e1000000-0000-4000-8000-000000000002', '', '{c1000000-0000-4000-8000-000000000001:d1000000-0000-4000-8000-000000000002}') \g /dev/null
+select messaging.set_conversation_status('a0000000-0000-4000-8000-000000000001', 'closed', 'finished') \g /dev/null
+select messaging.set_conversation_status('a0000000-0000-4000-8000-000000000001', 'open') \g /dev/null
+select 'Dra. Ruiz, not on Ana''s care team, closes and reopens her conversation as a doctor at Juárez',
+       count(*) = 1 from messaging.conversation_events where conversation_id = 'a0000000-0000-4000-8000-000000000001' and kind = 'closed' and actor_user_id = 'e1000000-0000-4000-8000-000000000002';
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000003', '{c1000000-0000-4000-8000-000000000002}') \g /dev/null
+select pg_temp.refused_with('the Tijuana owner cannot close a Juárez conversation', $q$select messaging.set_conversation_status('a0000000-0000-4000-8000-000000000001', 'closed', 'finished')$q$, '42501');
+select pg_temp.refused_with('nor reopen one', $q$select messaging.set_conversation_status('a0000000-0000-4000-8000-000000000001', 'open')$q$, '42501');
+select pg_temp.refused_with('nor close one that does not exist', $q$select messaging.set_conversation_status('a0000000-0000-4000-8000-0000000000ee', 'closed', 'finished')$q$, '42501');
+-- Having left the clinic.
+select pg_temp.act_as('e1000000-0000-4000-8000-000000000001') \g /dev/null
+select pg_temp.refused_with('a doctor who left the clinic cannot close it', $q$select messaging.set_conversation_status('a0000000-0000-4000-8000-000000000001', 'closed', 'finished')$q$, '42501');
+select pg_temp.refused_with('nor reopen it', $q$select messaging.set_conversation_status('a0000000-0000-4000-8000-000000000001', 'open')$q$, '42501');
+rollback;
+
+-- ============================================================ closing: the table's own rules
+begin;
+reset role;
+select pg_temp.refused('a conversation cannot be closed without a reason',
+    $q$update messaging.conversations set status = 'closed' where id = 'a0000000-0000-4000-8000-000000000003'$q$);
+select pg_temp.refused('nor hold a reason while open',
+    $q$update messaging.conversations set close_reason = 'finished' where id = 'a0000000-0000-4000-8000-000000000003'$q$);
+select pg_temp.refused('nor a reason that does not exist',
+    $q$update messaging.conversations set status = 'closed', close_reason = 'resolved' where id = 'a0000000-0000-4000-8000-000000000003'$q$);
+select pg_temp.refused('"resolved" is no status any more',
+    $q$update messaging.conversations set status = 'resolved' where id = 'a0000000-0000-4000-8000-000000000003'$q$);
+select pg_temp.refused('"archived" is no status any more',
+    $q$update messaging.conversations set status = 'archived' where id = 'a0000000-0000-4000-8000-000000000003'$q$);
+select pg_temp.refused('a "closed" event carries its reason',
+    $q$insert into messaging.conversation_events (conversation_id, kind, actor_user_id) values ('a0000000-0000-4000-8000-000000000003', 'closed', 'f1000000-0000-4000-8000-000000000001')$q$);
+select pg_temp.refused('and no other event does',
+    $q$insert into messaging.conversation_events (conversation_id, kind, actor_user_id, reason) values ('a0000000-0000-4000-8000-000000000003', 'reopened', 'f1000000-0000-4000-8000-000000000001', 'finished')$q$);
+select pg_temp.refused('a "flagged" event names its message',
+    $q$insert into messaging.conversation_events (conversation_id, kind, actor_user_id) values ('a0000000-0000-4000-8000-000000000003', 'flagged', 'f1000000-0000-4000-8000-000000000001')$q$);
+select pg_temp.refused('and no other event names one',
+    $q$insert into messaging.conversation_events (conversation_id, kind, actor_user_id, message_id) values ('a0000000-0000-4000-8000-000000000003', 'closed', 'f1000000-0000-4000-8000-000000000001', '9e000000-0000-4000-8000-000000000007')$q$);
+select pg_temp.refused('the old event "resolved" is gone',
+    $q$insert into messaging.conversation_events (conversation_id, kind, actor_user_id) values ('a0000000-0000-4000-8000-000000000003', 'resolved', 'f1000000-0000-4000-8000-000000000001')$q$);
+select pg_temp.refused('a flag has both its time and who set it',
+    $q$update messaging.messages set flagged_at = now() where id = '9e000000-0000-4000-8000-000000000007'$q$);
+select pg_temp.refused('and not one without the other',
+    $q$update messaging.messages set flagged_by = 'f1000000-0000-4000-8000-000000000001' where id = '9e000000-0000-4000-8000-000000000007'$q$);
+select pg_temp.refused('only a patient''s message can be flagged',
+    $q$update messaging.messages set flagged_at = now(), flagged_by = 'f1000000-0000-4000-8000-000000000001' where id = '9e000000-0000-4000-8000-000000000002'$q$);
+select pg_temp.refused('an alert has one of the known reasons only',
+    $q$insert into messaging.alerts (conversation_id, provider_id, recipient_kind, recipient_id, reason, channel, destination, source)
+       values ('a0000000-0000-4000-8000-000000000001', 'c1000000-0000-4000-8000-000000000001', 'listing', 'c1000000-0000-4000-8000-000000000001', 'shout', 'phone', '+12025550000', 'settings')$q$);
+insert into messaging.alerts (conversation_id, provider_id, recipient_kind, recipient_id, reason, channel, destination, source)
+    values ('a0000000-0000-4000-8000-000000000001', 'c1000000-0000-4000-8000-000000000001', 'listing', 'c1000000-0000-4000-8000-000000000001', 'urgent', 'phone', '+12025550000', 'settings');
+select 'but "urgent" is an alert reason', true;
+set role messaging_app;
+rollback;
+
+-- ============================================================ flagging a patient's message as urgent
+begin;
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000001', '{c1000000-0000-4000-8000-000000000001}') \g /dev/null
+select 'no message starts flagged', count(*) = 0 from messaging.messages where flagged_at is not null;
+select 'front desk flags Ana''s question to Dr. López, and it changed something', messaging.flag_message('9e000000-0000-4000-8000-000000000005', true);
+select 'the flag holds when and by whom',
+       flagged_at = now() and flagged_by = 'f1000000-0000-4000-8000-000000000001' from messaging.messages where id = '9e000000-0000-4000-8000-000000000005';
+select 'it is one "flagged" event: the message, who flagged it, no doctor and no reason',
+       count(*) = 1 and bool_and(message_id = '9e000000-0000-4000-8000-000000000005' and actor_user_id = 'f1000000-0000-4000-8000-000000000001'
+                                 and practitioner_id is null and reason is null and not by_doctor)
+  from messaging.conversation_events where conversation_id = 'a0000000-0000-4000-8000-000000000001' and kind = 'flagged';
+select 'flagging leaves the status and whose turn it is alone',
+       status = 'open' and close_reason is null and needs_response from messaging.conversations where id = 'a0000000-0000-4000-8000-000000000001';
+select 'and the other messages unflagged', count(*) = 1 from messaging.messages where flagged_at is not null;
+select 'flagging it again changes nothing', not messaging.flag_message('9e000000-0000-4000-8000-000000000005', true);
+select 'and records nothing more', count(*) = 1 from messaging.conversation_events where kind in ('flagged', 'unflagged');
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000002', '{c1000000-0000-4000-8000-000000000001}') \g /dev/null
+select 'the owner flagging what the front desk flagged changes nothing', not messaging.flag_message('9e000000-0000-4000-8000-000000000005', true);
+select 'the first to flag stays the one who flagged', flagged_by = 'f1000000-0000-4000-8000-000000000001' from messaging.messages where id = '9e000000-0000-4000-8000-000000000005';
+select 'the owner can clear it (it changed)', messaging.flag_message('9e000000-0000-4000-8000-000000000005', false);
+select 'the flag is gone, time and person both', flagged_at is null and flagged_by is null from messaging.messages where id = '9e000000-0000-4000-8000-000000000005';
+select 'and an "unflagged" event names the message and the owner',
+       count(*) = 1 and bool_and(message_id = '9e000000-0000-4000-8000-000000000005' and actor_user_id = 'f1000000-0000-4000-8000-000000000002')
+  from messaging.conversation_events where kind = 'unflagged';
+select 'clearing it again changes nothing', not messaging.flag_message('9e000000-0000-4000-8000-000000000005', false);
+select 'clearing a flag that was never there changes nothing', not messaging.flag_message('9e000000-0000-4000-8000-000000000003', false);
+select 'and records nothing', array_agg(kind order by id) = array['flagged', 'unflagged'] from messaging.conversation_events where kind in ('flagged', 'unflagged');
+select 'flagging again after clearing is a new flag', messaging.flag_message('9e000000-0000-4000-8000-000000000005', true);
+select 'with a new event', count(*) = 2 from messaging.conversation_events where kind = 'flagged';
+-- A doctor at the clinic answers for it too.
+select pg_temp.act_as('e1000000-0000-4000-8000-000000000001', '', '{c1000000-0000-4000-8000-000000000001:d1000000-0000-4000-8000-000000000001}') \g /dev/null
+select 'Dr. López, a doctor at Juárez, clears the flag the owner''s colleague set', messaging.flag_message('9e000000-0000-4000-8000-000000000005', false);
+select 'and flags an earlier message himself', messaging.flag_message('9e000000-0000-4000-8000-000000000003', true);
+select 'it carries his name', flagged_by = 'e1000000-0000-4000-8000-000000000001' from messaging.messages where id = '9e000000-0000-4000-8000-000000000003';
+select 'he sees every one of those events, the clinic''s too', count(*) = 5 from messaging.conversation_events where kind in ('flagged', 'unflagged');
+-- What cannot be flagged.
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000001', '{c1000000-0000-4000-8000-000000000001}') \g /dev/null
+select pg_temp.refused_with('the front desk''s own message cannot be flagged', $q$select messaging.flag_message('9e000000-0000-4000-8000-000000000002', true)$q$, '42501');
+select pg_temp.refused_with('nor a doctor''s message', $q$select messaging.flag_message('9e000000-0000-4000-8000-000000000004', true)$q$, '42501');
+select pg_temp.refused_with('nor a team note', $q$select messaging.flag_message('9e000000-0000-4000-8000-000000000010', true)$q$, '42501');
+select pg_temp.refused_with('and clearing one that was never possible is refused too', $q$select messaging.flag_message('9e000000-0000-4000-8000-000000000004', false)$q$, '42501');
+select pg_temp.refused_with('a message that does not exist', $q$select messaging.flag_message('9e000000-0000-4000-8000-0000000000ee', true)$q$, '42501');
+select pg_temp.refused_with('flag or no flag has to be said', $q$select messaging.flag_message('9e000000-0000-4000-8000-000000000005', null)$q$, '42501');
+select pg_temp.refused_with('a message at Tijuana is not the Juárez front desk''s to flag', $q$select messaging.flag_message('9e000000-0000-4000-8000-000000000006', true)$q$, '42501');
+select pg_temp.refused('the front desk cannot set a flag straight into the table',
+    $q$update messaging.messages set flagged_at = now(), flagged_by = 'f1000000-0000-4000-8000-000000000001' where id = '9e000000-0000-4000-8000-000000000001'$q$);
+select pg_temp.refused('nor clear one straight', $q$update messaging.messages set flagged_at = null, flagged_by = null where id = '9e000000-0000-4000-8000-000000000003'$q$);
+select pg_temp.act_as('b1000000-0000-4000-8000-000000000001') \g /dev/null
+insert into messaging.messages (id, conversation_id, sender_user_id, sender_side, body)
+    values ('9e000000-0000-4000-8000-0000000000f1', 'a0000000-0000-4000-8000-000000000001', 'b1000000-0000-4000-8000-000000000001', 'patient', 'Sorry, not for you. (test)');
+select messaging.take_back_message('9e000000-0000-4000-8000-0000000000f1') \g /dev/null
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000001', '{c1000000-0000-4000-8000-000000000001}') \g /dev/null
+select pg_temp.refused_with('a message taken back cannot be flagged', $q$select messaging.flag_message('9e000000-0000-4000-8000-0000000000f1', true)$q$, '42501');
+select pg_temp.refused_with('nor cleared', $q$select messaging.flag_message('9e000000-0000-4000-8000-0000000000f1', false)$q$, '42501');
+select 'and it stays unflagged', flagged_at is null from messaging.messages where id = '9e000000-0000-4000-8000-0000000000f1';
+-- Other clinics and other patients.
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000003', '{c1000000-0000-4000-8000-000000000002}') \g /dev/null
+select pg_temp.refused_with('the Tijuana owner cannot flag a Juárez message', $q$select messaging.flag_message('9e000000-0000-4000-8000-000000000005', true)$q$, '42501');
+select pg_temp.refused_with('nor clear a Juárez flag', $q$select messaging.flag_message('9e000000-0000-4000-8000-000000000003', false)$q$, '42501');
+select 'the Tijuana owner flags a Tijuana message', messaging.flag_message('9e000000-0000-4000-8000-000000000006', true);
+select 'the Tijuana owner sees that flag and its event, nothing of Juárez',
+       (select count(*) = 1 from messaging.messages where flagged_at is not null) and (select count(*) = 1 from messaging.conversation_events where kind = 'flagged');
+select pg_temp.act_as('b1000000-0000-4000-8000-000000000002') \g /dev/null
+select pg_temp.refused_with('Luis cannot flag Ana''s message', $q$select messaging.flag_message('9e000000-0000-4000-8000-000000000005', true)$q$, '42501');
+select pg_temp.refused_with('nor his own', $q$select messaging.flag_message('9e000000-0000-4000-8000-000000000007', true)$q$, '42501');
+-- The patient is not shown that the clinic flagged or cleared anything.
+select pg_temp.act_as('b1000000-0000-4000-8000-000000000001') \g /dev/null
+select 'Ana is shown no "flagged" or "unflagged" event, only that Dr. López was added',
+       count(*) = 1 and bool_and(kind = 'connected') from messaging.conversation_events where conversation_id = 'a0000000-0000-4000-8000-000000000001';
+select 'Ana still reads her own messages', count(*) = 8 from messaging.messages;
+-- A doctor at the clinic on no care team flags and clears too; one who left the clinic does neither.
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000001', '{c1000000-0000-4000-8000-000000000001}') \g /dev/null
+select messaging.flag_message('9e000000-0000-4000-8000-000000000005', true) \g /dev/null
+select pg_temp.act_as('e1000000-0000-4000-8000-000000000002', '', '{c1000000-0000-4000-8000-000000000001:d1000000-0000-4000-8000-000000000002}') \g /dev/null
+select 'Dra. Ruiz, on no care team, clears a flag', messaging.flag_message('9e000000-0000-4000-8000-000000000005', false);
+select 'and sets one', messaging.flag_message('9e000000-0000-4000-8000-000000000005', true);
+select pg_temp.act_as('e1000000-0000-4000-8000-000000000001') \g /dev/null
+select pg_temp.refused_with('Dr. López, having left the clinic, cannot clear a flag', $q$select messaging.flag_message('9e000000-0000-4000-8000-000000000005', false)$q$, '42501');
+select pg_temp.refused_with('nor set one', $q$select messaging.flag_message('9e000000-0000-4000-8000-000000000001', true)$q$, '42501');
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000001', '{c1000000-0000-4000-8000-000000000001}') \g /dev/null
+select 'the flag he could not clear is still there', flagged_at is not null from messaging.messages where id = '9e000000-0000-4000-8000-000000000005';
+rollback;
+
+-- ============================================================ urgent contacts: who is told about an urgent message
+begin;
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000001', '{c1000000-0000-4000-8000-000000000001}') \g /dev/null
+select 'no contact starts urgent', count(*) = 2 and count(*) filter (where urgent) = 0 from messaging.alert_contacts;
+select messaging.set_contact_urgent(:'c_phone', true) \g /dev/null
+select 'front desk marks the phone as urgent, and not the e-mail',
+       (select urgent from messaging.alert_contacts where id = :'c_phone') and not (select urgent from messaging.alert_contacts where id = :'c_mail');
+select messaging.set_contact_urgent(:'c_phone', true) \g /dev/null
+select 'marking it again changes nothing', count(*) filter (where urgent) = 1 from messaging.alert_contacts;
+select messaging.set_contact_urgent(:'c_mail', true) \g /dev/null
+select 'both can be marked', count(*) filter (where urgent) = 2 from messaging.alert_contacts;
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000002', '{c1000000-0000-4000-8000-000000000001}') \g /dev/null
+select messaging.set_contact_urgent(:'c_phone', false) \g /dev/null
+select 'the owner clears the phone: only the e-mail is left', (select not urgent from messaging.alert_contacts where id = :'c_phone') and (select urgent from messaging.alert_contacts where id = :'c_mail');
+select messaging.set_contact_urgent(:'c_phone', false) \g /dev/null
+select 'clearing it again changes nothing', count(*) filter (where urgent) = 1 from messaging.alert_contacts;
+select 'marking contacts leaves their values and labels alone',
+       (select count(*) = 2 from messaging.alert_contacts where value in ('+12025550101', 'recepcion@clinica-demo.example'))
+       and (select label = 'Front desk' from messaging.alert_contacts where id = :'c_phone');
+insert into messaging.alert_contacts (owner_kind, owner_id, channel, value, added_by)
+    values ('listing', 'c1000000-0000-4000-8000-000000000001', 'phone', '+12025550155', 'f1000000-0000-4000-8000-000000000002');
+select 'a contact the clinic adds starts not urgent', count(*) = 1 from messaging.alert_contacts where value = '+12025550155' and not urgent;
+select pg_temp.refused_with('nothing is "maybe" urgent', format($f$select messaging.set_contact_urgent(%L, null)$f$, :'c_phone'), '42501');
+select pg_temp.refused_with('a contact that does not exist', $q$select messaging.set_contact_urgent('99999999-0000-4000-8000-000000000009', true)$q$, '42501');
+select pg_temp.refused_with('the front desk cannot mark a patient''s e-mail', format($f$select messaging.set_contact_urgent(%L, true)$f$, :'c_ana'), '42501');
+select pg_temp.refused('nor set it straight into the table', $q$update messaging.alert_contacts set urgent = true$q$);
+-- A doctor keeps their own list, and only their own.
+select pg_temp.act_as('e1000000-0000-4000-8000-000000000001', '', '{c1000000-0000-4000-8000-000000000001:d1000000-0000-4000-8000-000000000001}') \g /dev/null
+select pg_temp.refused_with('Dr. López cannot mark one of the clinic''s contacts', format($f$select messaging.set_contact_urgent(%L, true)$f$, :'c_phone'), '42501');
+select pg_temp.refused_with('nor clear one', format($f$select messaging.set_contact_urgent(%L, false)$f$, :'c_mail'), '42501');
+insert into messaging.alert_contacts (owner_kind, owner_id, channel, value, added_by)
+    values ('listing', 'd1000000-0000-4000-8000-000000000001', 'phone', '+12025550142', 'e1000000-0000-4000-8000-000000000001');
+select id as c_doc from messaging.alert_contacts \gset
+select messaging.set_contact_urgent(:'c_doc', true) \g /dev/null
+select 'Dr. López marks his own contact', urgent from messaging.alert_contacts where id = :'c_doc';
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000001', '{c1000000-0000-4000-8000-000000000001}') \g /dev/null
+select pg_temp.refused_with('the front desk cannot mark a doctor''s own contact', format($f$select messaging.set_contact_urgent(%L, false)$f$, :'c_doc'), '42501');
+select 'the clinic''s urgent contacts are unchanged by his', count(*) filter (where urgent) = 1 from messaging.alert_contacts;
+-- Everyone else.
+select pg_temp.act_as('e1000000-0000-4000-8000-000000000002', '', '{c1000000-0000-4000-8000-000000000001:d1000000-0000-4000-8000-000000000002}') \g /dev/null
+select pg_temp.refused_with('Dra. Ruiz, with nothing of her own, cannot mark the clinic''s', format($f$select messaging.set_contact_urgent(%L, true)$f$, :'c_phone'), '42501');
+select pg_temp.refused_with('nor the other doctor''s', format($f$select messaging.set_contact_urgent(%L, true)$f$, :'c_doc'), '42501');
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000003', '{c1000000-0000-4000-8000-000000000002}') \g /dev/null
+select pg_temp.refused_with('the Tijuana owner cannot mark a Juárez contact', format($f$select messaging.set_contact_urgent(%L, true)$f$, :'c_phone'), '42501');
+select pg_temp.act_as('b1000000-0000-4000-8000-000000000002') \g /dev/null
+select pg_temp.refused_with('Luis cannot', format($f$select messaging.set_contact_urgent(%L, true)$f$, :'c_phone'), '42501');
+select pg_temp.refused_with('nor mark Ana''s e-mail', format($f$select messaging.set_contact_urgent(%L, true)$f$, :'c_ana'), '42501');
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000001', '{c1000000-0000-4000-8000-000000000001}') \g /dev/null
+select 'after all that the clinic''s e-mail is still its only urgent contact', (select urgent from messaging.alert_contacts where id = :'c_mail') and (select count(*) filter (where urgent) = 1 from messaging.alert_contacts);
+rollback;
+
+-- ============================================================ urgent alerts: who is told, and how many times
+begin;
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000001', '{c1000000-0000-4000-8000-000000000001}') \g /dev/null
+select messaging.flag_message('9e000000-0000-4000-8000-000000000005', true) \g /dev/null
+-- No contact marked: all of the listing's contacts.
+select messaging.queue_alert('a0000000-0000-4000-8000-000000000001', 'urgent') as r1 \gset
+select 'with no contact marked urgent, an urgent alert is queued',
+       :'r1'::jsonb->>'status' = 'queued' and :'r1'::jsonb->>'listingId' = 'c1000000-0000-4000-8000-000000000001' and :'r1'::jsonb->>'clinicId' = 'c1000000-0000-4000-8000-000000000001';
+select 'and it goes to all of the clinic''s contacts (the phone and the e-mail)',
+       jsonb_array_length(:'r1'::jsonb->'alerts') = 2
+       and (select array_agg(a->>'to' order by a->>'to') = array['+12025550101', 'recepcion@clinica-demo.example'] from jsonb_array_elements(:'r1'::jsonb->'alerts') a)
+       and (select bool_and(a->>'reason' = 'urgent' and a->>'threadId' = 'a0000000-0000-4000-8000-000000000001') from jsonb_array_elements(:'r1'::jsonb->'alerts') a);
+select 'the front desk sees them: for the clinic listing, from its settings, not cleared',
+       count(*) = 2 and bool_and(reason = 'urgent' and recipient_kind = 'listing' and recipient_id = 'c1000000-0000-4000-8000-000000000001'
+                                  and provider_id = 'c1000000-0000-4000-8000-000000000001' and source = 'settings' and cleared_at is null and sent_at is null)
+  from messaging.alerts;
+-- Marked: only those.
+select messaging.alert_sent((a->>'id')::uuid, null, false) from jsonb_array_elements(:'r1'::jsonb->'alerts') a \g /dev/null
+select messaging.set_contact_urgent(:'c_phone', true) \g /dev/null
+select messaging.flag_message('9e000000-0000-4000-8000-000000000003', true) \g /dev/null
+-- Ten minutes pass (urgent alerts are told once per conversation in 10 minutes).
+reset role;
+update messaging.alerts set created_at = created_at - interval '11 minutes' where reason = 'urgent';
+set role messaging_app;
+select messaging.queue_alert('a0000000-0000-4000-8000-000000000001', 'urgent') as r2 \gset
+select 'with the phone marked urgent, the next urgent alert is told even though the first is still uncleared',
+       :'r2'::jsonb->>'status' = 'queued' and (select count(*) = 3 from messaging.alerts where reason = 'urgent' and cleared_at is null);
+select 'and goes to the phone alone',
+       jsonb_array_length(:'r2'::jsonb->'alerts') = 1 and :'r2'::jsonb->'alerts'->0->>'to' = '+12025550101' and :'r2'::jsonb->'alerts'->0->>'channel' = 'phone';
+select 'the alerts already sent are not listed again',
+       not exists (select 1 from jsonb_array_elements(:'r2'::jsonb->'alerts') a where (a->>'id')::uuid in (select (x->>'id')::uuid from jsonb_array_elements(:'r1'::jsonb->'alerts') x));
+-- Both marked: both. A failed send is not listed again either.
+select messaging.alert_sent((a->>'id')::uuid, 'the provider was down', false) from jsonb_array_elements(:'r2'::jsonb->'alerts') a \g /dev/null
+select messaging.set_contact_urgent(:'c_mail', true) \g /dev/null
+-- Ten minutes pass (urgent alerts are told once per conversation in 10 minutes).
+reset role;
+update messaging.alerts set created_at = created_at - interval '11 minutes' where reason = 'urgent';
+set role messaging_app;
+select messaging.queue_alert('a0000000-0000-4000-8000-000000000001', 'urgent') as r3 \gset
+select 'with both marked, both are told, and the failed one is not listed again',
+       jsonb_array_length(:'r3'::jsonb->'alerts') = 2
+       and not exists (select 1 from jsonb_array_elements(:'r3'::jsonb->'alerts') a where a->>'id' = :'r2'::jsonb->'alerts'->0->>'id');
+-- Only the e-mail marked.
+select messaging.set_contact_urgent(:'c_phone', false) \g /dev/null
+select messaging.alert_sent((a->>'id')::uuid, null, false) from jsonb_array_elements(:'r3'::jsonb->'alerts') a \g /dev/null
+-- Ten minutes pass (urgent alerts are told once per conversation in 10 minutes).
+reset role;
+update messaging.alerts set created_at = created_at - interval '11 minutes' where reason = 'urgent';
+set role messaging_app;
+select messaging.queue_alert('a0000000-0000-4000-8000-000000000001', 'urgent') as r4 \gset
+select 'with the e-mail alone marked, it alone is told',
+       jsonb_array_length(:'r4'::jsonb->'alerts') = 1 and :'r4'::jsonb->'alerts'->0->>'to' = 'recepcion@clinica-demo.example' and :'r4'::jsonb->'alerts'->0->>'channel' = 'email';
+-- None marked again: all.
+select messaging.alert_sent((a->>'id')::uuid, null, false) from jsonb_array_elements(:'r4'::jsonb->'alerts') a \g /dev/null
+select messaging.set_contact_urgent(:'c_mail', false) \g /dev/null
+-- Ten minutes pass (urgent alerts are told once per conversation in 10 minutes).
+reset role;
+update messaging.alerts set created_at = created_at - interval '11 minutes' where reason = 'urgent';
+set role messaging_app;
+select 'nothing marked any more: all the contacts again', jsonb_array_length(messaging.queue_alert('a0000000-0000-4000-8000-000000000001', 'urgent')->'alerts') = 2;
+-- Only alerts recorded by this call are listed.
+reset role;
+update messaging.alerts set created_at = created_at - interval '11 minutes';
+set role messaging_app;
+select 'alerts recorded earlier are not listed again, sent or not (only the 2 just recorded)',
+       jsonb_array_length(messaging.queue_alert('a0000000-0000-4000-8000-000000000001', 'urgent')->'alerts') = 2;
+select 'and all of them are kept: 10 urgent alerts in all', count(*) = 10 from messaging.alerts where reason = 'urgent';
+-- The patient and the others.
+select pg_temp.act_as('b1000000-0000-4000-8000-000000000001') \g /dev/null
+select 'Ana sees no urgent alert, nor any of the clinic''s', count(*) = 0 from messaging.alerts;
+select pg_temp.act_as('e1000000-0000-4000-8000-000000000001', '', '{c1000000-0000-4000-8000-000000000001:d1000000-0000-4000-8000-000000000001}') \g /dev/null
+select 'Dr. López sees none of the clinic''s alerts', count(*) = 0 from messaging.alerts;
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000001', '{c1000000-0000-4000-8000-000000000001}') \g /dev/null
+insert into messaging.read_markers (conversation_id, user_id) values ('a0000000-0000-4000-8000-000000000001', 'f1000000-0000-4000-8000-000000000001')
+    on conflict (conversation_id, user_id) do update set last_read_at = now();
+select 'the front desk opening the conversation clears every urgent alert', count(*) = 0 from messaging.alerts where cleared_at is null;
+rollback;
+
+-- ============================================================ urgent alerts: they go past a waiting alert
+begin;
+select pg_temp.act_as('b1000000-0000-4000-8000-000000000001') \g /dev/null
+select pg_temp.wrote('a0000000-0000-4000-8000-000000000001', '{}') \g /dev/null
+select 'Ana writes: the clinic is told (2 places)', jsonb_array_length(messaging.queue_alert('a0000000-0000-4000-8000-000000000001', 'patient_wrote')->'alerts') = 2;
+select 'and writes again: not told twice', messaging.queue_alert('a0000000-0000-4000-8000-000000000001', 'patient_wrote')->>'status' = 'waiting';
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000001', '{c1000000-0000-4000-8000-000000000001}') \g /dev/null
+select 'the front desk sees 2 alerts waiting', count(*) = 2 and bool_and(reason = 'patient_wrote') from messaging.alerts where cleared_at is null;
+select messaging.flag_message('9e000000-0000-4000-8000-000000000005', true) \g /dev/null
+select 'an urgent alert is queued although "patient wrote" is still waiting', messaging.queue_alert('a0000000-0000-4000-8000-000000000001', 'urgent')->>'status' = 'queued';
+select 'now 2 of each are waiting', (select count(*) from messaging.alerts where reason = 'patient_wrote' and cleared_at is null) = 2
+       and (select count(*) from messaging.alerts where reason = 'urgent' and cleared_at is null) = 2;
+select messaging.flag_message('9e000000-0000-4000-8000-000000000003', true) \g /dev/null
+select 'flagged again within 10 minutes: not told again', messaging.queue_alert('a0000000-0000-4000-8000-000000000001', 'urgent')->>'status' = 'waiting';
+-- Ten minutes pass (urgent alerts are told once per conversation in 10 minutes).
+reset role;
+update messaging.alerts set created_at = created_at - interval '11 minutes' where reason = 'urgent';
+set role messaging_app;
+select 'ten minutes later it is told again, with "patient wrote" still waiting', messaging.queue_alert('a0000000-0000-4000-8000-000000000001', 'urgent')->>'status' = 'queued';
+select 'so 4 urgent alerts, still 2 "patient wrote"', (select count(*) from messaging.alerts where reason = 'urgent') = 4 and (select count(*) from messaging.alerts where reason = 'patient_wrote') = 2;
+select pg_temp.act_as('b1000000-0000-4000-8000-000000000001') \g /dev/null
+select 'an urgent alert does not stop "patient wrote" from waiting: Ana writing again is still not told twice',
+       messaging.queue_alert('a0000000-0000-4000-8000-000000000001', 'patient_wrote')->>'status' = 'waiting';
+rollback;
+
+-- ============================================================ urgent alerts: only who flagged, only just now
+begin;
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000001', '{c1000000-0000-4000-8000-000000000001}') \g /dev/null
+select pg_temp.refused_with('nobody has flagged anything: no urgent alert', $q$select messaging.queue_alert('a0000000-0000-4000-8000-000000000001', 'urgent')$q$, '42501');
+select pg_temp.refused_with('not even one that names a doctor', $q$select messaging.queue_alert('a0000000-0000-4000-8000-000000000001', 'urgent', null, null, 'd1000000-0000-4000-8000-000000000001')$q$, '42501');
+select 'and nothing was recorded', count(*) = 0 from messaging.alerts;
+-- Someone else's flag does not count.
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000002', '{c1000000-0000-4000-8000-000000000001}') \g /dev/null
+select messaging.flag_message('9e000000-0000-4000-8000-000000000005', true) \g /dev/null
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000001', '{c1000000-0000-4000-8000-000000000001}') \g /dev/null
+select pg_temp.refused_with('the front desk cannot raise an alert for what the owner flagged', $q$select messaging.queue_alert('a0000000-0000-4000-8000-000000000001', 'urgent')$q$, '42501');
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000002', '{c1000000-0000-4000-8000-000000000001}') \g /dev/null
+select 'the owner, who flagged, can', messaging.queue_alert('a0000000-0000-4000-8000-000000000001', 'urgent')->>'status' = 'queued';
+-- A flag in another conversation does not count.
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000001', '{c1000000-0000-4000-8000-000000000001}') \g /dev/null
+select messaging.flag_message('9e000000-0000-4000-8000-000000000007', true) \g /dev/null
+select pg_temp.refused_with('a flag on Luis''s message does not open an urgent alert on Ana''s conversation', $q$select messaging.queue_alert('a0000000-0000-4000-8000-000000000001', 'urgent')$q$, '42501');
+select 'but it does on Luis''s', messaging.queue_alert('a0000000-0000-4000-8000-000000000003', 'urgent')->>'status' = 'queued';
+-- Only within the minute.
+reset role;
+update messaging.conversation_events set at = now() - interval '30 seconds' where kind = 'flagged' and message_id = '9e000000-0000-4000-8000-000000000007';
+set role messaging_app;
+-- Ten minutes pass (urgent alerts are told once per conversation in 10 minutes).
+reset role;
+update messaging.alerts set created_at = created_at - interval '11 minutes' where reason = 'urgent';
+set role messaging_app;
+select 'a flag from half a minute ago still counts', messaging.queue_alert('a0000000-0000-4000-8000-000000000003', 'urgent')->>'status' = 'queued';
+reset role;
+update messaging.conversation_events set at = now() - interval '2 minutes' where kind = 'flagged' and message_id = '9e000000-0000-4000-8000-000000000007';
+set role messaging_app;
+select pg_temp.refused_with('a flag from two minutes ago does not', $q$select messaging.queue_alert('a0000000-0000-4000-8000-000000000003', 'urgent')$q$, '42501');
+-- A doctor at the clinic: the alert goes to the clinic, not to a doctor.
+select pg_temp.act_as('e1000000-0000-4000-8000-000000000001', '', '{c1000000-0000-4000-8000-000000000001:d1000000-0000-4000-8000-000000000001}') \g /dev/null
+select pg_temp.refused_with('Dr. López has flagged nothing himself (the owner did)', $q$select messaging.queue_alert('a0000000-0000-4000-8000-000000000001', 'urgent')$q$, '42501');
+select messaging.flag_message('9e000000-0000-4000-8000-000000000003', true) \g /dev/null
+-- Ten minutes pass (urgent alerts are told once per conversation in 10 minutes).
+reset role;
+update messaging.alerts set created_at = created_at - interval '11 minutes' where reason = 'urgent';
+set role messaging_app;
+select 'Dr. López flags and raises the alert: it is queued', messaging.queue_alert('a0000000-0000-4000-8000-000000000001', 'urgent', null, null, 'd1000000-0000-4000-8000-000000000001') ->>'status' = 'queued';
+select 'it went to the clinic, not to the doctor named',
+       (select count(*) from messaging.alerts) = 0;
+reset role;
+select 'the alerts are for the clinic listing alone, whoever was named',
+       count(*) = 4 and bool_and(recipient_id = 'c1000000-0000-4000-8000-000000000001' and recipient_kind = 'listing' and reason = 'urgent' and source = 'settings')
+  from messaging.alerts where conversation_id = 'a0000000-0000-4000-8000-000000000001';
+set role messaging_app;
+-- Not a doctor who flagged nothing, nor the patient, nor another clinic.
+select pg_temp.act_as('e1000000-0000-4000-8000-000000000002', '', '{c1000000-0000-4000-8000-000000000001:d1000000-0000-4000-8000-000000000002}') \g /dev/null
+select pg_temp.refused_with('Dra. Ruiz, who flagged nothing', $q$select messaging.queue_alert('a0000000-0000-4000-8000-000000000001', 'urgent')$q$, '42501');
+select pg_temp.act_as('b1000000-0000-4000-8000-000000000001') \g /dev/null
+select pg_temp.refused_with('Ana, the patient', $q$select messaging.queue_alert('a0000000-0000-4000-8000-000000000001', 'urgent')$q$, '42501');
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000003', '{c1000000-0000-4000-8000-000000000002}') \g /dev/null
+select messaging.flag_message('9e000000-0000-4000-8000-000000000006', true) \g /dev/null
+select pg_temp.refused_with('the Tijuana owner, with a flag of their own at Tijuana, cannot raise one at Juárez', $q$select messaging.queue_alert('a0000000-0000-4000-8000-000000000001', 'urgent')$q$, '42501');
+select pg_temp.refused_with('nor on a conversation that does not exist', $q$select messaging.queue_alert('a0000000-0000-4000-8000-0000000000ee', 'urgent')$q$, '42501');
+-- Having left the clinic after flagging.
+select pg_temp.act_as('e1000000-0000-4000-8000-000000000001') \g /dev/null
+select pg_temp.refused_with('Dr. López, flagged a moment ago, has left the clinic: no urgent alert any more', $q$select messaging.queue_alert('a0000000-0000-4000-8000-000000000001', 'urgent')$q$, '42501');
+rollback;
+
+-- ============================================================ urgent alerts: a listing with no contacts of its own
+begin;
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000003', '{c1000000-0000-4000-8000-000000000002}') \g /dev/null
+select messaging.flag_message('9e000000-0000-4000-8000-000000000006', true) \g /dev/null
+select 'Tijuana has no contacts: its public listing is asked for',
+       messaging.queue_alert('a0000000-0000-4000-8000-000000000002', 'urgent')->>'status' = 'needs_listing';
+select 'and nothing is recorded until it is given', count(*) = 0 from messaging.alerts;
+select 'asked with an empty listing, there is nowhere to tell', messaging.queue_alert('a0000000-0000-4000-8000-000000000002', 'urgent', '[]')->>'status' = 'nowhere';
+select 'a channel that is not a phone or an e-mail is not used', messaging.queue_alert('a0000000-0000-4000-8000-000000000002', 'urgent', '[{"channel":"fax","value":"+12135550111"}]')->>'status' = 'nowhere';
+select messaging.queue_alert('a0000000-0000-4000-8000-000000000002', 'urgent', '[{"channel":"phone","value":"+12135550100"},{"channel":"fax","value":"x"}]') as r1 \gset
+select 'with the listing''s phone, the urgent alert is queued',
+       :'r1'::jsonb->>'status' = 'queued' and jsonb_array_length(:'r1'::jsonb->'alerts') = 1
+       and :'r1'::jsonb->'alerts'->0->>'to' = '+12135550100' and :'r1'::jsonb->'alerts'->0->>'reason' = 'urgent';
+select 'it is the clinic''s, from its public listing',
+       count(*) = 1 and bool_and(recipient_id = 'c1000000-0000-4000-8000-000000000002' and source = 'listing' and reason = 'urgent') from messaging.alerts;
+select 'and again within 10 minutes: not told twice',
+       messaging.queue_alert('a0000000-0000-4000-8000-000000000002', 'urgent', '[{"channel":"phone","value":"+12135550100"}]')->>'status' = 'waiting';
+-- Ten minutes pass (urgent alerts are told once per conversation in 10 minutes).
+reset role;
+update messaging.alerts set created_at = created_at - interval '11 minutes' where reason = 'urgent';
+set role messaging_app;
+select 'ten minutes later, with one still waiting, it is told again',
+       messaging.queue_alert('a0000000-0000-4000-8000-000000000002', 'urgent', '[{"channel":"phone","value":"+12135550100"}]')->>'status' = 'queued';
+select 'so it is recorded twice', count(*) = 2 from messaging.alerts;
+select 'a doctor named as recipient changes nothing: the clinic is still the one told',
+       messaging.queue_alert('a0000000-0000-4000-8000-000000000002', 'urgent', '[{"channel":"email","value":"info@dental-demo.example"}]', null, 'd1000000-0000-4000-8000-000000000002')->>'listingId' = 'c1000000-0000-4000-8000-000000000002';
+-- The clinic's own contacts come before the public listing, and urgent ones before the rest.
+insert into messaging.alert_contacts (owner_kind, owner_id, channel, value, added_by)
+    values ('listing', 'c1000000-0000-4000-8000-000000000002', 'phone', '+12135550177', 'f1000000-0000-4000-8000-000000000003'),
+           ('listing', 'c1000000-0000-4000-8000-000000000002', 'email', 'duty@dental-demo.example', 'f1000000-0000-4000-8000-000000000003');
+select id as c_duty from messaging.alert_contacts where value = '+12135550177' \gset
+select messaging.set_contact_urgent(:'c_duty', true) \g /dev/null
+select messaging.alert_sent(id, null, false) from messaging.alerts \g /dev/null
+-- Ten minutes pass (urgent alerts are told once per conversation in 10 minutes).
+reset role;
+update messaging.alerts set created_at = created_at - interval '11 minutes' where reason = 'urgent';
+set role messaging_app;
+select messaging.queue_alert('a0000000-0000-4000-8000-000000000002', 'urgent', '[{"channel":"phone","value":"+12135550100"}]') as r2 \gset
+select 'with contacts of its own, the public listing is not used, and only the urgent one is told',
+       jsonb_array_length(:'r2'::jsonb->'alerts') = 1 and :'r2'::jsonb->'alerts'->0->>'to' = '+12135550177'
+       and (select count(*) = 1 from messaging.alerts where destination = '+12135550177' and source = 'settings');
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000001', '{c1000000-0000-4000-8000-000000000001}') \g /dev/null
+select 'the Juárez front desk sees none of Tijuana''s alerts or contacts', (select count(*) from messaging.alerts where recipient_id = 'c1000000-0000-4000-8000-000000000002') = 0
+       and (select count(*) from messaging.alert_contacts where owner_id = 'c1000000-0000-4000-8000-000000000002') = 0;
+select pg_temp.refused_with('nor mark Tijuana''s contact', format($f$select messaging.set_contact_urgent(%L, false)$f$, :'c_duty'), '42501');
+rollback;
+
+-- ============================================================ team and care-team reading, side by side
+begin;
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000002', '{c1000000-0000-4000-8000-000000000001}') \g /dev/null
+select 'the Juárez owner reads what the front desk and the doctor said (8)', count(*) = 8 from messaging.messages;
+select 'the Juárez owner sees the team note', count(*) = 1 from messaging.messages where id = '9e000000-0000-4000-8000-000000000010';
+select 'the owner sees the care team', count(*) = 1 from messaging.care_team;
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000003', '{c1000000-0000-4000-8000-000000000002}') \g /dev/null
+select 'Tijuana owner sees exactly its one conversation', count(*) = 1 and bool_and(id = 'a0000000-0000-4000-8000-000000000002') from messaging.conversations;
+select 'Tijuana owner reads only its message', count(*) = 1 from messaging.messages;
+select 'Tijuana owner sees no care team', count(*) = 0 from messaging.care_team;
+select 'Tijuana owner cannot see the Juárez summary', count(*) = 0 from messaging.patient_summaries;
+select 'Tijuana owner sees no Juárez events', count(*) = 0 from messaging.conversation_events;
+select 'Tijuana owner sees no checks', count(*) = 0 from messaging.summary_entry_checks;
+select pg_temp.refused('Tijuana owner cannot write into Juárez''s conversation',
+    $q$insert into messaging.messages (conversation_id, sender_user_id, sender_side, body)
+       values ('a0000000-0000-4000-8000-000000000001', 'f1000000-0000-4000-8000-000000000003', 'clinic', 'x')$q$);
+select pg_temp.refused('Tijuana owner cannot keep a read marker on Juárez''s conversation',
+    $q$insert into messaging.read_markers (conversation_id, user_id) values ('a0000000-0000-4000-8000-000000000001', 'f1000000-0000-4000-8000-000000000003')$q$);
+select pg_temp.refused('Tijuana owner cannot write a Juárez summary entry',
+    $q$insert into messaging.summary_entries (summary_id, section, body, author_user_id, author_role)
+       values ('5a000000-0000-4000-8000-000000000001', 'history', 'x', 'f1000000-0000-4000-8000-000000000003', 'front_desk')$q$);
+select pg_temp.refused('Tijuana owner cannot confirm a Juárez entry',
+    $q$insert into messaging.summary_entry_checks (entry_id, doctor_user_id) values ('5e000000-0000-4000-8000-000000000004', 'f1000000-0000-4000-8000-000000000003')$q$);
+-- A listing nobody has claimed: it still gets conversations; nobody reads them but the patient.
+select pg_temp.act_as('b1000000-0000-4000-8000-000000000001') \g /dev/null
+insert into messaging.conversations (id, provider_id, patient_user_id, patient_display_name, opened_by)
+    values ('a0000000-0000-4000-8000-0000000000d1', 'c1000000-0000-4000-8000-000000000099', 'b1000000-0000-4000-8000-000000000001', 'Ana Prueba', 'b1000000-0000-4000-8000-000000000001');
+insert into messaging.messages (conversation_id, sender_user_id, sender_side, body)
+    values ('a0000000-0000-4000-8000-0000000000d1', 'b1000000-0000-4000-8000-000000000001', 'patient', 'Is anybody there? (test)');
+select 'Ana writes to a listing nobody has claimed', count(*) = 1 from messaging.messages where conversation_id = 'a0000000-0000-4000-8000-0000000000d1';
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000001', '{c1000000-0000-4000-8000-000000000001}') \g /dev/null
+select 'no clinic sees it', count(*) = 0 from messaging.conversations where id = 'a0000000-0000-4000-8000-0000000000d1';
+select pg_temp.act_as('e1000000-0000-4000-8000-000000000001', '', '{c1000000-0000-4000-8000-000000000001:d1000000-0000-4000-8000-000000000001}') \g /dev/null
+select 'no doctor sees it', count(*) = 0 from messaging.messages where conversation_id = 'a0000000-0000-4000-8000-0000000000d1';
+rollback;
+
+-- ============================================================ read markers
+begin;
+select pg_temp.act_as('e1000000-0000-4000-8000-000000000001', '', '{c1000000-0000-4000-8000-000000000001:d1000000-0000-4000-8000-000000000001}') \g /dev/null
+select 'Dr. López sees only his own read marker', count(*) = 1 and bool_and(user_id = 'e1000000-0000-4000-8000-000000000001') from messaging.read_markers;
+select 'unread for him: what came after he last read (the team note and Ana''s question)',
+       count(*) = 2 from messaging.messages m
+  where m.created_at > (select last_read_at from messaging.read_markers where user_id = 'e1000000-0000-4000-8000-000000000001' and conversation_id = m.conversation_id);
+insert into messaging.read_markers (conversation_id, user_id) values ('a0000000-0000-4000-8000-000000000001', 'e1000000-0000-4000-8000-000000000001')
+    on conflict (conversation_id, user_id) do update set last_read_at = now();
+select 'reading moves his marker', last_read_at > now() - interval '1 minute' from messaging.read_markers where user_id = 'e1000000-0000-4000-8000-000000000001';
+select pg_temp.refused('nobody keeps a marker for someone else',
+    $q$insert into messaging.read_markers (conversation_id, user_id) values ('a0000000-0000-4000-8000-000000000001', 'f1000000-0000-4000-8000-000000000001') on conflict (conversation_id, user_id) do update set last_read_at = now()$q$);
+select pg_temp.refused('nobody opens a marker on a conversation he cannot read',
+    $q$insert into messaging.read_markers (conversation_id, user_id) values ('a0000000-0000-4000-8000-000000000002', 'e1000000-0000-4000-8000-000000000001')$q$);
+select pg_temp.act_as('b1000000-0000-4000-8000-000000000001') \g /dev/null
+select 'Ana sees only her own marker', count(*) = 1 and bool_and(user_id = 'b1000000-0000-4000-8000-000000000001') from messaging.read_markers;
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000001', '{c1000000-0000-4000-8000-000000000001}') \g /dev/null
+select 'the front desk sees only its own marker', count(*) = 1 and bool_and(user_id = 'f1000000-0000-4000-8000-000000000001') from messaging.read_markers;
+rollback;
+
+-- ============================================================ the summary, written by the front desk
+begin;
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000001', '{c1000000-0000-4000-8000-000000000001}') \g /dev/null
+insert into messaging.summary_entries (summary_id, section, body, author_user_id, author_role)
+    values ('5a000000-0000-4000-8000-000000000001', 'history', 'No previous implants (test)', 'f1000000-0000-4000-8000-000000000001', 'front_desk'),
+           ('5a000000-0000-4000-8000-000000000001', 'reason', 'Wants it done in one trip (test)', 'f1000000-0000-4000-8000-000000000001', 'front_desk');
+select 'front desk adds two entries at once', true;
+-- She now takes a medication, which replaces "none reported"; then a second one.
+insert into messaging.summary_entries (summary_id, section, body, author_user_id, author_role, replaces_id)
+    values ('5a000000-0000-4000-8000-000000000001', 'medication', 'Metformin 500 mg (test)', 'f1000000-0000-4000-8000-000000000001', 'front_desk', '5e000000-0000-4000-8000-000000000006');
+select 'front desk replaces "no medication" with a medication', true;
+insert into messaging.summary_entries (summary_id, section, body, author_user_id, author_role)
+    values ('5a000000-0000-4000-8000-000000000001', 'medication', 'Lisinopril 10 mg (test)', 'f1000000-0000-4000-8000-000000000001', 'front_desk');
+select 'a section holds several entries', count(*) = 3 from messaging.summary_entries where section = 'medication';
+select pg_temp.refused('a start known to the month is stored as the first of that month',
+    $q$insert into messaging.summary_entries (summary_id, section, body, onset, onset_month_only, author_user_id, author_role)
+       values ('5a000000-0000-4000-8000-000000000001', 'symptom', 'x', '2026-03-15', true, 'f1000000-0000-4000-8000-000000000001', 'front_desk')$q$);
+select pg_temp.refused('a month-only start needs a start',
+    $q$insert into messaging.summary_entries (summary_id, section, body, onset_month_only, author_user_id, author_role)
+       values ('5a000000-0000-4000-8000-000000000001', 'symptom', 'x', true, 'f1000000-0000-4000-8000-000000000001', 'front_desk')$q$);
+select pg_temp.refused('front desk cannot write an assessment',
+    $q$insert into messaging.summary_entries (summary_id, section, body, author_user_id, author_role)
+       values ('5a000000-0000-4000-8000-000000000001', 'assessment', 'x', 'f1000000-0000-4000-8000-000000000001', 'front_desk')$q$);
+select pg_temp.refused('front desk cannot write as a doctor',
+    $q$insert into messaging.summary_entries (summary_id, section, body, author_user_id, author_role)
+       values ('5a000000-0000-4000-8000-000000000001', 'history', 'x', 'f1000000-0000-4000-8000-000000000001', 'doctor')$q$);
+select pg_temp.refused('front desk cannot write as someone else',
+    $q$insert into messaging.summary_entries (summary_id, section, body, author_user_id, author_role)
+       values ('5a000000-0000-4000-8000-000000000001', 'history', 'x', 'f1000000-0000-4000-8000-000000000002', 'front_desk')$q$);
+select pg_temp.refused('front desk cannot check an entry (doctors only)',
+    $q$insert into messaging.summary_entry_checks (entry_id, doctor_user_id) values ('5e000000-0000-4000-8000-000000000002', 'f1000000-0000-4000-8000-000000000001')$q$);
+select pg_temp.refused('front desk cannot start a summary for someone who never wrote to the clinic',
+    $q$insert into messaging.patient_summaries (provider_id, patient_user_id) values ('c1000000-0000-4000-8000-000000000001', '99999999-0000-4000-8000-000000000009')$q$);
+-- Corrections, retractions, "none reported".
+insert into messaging.summary_entries (id, summary_id, section, body, author_user_id, author_role, replaces_id)
+    values ('5e000000-0000-4000-8000-000000000010', '5a000000-0000-4000-8000-000000000001', 'allergy', 'Penicillin and amoxicillin (test)', 'f1000000-0000-4000-8000-000000000001', 'front_desk', '5e000000-0000-4000-8000-000000000003');
+select 'a correction replaces an entry in the same section', true;
+select pg_temp.refused('the same entry cannot be corrected twice (correct the correction instead)',
+    $q$insert into messaging.summary_entries (summary_id, section, body, author_user_id, author_role, replaces_id)
+       values ('5a000000-0000-4000-8000-000000000001', 'allergy', 'x', 'f1000000-0000-4000-8000-000000000001', 'front_desk', '5e000000-0000-4000-8000-000000000003')$q$);
+insert into messaging.summary_entries (summary_id, section, body, author_user_id, author_role, replaces_id)
+    values ('5a000000-0000-4000-8000-000000000001', 'allergy', 'Penicillin, amoxicillin and latex (test)', 'f1000000-0000-4000-8000-000000000001', 'front_desk', '5e000000-0000-4000-8000-000000000010');
+select 'a correction of a correction works', true;
+select 'current entries: one allergy left after two corrections',
+       count(*) = 1 from messaging.summary_entries e
+       where section = 'allergy' and not exists (select 1 from messaging.summary_entries r where r.replaces_id = e.id);
+select pg_temp.refused('a correction cannot move an entry to another section',
+    $q$insert into messaging.summary_entries (summary_id, section, body, author_user_id, author_role, replaces_id)
+       values ('5a000000-0000-4000-8000-000000000001', 'history', 'x', 'f1000000-0000-4000-8000-000000000001', 'front_desk', '5e000000-0000-4000-8000-000000000004')$q$);
+insert into messaging.summary_entries (summary_id, section, kind, author_user_id, author_role, replaces_id)
+    values ('5a000000-0000-4000-8000-000000000001', 'logistics', 'retraction', 'f1000000-0000-4000-8000-000000000001', 'front_desk', '5e000000-0000-4000-8000-000000000004');
+select 'a retraction withdraws an entry without new text', true;
+select pg_temp.refused('a retraction must name the entry it withdraws',
+    $q$insert into messaging.summary_entries (summary_id, section, kind, author_user_id, author_role)
+       values ('5a000000-0000-4000-8000-000000000001', 'symptom', 'retraction', 'f1000000-0000-4000-8000-000000000001', 'front_desk')$q$);
+select pg_temp.refused('"none reported" carries no text',
+    $q$insert into messaging.summary_entries (summary_id, section, kind, body, author_user_id, author_role)
+       values ('5a000000-0000-4000-8000-000000000001', 'history', 'none_reported', 'x', 'f1000000-0000-4000-8000-000000000001', 'front_desk')$q$);
+select pg_temp.refused('"none reported" is only for history, medication and allergy',
+    $q$insert into messaging.summary_entries (summary_id, section, kind, author_user_id, author_role)
+       values ('5a000000-0000-4000-8000-000000000001', 'symptom', 'none_reported', 'f1000000-0000-4000-8000-000000000001', 'front_desk')$q$);
+select pg_temp.refused('an ordinary entry needs text or a message',
+    $q$insert into messaging.summary_entries (summary_id, section, author_user_id, author_role)
+       values ('5a000000-0000-4000-8000-000000000001', 'symptom', 'f1000000-0000-4000-8000-000000000001', 'front_desk')$q$);
+rollback;
+
+-- ============================================================ a summary entry resting on a message
+begin;
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000001', '{c1000000-0000-4000-8000-000000000001}') \g /dev/null
+insert into messaging.summary_entries (summary_id, section, message_id, author_user_id, author_role)
+    values ('5a000000-0000-4000-8000-000000000001', 'symptom', '9e000000-0000-4000-8000-000000000005', 'f1000000-0000-4000-8000-000000000001', 'front_desk');
+select 'front desk links an entry to Ana''s message alone', true;
+insert into messaging.summary_entries (summary_id, section, body, message_id, author_user_id, author_role)
+    values ('5a000000-0000-4000-8000-000000000001', 'logistics', 'She wants the X-ray the same day. (test)', '9e000000-0000-4000-8000-000000000005', 'f1000000-0000-4000-8000-000000000001', 'front_desk');
+select 'or to a message with her own note under it', true;
+insert into messaging.summary_entries (summary_id, section, message_id, author_user_id, author_role)
+    values ('5a000000-0000-4000-8000-000000000001', 'logistics', '9e000000-0000-4000-8000-000000000004', 'f1000000-0000-4000-8000-000000000001', 'front_desk');
+select 'a doctor''s message Ana can read can be linked too', true;
+select pg_temp.refused('a team note cannot be linked',
+    $q$insert into messaging.summary_entries (summary_id, section, message_id, author_user_id, author_role)
+       values ('5a000000-0000-4000-8000-000000000001', 'logistics', '9e000000-0000-4000-8000-000000000010', 'f1000000-0000-4000-8000-000000000001', 'front_desk')$q$);
+select pg_temp.refused('another patient''s message cannot be linked',
+    $q$insert into messaging.summary_entries (summary_id, section, message_id, author_user_id, author_role)
+       values ('5a000000-0000-4000-8000-000000000001', 'logistics', '9e000000-0000-4000-8000-000000000007', 'f1000000-0000-4000-8000-000000000001', 'front_desk')$q$);
+select pg_temp.refused('Ana''s message to another clinic cannot be linked',
+    $q$insert into messaging.summary_entries (summary_id, section, message_id, author_user_id, author_role)
+       values ('5a000000-0000-4000-8000-000000000001', 'logistics', '9e000000-0000-4000-8000-000000000006', 'f1000000-0000-4000-8000-000000000001', 'front_desk')$q$);
+select pg_temp.refused('a message that does not exist cannot be linked',
+    $q$insert into messaging.summary_entries (summary_id, section, message_id, author_user_id, author_role)
+       values ('5a000000-0000-4000-8000-000000000001', 'logistics', '9e000000-0000-4000-8000-0000000000ee', 'f1000000-0000-4000-8000-000000000001', 'front_desk')$q$);
+select pg_temp.refused('only an entry rests on a message, not a retraction',
+    $q$insert into messaging.summary_entries (summary_id, section, kind, message_id, author_user_id, author_role, replaces_id)
+       values ('5a000000-0000-4000-8000-000000000001', 'logistics', 'retraction', '9e000000-0000-4000-8000-000000000005', 'f1000000-0000-4000-8000-000000000001', 'front_desk', '5e000000-0000-4000-8000-000000000004')$q$);
+-- The writer must be able to read it: a doctor at the clinic cites any of Ana's messages,
+-- on her care team or not; a doctor who left the clinic cites nothing.
+select pg_temp.act_as('e1000000-0000-4000-8000-000000000002', '', '{c1000000-0000-4000-8000-000000000001:d1000000-0000-4000-8000-000000000002}') \g /dev/null
+select 'a doctor at Juárez not on Ana''s care team can cite her messages (may_cite)', messaging.may_cite('9e000000-0000-4000-8000-000000000005', '5a000000-0000-4000-8000-000000000001');
+select 'but not a team note (may_cite)', not messaging.may_cite('9e000000-0000-4000-8000-000000000010', '5a000000-0000-4000-8000-000000000001');
+insert into messaging.summary_entries (summary_id, section, message_id, author_user_id, author_role)
+    values ('5a000000-0000-4000-8000-000000000001', 'symptom', '9e000000-0000-4000-8000-000000000005', 'e1000000-0000-4000-8000-000000000002', 'doctor');
+select 'Dra. Ruiz cites one in Ana''s summary', true;
+select pg_temp.act_as('e1000000-0000-4000-8000-000000000001') \g /dev/null
+select 'a doctor who left the clinic cannot (may_cite)', not messaging.may_cite('9e000000-0000-4000-8000-000000000005', '5a000000-0000-4000-8000-000000000001');
+rollback;
+
+-- ============================================================ who counts as a doctor at the clinic
+begin;
+select pg_temp.act_as('e1000000-0000-4000-8000-000000000001', '', '{c1000000-0000-4000-8000-000000000001:d1000000-0000-4000-8000-000000000001}') \g /dev/null
+select 'Dr. López is a doctor at Juárez', messaging.is_clinic_doctor('c1000000-0000-4000-8000-000000000001');
+select 'but not at Tijuana', not messaging.is_clinic_doctor('c1000000-0000-4000-8000-000000000002');
+select pg_temp.act_as('e1000000-0000-4000-8000-000000000002', '', '{c1000000-0000-4000-8000-000000000001:d1000000-0000-4000-8000-000000000002}') \g /dev/null
+select 'Dra. Ruiz, on no care team, is a doctor at Juárez too', messaging.is_clinic_doctor('c1000000-0000-4000-8000-000000000001');
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000001', '{c1000000-0000-4000-8000-000000000001}') \g /dev/null
+select 'the front desk is not a doctor there', not messaging.is_clinic_doctor('c1000000-0000-4000-8000-000000000001');
+select pg_temp.act_as('e1000000-0000-4000-8000-000000000003', '{d1000000-0000-4000-8000-000000000003}', '{d1000000-0000-4000-8000-000000000003:d1000000-0000-4000-8000-000000000003}') \g /dev/null
+select 'Dra. Soto is the doctor of her own listing, and of nothing at Juárez',
+       messaging.is_clinic_doctor('d1000000-0000-4000-8000-000000000003') and not messaging.is_clinic_doctor('c1000000-0000-4000-8000-000000000001');
+select pg_temp.act_as('99999999-0000-4000-8000-000000000009') \g /dev/null
+select 'a stranger is nobody''s doctor', not messaging.is_clinic_doctor('c1000000-0000-4000-8000-000000000001');
+rollback;
+
+-- ============================================================ summary over time
+-- Ending: a symptom resolved, a medication stopped. Still true: another dated check, doctors only.
+begin;
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000001', '{c1000000-0000-4000-8000-000000000001}') \g /dev/null
+insert into messaging.summary_entries (summary_id, section, kind, body, ended_on, author_user_id, author_role, replaces_id)
+    values ('5a000000-0000-4000-8000-000000000001', 'symptom', 'ended', 'Gone after the cleaning (test)', '2026-11-01', 'f1000000-0000-4000-8000-000000000001', 'front_desk', '5e000000-0000-4000-8000-000000000002');
+select 'the front desk marks Ana''s symptom resolved', true;
+select pg_temp.refused('an ended entry needs the month it ended',
+    $q$insert into messaging.summary_entries (summary_id, section, kind, author_user_id, author_role, replaces_id) values ('5a000000-0000-4000-8000-000000000001', 'logistics', 'ended', 'f1000000-0000-4000-8000-000000000001', 'front_desk', '5e000000-0000-4000-8000-000000000004')$q$);
+select pg_temp.refused('allergies don''t end',
+    $q$insert into messaging.summary_entries (summary_id, section, kind, ended_on, author_user_id, author_role, replaces_id) values ('5a000000-0000-4000-8000-000000000001', 'allergy', 'ended', '2026-11-01', 'f1000000-0000-4000-8000-000000000001', 'front_desk', '5e000000-0000-4000-8000-000000000003')$q$);
+select pg_temp.refused('"none reported" can''t be ended',
+    $q$insert into messaging.summary_entries (summary_id, section, kind, ended_on, author_user_id, author_role, replaces_id) values ('5a000000-0000-4000-8000-000000000001', 'medication', 'ended', '2026-11-01', 'f1000000-0000-4000-8000-000000000001', 'front_desk', '5e000000-0000-4000-8000-000000000006')$q$);
+select pg_temp.refused('a symptom already resolved can''t be resolved again',
+    $q$insert into messaging.summary_entries (summary_id, section, kind, ended_on, author_user_id, author_role, replaces_id) values ('5a000000-0000-4000-8000-000000000001', 'symptom', 'ended', '2026-11-01', 'f1000000-0000-4000-8000-000000000001', 'front_desk', (select id from messaging.summary_entries where kind = 'ended'))$q$);
+insert into messaging.summary_entries (summary_id, section, body, author_user_id, author_role, replaces_id)
+    values ('5a000000-0000-4000-8000-000000000001', 'symptom', 'Pain when chewing on the left side', 'f1000000-0000-4000-8000-000000000001', 'front_desk', (select id from messaging.summary_entries where kind = 'ended'));
+select 'bringing it back is an entry that replaces the end', true;
+select pg_temp.refused('the front desk cannot confirm "still true" (a doctor checks)',
+    $q$insert into messaging.summary_entry_checks (entry_id, doctor_user_id) values ('5e000000-0000-4000-8000-000000000004', 'f1000000-0000-4000-8000-000000000001')$q$);
+select pg_temp.act_as('e1000000-0000-4000-8000-000000000001', '', '{c1000000-0000-4000-8000-000000000001:d1000000-0000-4000-8000-000000000001}') \g /dev/null
+insert into messaging.summary_entry_checks (entry_id, doctor_user_id) values ('5e000000-0000-4000-8000-000000000004', 'e1000000-0000-4000-8000-000000000001');
+select 'Dr. López confirms the logistics are still true', count(*) = 1 from messaging.summary_entry_checks where entry_id = '5e000000-0000-4000-8000-000000000004';
+select pg_temp.refused('nobody confirms as someone else',
+    $q$insert into messaging.summary_entry_checks (entry_id, doctor_user_id) values ('5e000000-0000-4000-8000-000000000004', 'f1000000-0000-4000-8000-000000000001')$q$);
+select pg_temp.act_as('b1000000-0000-4000-8000-000000000001') \g /dev/null
+select pg_temp.refused('Ana cannot confirm her own entries (a doctor checks)',
+    $q$insert into messaging.summary_entry_checks (entry_id, doctor_user_id) values ('5e000000-0000-4000-8000-000000000004', 'b1000000-0000-4000-8000-000000000001')$q$);
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000003', '{c1000000-0000-4000-8000-000000000002}') \g /dev/null
+select 'Tijuana owner sees none of Ana''s checks', count(*) = 0 from messaging.summary_entry_checks;
+select pg_temp.refused('Tijuana owner cannot confirm a Juárez entry',
+    $q$insert into messaging.summary_entry_checks (entry_id, doctor_user_id) values ('5e000000-0000-4000-8000-000000000004', 'f1000000-0000-4000-8000-000000000003')$q$);
+select pg_temp.act_as('e1000000-0000-4000-8000-000000000002', '', '{c1000000-0000-4000-8000-000000000001:d1000000-0000-4000-8000-000000000002}') \g /dev/null
+insert into messaging.summary_entry_checks (entry_id, doctor_user_id) values ('5e000000-0000-4000-8000-000000000004', 'e1000000-0000-4000-8000-000000000002');
+select 'Dra. Ruiz, a doctor at Juárez not on Ana''s care team, confirms her entries too', count(*) = 2 from messaging.summary_entry_checks where entry_id = '5e000000-0000-4000-8000-000000000004';
+select pg_temp.act_as('e1000000-0000-4000-8000-000000000002') \g /dev/null
+select pg_temp.refused('having left the clinic, she cannot',
+    $q$insert into messaging.summary_entry_checks (entry_id, doctor_user_id) values ('5e000000-0000-4000-8000-000000000003', 'e1000000-0000-4000-8000-000000000002')$q$);
+rollback;
+
+-- ============================================================ a clinic's owner is not its doctor
+begin;
+-- Clínica Demo Juárez has a doctor on a care team, so it is a clinic. Its owner calling the
+-- listing "one doctor" (a doctor link from the listing to itself) must not open the assessments.
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000002', '{c1000000-0000-4000-8000-000000000001}', '{c1000000-0000-4000-8000-000000000001:c1000000-0000-4000-8000-000000000001}') \g /dev/null
+select 'the clinic''s owner, passing as its doctor, still sees no assessment', count(*) = 0 from messaging.summary_entries where section = 'assessment';
+select 'but reads the whole conversation, doctors included', count(*) = 8 from messaging.messages;
+select 'it is not a doctor at its own clinic', not messaging.is_clinic_doctor('c1000000-0000-4000-8000-000000000001');
+select pg_temp.refused('the clinic''s owner cannot write an assessment that way',
+    $q$insert into messaging.summary_entries (summary_id, section, body, author_user_id, author_role)
+       values ('5a000000-0000-4000-8000-000000000001', 'assessment', 'x', 'f1000000-0000-4000-8000-000000000002', 'doctor')$q$);
+select pg_temp.refused('nor check an entry as a doctor',
+    $q$insert into messaging.summary_entry_checks (entry_id, doctor_user_id) values ('5e000000-0000-4000-8000-000000000002', 'f1000000-0000-4000-8000-000000000002')$q$);
+rollback;
+
+-- ============================================================ Dra. Soto, her own listing
+begin;
+select pg_temp.act_as('e1000000-0000-4000-8000-000000000003', '{d1000000-0000-4000-8000-000000000003}', '{d1000000-0000-4000-8000-000000000003:d1000000-0000-4000-8000-000000000003}') \g /dev/null
+select 'Dra. Soto sees her conversation with Luis', count(*) = 1 and bool_and(id = 'a0000000-0000-4000-8000-000000000005') from messaging.conversations;
+select 'and reads its message', count(*) = 1 from messaging.messages;
+select 'she sees nothing of Ana or the Juárez clinic', count(*) = 0 from messaging.messages where conversation_id <> 'a0000000-0000-4000-8000-000000000005';
+insert into messaging.messages (conversation_id, sender_user_id, sender_side, body, sender_practitioner_id, mentions)
+    values ('a0000000-0000-4000-8000-000000000005', 'e1000000-0000-4000-8000-000000000003', 'clinic', 'Yes, I do. (test)', 'd1000000-0000-4000-8000-000000000003', '{d1000000-0000-4000-8000-000000000003}');
+select 'Dra. Soto answers as the listing''s own doctor', true;
+insert into messaging.messages (conversation_id, sender_user_id, sender_side, body)
+    values ('a0000000-0000-4000-8000-000000000005', 'e1000000-0000-4000-8000-000000000003', 'clinic', 'Please bring your X-rays. (test)');
+select 'and as the front desk of her own listing', true;
+insert into messaging.messages (conversation_id, sender_user_id, sender_side, body, team_only)
+    values ('a0000000-0000-4000-8000-000000000005', 'e1000000-0000-4000-8000-000000000003', 'clinic', 'Note to self. (test team note)', true);
+select 'she can write a team note', true;
+select pg_temp.refused('Dra. Soto cannot write as another listing''s doctor',
+    $q$insert into messaging.messages (conversation_id, sender_user_id, sender_side, body, sender_practitioner_id)
+       values ('a0000000-0000-4000-8000-000000000005', 'e1000000-0000-4000-8000-000000000003', 'clinic', 'x', 'd1000000-0000-4000-8000-000000000001')$q$);
+select pg_temp.refused('Dra. Soto cannot mention Dr. López, who is not on this care team',
+    $q$insert into messaging.messages (conversation_id, sender_user_id, sender_side, body, mentions)
+       values ('a0000000-0000-4000-8000-000000000005', 'e1000000-0000-4000-8000-000000000003', 'clinic', 'x', '{d1000000-0000-4000-8000-000000000001}')$q$);
+select messaging.set_conversation_status('a0000000-0000-4000-8000-000000000005', 'closed', 'not_a_fit') \g /dev/null
+select 'Dra. Soto closes the conversation: not a fit', status = 'closed' and close_reason = 'not_a_fit' from messaging.conversations where id = 'a0000000-0000-4000-8000-000000000005';
+select messaging.set_conversation_status('a0000000-0000-4000-8000-000000000005', 'open') \g /dev/null
+select 'and opens it again', status = 'open' and close_reason is null from messaging.conversations where id = 'a0000000-0000-4000-8000-000000000005';
+select pg_temp.refused('Dra. Soto cannot add her own listing to its care team', $q$select messaging.add_doctor('a0000000-0000-4000-8000-000000000005', 'd1000000-0000-4000-8000-000000000003')$q$);
+select pg_temp.refused('nor remove a doctor who was never on it', $q$select messaging.remove_doctor('a0000000-0000-4000-8000-000000000005', 'd1000000-0000-4000-8000-000000000003')$q$);
+insert into messaging.patient_summaries (id, provider_id, patient_user_id) values ('5a000000-0000-4000-8000-000000000002', 'd1000000-0000-4000-8000-000000000003', 'b1000000-0000-4000-8000-000000000002');
+insert into messaging.summary_entries (summary_id, section, body, author_user_id, author_role)
+    values ('5a000000-0000-4000-8000-000000000002', 'assessment', 'Knee pain, needs examination (test)', 'e1000000-0000-4000-8000-000000000003', 'doctor');
+select 'Dra. Soto starts Luis''s summary and writes an assessment', true;
+insert into messaging.summary_entries (summary_id, section, message_id, author_user_id, author_role)
+    values ('5a000000-0000-4000-8000-000000000002', 'symptom', '9e000000-0000-4000-8000-000000000008', 'e1000000-0000-4000-8000-000000000003', 'doctor');
+select 'and links a symptom to Luis''s message', true;
+select 'a doctor with her own listing is its doctor', messaging.is_clinic_doctor('d1000000-0000-4000-8000-000000000003');
+-- Once another doctor is on a care team there, the listing is a clinic: she is its front desk.
+select 'Dra. Soto adds Dra. Ruiz to Luis', messaging.add_doctor('a0000000-0000-4000-8000-000000000005', 'd1000000-0000-4000-8000-000000000002') = 'added';
+select 'now the listing is a clinic: she is no longer its doctor by her own listing', not messaging.is_clinic_doctor('d1000000-0000-4000-8000-000000000003');
+select 'she still sees the summary, and the assessment she wrote herself', (select count(*) from messaging.summary_entries where section = 'assessment') = 1
+       and (select count(*) from messaging.summary_entries) = 2;
+select pg_temp.refused('and cannot write an assessment as a doctor',
+    $q$insert into messaging.summary_entries (summary_id, section, body, author_user_id, author_role)
+       values ('5a000000-0000-4000-8000-000000000002', 'assessment', 'x', 'e1000000-0000-4000-8000-000000000003', 'doctor')$q$);
+-- Dra. Ruiz, with a link to Dra. Soto's listing, is a doctor there.
+select pg_temp.act_as('e1000000-0000-4000-8000-000000000002', '', '{c1000000-0000-4000-8000-000000000001:d1000000-0000-4000-8000-000000000002,d1000000-0000-4000-8000-000000000003:d1000000-0000-4000-8000-000000000002}') \g /dev/null
+select 'Dra. Ruiz, linked to Dra. Soto''s listing, sees the conversation', count(*) = 1 from messaging.conversations where provider_id = 'd1000000-0000-4000-8000-000000000003';
+select 'reads all of it, the team note included', count(*) = 4 from messaging.messages where conversation_id = 'a0000000-0000-4000-8000-000000000005';
+select 'is a doctor there, and sees the assessment', messaging.is_clinic_doctor('d1000000-0000-4000-8000-000000000003')
+       and (select count(*) from messaging.summary_entries where section = 'assessment' and summary_id = '5a000000-0000-4000-8000-000000000002') = 1;
+insert into messaging.messages (conversation_id, sender_user_id, sender_side, body, sender_practitioner_id)
+    values ('a0000000-0000-4000-8000-000000000005', 'e1000000-0000-4000-8000-000000000002', 'clinic', 'I will examine the knee. (test)', 'd1000000-0000-4000-8000-000000000002');
+select 'and writes there under her name', true;
+select pg_temp.act_as('e1000000-0000-4000-8000-000000000002', '', '{c1000000-0000-4000-8000-000000000001:d1000000-0000-4000-8000-000000000002}') \g /dev/null
+select 'without the link to Dra. Soto she sees nothing of it', count(*) = 0 from messaging.conversations where provider_id = 'd1000000-0000-4000-8000-000000000003';
+select pg_temp.act_as('b1000000-0000-4000-8000-000000000002') \g /dev/null
+select 'Luis sees Dra. Ruiz is on his care team there', count(*) = 1 from messaging.care_team where practitioner_id = 'd1000000-0000-4000-8000-000000000002';
+select 'and reads the answers under the names that wrote them',
+       count(*) filter (where sender_practitioner_id = 'd1000000-0000-4000-8000-000000000003') = 1 and count(*) filter (where sender_side = 'clinic' and sender_practitioner_id is null) = 1
+  from messaging.messages where sender_side = 'clinic';
+select 'Luis sees none of the team notes there', count(*) = 0 from messaging.messages where team_only;
+select 'Luis reads his whole summary, assessment included', count(*) = 2 from messaging.summary_entries;
+-- Dra. Ruiz writes an assessment there; then Dra. Soto takes her off. The listing stays a clinic:
+-- Dra. Soto, who runs it, never reads Dra. Ruiz's assessment, before or after.
+select pg_temp.act_as('e1000000-0000-4000-8000-000000000002', '', '{d1000000-0000-4000-8000-000000000003:d1000000-0000-4000-8000-000000000002}') \g /dev/null
+insert into messaging.summary_entries (summary_id, section, body, author_user_id, author_role)
+    values ('5a000000-0000-4000-8000-000000000002', 'assessment', 'Likely a meniscus tear. (test)', 'e1000000-0000-4000-8000-000000000002', 'doctor');
+select pg_temp.act_as('e1000000-0000-4000-8000-000000000003', '{d1000000-0000-4000-8000-000000000003}', '{d1000000-0000-4000-8000-000000000003:d1000000-0000-4000-8000-000000000003}') \g /dev/null
+select 'Dra. Soto does not read Dra. Ruiz''s assessment', (select count(*) from messaging.summary_entries where section = 'assessment') = 1;
+select messaging.remove_doctor('a0000000-0000-4000-8000-000000000005', 'd1000000-0000-4000-8000-000000000002') \g /dev/null
+select 'Dra. Ruiz taken off: the listing is still a clinic, and Dra. Soto still reads only her own assessment',
+       not messaging.is_clinic_doctor('d1000000-0000-4000-8000-000000000003')
+       and (select count(*) from messaging.summary_entries where section = 'assessment') = 1
+       and (select bool_and(author_user_id = 'e1000000-0000-4000-8000-000000000003') from messaging.summary_entries where section = 'assessment');
+rollback;
+
+-- ============================================================ assessments on a doctor's own listing
+-- A doctor linked to Dra. Soto's listing writes an assessment without ever being on a care team
+-- (ADR 0022 lets her). If the link ends and the listing is "one doctor" again (an 'L:L' link
+-- for whoever runs it), the one who runs it reads only the assessments they wrote.
+begin;
+select pg_temp.act_as('e1000000-0000-4000-8000-000000000003', '{d1000000-0000-4000-8000-000000000003}', '{d1000000-0000-4000-8000-000000000003:d1000000-0000-4000-8000-000000000003}') \g /dev/null
+insert into messaging.patient_summaries (id, provider_id, patient_user_id) values ('5a000000-0000-4000-8000-000000000003', 'd1000000-0000-4000-8000-000000000003', 'b1000000-0000-4000-8000-000000000002');
+insert into messaging.summary_entries (summary_id, section, body, author_user_id, author_role)
+    values ('5a000000-0000-4000-8000-000000000003', 'assessment', 'Knee pain, needs examination (test)', 'e1000000-0000-4000-8000-000000000003', 'doctor');
+-- While Dra. Ruiz is linked, the listing is a clinic: Dra. Soto runs it as its front desk (no 'L:L').
+select pg_temp.act_as('e1000000-0000-4000-8000-000000000002', '', '{d1000000-0000-4000-8000-000000000003:d1000000-0000-4000-8000-000000000002}') \g /dev/null
+insert into messaging.summary_entries (summary_id, section, body, author_user_id, author_role)
+    values ('5a000000-0000-4000-8000-000000000003', 'assessment', 'Likely a meniscus tear. (test)', 'e1000000-0000-4000-8000-000000000002', 'doctor');
+select 'Dra. Ruiz, linked to the listing and on no care team, writes an assessment and reads both',
+       count(*) = 2 from messaging.summary_entries where summary_id = '5a000000-0000-4000-8000-000000000003' and section = 'assessment';
+select 'no doctor other than the listing has been on a care team there', not messaging.listing_had_other_doctors('d1000000-0000-4000-8000-000000000003');
+select pg_temp.act_as('e1000000-0000-4000-8000-000000000003', '{d1000000-0000-4000-8000-000000000003}') \g /dev/null
+select 'as its front desk, Dra. Soto reads only her own assessment',
+       count(*) = 1 and bool_and(author_user_id = 'e1000000-0000-4000-8000-000000000003')
+  from messaging.summary_entries where summary_id = '5a000000-0000-4000-8000-000000000003' and section = 'assessment';
+-- Dra. Ruiz's link ends and the listing is set back to "one doctor": Dra. Soto gets 'L:L' again.
+select pg_temp.act_as('e1000000-0000-4000-8000-000000000003', '{d1000000-0000-4000-8000-000000000003}', '{d1000000-0000-4000-8000-000000000003:d1000000-0000-4000-8000-000000000003}') \g /dev/null
+select 'with the listing "one doctor" again, Dra. Soto still reads only her own assessment, not Dra. Ruiz''s',
+       count(*) = 1 and bool_and(author_user_id = 'e1000000-0000-4000-8000-000000000003')
+  from messaging.summary_entries where summary_id = '5a000000-0000-4000-8000-000000000003' and section = 'assessment';
+select pg_temp.act_as('e1000000-0000-4000-8000-000000000002') \g /dev/null
+select 'Dra. Ruiz, her link ended, reads nothing there', count(*) = 0 from messaging.summary_entries where summary_id = '5a000000-0000-4000-8000-000000000003';
+select pg_temp.act_as('b1000000-0000-4000-8000-000000000002') \g /dev/null
+select 'Luis reads both assessments, his own summary', count(*) = 2 from messaging.summary_entries where summary_id = '5a000000-0000-4000-8000-000000000003' and section = 'assessment';
+rollback;
+
+-- ============================================================ alerts: who keeps which contacts
+begin;
+select pg_temp.act_as('b1000000-0000-4000-8000-000000000001') \g /dev/null
+select pg_temp.refused('Ana cannot add a number to the clinic''s alerts',
+    $q$insert into messaging.alert_contacts (owner_kind, owner_id, channel, value, added_by)
+       values ('listing', 'c1000000-0000-4000-8000-000000000001', 'phone', '+12025550000', 'b1000000-0000-4000-8000-000000000001')$q$);
+select pg_temp.refused('Ana cannot write an alert herself',
+    $q$insert into messaging.alerts (conversation_id, provider_id, recipient_kind, recipient_id, reason, channel, destination, source)
+       values ('a0000000-0000-4000-8000-000000000002', 'c1000000-0000-4000-8000-000000000002', 'listing', 'c1000000-0000-4000-8000-000000000002', 'patient_wrote', 'phone', '+12025550000', 'settings')$q$);
+select pg_temp.refused('nobody marks an alert sent by hand', $q$update messaging.alerts set sent_at = now()$q$);
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000001', '{c1000000-0000-4000-8000-000000000001}') \g /dev/null
+select 'the front desk sees the clinic''s two alert contacts and nobody else''s', count(*) = 2 from messaging.alert_contacts;
+insert into messaging.alert_contacts (owner_kind, owner_id, channel, value, added_by)
+    values ('listing', 'c1000000-0000-4000-8000-000000000001', 'phone', '+12025550155', 'f1000000-0000-4000-8000-000000000001');
+select 'the front desk adds a number', count(*) = 3 from messaging.alert_contacts;
+select pg_temp.refused('the front desk cannot add to a doctor''s alert contacts',
+    $q$insert into messaging.alert_contacts (owner_kind, owner_id, channel, value, added_by)
+       values ('listing', 'd1000000-0000-4000-8000-000000000001', 'phone', '+12025550156', 'f1000000-0000-4000-8000-000000000001')$q$);
+select pg_temp.refused('the front desk cannot set a patient''s alert e-mail',
+    $q$insert into messaging.alert_contacts (owner_kind, owner_id, channel, value, added_by)
+       values ('patient', 'b1000000-0000-4000-8000-000000000002', 'email', 'x@y.example', 'f1000000-0000-4000-8000-000000000001')$q$);
+select pg_temp.refused('the front desk cannot add as someone else',
+    $q$insert into messaging.alert_contacts (owner_kind, owner_id, channel, value, added_by)
+       values ('listing', 'c1000000-0000-4000-8000-000000000001', 'phone', '+12025550157', 'f1000000-0000-4000-8000-000000000002')$q$);
+select pg_temp.act_as('e1000000-0000-4000-8000-000000000001', '', '{c1000000-0000-4000-8000-000000000001:d1000000-0000-4000-8000-000000000001}') \g /dev/null
+select 'a doctor sees none of the clinic''s alert contacts', count(*) = 0 from messaging.alert_contacts;
+insert into messaging.alert_contacts (owner_kind, owner_id, channel, value, added_by)
+    values ('listing', 'd1000000-0000-4000-8000-000000000001', 'phone', '+12025550142', 'e1000000-0000-4000-8000-000000000001');
+select 'a doctor keeps their own', count(*) = 1 from messaging.alert_contacts;
+select pg_temp.refused('a doctor cannot add to the clinic''s alert contacts',
+    $q$insert into messaging.alert_contacts (owner_kind, owner_id, channel, value, added_by)
+       values ('listing', 'c1000000-0000-4000-8000-000000000001', 'phone', '+12025550143', 'e1000000-0000-4000-8000-000000000001')$q$);
+delete from messaging.alert_contacts where owner_id = 'c1000000-0000-4000-8000-000000000001';
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000001', '{c1000000-0000-4000-8000-000000000001}') \g /dev/null
+select 'a doctor''s delete does not reach the clinic''s list', count(*) = 3 from messaging.alert_contacts;
+select 'the front desk does not see the doctor''s number', count(*) = 0 from messaging.alert_contacts where owner_id = 'd1000000-0000-4000-8000-000000000001';
+-- A patient's own e-mail, kept by the patient's own call.
+select pg_temp.act_as('b1000000-0000-4000-8000-000000000002') \g /dev/null
+select messaging.remember_patient_email('luis.nuevo@pacientes-demo.example') \g /dev/null
+select messaging.remember_patient_email('luis.nuevo2@pacientes-demo.example') \g /dev/null
+select messaging.remember_patient_email('x') \g /dev/null
+select 'a patient keeps one e-mail, the newest; a nonsense one is ignored',
+       count(*) = 1 and bool_and(value = 'luis.nuevo2@pacientes-demo.example') from messaging.alert_contacts;
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000001', '{c1000000-0000-4000-8000-000000000001}') \g /dev/null
+select 'the clinic never sees a patient''s e-mail', count(*) = 0 from messaging.alert_contacts where owner_kind = 'patient';
+rollback;
+
+-- ============================================================ alerts: the patient writes
+begin;
+select pg_temp.act_as('b1000000-0000-4000-8000-000000000001') \g /dev/null
+select pg_temp.refused('Ana cannot have herself alerted as if the clinic had answered',
+    $q$select messaging.queue_alert('a0000000-0000-4000-8000-000000000002', 'clinic_wrote')$q$);
+select pg_temp.refused('Ana cannot raise a "mentioned" alert', $q$select messaging.queue_alert('a0000000-0000-4000-8000-000000000001', 'mentioned', null, null, 'c1000000-0000-4000-8000-000000000001')$q$);
+select pg_temp.refused('Ana cannot raise a "connected" alert', $q$select messaging.queue_alert('a0000000-0000-4000-8000-000000000001', 'connected', null, null, 'd1000000-0000-4000-8000-000000000001')$q$);
+select pg_temp.refused('there is no other reason', $q$select messaging.queue_alert('a0000000-0000-4000-8000-000000000001', 'shout')$q$);
+select pg_temp.refused('Ana cannot alert a clinic about Luis''s conversation', $q$select messaging.queue_alert('a0000000-0000-4000-8000-000000000003', 'patient_wrote')$q$);
+select pg_temp.refused('Ana cannot alert Dra. Ruiz, who is not on her care team', $q$select messaging.queue_alert('a0000000-0000-4000-8000-000000000001', 'patient_wrote', null, null, 'd1000000-0000-4000-8000-000000000002')$q$);
+select pg_temp.refused('Ana cannot alert a stranger', $q$select messaging.queue_alert('a0000000-0000-4000-8000-000000000001', 'patient_wrote', null, null, '99999999-0000-4000-8000-000000000009')$q$);
+select pg_temp.refused('Ana cannot alert about a conversation that does not exist',
+    $q$select messaging.queue_alert('a0000000-0000-4000-8000-0000000000ee', 'patient_wrote')$q$);
+select pg_temp.wrote('a0000000-0000-4000-8000-000000000002', '{}') \g /dev/null
+select 'a listing with no alert contacts: the alert asks for the listing''s own phone and e-mail',
+       messaging.queue_alert('a0000000-0000-4000-8000-000000000002', 'patient_wrote')->>'status' = 'needs_listing';
+select 'with the listing''s phone, Tijuana is told',
+       messaging.queue_alert('a0000000-0000-4000-8000-000000000002', 'patient_wrote', '[{"channel":"phone","value":"+12135550100"},{"channel":"fax","value":"x"}]')->>'status' = 'queued';
+select 'writing again is not a second alert', messaging.queue_alert('a0000000-0000-4000-8000-000000000002', 'patient_wrote')->>'status' = 'waiting';
+select 'Ana cannot see the clinic''s alert', count(*) = 0 from messaging.alerts;
+select pg_temp.wrote('a0000000-0000-4000-8000-000000000001', '{d1000000-0000-4000-8000-000000000001}') \g /dev/null
+select 'her message to Clínica Juárez goes to the clinic''s own list (2 places)',
+       jsonb_array_length(messaging.queue_alert('a0000000-0000-4000-8000-000000000001', 'patient_wrote')->'alerts') = 2;
+select 'a mention of Dr. López, who has nothing of his own, asks for his listing',
+       messaging.queue_alert('a0000000-0000-4000-8000-000000000001', 'patient_wrote', null, null, 'd1000000-0000-4000-8000-000000000001')->>'status' = 'needs_listing';
+select 'with his listing''s phone, he is told',
+       messaging.queue_alert('a0000000-0000-4000-8000-000000000001', 'patient_wrote', '[{"channel":"phone","value":"+12025550199"}]', null, 'd1000000-0000-4000-8000-000000000001')->>'status' = 'queued';
+select 'and not told twice', messaging.queue_alert('a0000000-0000-4000-8000-000000000001', 'patient_wrote', null, null, 'd1000000-0000-4000-8000-000000000001')->>'status' = 'waiting';
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000003', '{c1000000-0000-4000-8000-000000000002}') \g /dev/null
+select 'the Tijuana owner sees the one alert for their listing, on the phone only',
+       count(*) = 1 and bool_and(channel = 'phone' and source = 'listing' and cleared_at is null) from messaging.alerts;
+insert into messaging.read_markers (conversation_id, user_id) values ('a0000000-0000-4000-8000-000000000002', 'f1000000-0000-4000-8000-000000000003');
+select 'opening the conversation clears its alert', count(*) = 0 from messaging.alerts where cleared_at is null;
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000001', '{c1000000-0000-4000-8000-000000000001}') \g /dev/null
+select 'the front desk sees its two alerts, not Tijuana''s or Dr. López''s', count(*) = 2 and bool_and(source = 'settings' and recipient_id = 'c1000000-0000-4000-8000-000000000001') from messaging.alerts;
+rollback;
+
+-- ============================================================ alerts: who clears what, and a doctor with nothing of their own
+begin;
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000001', '{c1000000-0000-4000-8000-000000000001}') \g /dev/null
+select messaging.add_doctor('a0000000-0000-4000-8000-000000000001', 'd1000000-0000-4000-8000-000000000002') \g /dev/null
+select pg_temp.act_as('b1000000-0000-4000-8000-000000000001') \g /dev/null
+select pg_temp.wrote('a0000000-0000-4000-8000-000000000001', '{d1000000-0000-4000-8000-000000000001,d1000000-0000-4000-8000-000000000002}') \g /dev/null
+select messaging.queue_alert('a0000000-0000-4000-8000-000000000001', 'patient_wrote') \g /dev/null
+select messaging.queue_alert('a0000000-0000-4000-8000-000000000001', 'patient_wrote', '[{"channel":"phone","value":"+12025550199"}]', null, 'd1000000-0000-4000-8000-000000000001') \g /dev/null
+select 'Ana mentions Dra. Ruiz, who has no contacts and no listing phone: the clinic hears',
+       messaging.queue_alert('a0000000-0000-4000-8000-000000000001', 'patient_wrote', '[]', null, 'd1000000-0000-4000-8000-000000000002')->>'status' = 'queued';
+insert into messaging.read_markers (conversation_id, user_id) values ('a0000000-0000-4000-8000-000000000001', 'b1000000-0000-4000-8000-000000000001')
+    on conflict (conversation_id, user_id) do update set last_read_at = now();
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000001', '{c1000000-0000-4000-8000-000000000001}') \g /dev/null
+select 'Ana''s reading clears nothing of the clinic''s: the front desk sees 4 waiting (its 2, and 2 for Dra. Ruiz that came to the clinic)',
+       count(*) = 4 and bool_and(cleared_at is null) from messaging.alerts;
+select 'the ones for Dra. Ruiz say they came to the clinic', count(*) = 2 from messaging.alerts where recipient_id = 'd1000000-0000-4000-8000-000000000002' and source = 'clinic';
+select 'the front desk does not see the alert for Dr. López''s own phone', count(*) = 0 from messaging.alerts where recipient_id = 'd1000000-0000-4000-8000-000000000001';
+insert into messaging.read_markers (conversation_id, user_id) values ('a0000000-0000-4000-8000-000000000001', 'f1000000-0000-4000-8000-000000000001')
+    on conflict (conversation_id, user_id) do update set last_read_at = now();
+select 'the front desk reading clears its own and those that came to it for a doctor', count(*) = 0 from messaging.alerts where cleared_at is null;
+select pg_temp.act_as('e1000000-0000-4000-8000-000000000001', '', '{c1000000-0000-4000-8000-000000000001:d1000000-0000-4000-8000-000000000001}') \g /dev/null
+select 'Dr. López still has his own alert waiting (the front desk''s reading did not clear it)',
+       count(*) = 1 and bool_and(recipient_id = 'd1000000-0000-4000-8000-000000000001' and cleared_at is null) from messaging.alerts;
+insert into messaging.read_markers (conversation_id, user_id) values ('a0000000-0000-4000-8000-000000000001', 'e1000000-0000-4000-8000-000000000001')
+    on conflict (conversation_id, user_id) do update set last_read_at = now();
+select 'his reading clears it', count(*) = 0 from messaging.alerts where cleared_at is null;
+select pg_temp.act_as('b1000000-0000-4000-8000-000000000001') \g /dev/null
+select pg_temp.wrote('a0000000-0000-4000-8000-000000000001', '{}') \g /dev/null
+select 'Ana writes again: the front desk is told again, as the earlier alert was cleared',
+       messaging.queue_alert('a0000000-0000-4000-8000-000000000001', 'patient_wrote')->>'status' = 'queued';
+select pg_temp.act_as('e1000000-0000-4000-8000-000000000001', '', '{c1000000-0000-4000-8000-000000000001:d1000000-0000-4000-8000-000000000001}') \g /dev/null
+insert into messaging.read_markers (conversation_id, user_id) values ('a0000000-0000-4000-8000-000000000001', 'e1000000-0000-4000-8000-000000000001')
+    on conflict (conversation_id, user_id) do update set last_read_at = now();
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000001', '{c1000000-0000-4000-8000-000000000001}') \g /dev/null
+select 'a doctor''s reading does not clear the front desk''s alert', count(*) = 2 from messaging.alerts where cleared_at is null;
+insert into messaging.read_markers (conversation_id, user_id) values ('a0000000-0000-4000-8000-000000000001', 'f1000000-0000-4000-8000-000000000001')
+    on conflict (conversation_id, user_id) do update set last_read_at = now();
+select 'the front desk''s reading does', count(*) = 0 from messaging.alerts where cleared_at is null;
+rollback;
+
+-- ============================================================ alerts: the clinic writes
+begin;
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000001', '{c1000000-0000-4000-8000-000000000001}') \g /dev/null
+select pg_temp.refused('the front desk cannot raise a "patient wrote" alert', $q$select messaging.queue_alert('a0000000-0000-4000-8000-000000000003', 'patient_wrote')$q$);
+select pg_temp.refused('nor tell the patient of another clinic''s answer', $q$select messaging.queue_alert('a0000000-0000-4000-8000-000000000002', 'clinic_wrote')$q$);
+select pg_temp.refused('nor mention a doctor who is not on the care team', $q$select messaging.queue_alert('a0000000-0000-4000-8000-000000000001', 'mentioned', null, null, 'd1000000-0000-4000-8000-000000000002')$q$);
+select pg_temp.refused('nor a stranger', $q$select messaging.queue_alert('a0000000-0000-4000-8000-000000000001', 'mentioned', null, null, '99999999-0000-4000-8000-000000000009')$q$);
+select pg_temp.refused('"connected" needs the doctor', $q$select messaging.queue_alert('a0000000-0000-4000-8000-000000000001', 'connected')$q$);
+select pg_temp.refused('"connected" is not for the listing itself', $q$select messaging.queue_alert('a0000000-0000-4000-8000-000000000001', 'connected', null, null, 'c1000000-0000-4000-8000-000000000001')$q$);
+select pg_temp.refused('"connected" is not for a doctor who is not on the care team', $q$select messaging.queue_alert('a0000000-0000-4000-8000-000000000001', 'connected', null, null, 'd1000000-0000-4000-8000-000000000002')$q$);
+select pg_temp.wrote('a0000000-0000-4000-8000-000000000003', '{}') \g /dev/null
+select 'the clinic answered Luis: he is told at his account''s e-mail',
+       messaging.queue_alert('a0000000-0000-4000-8000-000000000003', 'clinic_wrote')->'alerts'->0->>'to' = 'luis.ejemplo@pacientes-demo.example';
+select 'telling him again while he has not read it is not a second alert', messaging.queue_alert('a0000000-0000-4000-8000-000000000003', 'clinic_wrote')->>'status' = 'waiting';
+select 'the front desk does not see the alert that went to Luis', count(*) = 0 from messaging.alerts where recipient_kind = 'patient';
+select pg_temp.wrote('a0000000-0000-4000-8000-000000000001', '{d1000000-0000-4000-8000-000000000001}') \g /dev/null
+select 'the front desk asks Dr. López, on the care team: he has no contacts yet',
+       messaging.queue_alert('a0000000-0000-4000-8000-000000000001', 'mentioned', null, null, 'd1000000-0000-4000-8000-000000000001')->>'status' = 'needs_listing';
+select 'then with his listing it is queued',
+       messaging.queue_alert('a0000000-0000-4000-8000-000000000001', 'mentioned', '[{"channel":"email","value":"lopez@clinica-demo.example"}]', null, 'd1000000-0000-4000-8000-000000000001')->>'status' = 'queued';
+-- "Connected".
+select 'asking to alert a doctor who was added days ago tells nobody',
+       messaging.queue_alert('a0000000-0000-4000-8000-000000000001', 'connected', null, null, 'd1000000-0000-4000-8000-000000000001')->>'status' = 'nothing_new';
+select messaging.add_doctor('a0000000-0000-4000-8000-000000000001', 'd1000000-0000-4000-8000-000000000002') \g /dev/null
+select pg_temp.act_as('e1000000-0000-4000-8000-000000000001', '', '{c1000000-0000-4000-8000-000000000001:d1000000-0000-4000-8000-000000000001}') \g /dev/null
+select 'a colleague who did not add her cannot make her "connected" news',
+       messaging.queue_alert('a0000000-0000-4000-8000-000000000001', 'connected', null, null, 'd1000000-0000-4000-8000-000000000002')->>'status' = 'nothing_new';
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000001', '{c1000000-0000-4000-8000-000000000001}') \g /dev/null
+select 'the one who added Dra. Ruiz tells her: with nothing of her own, the clinic hears',
+       messaging.queue_alert('a0000000-0000-4000-8000-000000000001', 'connected', '[]', null, 'd1000000-0000-4000-8000-000000000002')->>'status' = 'queued';
+select 'each add is told once', messaging.queue_alert('a0000000-0000-4000-8000-000000000001', 'connected', '[]', null, 'd1000000-0000-4000-8000-000000000002')->>'status' = 'nothing_new';
+select pg_temp.act_as('e1000000-0000-4000-8000-000000000001', '', '{c1000000-0000-4000-8000-000000000001:d1000000-0000-4000-8000-000000000001}') \g /dev/null
+select 'Dr. López adds Dra. Soto himself', messaging.add_doctor('a0000000-0000-4000-8000-000000000001', 'd1000000-0000-4000-8000-000000000003') = 'added';
+select 'and tells her at her listing''s phone',
+       messaging.queue_alert('a0000000-0000-4000-8000-000000000001', 'connected', '[{"channel":"phone","value":"+12025550303"}]', null, 'd1000000-0000-4000-8000-000000000003')->'alerts'->0->>'to' = '+12025550303';
+select pg_temp.wrote('a0000000-0000-4000-8000-000000000001', '{c1000000-0000-4000-8000-000000000001}') \g /dev/null
+select 'Dr. López asks the front desk for something (mentioned)',
+       messaging.queue_alert('a0000000-0000-4000-8000-000000000001', 'mentioned', null, null, 'c1000000-0000-4000-8000-000000000001')->>'status' = 'queued';
+select 'he answers Ana: she is told', messaging.queue_alert('a0000000-0000-4000-8000-000000000001', 'clinic_wrote')->>'status' = 'queued';
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000001', '{c1000000-0000-4000-8000-000000000001}') \g /dev/null
+select messaging.remove_doctor('a0000000-0000-4000-8000-000000000001', 'd1000000-0000-4000-8000-000000000002') \g /dev/null
+select pg_temp.refused('a doctor taken off cannot be told he is connected', $q$select messaging.queue_alert('a0000000-0000-4000-8000-000000000001', 'connected', null, null, 'd1000000-0000-4000-8000-000000000002')$q$);
+insert into messaging.read_markers (conversation_id, user_id) values ('a0000000-0000-4000-8000-000000000003', 'f1000000-0000-4000-8000-000000000001');
+select pg_temp.act_as('b1000000-0000-4000-8000-000000000002') \g /dev/null
+select 'Luis sees the alert that was for him, still waiting after the front desk read the conversation',
+       count(*) = 1 and bool_and(recipient_kind = 'patient' and source = 'account' and cleared_at is null) from messaging.alerts;
+select pg_temp.refused('Luis cannot raise "the clinic answered" himself', $q$select messaging.queue_alert('a0000000-0000-4000-8000-000000000003', 'clinic_wrote')$q$);
+insert into messaging.read_markers (conversation_id, user_id) values ('a0000000-0000-4000-8000-000000000003', 'b1000000-0000-4000-8000-000000000002');
+select 'Luis opening it clears his alert', count(*) = 0 from messaging.alerts where cleared_at is null;
+select pg_temp.act_as('e1000000-0000-4000-8000-000000000002', '', '{c1000000-0000-4000-8000-000000000001:d1000000-0000-4000-8000-000000000002}') \g /dev/null
+select pg_temp.act_as('e1000000-0000-4000-8000-000000000002') \g /dev/null
+select pg_temp.refused('Dra. Ruiz, having left the clinic, cannot alert about Luis''s conversation', $q$select messaging.queue_alert('a0000000-0000-4000-8000-000000000003', 'clinic_wrote')$q$);
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000003', '{c1000000-0000-4000-8000-000000000002}') \g /dev/null
+select pg_temp.refused('the Tijuana owner cannot answer at Juárez', $q$select messaging.queue_alert('a0000000-0000-4000-8000-000000000001', 'clinic_wrote')$q$);
+-- At Tijuana, the clinic with nothing of its own either: the listing's public contact is used.
+select 'the Tijuana owner adds Dra. Ruiz to Ana', messaging.add_doctor('a0000000-0000-4000-8000-000000000002', 'd1000000-0000-4000-8000-000000000002') = 'added';
+select 'and tells her, through the clinic''s public listing, as she and the clinic have nothing set up',
+       messaging.queue_alert('a0000000-0000-4000-8000-000000000002', 'connected', '[]', '[{"channel":"email","value":"info@dental-demo.example"},{"channel":"fax","value":"x"}]', 'd1000000-0000-4000-8000-000000000002')->'alerts'->0->>'to' = 'info@dental-demo.example';
+rollback;
+
+-- ============================================================ alerts: adding a doctor again is news again
+begin;
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000001', '{c1000000-0000-4000-8000-000000000001}') \g /dev/null
+select messaging.add_doctor('a0000000-0000-4000-8000-000000000001', 'd1000000-0000-4000-8000-000000000002') \g /dev/null
+select messaging.remove_doctor('a0000000-0000-4000-8000-000000000001', 'd1000000-0000-4000-8000-000000000002') \g /dev/null
+select 'adding her again after taking her off', messaging.add_doctor('a0000000-0000-4000-8000-000000000001', 'd1000000-0000-4000-8000-000000000002') = 'readded';
+select 'the front desk tells her, once',
+       messaging.queue_alert('a0000000-0000-4000-8000-000000000001', 'connected', '[]', null, 'd1000000-0000-4000-8000-000000000002')->>'status' = 'queued'
+       and messaging.queue_alert('a0000000-0000-4000-8000-000000000001', 'connected', '[]', null, 'd1000000-0000-4000-8000-000000000002')->>'status' = 'nothing_new';
+select 'the history reads connected, disconnected, reconnected, with her named in each',
+       array_agg(kind order by id) = array['connected', 'disconnected', 'reconnected'] and bool_and(practitioner_id = 'd1000000-0000-4000-8000-000000000002')
+  from messaging.conversation_events where conversation_id = 'a0000000-0000-4000-8000-000000000001' and practitioner_id = 'd1000000-0000-4000-8000-000000000002';
+rollback;
+
+-- ============================================================ alerts: only a party to the conversation records the outcome
+begin;
+select pg_temp.act_as('b1000000-0000-4000-8000-000000000001') \g /dev/null
+select pg_temp.wrote('a0000000-0000-4000-8000-000000000001', '{}') \g /dev/null
+select messaging.queue_alert('a0000000-0000-4000-8000-000000000001', 'patient_wrote')->'alerts'->0->>'id' as alert_id \gset
+select pg_temp.act_as('99999999-0000-4000-8000-000000000009') \g /dev/null
+select messaging.alert_sent(:'alert_id', null, false) \g /dev/null
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000003', '{c1000000-0000-4000-8000-000000000002}') \g /dev/null
+select messaging.alert_sent(:'alert_id', null, false) \g /dev/null
+select pg_temp.act_as('e1000000-0000-4000-8000-000000000002', '', '{c1000000-0000-4000-8000-000000000001:d1000000-0000-4000-8000-000000000002}') \g /dev/null
+select messaging.alert_sent(:'alert_id', null, false) \g /dev/null
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000001', '{c1000000-0000-4000-8000-000000000001}') \g /dev/null
+select 'a stranger, another clinic and a doctor not on the patient cannot mark an alert as sent', sent_at is null from messaging.alerts where id = :'alert_id';
+select pg_temp.act_as('b1000000-0000-4000-8000-000000000001') \g /dev/null
+select messaging.alert_sent(:'alert_id', null, true) \g /dev/null
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000001', '{c1000000-0000-4000-8000-000000000001}') \g /dev/null
+select 'whoever triggered it can', sent_at is not null and sent_test from messaging.alerts where id = :'alert_id';
+select messaging.alert_sent(:'alert_id', 'a failure', false) \g /dev/null
+select 'an alert already sent is left alone', sent_at is not null and sent_test and send_error is null from messaging.alerts where id = :'alert_id';
+select pg_temp.wrote('a0000000-0000-4000-8000-000000000003', '{}') \g /dev/null
+select messaging.queue_alert('a0000000-0000-4000-8000-000000000003', 'clinic_wrote')->'alerts'->0->>'id' as alert2 \gset
+select messaging.alert_sent(:'alert2', 'the provider was down and this is a very long reason to give that goes past sixty characters easily', false) \g /dev/null
+select pg_temp.act_as('b1000000-0000-4000-8000-000000000002') \g /dev/null
+select 'the patient sees the failure was recorded, in at most 60 characters',
+       sent_at is null and char_length(send_error) = 60 from messaging.alerts where id = :'alert2';
+rollback;
+
+-- ============================================================ the audit log
+begin;
+select pg_temp.act_as('b1000000-0000-4000-8000-000000000001') \g /dev/null
+select pg_temp.refused('the API cannot read the audit log', $q$select count(*) from messaging.audit_log$q$);
+insert into messaging.audit_log (actor_user_id, action, conversation_id) values ('b1000000-0000-4000-8000-000000000001', 'conversation.open', 'a0000000-0000-4000-8000-000000000001');
+select 'audit insert as yourself works', true;
+insert into messaging.audit_log (actor_user_id, action, conversation_id, message_id)
+    values ('b1000000-0000-4000-8000-000000000001', 'message.take_back', 'a0000000-0000-4000-8000-000000000001', '9e000000-0000-4000-8000-000000000005');
+select 'taking a message back is an action the log knows', true;
+insert into messaging.audit_log (actor_user_id, action, conversation_id, detail)
+    values ('b1000000-0000-4000-8000-000000000001', 'access.refused', 'a0000000-0000-4000-8000-000000000003', 'GET /v1/threads/:id 404');
+select 'a refusal is recorded too', true;
+select pg_temp.refused('audit insert as someone else is refused',
+    $q$insert into messaging.audit_log (actor_user_id, action) values ('b1000000-0000-4000-8000-000000000002', 'conversation.list')$q$);
+select pg_temp.refused('the log knows only its own actions',
+    $q$insert into messaging.audit_log (actor_user_id, action) values ('b1000000-0000-4000-8000-000000000001', 'message.read_everything')$q$);
+select pg_temp.refused('nobody edits the log', $q$update messaging.audit_log set action = 'conversation.list'$q$);
+select pg_temp.refused('nobody deletes from the log', $q$delete from messaging.audit_log$q$);
+-- Whose information it was and when are the database's: a row naming a conversation or a
+-- summary is about its patient, whatever the API sends, and is dated now.
+insert into messaging.audit_log (actor_user_id, action, conversation_id, patient_user_id, request_id)
+    values ('b1000000-0000-4000-8000-000000000001', 'conversation.open', 'a0000000-0000-4000-8000-000000000001', 'b1000000-0000-4000-8000-000000000002', 'audit-test-1');
+insert into messaging.audit_log (actor_user_id, action, summary_id, request_id)
+    values ('b1000000-0000-4000-8000-000000000001', 'summary.open', '5a000000-0000-4000-8000-000000000001', 'audit-test-2');
+insert into messaging.audit_log (actor_user_id, action, patient_user_id, request_id)
+    values ('b1000000-0000-4000-8000-000000000001', 'consent.give', 'b1000000-0000-4000-8000-000000000001', 'audit-test-3');
+select pg_temp.refused('the API cannot date an audit row',
+    $q$insert into messaging.audit_log (actor_user_id, action, at) values ('b1000000-0000-4000-8000-000000000001', 'conversation.list', now() - interval '1 year')$q$);
+select pg_temp.refused_with('the API cannot ask whose conversation a conversation is',
+    $q$select messaging.audit_patient('a0000000-0000-4000-8000-000000000003', null)$q$, '42501');
+reset role;
+select 'an audit row is about the patient of its conversation, not who the API named',
+       (select patient_user_id from messaging.audit_log where request_id = 'audit-test-1') = 'b1000000-0000-4000-8000-000000000001';
+select 'or of its summary', (select patient_user_id from messaging.audit_log where request_id = 'audit-test-2') = 'b1000000-0000-4000-8000-000000000001';
+select 'with neither, it is who the API named', (select patient_user_id from messaging.audit_log where request_id = 'audit-test-3') = 'b1000000-0000-4000-8000-000000000001';
+select 'and every row is dated now', (select bool_and(at = now()) from messaging.audit_log where request_id like 'audit-test-%');
+set role messaging_app;
+select pg_temp.act_as('e1000000-0000-4000-8000-000000000001', '', '{c1000000-0000-4000-8000-000000000001:d1000000-0000-4000-8000-000000000001}') \g /dev/null
+insert into messaging.audit_log (actor_user_id, action, conversation_id, provider_id) values ('e1000000-0000-4000-8000-000000000001', 'conversation.open', 'a0000000-0000-4000-8000-000000000001', 'c1000000-0000-4000-8000-000000000001');
+select 'a doctor''s audit row works the same', true;
+insert into messaging.audit_log (actor_user_id, action, conversation_id, message_id, provider_id)
+    values ('e1000000-0000-4000-8000-000000000001', 'message.flag', 'a0000000-0000-4000-8000-000000000001', '9e000000-0000-4000-8000-000000000005', 'c1000000-0000-4000-8000-000000000001');
+select 'flagging a message is an action the log knows', true;
+insert into messaging.audit_log (actor_user_id, action, conversation_id)
+    values ('e1000000-0000-4000-8000-000000000001', 'conversation.set_status', 'a0000000-0000-4000-8000-000000000001');
+select 'so is closing or reopening a conversation', true;
+select pg_temp.refused('the old filing actions are not', $q$insert into messaging.audit_log (actor_user_id, action) values ('e1000000-0000-4000-8000-000000000001', 'conversation.archive')$q$);
+reset role;
+select 'the log holds only what was inserted (9 rows, ids only)', count(*) = 9 from messaging.audit_log;
+set role messaging_app;
+rollback;
+
+-- ============================================================ consent: a patient agrees before writing, and can take it back
+begin;
+-- Marta has an account and has never written or agreed.
+select pg_temp.act_as('b1000000-0000-4000-8000-000000000003') \g /dev/null
+select 'the notice in force is the newest', messaging.current_notice() = (select max(version) from messaging.privacy_notices);
+select 'someone who never agreed has no agreement on record', not messaging.has_consent();
+select pg_temp.refused('nobody opens a conversation before agreeing to the privacy notice',
+    $q$insert into messaging.conversations (provider_id, patient_user_id, patient_display_name, opened_by)
+       values ('c1000000-0000-4000-8000-000000000001', 'b1000000-0000-4000-8000-000000000003', 'Marta Nueva', 'b1000000-0000-4000-8000-000000000003')$q$);
+do $$ begin
+    perform messaging.give_consent('2020-01-01', 'es');
+    raise exception 'NOT REFUSED: agreeing to a notice that is not in force';
+exception when invalid_parameter_value then raise notice 'ok agreeing to a notice that is not in force is refused';
+end $$;
+do $$ begin
+    perform messaging.give_consent(messaging.current_notice(), 'fr');
+    raise exception 'NOT REFUSED: agreeing in a language the notice is not written in';
+exception when invalid_parameter_value then raise notice 'ok agreeing in a language the notice is not written in is refused';
+end $$;
+select pg_temp.refused('an agreement cannot be written straight into the table',
+    $q$insert into messaging.consents (user_id, kind, notice_version, language)
+       values ('b1000000-0000-4000-8000-000000000003', 'given', messaging.current_notice(), 'es')$q$);
+select messaging.give_consent(messaging.current_notice(), 'es') \g /dev/null
+select messaging.give_consent(messaging.current_notice(), 'es') \g /dev/null
+select 'agreeing is recorded once, with the notice and the language it was read in',
+       count(*) = 1 and bool_and(kind = 'given' and language = 'es' and notice_version = messaging.current_notice())
+  from messaging.consents;
+select 'having agreed, Marta has an agreement on record', messaging.has_consent();
+insert into messaging.conversations (id, provider_id, patient_user_id, patient_display_name, opened_by)
+    values ('a0000000-0000-4000-8000-0000000000c1', 'c1000000-0000-4000-8000-000000000001', 'b1000000-0000-4000-8000-000000000003', 'Marta Nueva', 'b1000000-0000-4000-8000-000000000003');
+insert into messaging.messages (conversation_id, sender_user_id, sender_side, body)
+    values ('a0000000-0000-4000-8000-0000000000c1', 'b1000000-0000-4000-8000-000000000003', 'patient', 'Hello (test)');
+select 'and can open a conversation and write', count(*) = 1 from messaging.messages where conversation_id = 'a0000000-0000-4000-8000-0000000000c1';
+select pg_temp.refused('an agreement on record cannot be changed',
+    $q$update messaging.consents set kind = 'withdrawn' where user_id = 'b1000000-0000-4000-8000-000000000003'$q$);
+select pg_temp.refused('nor removed',
+    $q$delete from messaging.consents where user_id = 'b1000000-0000-4000-8000-000000000003'$q$);
+
+-- Taking it back: reading stays, writing stops, and the record keeps both.
+select messaging.withdraw_consent() \g /dev/null
+select messaging.withdraw_consent() \g /dev/null
+select 'withdrawing is recorded once, after the agreement',
+       count(*) = 2 and (array_agg(kind order by id))[2] = 'withdrawn' from messaging.consents;
+select 'having withdrawn, Marta has no agreement in force', not messaging.has_consent();
+select pg_temp.refused('and cannot write until she agrees again',
+    $q$insert into messaging.messages (conversation_id, sender_user_id, sender_side, body)
+       values ('a0000000-0000-4000-8000-0000000000c1', 'b1000000-0000-4000-8000-000000000003', 'patient', 'Again (test)')$q$);
+select 'she still reads what was said', count(*) = 1 from messaging.messages where conversation_id = 'a0000000-0000-4000-8000-0000000000c1';
+-- The clinic may still answer her, and sees nobody's agreement.
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000001', '{c1000000-0000-4000-8000-000000000001}') \g /dev/null
+insert into messaging.messages (conversation_id, sender_user_id, sender_side, body)
+    values ('a0000000-0000-4000-8000-0000000000c1', 'f1000000-0000-4000-8000-000000000001', 'clinic', 'Reply (test)');
+select 'the clinic still answers a patient who withdrew', count(*) = 2 from messaging.messages where conversation_id = 'a0000000-0000-4000-8000-0000000000c1';
+select 'the clinic reads nobody''s agreement', count(*) = 0 from messaging.consents;
+select 'someone on the clinic side has no agreement of their own, and needs none to answer', not messaging.has_consent();
+select pg_temp.wrote('a0000000-0000-4000-8000-0000000000c1', '{}') \g /dev/null
+select 'the clinic answered Marta, who has no e-mail on record: there is nowhere to tell her',
+       messaging.queue_alert('a0000000-0000-4000-8000-0000000000c1', 'clinic_wrote')->>'status' = 'nowhere';
+select pg_temp.act_as('b1000000-0000-4000-8000-000000000003') \g /dev/null
+select messaging.remember_patient_email('marta.nueva@pacientes-demo.example') \g /dev/null
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000001', '{c1000000-0000-4000-8000-000000000001}') \g /dev/null
+select 'once she has one, she is told', messaging.queue_alert('a0000000-0000-4000-8000-0000000000c1', 'clinic_wrote')->>'status' = 'queued';
+-- Another patient sees only their own.
+select pg_temp.act_as('b1000000-0000-4000-8000-000000000001') \g /dev/null
+select 'Ana sees her own agreement only', count(*) = 1 and bool_and(user_id = 'b1000000-0000-4000-8000-000000000001') from messaging.consents;
+-- Agreeing again brings writing back.
+select pg_temp.act_as('b1000000-0000-4000-8000-000000000003') \g /dev/null
+select messaging.give_consent(messaging.current_notice(), 'en') \g /dev/null
+insert into messaging.messages (conversation_id, sender_user_id, sender_side, body)
+    values ('a0000000-0000-4000-8000-0000000000c1', 'b1000000-0000-4000-8000-000000000003', 'patient', 'Back (test)');
+select 'agreeing again lets her write, and the record holds all three steps',
+       count(*) = 3 and (array_agg(kind order by id)) = array['given', 'withdrawn', 'given'] from messaging.consents;
+
+-- A new wording of the notice: everyone is asked again before their next message.
+reset role;
+insert into messaging.privacy_notices (version) values ('2099-01-01');
+set role messaging_app;
+select 'a new wording of the notice is the one in force', messaging.current_notice() = '2099-01-01';
+select 'an agreement to the old wording no longer stands', not messaging.has_consent();
+select pg_temp.refused('so she cannot write until she agrees to the new one',
+    $q$insert into messaging.messages (conversation_id, sender_user_id, sender_side, body)
+       values ('a0000000-0000-4000-8000-0000000000c1', 'b1000000-0000-4000-8000-000000000003', 'patient', 'New notice (test)')$q$);
+select messaging.give_consent('2099-01-01', 'es') \g /dev/null
+select 'agreeing to the new wording does', messaging.has_consent();
+-- Nobody signed in.
+select pg_temp.act_as('') \g /dev/null
+select pg_temp.refused('nobody agrees without being signed in', $q$select messaging.give_consent(messaging.current_notice(), 'en')$q$);
+select pg_temp.refused('nor withdraws', $q$select messaging.withdraw_consent()$q$);
+rollback;
+
+reset role;
+
+-- ============================================================ taking back undoes who wrote last; a doctor off the care team still sees events
+begin;
+set role messaging_app;
+-- Luis (a..03) waits on the front desk. It answers, then takes the answer back: he is waiting again.
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000001', '{c1000000-0000-4000-8000-000000000001}');
+insert into messaging.messages (id, conversation_id, sender_user_id, sender_side, body) values
+    ('9e000000-0000-4000-8000-0000000000f1', 'a0000000-0000-4000-8000-000000000003', 'f1000000-0000-4000-8000-000000000001', 'clinic', 'Yes, we do. (Test.)');
+select 'answered, Luis is no longer waiting', not needs_response from messaging.conversations where id = 'a0000000-0000-4000-8000-000000000003';
+select messaging.take_back_message('9e000000-0000-4000-8000-0000000000f1');
+select 'the answer taken back, Luis is waiting again', needs_response and last_clinic_message_at is null and last_sender_side = 'patient'
+  from messaging.conversations where id = 'a0000000-0000-4000-8000-000000000003';
+-- A team note taken back changes nothing the patient's wait depends on.
+insert into messaging.messages (id, conversation_id, sender_user_id, sender_side, body, team_only) values
+    ('9e000000-0000-4000-8000-0000000000f2', 'a0000000-0000-4000-8000-000000000003', 'f1000000-0000-4000-8000-000000000001', 'clinic', 'Check Saturday hours. (Test note.)', true);
+select messaging.take_back_message('9e000000-0000-4000-8000-0000000000f2');
+select 'a team note taken back leaves Luis waiting', needs_response from messaging.conversations where id = 'a0000000-0000-4000-8000-000000000003';
+-- Dra. Ruiz is added to Luis, then taken off. Dr. López is added a moment later: as a doctor at the clinic she sees that too.
+select messaging.add_doctor('a0000000-0000-4000-8000-000000000003', 'd1000000-0000-4000-8000-000000000002');
+select messaging.remove_doctor('a0000000-0000-4000-8000-000000000003', 'd1000000-0000-4000-8000-000000000002');
+reset role;
+insert into messaging.conversation_events (conversation_id, kind, practitioner_id, actor_user_id, at) values
+    ('a0000000-0000-4000-8000-000000000003', 'connected', 'd1000000-0000-4000-8000-000000000001', 'f1000000-0000-4000-8000-000000000001', now() + interval '1 second');
+set role messaging_app;
+select pg_temp.act_as('e1000000-0000-4000-8000-000000000002', '', '{c1000000-0000-4000-8000-000000000001:d1000000-0000-4000-8000-000000000002}');
+select 'taken off, Dra. Ruiz still sees her own removal', count(*) = 1 from messaging.conversation_events
+ where conversation_id = 'a0000000-0000-4000-8000-000000000003' and kind = 'disconnected';
+select 'taken off, Dra. Ruiz still sees who was added after her', count(*) = 1 from messaging.conversation_events
+ where conversation_id = 'a0000000-0000-4000-8000-000000000003' and practitioner_id = 'd1000000-0000-4000-8000-000000000001';
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000001', '{c1000000-0000-4000-8000-000000000001}');
+select 'the front desk sees every event', count(*) = 3 from messaging.conversation_events where conversation_id = 'a0000000-0000-4000-8000-000000000003';
+rollback;
+reset role;
+
+-- ============================================================ fixed gaps: closing with no reason, a message written already flagged
+-- Found while writing these tests (11 Dec); both are fixed in the migration.
+set role messaging_app;
+begin;
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000001', '{c1000000-0000-4000-8000-000000000001}') \g /dev/null
+select pg_temp.refused_with('closing needs a reason (22023)', $q$select messaging.set_conversation_status('a0000000-0000-4000-8000-000000000003', 'closed')$q$, '22023');
+select pg_temp.refused_with('closing with an explicit no reason (22023)', $q$select messaging.set_conversation_status('a0000000-0000-4000-8000-000000000003', 'closed', null)$q$, '22023');
+select pg_temp.act_as('b1000000-0000-4000-8000-000000000001') \g /dev/null
+select pg_temp.refused('nobody writes a message already flagged as urgent',
+    $q$insert into messaging.messages (conversation_id, sender_user_id, sender_side, body, flagged_at, flagged_by)
+       values ('a0000000-0000-4000-8000-000000000001', 'b1000000-0000-4000-8000-000000000001', 'patient', 'x', now(), 'b1000000-0000-4000-8000-000000000001')$q$);
+rollback;
+reset role;
+
+-- ============================================================ asks marked done
+-- 9e..10 is Dr. López's team note asking the front desk (the clinic listing c1..01). Whoever may
+-- end an ask is the person asked or whoever asked; the patient never sees asks or their ends.
+set role messaging_app;
+begin;
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000001', '{c1000000-0000-4000-8000-000000000001}') \g /dev/null
+select 'no ask is marked done to begin with', count(*) = 0 from messaging.asks_done;
+select 'the front desk marks what was asked of it done, and it ended one ask', messaging.mark_asks_done('a0000000-0000-4000-8000-000000000001', 'c1000000-0000-4000-8000-000000000001') = 1;
+select 'the row names the message, the listing and who ended it',
+       count(*) = 1 and bool_and(message_id = '9e000000-0000-4000-8000-000000000010' and listing_id = 'c1000000-0000-4000-8000-000000000001'
+                                 and done_by = 'f1000000-0000-4000-8000-000000000001' and done_at = now())
+  from messaging.asks_done;
+select 'it is one "ask_done" event: the listing asked, who ended it, no message and no reason',
+       count(*) = 1 and bool_and(practitioner_id = 'c1000000-0000-4000-8000-000000000001' and actor_user_id = 'f1000000-0000-4000-8000-000000000001'
+                                 and message_id is null and reason is null)
+  from messaging.conversation_events where conversation_id = 'a0000000-0000-4000-8000-000000000001' and kind = 'ask_done';
+select 'marking leaves the status and whose turn it is alone',
+       status = 'open' and close_reason is null and needs_response from messaging.conversations where id = 'a0000000-0000-4000-8000-000000000001';
+select 'marking again ends nothing', messaging.mark_asks_done('a0000000-0000-4000-8000-000000000001', 'c1000000-0000-4000-8000-000000000001') = 0;
+select 'and records nothing more', (select count(*) from messaging.asks_done) = 1
+       and (select count(*) from messaging.conversation_events where kind = 'ask_done') = 1;
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000002', '{c1000000-0000-4000-8000-000000000001}') \g /dev/null
+select 'the owner marking it too ends nothing', messaging.mark_asks_done('a0000000-0000-4000-8000-000000000001', 'c1000000-0000-4000-8000-000000000001') = 0;
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000001', '{c1000000-0000-4000-8000-000000000001}') \g /dev/null
+select 'a listing nobody asked ends nothing', messaging.mark_asks_done('a0000000-0000-4000-8000-000000000001', 'd1000000-0000-4000-8000-000000000001') = 0;
+select 'and records nothing', (select count(*) from messaging.asks_done) = 1 and (select count(*) from messaging.conversation_events where kind = 'ask_done') = 1;
+-- Who sees what.
+select 'the clinic side reads the ended ask', count(*) = 1 from messaging.asks_done;
+select pg_temp.act_as('e1000000-0000-4000-8000-000000000001', '', '{c1000000-0000-4000-8000-000000000001:d1000000-0000-4000-8000-000000000001}') \g /dev/null
+select 'Dr. López, on the care team, reads it too', count(*) = 1 from messaging.asks_done;
+select 'and the event', count(*) = 1 from messaging.conversation_events where kind = 'ask_done';
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000003', '{c1000000-0000-4000-8000-000000000002}') \g /dev/null
+select 'the other clinic''s owner reads no ended ask', count(*) = 0 from messaging.asks_done;
+select 'and no "ask_done" event', count(*) = 0 from messaging.conversation_events where kind = 'ask_done';
+select pg_temp.act_as('b1000000-0000-4000-8000-000000000001') \g /dev/null
+select 'Ana reads no ended ask', count(*) = 0 from messaging.asks_done;
+select 'Ana sees no "ask_done" event', count(*) = 0 from messaging.conversation_events where kind = 'ask_done';
+select 'she still sees the events that are hers (the doctor joining)', count(*) >= 1 from messaging.conversation_events where kind = 'connected';
+select pg_temp.act_as('b1000000-0000-4000-8000-000000000002') \g /dev/null
+select 'Luis reads no ended ask', count(*) = 0 from messaging.asks_done;
+rollback;
+
+-- The asker ends his own ask; a doctor who is neither asked nor the writer cannot end someone else's.
+begin;
+select pg_temp.act_as('e1000000-0000-4000-8000-000000000001', '', '{c1000000-0000-4000-8000-000000000001:d1000000-0000-4000-8000-000000000001}') \g /dev/null
+select 'Dr. López marks his own ask of the front desk done', messaging.mark_asks_done('a0000000-0000-4000-8000-000000000001', 'c1000000-0000-4000-8000-000000000001') = 1;
+select 'it carries his name', count(*) = 1 and bool_and(done_by = 'e1000000-0000-4000-8000-000000000001' and message_id = '9e000000-0000-4000-8000-000000000010') from messaging.asks_done;
+select 'with one event, for the front desk''s listing', count(*) = 1 and bool_and(practitioner_id = 'c1000000-0000-4000-8000-000000000001' and actor_user_id = 'e1000000-0000-4000-8000-000000000001')
+  from messaging.conversation_events where kind = 'ask_done';
+select 'and marking again ends nothing', messaging.mark_asks_done('a0000000-0000-4000-8000-000000000001', 'c1000000-0000-4000-8000-000000000001') = 0;
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000001', '{c1000000-0000-4000-8000-000000000001}') \g /dev/null
+select 'the front desk finds it already ended', messaging.mark_asks_done('a0000000-0000-4000-8000-000000000001', 'c1000000-0000-4000-8000-000000000001') = 0;
+select 'and nothing more was recorded', (select count(*) from messaging.asks_done) = 1 and (select count(*) from messaging.conversation_events where kind = 'ask_done') = 1;
+rollback;
+
+begin;
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000001', '{c1000000-0000-4000-8000-000000000001}') \g /dev/null
+select messaging.add_doctor('a0000000-0000-4000-8000-000000000001', 'd1000000-0000-4000-8000-000000000002') \g /dev/null
+select pg_temp.act_as('e1000000-0000-4000-8000-000000000002', '', '{c1000000-0000-4000-8000-000000000001:d1000000-0000-4000-8000-000000000002}') \g /dev/null
+select 'Dra. Ruiz, added, is not the one asked nor the writer: she ends nothing of the front desk''s',
+       messaging.mark_asks_done('a0000000-0000-4000-8000-000000000001', 'c1000000-0000-4000-8000-000000000001') = 0;
+select 'and records nothing', (select count(*) from messaging.asks_done) = 0 and (select count(*) from messaging.conversation_events where kind = 'ask_done') = 0;
+select 'nor can she end an ask of Dr. López', messaging.mark_asks_done('a0000000-0000-4000-8000-000000000001', 'd1000000-0000-4000-8000-000000000001') = 0;
+rollback;
+
+-- Who may not mark at all.
+begin;
+select pg_temp.act_as('b1000000-0000-4000-8000-000000000001') \g /dev/null
+select pg_temp.refused_with('the patient cannot mark an ask done', $q$select messaging.mark_asks_done('a0000000-0000-4000-8000-000000000001', 'c1000000-0000-4000-8000-000000000001')$q$, '42501');
+select pg_temp.act_as('99999999-0000-4000-8000-000000000009') \g /dev/null
+select pg_temp.refused_with('a stranger cannot', $q$select messaging.mark_asks_done('a0000000-0000-4000-8000-000000000001', 'c1000000-0000-4000-8000-000000000001')$q$, '42501');
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000003', '{c1000000-0000-4000-8000-000000000002}') \g /dev/null
+select pg_temp.refused_with('the other clinic''s owner cannot', $q$select messaging.mark_asks_done('a0000000-0000-4000-8000-000000000001', 'c1000000-0000-4000-8000-000000000001')$q$, '42501');
+select pg_temp.act_as('e1000000-0000-4000-8000-000000000003', '{d1000000-0000-4000-8000-000000000003}', '{d1000000-0000-4000-8000-000000000003:d1000000-0000-4000-8000-000000000003}') \g /dev/null
+select pg_temp.refused_with('a doctor on none of it cannot', $q$select messaging.mark_asks_done('a0000000-0000-4000-8000-000000000001', 'c1000000-0000-4000-8000-000000000001')$q$, '42501');
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000001', '{c1000000-0000-4000-8000-000000000001}') \g /dev/null
+select pg_temp.refused_with('the front desk cannot in a conversation at the other clinic', $q$select messaging.mark_asks_done('a0000000-0000-4000-8000-000000000002', 'c1000000-0000-4000-8000-000000000001')$q$, '42501');
+select pg_temp.refused_with('a conversation that does not exist', $q$select messaging.mark_asks_done('a0000000-0000-4000-8000-0000000000ee', 'c1000000-0000-4000-8000-000000000001')$q$, '42501');
+select pg_temp.refused_with('no listing named', $q$select messaging.mark_asks_done('a0000000-0000-4000-8000-000000000001', null)$q$, '42501');
+-- Having left the clinic, Dr. López no longer answers for it.
+select pg_temp.act_as('e1000000-0000-4000-8000-000000000001') \g /dev/null
+select pg_temp.refused_with('a doctor who left the clinic cannot end even his own ask', $q$select messaging.mark_asks_done('a0000000-0000-4000-8000-000000000001', 'c1000000-0000-4000-8000-000000000001')$q$, '42501');
+select 'and nothing was recorded', (select count(*) from messaging.asks_done) = 0;
+select pg_temp.act_as('') \g /dev/null
+select pg_temp.refused_with('nobody signed in cannot', $q$select messaging.mark_asks_done('a0000000-0000-4000-8000-000000000001', 'c1000000-0000-4000-8000-000000000001')$q$, '42501');
+rollback;
+
+-- An ask of a doctor: the front desk writes a team note mentioning Dr. López.
+begin;
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000001', '{c1000000-0000-4000-8000-000000000001}') \g /dev/null
+insert into messaging.messages (id, conversation_id, sender_user_id, sender_side, body, team_only, mentions)
+    values ('9e000000-0000-4000-8000-0000000000a1', 'a0000000-0000-4000-8000-000000000001', 'f1000000-0000-4000-8000-000000000001', 'clinic',
+            'Doctor, please look at her allergy note. (Test team note.)', true, '{d1000000-0000-4000-8000-000000000001}');
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000002', '{c1000000-0000-4000-8000-000000000001}') \g /dev/null
+select 'the owner, neither asked nor the writer, ends nothing of Dr. López''s', messaging.mark_asks_done('a0000000-0000-4000-8000-000000000001', 'd1000000-0000-4000-8000-000000000001') = 0;
+select 'and records nothing', (select count(*) from messaging.asks_done) = 0 and (select count(*) from messaging.conversation_events where kind = 'ask_done') = 0;
+select pg_temp.act_as('e1000000-0000-4000-8000-000000000001', '', '{c1000000-0000-4000-8000-000000000001:d1000000-0000-4000-8000-000000000001}') \g /dev/null
+select 'Dr. López ends what was asked of him', messaging.mark_asks_done('a0000000-0000-4000-8000-000000000001', 'd1000000-0000-4000-8000-000000000001') = 1;
+select 'the row is for that message and him',
+       count(*) = 1 and bool_and(message_id = '9e000000-0000-4000-8000-0000000000a1' and listing_id = 'd1000000-0000-4000-8000-000000000001' and done_by = 'e1000000-0000-4000-8000-000000000001')
+  from messaging.asks_done;
+select 'the event is for his listing', count(*) = 1 and bool_and(practitioner_id = 'd1000000-0000-4000-8000-000000000001' and actor_user_id = 'e1000000-0000-4000-8000-000000000001')
+  from messaging.conversation_events where kind = 'ask_done';
+select 'again ends nothing', messaging.mark_asks_done('a0000000-0000-4000-8000-000000000001', 'd1000000-0000-4000-8000-000000000001') = 0;
+select 'the front desk''s ask of him ended without touching the ask of the front desk',
+       (select count(*) from messaging.asks_done where listing_id = 'c1000000-0000-4000-8000-000000000001') = 0;
+rollback;
+
+begin;
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000001', '{c1000000-0000-4000-8000-000000000001}') \g /dev/null
+insert into messaging.messages (id, conversation_id, sender_user_id, sender_side, body, team_only, mentions)
+    values ('9e000000-0000-4000-8000-0000000000a1', 'a0000000-0000-4000-8000-000000000001', 'f1000000-0000-4000-8000-000000000001', 'clinic',
+            'Doctor, please look at her allergy note. (Test team note.)', true, '{d1000000-0000-4000-8000-000000000001}');
+select 'the writer can end it herself, though she is not the one asked', messaging.mark_asks_done('a0000000-0000-4000-8000-000000000001', 'd1000000-0000-4000-8000-000000000001') = 1;
+select 'it carries her name', count(*) = 1 and bool_and(done_by = 'f1000000-0000-4000-8000-000000000001' and message_id = '9e000000-0000-4000-8000-0000000000a1') from messaging.asks_done;
+select 'her marking ended only her own ask, not the one of the front desk', (select count(*) from messaging.asks_done where listing_id = 'c1000000-0000-4000-8000-000000000001') = 0;
+-- The writer ends only her own: a second ask, written by Dra. Ruiz of Dr. López, is not hers to end.
+select messaging.add_doctor('a0000000-0000-4000-8000-000000000001', 'd1000000-0000-4000-8000-000000000002') \g /dev/null
+select pg_temp.act_as('e1000000-0000-4000-8000-000000000002', '', '{c1000000-0000-4000-8000-000000000001:d1000000-0000-4000-8000-000000000002}') \g /dev/null
+insert into messaging.messages (id, conversation_id, sender_user_id, sender_side, body, sender_practitioner_id, team_only, mentions)
+    values ('9e000000-0000-4000-8000-0000000000a2', 'a0000000-0000-4000-8000-000000000001', 'e1000000-0000-4000-8000-000000000002', 'clinic',
+            'Dr. López, can you cover? (Test team note.)', 'd1000000-0000-4000-8000-000000000002', true, '{d1000000-0000-4000-8000-000000000001}');
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000001', '{c1000000-0000-4000-8000-000000000001}') \g /dev/null
+select 'the front desk is not the writer of Dra. Ruiz''s ask of Dr. López and cannot end it', messaging.mark_asks_done('a0000000-0000-4000-8000-000000000001', 'd1000000-0000-4000-8000-000000000001') = 0;
+select pg_temp.act_as('e1000000-0000-4000-8000-000000000001', '', '{c1000000-0000-4000-8000-000000000001:d1000000-0000-4000-8000-000000000001}') \g /dev/null
+select 'Dr. López ends it', messaging.mark_asks_done('a0000000-0000-4000-8000-000000000001', 'd1000000-0000-4000-8000-000000000001') = 1;
+select 'and two asks of him are now ended, by two people', count(*) = 2 and count(distinct done_by) = 2 from messaging.asks_done where listing_id = 'd1000000-0000-4000-8000-000000000001';
+rollback;
+
+-- A message taken back is no ask.
+begin;
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000001', '{c1000000-0000-4000-8000-000000000001}') \g /dev/null
+insert into messaging.messages (id, conversation_id, sender_user_id, sender_side, body, team_only, mentions)
+    values ('9e000000-0000-4000-8000-0000000000a3', 'a0000000-0000-4000-8000-000000000001', 'f1000000-0000-4000-8000-000000000001', 'clinic',
+            'Wrong doctor. (Test team note.)', true, '{d1000000-0000-4000-8000-000000000001}');
+select messaging.take_back_message('9e000000-0000-4000-8000-0000000000a3') \g /dev/null
+select 'a taken-back asking message is recorded as nothing, even by its writer', messaging.mark_asks_done('a0000000-0000-4000-8000-000000000001', 'd1000000-0000-4000-8000-000000000001') = 0;
+select 'no row and no event', (select count(*) from messaging.asks_done) = 0 and (select count(*) from messaging.conversation_events where kind = 'ask_done') = 0;
+-- The seed's ask, taken back before anyone ends it (done here as the owner of the database), is not ended either.
+reset role;
+update messaging.messages set taken_back_at = now(), body = null where id = '9e000000-0000-4000-8000-000000000010';
+set role messaging_app;
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000001', '{c1000000-0000-4000-8000-000000000001}') \g /dev/null
+select 'an ask taken back before it was ended cannot be ended', messaging.mark_asks_done('a0000000-0000-4000-8000-000000000001', 'c1000000-0000-4000-8000-000000000001') = 0;
+rollback;
+
+-- Several open asks are ended together, by one call and one event.
+begin;
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000001', '{c1000000-0000-4000-8000-000000000001}') \g /dev/null
+select messaging.add_doctor('a0000000-0000-4000-8000-000000000001', 'd1000000-0000-4000-8000-000000000002') \g /dev/null
+select pg_temp.act_as('e1000000-0000-4000-8000-000000000002', '', '{c1000000-0000-4000-8000-000000000001:d1000000-0000-4000-8000-000000000002}') \g /dev/null
+insert into messaging.messages (conversation_id, sender_user_id, sender_side, body, sender_practitioner_id, team_only, mentions)
+    values ('a0000000-0000-4000-8000-000000000001', 'e1000000-0000-4000-8000-000000000002', 'clinic', 'Front desk, please book the room. (Test team note.)', 'd1000000-0000-4000-8000-000000000002', true, '{c1000000-0000-4000-8000-000000000001}');
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000001', '{c1000000-0000-4000-8000-000000000001}') \g /dev/null
+select 'the front desk ends both asks made of it (Dr. López''s and Dra. Ruiz''s) in one call', messaging.mark_asks_done('a0000000-0000-4000-8000-000000000001', 'c1000000-0000-4000-8000-000000000001') = 2;
+select 'two rows, one event', (select count(*) from messaging.asks_done) = 2 and (select count(*) from messaging.conversation_events where kind = 'ask_done') = 1;
+rollback;
+
+-- The table's own rules.
+begin;
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000001', '{c1000000-0000-4000-8000-000000000001}') \g /dev/null
+select pg_temp.refused('the API cannot insert into asks_done',
+    $q$insert into messaging.asks_done (message_id, listing_id, done_by) values ('9e000000-0000-4000-8000-000000000010', 'c1000000-0000-4000-8000-000000000001', 'f1000000-0000-4000-8000-000000000001')$q$);
+select messaging.mark_asks_done('a0000000-0000-4000-8000-000000000001', 'c1000000-0000-4000-8000-000000000001') \g /dev/null
+select pg_temp.refused('nor update it', $q$update messaging.asks_done set done_by = 'f1000000-0000-4000-8000-000000000002'$q$);
+select pg_temp.refused('nor delete from it', $q$delete from messaging.asks_done$q$);
+select pg_temp.refused('nor write an "ask_done" event itself',
+    $q$insert into messaging.conversation_events (conversation_id, kind, practitioner_id, actor_user_id) values ('a0000000-0000-4000-8000-000000000001', 'ask_done', 'c1000000-0000-4000-8000-000000000001', 'f1000000-0000-4000-8000-000000000001')$q$);
+reset role;
+select pg_temp.refused('an "ask_done" event needs the listing it was for',
+    $q$insert into messaging.conversation_events (conversation_id, kind, actor_user_id) values ('a0000000-0000-4000-8000-000000000001', 'ask_done', 'f1000000-0000-4000-8000-000000000001')$q$);
+select pg_temp.refused('one row per message and listing',
+    $q$insert into messaging.asks_done (message_id, listing_id, done_by) values ('9e000000-0000-4000-8000-000000000010', 'c1000000-0000-4000-8000-000000000001', 'f1000000-0000-4000-8000-000000000002')$q$);
+set role messaging_app;
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000001', '{c1000000-0000-4000-8000-000000000001}') \g /dev/null
+insert into messaging.audit_log (actor_user_id, action, conversation_id, provider_id)
+    values ('f1000000-0000-4000-8000-000000000001', 'conversation.ask_done', 'a0000000-0000-4000-8000-000000000001', 'c1000000-0000-4000-8000-000000000001');
+select 'marking an ask done is an action the log knows', true;
+rollback;
+reset role;
+
+-- ============================================================ closing by itself after 30 days (ADR 0021)
+-- a..01 Ana/Juárez: the clinic wrote last, 31 days ago. a..02 Ana/Tijuana: the clinic wrote last, 29 days ago.
+-- a..03 Luis/Juárez: the patient wrote last, 40 days ago. a..05 Luis/Soto: already closed (finished), clinic quiet 40 days.
+begin;
+reset role;
+update messaging.conversations set status = 'open', close_reason = null, last_sender_side = 'clinic',
+       last_clinic_message_at = now() - interval '31 days' where id = 'a0000000-0000-4000-8000-000000000001';
+-- Its one open ask (the seed's team note to the front desk) is done: an open ask keeps a conversation open.
+insert into messaging.asks_done (message_id, listing_id, done_by)
+values ('9e000000-0000-4000-8000-000000000010', 'c1000000-0000-4000-8000-000000000001', 'f1000000-0000-4000-8000-000000000001')
+on conflict do nothing;
+update messaging.conversations set status = 'open', close_reason = null, last_sender_side = 'clinic',
+       last_clinic_message_at = now() - interval '29 days' where id = 'a0000000-0000-4000-8000-000000000002';
+update messaging.conversations set status = 'open', close_reason = null, last_sender_side = 'patient',
+       last_clinic_message_at = now() - interval '45 days', last_patient_message_at = now() - interval '40 days' where id = 'a0000000-0000-4000-8000-000000000003';
+update messaging.conversations set status = 'closed', close_reason = 'finished', last_sender_side = 'clinic',
+       last_clinic_message_at = now() - interval '40 days' where id = 'a0000000-0000-4000-8000-000000000005';
+set role messaging_app;
+select pg_temp.refused('the API cannot set no_response by updating a conversation',
+    $q$update messaging.conversations set status = 'closed', close_reason = 'no_response' where id = 'a0000000-0000-4000-8000-000000000002'$q$);
+select 'with no user context, the sweep closes exactly one conversation and says so', messaging.close_quiet_conversations() = 1;
+reset role;
+select 'it was the one 31 days quiet, closed as no_response',
+       (select status = 'closed' and close_reason = 'no_response' and not needs_response from messaging.conversations where id = 'a0000000-0000-4000-8000-000000000001');
+select 'the 29-day, patient-last and already-closed ones are untouched',
+       (select status = 'open' and close_reason is null from messaging.conversations where id = 'a0000000-0000-4000-8000-000000000002')
+       and (select status = 'open' and close_reason is null and needs_response from messaging.conversations where id = 'a0000000-0000-4000-8000-000000000003')
+       and (select status = 'closed' and close_reason = 'finished' from messaging.conversations where id = 'a0000000-0000-4000-8000-000000000005');
+select 'one closed event, reason no_response, by the nil actor, and no event elsewhere',
+       (select count(*) = 1 and bool_and(reason = 'no_response' and actor_user_id = '00000000-0000-0000-0000-000000000000'::uuid
+                                         and message_id is null and practitioner_id is null)
+          from messaging.conversation_events where kind = 'closed' and conversation_id = 'a0000000-0000-4000-8000-000000000001')
+       and (select count(*) = 0 from messaging.conversation_events where kind = 'closed' and conversation_id in ('a0000000-0000-4000-8000-000000000002', 'a0000000-0000-4000-8000-000000000003', 'a0000000-0000-4000-8000-000000000005'));
+set role messaging_app;
+select 'a second call closes nothing', messaging.close_quiet_conversations() = 0;
+reset role;
+select 'and records nothing more', (select count(*) = 1 from messaging.conversation_events where kind = 'closed' and conversation_id = 'a0000000-0000-4000-8000-000000000001');
+set role messaging_app;
+-- The patient does not see the closing.
+select pg_temp.act_as('b1000000-0000-4000-8000-000000000001') \g /dev/null
+select 'Ana does not see the "closed" event', count(*) = 0 from messaging.conversation_events where conversation_id = 'a0000000-0000-4000-8000-000000000001' and kind = 'closed';
+-- The clinic does.
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000001', '{c1000000-0000-4000-8000-000000000001}') \g /dev/null
+select 'the front desk sees it closed as no_response, with the event', status = 'closed' and close_reason = 'no_response'
+       and (select count(*) = 1 from messaging.conversation_events where conversation_id = 'a0000000-0000-4000-8000-000000000001' and kind = 'closed' and reason = 'no_response')
+       from messaging.conversations where id = 'a0000000-0000-4000-8000-000000000001';
+select pg_temp.refused_with('no_response is not a reason anyone can give by hand', $q$select messaging.set_conversation_status('a0000000-0000-4000-8000-000000000003', 'closed', 'no_response')$q$, '22023');
+select pg_temp.refused_with('not even on a conversation that is already closed by it', $q$select messaging.set_conversation_status('a0000000-0000-4000-8000-000000000001', 'closed', 'no_response')$q$, '22023');
+select 'a refused reason changed nothing', status = 'open' and close_reason is null from messaging.conversations where id = 'a0000000-0000-4000-8000-000000000003';
+-- The patient writes: it reopens, the reason goes, and the event is the patient's.
+select pg_temp.act_as('b1000000-0000-4000-8000-000000000001') \g /dev/null
+insert into messaging.messages (conversation_id, sender_user_id, sender_side, body)
+    values ('a0000000-0000-4000-8000-000000000001', 'b1000000-0000-4000-8000-000000000001', 'patient', 'Sorry, I was away. (test)');
+select 'her message reopens it and clears the reason', status = 'open' and close_reason is null and needs_response from messaging.conversations where id = 'a0000000-0000-4000-8000-000000000001';
+reset role;
+select 'recorded as reopened by her; the closing stays in the record',
+       (select array_agg(kind order by id) = array['closed', 'reopened'] from messaging.conversation_events where conversation_id = 'a0000000-0000-4000-8000-000000000001' and kind in ('closed', 'reopened'))
+       and (select actor_user_id = 'b1000000-0000-4000-8000-000000000001' from messaging.conversation_events where conversation_id = 'a0000000-0000-4000-8000-000000000001' and kind = 'reopened');
+set role messaging_app;
+select 'a patient-last conversation is no longer eligible, so the sweep finds nothing', messaging.close_quiet_conversations() = 0;
+rollback;
+reset role;
+
+-- ============================================================ review fixes (11 Dec): server-set columns, context, alerts
+set role messaging_app;
+begin;
+-- Times and flags are the database's.
+select pg_temp.act_as('b1000000-0000-4000-8000-000000000001') \g /dev/null
+select pg_temp.refused('Ana cannot date her own message',
+    $q$insert into messaging.messages (conversation_id, sender_user_id, sender_side, body, created_at)
+       values ('a0000000-0000-4000-8000-000000000001', 'b1000000-0000-4000-8000-000000000001', 'patient', 'x', now() - interval '1 day')$q$);
+select pg_temp.refused('nor open a conversation already closed',
+    $q$insert into messaging.conversations (provider_id, patient_user_id, patient_display_name, opened_by, status)
+       values ('c1000000-0000-4000-8000-000000000002', 'b1000000-0000-4000-8000-000000000001', 'Ana', 'b1000000-0000-4000-8000-000000000001', 'closed')$q$);
+-- A NULL in the request context is dropped: it neither opens anything nor makes a check unknown.
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000001', '{NULL}') \g /dev/null
+select 'a NULL clinic in the context is no clinic', messaging.app_provider_ids() = '{}'::uuid[] and (select count(*) = 0 from messaging.conversations);
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000001', '{NULL,c1000000-0000-4000-8000-000000000001}') \g /dev/null
+select 'next to a real one it is simply left out', messaging.app_provider_ids() = '{c1000000-0000-4000-8000-000000000001}'::uuid[];
+select pg_temp.act_as('e1000000-0000-4000-8000-000000000001', '', '{NULL}') \g /dev/null
+select 'a NULL doctor link is no link', messaging.app_doctor_links() = '{}'::text[] and (select count(*) = 0 from messaging.conversations);
+-- Asking whether a mention is valid tells an outsider nothing.
+select pg_temp.act_as('b1000000-0000-4000-8000-000000000002') \g /dev/null
+select 'Luis learns nothing about who is on Ana''s care team',
+       not messaging.valid_mentions('a0000000-0000-4000-8000-000000000001', '{d1000000-0000-4000-8000-000000000001}')
+       and not messaging.valid_mentions('a0000000-0000-4000-8000-000000000001', '{d1000000-0000-4000-8000-000000000002}');
+-- Only whoever queued an alert records what became of it.
+select pg_temp.act_as('b1000000-0000-4000-8000-000000000001') \g /dev/null
+select pg_temp.wrote('a0000000-0000-4000-8000-000000000001', '{}') \g /dev/null
+select messaging.queue_alert('a0000000-0000-4000-8000-000000000001', 'patient_wrote')->'alerts'->0->>'id' as mine \gset
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000001', '{c1000000-0000-4000-8000-000000000001}') \g /dev/null
+select messaging.alert_sent(:'mine', null, false) \g /dev/null
+select 'the front desk cannot mark Ana''s alert as sent', sent_at is null and send_error is null from messaging.alerts where id = :'mine';
+select pg_temp.act_as('b1000000-0000-4000-8000-000000000001') \g /dev/null
+select messaging.alert_sent(:'mine', null, false) \g /dev/null
+reset role;
+select 'Ana, who queued it, can', sent_at is not null and queued_by = 'b1000000-0000-4000-8000-000000000001' from messaging.alerts where id = :'mine';
+-- A ceiling: 60 alerts an hour to one recipient, whatever happens. An alert is counted once
+-- however many contacts it went to: 59 alerts, each to 3 contacts, leave room for one more.
+delete from messaging.alerts;
+insert into messaging.alerts (conversation_id, provider_id, recipient_kind, recipient_id, reason, channel, destination, source, created_at, cleared_at)
+select 'a0000000-0000-4000-8000-000000000003', 'c1000000-0000-4000-8000-000000000001', 'listing', 'c1000000-0000-4000-8000-000000000001',
+       'patient_wrote', 'email', d, 'settings', now() - make_interval(secs => i), now()
+  from generate_series(1, 59) i cross join (values ('a@clinica-demo.example'), ('b@clinica-demo.example'), ('c@clinica-demo.example')) v(d);
+set role messaging_app;
+select pg_temp.act_as('b1000000-0000-4000-8000-000000000001') \g /dev/null
+select pg_temp.wrote('a0000000-0000-4000-8000-000000000001', '{}') \g /dev/null
+select 'after 59 alerts to 3 contacts each, the 60th still goes', messaging.queue_alert('a0000000-0000-4000-8000-000000000001', 'patient_wrote')->>'status' <> 'capped';
+reset role;
+update messaging.alerts set cleared_at = now() where cleared_at is null;
+insert into messaging.alerts (conversation_id, provider_id, recipient_kind, recipient_id, reason, channel, destination, source, created_at, cleared_at)
+values ('a0000000-0000-4000-8000-000000000003', 'c1000000-0000-4000-8000-000000000001', 'listing', 'c1000000-0000-4000-8000-000000000001',
+        'patient_wrote', 'email', 'recepcion@clinica-demo.example', 'settings', now() - interval '30 minutes', now());
+select count(*) as before_cap from messaging.alerts \gset
+set role messaging_app;
+select pg_temp.act_as('b1000000-0000-4000-8000-000000000001') \g /dev/null
+select pg_temp.wrote('a0000000-0000-4000-8000-000000000001', '{}') \g /dev/null
+select 'after 60 in an hour, the clinic is not told again', messaging.queue_alert('a0000000-0000-4000-8000-000000000001', 'patient_wrote')->>'status' = 'capped';
+reset role;
+select 'and nothing more is recorded', count(*) = :before_cap from messaging.alerts;
+set role messaging_app;
+-- The time of the last message follows the messages: one taken back no longer counts.
+select pg_temp.act_as('b1000000-0000-4000-8000-000000000001') \g /dev/null
+select last_message_at as before_last from messaging.conversations where id = 'a0000000-0000-4000-8000-000000000001' \gset
+insert into messaging.messages (id, conversation_id, sender_user_id, sender_side, body)
+    values ('9e000000-0000-4000-8000-0000000000a1', 'a0000000-0000-4000-8000-000000000001', 'b1000000-0000-4000-8000-000000000001', 'patient', 'Wrong clinic, sorry. (test)');
+select 'a new message moves the last message time', last_message_at = now() from messaging.conversations where id = 'a0000000-0000-4000-8000-000000000001';
+select messaging.take_back_message('9e000000-0000-4000-8000-0000000000a1') \g /dev/null
+select 'taken back, the last message time is the one before again', last_message_at = :'before_last' from messaging.conversations where id = 'a0000000-0000-4000-8000-000000000001';
+select pg_temp.refused_with('nobody sets the last message time (the database works it out)', $q$update messaging.conversations set last_message_at = now()$q$, '428C9');
+rollback;
+-- ============================================================ a patient's deletion request (ARCO)
+begin;
+select pg_temp.act_as('b1000000-0000-4000-8000-000000000001') \g /dev/null
+select 'Ana asks for deletion: it is due in 7 days', messaging.request_erasure() between now() + interval '7 days' - interval '1 second' and now() + interval '7 days' + interval '1 second';
+select 'asking again changes nothing', messaging.request_erasure() = (select due_at from messaging.erasure_requests) and (select count(*) from messaging.erasure_requests) = 1;
+select 'nothing is deleted before it is due', messaging.erase_due() = 0 and (select count(*) from messaging.conversations) = 2;
+select pg_temp.act_as('b1000000-0000-4000-8000-000000000002') \g /dev/null
+select 'Luis sees no request of Ana''s', count(*) = 0 from messaging.erasure_requests;
+select 'Luis has none to cancel', not messaging.cancel_erasure();
+select pg_temp.refused('nobody writes a request straight into the table',
+    $q$insert into messaging.erasure_requests (user_id, due_at) values ('b1000000-0000-4000-8000-000000000001', now() + interval '1 day')$q$);
+select pg_temp.refused('nor moves one forward', $q$update messaging.erasure_requests set due_at = now()$q$);
+select pg_temp.act_as('') \g /dev/null
+select pg_temp.refused_with('nobody signed in cannot ask', $q$select messaging.request_erasure()$q$, '42501');
+select pg_temp.act_as('b1000000-0000-4000-8000-000000000001') \g /dev/null
+select 'Ana cancels it', messaging.cancel_erasure();
+select 'and asks again', messaging.request_erasure() is not null;
+select 'a new request beside the cancelled one', count(*) = 2 from messaging.erasure_requests;
+-- Opening a conversation takes the patient's deletion lock (shared), so it waits while their
+-- messages are being deleted instead of slipping past it.
+insert into messaging.conversations (provider_id, patient_user_id, patient_display_name, opened_by)
+values ('d1000000-0000-4000-8000-000000000003', 'b1000000-0000-4000-8000-000000000001', 'Ana Prueba', 'b1000000-0000-4000-8000-000000000001');
+select 'opening a conversation waits for a deletion in progress (holds the shared lock)',
+       count(*) = 1 from pg_locks where locktype = 'advisory' and mode = 'ShareLock' and pid = pg_backend_pid();
+-- Seven days pass (moved as the owner: the API role can't).
+reset role;
+update messaging.erasure_requests set requested_at = requested_at - interval '8 days', due_at = due_at - interval '8 days'
+ where cancelled_at is null and completed_at is null;
+-- An entry that only cites one of her messages (no text of its own): it must not stop the deletion.
+insert into messaging.summary_entries (summary_id, section, kind, body, message_id, author_user_id, author_role)
+values ('5a000000-0000-4000-8000-000000000001', 'symptom', 'entry', null, '9e000000-0000-4000-8000-000000000001',
+        'f1000000-0000-4000-8000-000000000001', 'front_desk');
+select count(*) as luis_messages from messaging.messages m join messaging.conversations c on c.id = m.conversation_id where c.patient_user_id = 'b1000000-0000-4000-8000-000000000002' \gset
+select count(*) as audit_rows from messaging.audit_log \gset
+set role messaging_app;
+select pg_temp.act_as('') \g /dev/null
+select 'the sweep carries out the one request that is due', messaging.erase_due() = 1;
+select 'a second sweep does nothing', messaging.erase_due() = 0;
+select 'none is failing', messaging.erasures_failing() = 0;
+reset role;
+select 'Ana''s conversations are gone, with their messages, care teams, history and alerts',
+       (select count(*) from messaging.conversations where patient_user_id = 'b1000000-0000-4000-8000-000000000001') = 0
+       and (select count(*) from messaging.messages where conversation_id in ('a0000000-0000-4000-8000-000000000001', 'a0000000-0000-4000-8000-000000000002')) = 0
+       and (select count(*) from messaging.care_team where conversation_id = 'a0000000-0000-4000-8000-000000000001') = 0
+       and (select count(*) from messaging.conversation_events where conversation_id = 'a0000000-0000-4000-8000-000000000001') = 0
+       and (select count(*) from messaging.alerts where recipient_id = 'b1000000-0000-4000-8000-000000000001') = 0;
+select 'her summary is gone, its entries and checks with it',
+       (select count(*) from messaging.patient_summaries where patient_user_id = 'b1000000-0000-4000-8000-000000000001') = 0
+       and (select count(*) from messaging.summary_entries where summary_id = '5a000000-0000-4000-8000-000000000001') = 0
+       and (select count(*) from messaging.summary_entry_checks k where not exists (select 1 from messaging.summary_entries e where e.id = k.entry_id)) = 0;
+select 'no summary is left without its conversation', count(*) = 0 from messaging.patient_summaries s
+ where not exists (select 1 from messaging.conversations c where c.provider_id = s.provider_id and c.patient_user_id = s.patient_user_id);
+select 'the conversation she opened while the request waited is gone too', count(*) = 0 from messaging.conversations
+ where provider_id = 'd1000000-0000-4000-8000-000000000003' and patient_user_id = 'b1000000-0000-4000-8000-000000000001';
+select 'her own alert e-mail is gone', count(*) = 0 from messaging.alert_contacts where owner_kind = 'patient' and owner_id = 'b1000000-0000-4000-8000-000000000001';
+select 'her consent record stays, with a withdrawal added',
+       (select kind from messaging.consents where user_id = 'b1000000-0000-4000-8000-000000000001' order by id desc limit 1) = 'withdrawn'
+       and (select count(*) from messaging.consents where user_id = 'b1000000-0000-4000-8000-000000000001') = 2;
+select 'the audit log is untouched', count(*) = :audit_rows from messaging.audit_log;
+select 'the request is marked done, the cancelled one stays cancelled',
+       (select count(*) from messaging.erasure_requests where completed_at is not null) = 1
+       and (select count(*) from messaging.erasure_requests where cancelled_at is not null) = 1;
+select 'Luis and his clinics keep everything', count(*) = :luis_messages from messaging.messages m join messaging.conversations c on c.id = m.conversation_id where c.patient_user_id = 'b1000000-0000-4000-8000-000000000002';
+rollback;
+
+-- ============================================================ someone at the clinic who is also its patient
+-- Only the patient in their own conversation: no team notes about them, no clinic-side powers.
+begin;
+-- A doctor at the clinic can't open a conversation there as a patient (she'd read the team's notes about herself).
+reset role;
+insert into messaging.consents (user_id, kind, notice_version, language) values ('e1000000-0000-4000-8000-000000000002', 'given', messaging.current_notice(), 'en');
+set role messaging_app;
+select pg_temp.act_as('e1000000-0000-4000-8000-000000000002', '{d1000000-0000-4000-8000-000000000002}', '{c1000000-0000-4000-8000-000000000001:d1000000-0000-4000-8000-000000000002,d1000000-0000-4000-8000-000000000002:d1000000-0000-4000-8000-000000000002}') \g /dev/null
+select pg_temp.refused('a doctor at the clinic cannot become its patient there',
+    $q$insert into messaging.conversations (provider_id, patient_user_id, patient_display_name, opened_by)
+       values ('c1000000-0000-4000-8000-000000000001', 'e1000000-0000-4000-8000-000000000002', 'Ruiz', 'e1000000-0000-4000-8000-000000000002')$q$);
+-- Ana was a patient first, then joined the clinic: as its front desk, and as a doctor there.
+select pg_temp.act_as('b1000000-0000-4000-8000-000000000001', '{c1000000-0000-4000-8000-000000000001}') \g /dev/null
+select 'as front desk, she still sees no team note in her own conversation',
+       count(*) = 0 from messaging.messages where conversation_id = 'a0000000-0000-4000-8000-000000000001' and team_only;
+select 'and still reads her own messages', count(*) > 0 from messaging.messages where conversation_id = 'a0000000-0000-4000-8000-000000000001';
+select pg_temp.refused('she cannot write a team note about herself',
+    $q$insert into messaging.messages (conversation_id, sender_user_id, sender_side, body, team_only)
+       values ('a0000000-0000-4000-8000-000000000001', 'b1000000-0000-4000-8000-000000000001', 'clinic', 'note', true)$q$);
+select pg_temp.refused_with('she cannot close her own conversation', $q$select messaging.set_conversation_status('a0000000-0000-4000-8000-000000000001', 'closed', 'finished')$q$, '42501');
+select pg_temp.refused_with('she cannot flag her own message', $q$select messaging.flag_message('9e000000-0000-4000-8000-000000000005', true)$q$, '42501');
+select pg_temp.refused_with('she cannot change her own care team', $q$select messaging.add_doctor('a0000000-0000-4000-8000-000000000001', 'd1000000-0000-4000-8000-000000000002')$q$, '42501');
+select pg_temp.refused('she cannot write in her own summary as the clinic',
+    $q$insert into messaging.summary_entries (summary_id, section, kind, body, author_user_id, author_role)
+       values ('5a000000-0000-4000-8000-000000000001', 'reason', 'entry', 'x', 'b1000000-0000-4000-8000-000000000001', 'front_desk')$q$);
+select pg_temp.act_as('b1000000-0000-4000-8000-000000000001', '', '{c1000000-0000-4000-8000-000000000001:d1000000-0000-4000-8000-000000000002}') \g /dev/null
+select 'as a doctor there, still no team note about her', count(*) = 0 from messaging.messages where conversation_id = 'a0000000-0000-4000-8000-000000000001' and team_only;
+select pg_temp.refused('nor a doctor''s check on her own summary',
+    $q$insert into messaging.summary_entry_checks (entry_id, doctor_user_id) values ('5e000000-0000-4000-8000-000000000002', 'b1000000-0000-4000-8000-000000000001')$q$);
+select pg_temp.refused('nor an assessment of herself',
+    $q$insert into messaging.summary_entries (summary_id, section, kind, body, author_user_id, author_role)
+       values ('5a000000-0000-4000-8000-000000000001', 'assessment', 'entry', 'x', 'b1000000-0000-4000-8000-000000000001', 'doctor')$q$);
+reset role;
+insert into messaging.alerts (conversation_id, provider_id, recipient_kind, recipient_id, reason, channel, destination, source)
+values ('a0000000-0000-4000-8000-000000000001', 'c1000000-0000-4000-8000-000000000001', 'listing', 'c1000000-0000-4000-8000-000000000001', 'urgent', 'phone', '+12025550000', 'settings');
+set role messaging_app;
+select pg_temp.act_as('b1000000-0000-4000-8000-000000000001', '{c1000000-0000-4000-8000-000000000001}') \g /dev/null
+select 'as front desk, she sees no clinic alert about her own conversation', count(*) = 0 from messaging.alerts
+ where conversation_id = 'a0000000-0000-4000-8000-000000000001' and recipient_kind = 'listing';
+-- Her colleagues still see the clinic's side of her conversation.
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000001', '{c1000000-0000-4000-8000-000000000001}') \g /dev/null
+select 'the front desk still sees the team note about her', count(*) = 1 from messaging.messages where conversation_id = 'a0000000-0000-4000-8000-000000000001' and team_only;
+select 'and the alert about her', count(*) = 1 from messaging.alerts where conversation_id = 'a0000000-0000-4000-8000-000000000001' and reason = 'urgent';
+rollback;
+
+-- ============================================================ a deletion that fails is recorded, not lost
+begin;
+reset role;
+insert into messaging.erasure_requests (user_id, requested_at, due_at)
+values ('b1000000-0000-4000-8000-000000000002', now() - interval '8 days', now() - interval '1 day');
+create function pg_temp.refuse_delete() returns trigger language plpgsql as $$ begin raise exception 'test failure'; end $$;
+create trigger test_refuse_delete before delete on messaging.conversations for each row execute function pg_temp.refuse_delete();
+set role messaging_app;
+select pg_temp.act_as('') \g /dev/null
+select 'a deletion that fails carries out nothing', messaging.erase_due() = 0;
+select 'and is counted as failing', messaging.erasures_failing() = 1;
+reset role;
+select 'with its try and error code on the request, still open',
+       (select failed_tries = 1 and last_error = 'P0001' and completed_at is null from messaging.erasure_requests where user_id = 'b1000000-0000-4000-8000-000000000002');
+select 'and nothing of Luis deleted', count(*) = 2 from messaging.conversations where patient_user_id = 'b1000000-0000-4000-8000-000000000002';
+rollback;
+
+-- ============================================================ a doctor who left the clinic sees none of its alerts
+begin;
+reset role;
+insert into messaging.alerts (conversation_id, provider_id, recipient_kind, recipient_id, reason, channel, destination, source)
+values ('a0000000-0000-4000-8000-000000000001', 'c1000000-0000-4000-8000-000000000001', 'listing', 'd1000000-0000-4000-8000-000000000002', 'mentioned', 'email', 'ruiz@demo.example', 'listing');
+set role messaging_app;
+select pg_temp.act_as('e1000000-0000-4000-8000-000000000002', '{d1000000-0000-4000-8000-000000000002}',
+    '{c1000000-0000-4000-8000-000000000001:d1000000-0000-4000-8000-000000000002,d1000000-0000-4000-8000-000000000002:d1000000-0000-4000-8000-000000000002}') \g /dev/null
+select 'Dra. Ruiz at the clinic sees the alert for her', count(*) = 1 from messaging.alerts where recipient_id = 'd1000000-0000-4000-8000-000000000002';
+select pg_temp.act_as('e1000000-0000-4000-8000-000000000002', '{d1000000-0000-4000-8000-000000000002}',
+    '{d1000000-0000-4000-8000-000000000002:d1000000-0000-4000-8000-000000000002}') \g /dev/null
+select 'after leaving, she sees none of the clinic''s alerts', count(*) = 0 from messaging.alerts where provider_id = 'c1000000-0000-4000-8000-000000000001';
+rollback;
+
+-- ============================================================ an alert follows a message the caller just wrote
+-- queue_alert() returns where to send, so without a message of theirs it tells nobody anything.
+begin;
+select pg_temp.act_as('b1000000-0000-4000-8000-000000000001') \g /dev/null
+select pg_temp.refused_with('Ana has written nothing: no "patient wrote" alert, so no clinic contacts back',
+    $q$select messaging.queue_alert('a0000000-0000-4000-8000-000000000001', 'patient_wrote')$q$, '42501');
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000001', '{c1000000-0000-4000-8000-000000000001}') \g /dev/null
+select pg_temp.refused_with('the front desk has answered nothing: no "clinic answered", so not Ana''s e-mail',
+    $q$select messaging.queue_alert('a0000000-0000-4000-8000-000000000001', 'clinic_wrote')$q$, '42501');
+select pg_temp.wrote('a0000000-0000-4000-8000-000000000001') \g /dev/null
+select pg_temp.refused_with('a message that names nobody does not alert Dr. López as "mentioned"',
+    $q$select messaging.queue_alert('a0000000-0000-4000-8000-000000000001', 'mentioned', '[]', null, 'd1000000-0000-4000-8000-000000000001')$q$, '42501');
+-- Whether a listing has patients with doctors is asked only by that listing's own doctor.
+select pg_temp.act_as('b1000000-0000-4000-8000-000000000002') \g /dev/null
+select 'Luis can''t learn whether Clínica Juárez has patients with doctors', not messaging.listing_had_other_doctors('c1000000-0000-4000-8000-000000000001');
+rollback;
+
+-- ============================================================ a list records each conversation it showed, under its patient
+begin;
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000001', '{c1000000-0000-4000-8000-000000000001}') \g /dev/null
+select messaging.audit_list('{a0000000-0000-4000-8000-000000000001,a0000000-0000-4000-8000-000000000003,a0000000-0000-4000-8000-000000000002}', 'test-list') \g /dev/null
+select messaging.audit_list('{a0000000-0000-4000-8000-000000000001}', 'test-list-again') \g /dev/null
+reset role;
+select 'the front desk''s list is recorded for Ana and for Luis, each under their patient',
+       (select count(*) from messaging.audit_log where request_id like 'test-list%' and patient_user_id = 'b1000000-0000-4000-8000-000000000001') = 1
+   and (select count(*) from messaging.audit_log where request_id like 'test-list%' and patient_user_id = 'b1000000-0000-4000-8000-000000000002') = 1;
+select 'not for a conversation at another clinic it cannot read', count(*) = 0 from messaging.audit_log
+ where request_id like 'test-list%' and conversation_id = 'a0000000-0000-4000-8000-000000000002';
+select 'shown again within the hour: not recorded twice', count(*) = 2 from messaging.audit_log where request_id like 'test-list%';
+set role messaging_app;
+select pg_temp.act_as('') \g /dev/null
+select pg_temp.refused_with('nobody signed in records nothing', $q$select messaging.audit_list('{a0000000-0000-4000-8000-000000000001}', 'x')$q$, '42501');
+rollback;
+
+-- ============================================================ fifth review: take-back, urgent past the cap, asks and auto-close
+begin;
+-- Ana writes; the front desk cites it in her summary; she can no longer take it back.
+select pg_temp.act_as('b1000000-0000-4000-8000-000000000001') \g /dev/null
+insert into messaging.messages (id, conversation_id, sender_user_id, sender_side, body)
+values ('9e000000-0000-4000-8000-0000000000f1', 'a0000000-0000-4000-8000-000000000001', 'b1000000-0000-4000-8000-000000000001', 'patient', 'I am allergic to latex. (test)');
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000001', '{c1000000-0000-4000-8000-000000000001}') \g /dev/null
+insert into messaging.summary_entries (summary_id, section, kind, body, message_id, author_user_id, author_role)
+values ('5a000000-0000-4000-8000-000000000001', 'allergy', 'entry', null, '9e000000-0000-4000-8000-0000000000f1', 'f1000000-0000-4000-8000-000000000001', 'front_desk');
+select pg_temp.act_as('b1000000-0000-4000-8000-000000000001') \g /dev/null
+select pg_temp.refused_with('a message in her summary can''t be taken back (the entry would go blank)',
+    $q$select messaging.take_back_message('9e000000-0000-4000-8000-0000000000f1')$q$, '55000');
+-- A flagged message she takes back: the clinic sees the flag cleared.
+insert into messaging.messages (id, conversation_id, sender_user_id, sender_side, body)
+values ('9e000000-0000-4000-8000-0000000000f2', 'a0000000-0000-4000-8000-000000000001', 'b1000000-0000-4000-8000-000000000001', 'patient', 'Never mind. (test)');
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000001', '{c1000000-0000-4000-8000-000000000001}') \g /dev/null
+select messaging.flag_message('9e000000-0000-4000-8000-0000000000f2', true) \g /dev/null
+select pg_temp.act_as('b1000000-0000-4000-8000-000000000001') \g /dev/null
+select messaging.take_back_message('9e000000-0000-4000-8000-0000000000f2') \g /dev/null
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000001', '{c1000000-0000-4000-8000-000000000001}') \g /dev/null
+select 'taking back a flagged message is shown to the clinic as the flag cleared',
+       count(*) = 1 from messaging.conversation_events where message_id = '9e000000-0000-4000-8000-0000000000f2' and kind = 'unflagged';
+rollback;
+
+begin;
+-- 60 alerts to the clinic this hour: an urgent flag still goes.
+reset role;
+insert into messaging.alerts (conversation_id, provider_id, recipient_kind, recipient_id, reason, channel, destination, source, created_at)
+select 'a0000000-0000-4000-8000-000000000001', 'c1000000-0000-4000-8000-000000000001', 'listing', 'c1000000-0000-4000-8000-000000000001', 'patient_wrote', 'email', 'x@clinica-demo.example', 'settings', now() - make_interval(secs => i)
+  from generate_series(1, 61) i;
+set role messaging_app;
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000001', '{c1000000-0000-4000-8000-000000000001}') \g /dev/null
+select messaging.flag_message('9e000000-0000-4000-8000-000000000005', true) \g /dev/null
+select 'after 60 alerts in the hour, an urgent one still goes', messaging.queue_alert('a0000000-0000-4000-8000-000000000001', 'urgent')->>'status' = 'queued';
+rollback;
+
+begin;
+-- A team note asks the front desk; 30 quiet days later the conversation stays open until it is done.
+reset role;
+insert into messaging.messages (conversation_id, sender_user_id, sender_side, body, team_only, mentions, sender_practitioner_id, created_at)
+values ('a0000000-0000-4000-8000-000000000001', 'e1000000-0000-4000-8000-000000000001', 'clinic', 'Book the X-ray, please. (test)', true, '{c1000000-0000-4000-8000-000000000001}', 'd1000000-0000-4000-8000-000000000001', now());
+update messaging.conversations set last_sender_side = 'clinic', last_clinic_message_at = now() - interval '31 days' where id = 'a0000000-0000-4000-8000-000000000001';
+set role messaging_app;
+select pg_temp.act_as('') \g /dev/null
+select messaging.close_quiet_conversations() \g /dev/null
+reset role;
+select 'quiet 30 days, with an ask still open: not closed', status = 'open' from messaging.conversations where id = 'a0000000-0000-4000-8000-000000000001';
+-- Every open ask in it marked done (the seed's own team note asks the front desk too).
+insert into messaging.asks_done (message_id, listing_id, done_by)
+select m.id, x, 'f1000000-0000-4000-8000-000000000001' from messaging.messages m, unnest(m.mentions) x
+ where m.conversation_id = 'a0000000-0000-4000-8000-000000000001' and m.team_only
+on conflict do nothing;
+set role messaging_app;
+select pg_temp.act_as('') \g /dev/null
+select messaging.close_quiet_conversations() \g /dev/null
+reset role;
+select 'once the ask is marked done, it closes', status = 'closed' from messaging.conversations where id = 'a0000000-0000-4000-8000-000000000001';
+set role messaging_app;
+rollback;
+
+-- ============================================================ sixth review: urgent has its own ceiling; asks nobody sees don't hold a conversation open
+begin;
+reset role;
+insert into messaging.alerts (conversation_id, provider_id, recipient_kind, recipient_id, reason, channel, destination, source, created_at)
+select 'a0000000-0000-4000-8000-000000000003', 'c1000000-0000-4000-8000-000000000001', 'listing', 'c1000000-0000-4000-8000-000000000001', 'urgent', 'email', 'x@clinica-demo.example', 'settings', now() - make_interval(secs => 60 + i)
+  from generate_series(1, 30) i;
+set role messaging_app;
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000001', '{c1000000-0000-4000-8000-000000000001}') \g /dev/null
+select messaging.flag_message('9e000000-0000-4000-8000-000000000005', true) \g /dev/null
+select 'after 30 urgent alerts in the hour to one clinic, the next is held back', messaging.queue_alert('a0000000-0000-4000-8000-000000000001', 'urgent')->>'status' = 'capped';
+rollback;
+
+begin;
+reset role;
+-- The seed's open ask is done; then only asks nobody sees: the front desk naming itself, and
+-- a doctor taken off the care team. The conversation closes after 30 quiet days.
+insert into messaging.asks_done (message_id, listing_id, done_by)
+values ('9e000000-0000-4000-8000-000000000010', 'c1000000-0000-4000-8000-000000000001', 'f1000000-0000-4000-8000-000000000001') on conflict do nothing;
+insert into messaging.messages (conversation_id, sender_user_id, sender_side, body, team_only, mentions)
+values ('a0000000-0000-4000-8000-000000000001', 'f1000000-0000-4000-8000-000000000001', 'clinic', 'Note to self. (test)', true, '{c1000000-0000-4000-8000-000000000001}');
+insert into messaging.messages (conversation_id, sender_user_id, sender_side, body, team_only, mentions)
+values ('a0000000-0000-4000-8000-000000000001', 'f1000000-0000-4000-8000-000000000001', 'clinic', 'Dra. Ruiz, can you look? (test)', true, '{d1000000-0000-4000-8000-000000000002}');
+update messaging.conversations set status = 'open', close_reason = null, last_sender_side = 'clinic', last_clinic_message_at = now() - interval '31 days' where id = 'a0000000-0000-4000-8000-000000000001';
+set role messaging_app;
+select pg_temp.act_as('') \g /dev/null
+select messaging.close_quiet_conversations() \g /dev/null
+reset role;
+select 'asks nobody is shown (to oneself, of a doctor not on the care team) don''t keep it open', status = 'closed' from messaging.conversations where id = 'a0000000-0000-4000-8000-000000000001';
+set role messaging_app;
+rollback;
+
+-- ============================================================ seventh review: what is kept, and for how long
+begin;
+reset role;
+insert into messaging.alerts (conversation_id, provider_id, recipient_kind, recipient_id, reason, channel, destination, source, created_at, cleared_at)
+values ('a0000000-0000-4000-8000-000000000001', 'c1000000-0000-4000-8000-000000000001', 'listing', 'c1000000-0000-4000-8000-000000000001', 'patient_wrote', 'email', 'old@clinica-demo.example', 'settings', now() - interval '31 days', now() - interval '30 days'),
+       ('a0000000-0000-4000-8000-000000000001', 'c1000000-0000-4000-8000-000000000001', 'listing', 'c1000000-0000-4000-8000-000000000001', 'patient_wrote', 'email', 'recent@clinica-demo.example', 'settings', now() - interval '29 days', now() - interval '29 days'),
+       ('a0000000-0000-4000-8000-000000000001', 'c1000000-0000-4000-8000-000000000001', 'listing', 'c1000000-0000-4000-8000-000000000001', 'patient_wrote', 'email', 'waiting@clinica-demo.example', 'settings', now() - interval '40 days', null);
+set role messaging_app;
+select pg_temp.act_as('') \g /dev/null
+select 'alerts that did their job over 30 days ago are forgotten, with their addresses', messaging.forget_old_alerts() >= 1;
+reset role;
+select 'a recent one is kept; older ones go, read or not (an unread one would alert again)',
+       (select count(*) from messaging.alerts where destination = 'recent@clinica-demo.example') = 1
+   and (select count(*) from messaging.alerts where destination in ('old@clinica-demo.example', 'waiting@clinica-demo.example')) = 0;
+set role messaging_app;
+-- A changed account e-mail is followed on a visit; someone who never wrote gets no row.
+select pg_temp.act_as('b1000000-0000-4000-8000-000000000001') \g /dev/null
+select messaging.remember_patient_email('ana.new@pacientes-demo.example', true) \g /dev/null
+select 'Ana''s alert e-mail follows her account', value = 'ana.new@pacientes-demo.example' from messaging.alert_contacts where owner_kind = 'patient' and owner_id = 'b1000000-0000-4000-8000-000000000001';
+select pg_temp.act_as('b1000000-0000-4000-8000-000000000003') \g /dev/null
+select messaging.remember_patient_email('marta@pacientes-demo.example', true) \g /dev/null
+reset role;
+select 'Marta, who never wrote, gets no stored e-mail from a visit', count(*) = 0 from messaging.alert_contacts where owner_kind = 'patient' and owner_id = 'b1000000-0000-4000-8000-000000000003';
+-- Taken-back words: the writer gets them back; nobody else.
+insert into messaging.messages (id, conversation_id, sender_user_id, sender_side, body)
+values ('9e000000-0000-4000-8000-0000000000f9', 'a0000000-0000-4000-8000-000000000001', 'b1000000-0000-4000-8000-000000000001', 'patient', 'Sent by mistake (test)');
+set role messaging_app;
+select pg_temp.act_as('b1000000-0000-4000-8000-000000000001') \g /dev/null
+select messaging.take_back_message('9e000000-0000-4000-8000-0000000000f9') \g /dev/null
+select 'Ana gets her own taken-back words', count(*) = 1 from messaging.my_taken_back_texts() where body = 'Sent by mistake (test)';
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000001', '{c1000000-0000-4000-8000-000000000001}') \g /dev/null
+select 'the front desk gets none', count(*) = 0 from messaging.my_taken_back_texts();
+select pg_temp.act_as('b1000000-0000-4000-8000-000000000002') \g /dev/null
+select 'nor another patient', count(*) = 0 from messaging.my_taken_back_texts();
+rollback;
+
+-- ============================================================ eighth review: a failed send never silences a conversation; one address has a ceiling
+begin;
+reset role;
+-- Earlier alerts to the clinic for Ana's conversation, unread: one failed, one a restart left unsent.
+insert into messaging.alerts (conversation_id, provider_id, recipient_kind, recipient_id, reason, channel, destination, source, created_at, send_error)
+values ('a0000000-0000-4000-8000-000000000001', 'c1000000-0000-4000-8000-000000000001', 'listing', 'c1000000-0000-4000-8000-000000000001', 'patient_wrote', 'email', 'recepcion@clinica-demo.example', 'settings', now() - interval '20 minutes', 'ghl_send_503');
+insert into messaging.alerts (conversation_id, provider_id, recipient_kind, recipient_id, reason, channel, destination, source, created_at)
+values ('a0000000-0000-4000-8000-000000000001', 'c1000000-0000-4000-8000-000000000001', 'listing', 'c1000000-0000-4000-8000-000000000001', 'patient_wrote', 'phone', '+12025550101', 'settings', now() - interval '10 minutes');
+set role messaging_app;
+select pg_temp.act_as('b1000000-0000-4000-8000-000000000001') \g /dev/null
+select pg_temp.wrote('a0000000-0000-4000-8000-000000000001') \g /dev/null
+select 'after a failed send and an unsent one, her next message alerts the clinic again', messaging.queue_alert('a0000000-0000-4000-8000-000000000001', 'patient_wrote')->>'status' = 'queued';
+rollback;
+
+begin;
+reset role;
+-- 90 alerts this hour to the front desk's e-mail, through other listings: it gets no more; the clinic's phone still does.
+insert into messaging.alerts (conversation_id, provider_id, recipient_kind, recipient_id, reason, channel, destination, source, created_at, cleared_at)
+select 'a0000000-0000-4000-8000-000000000003', 'c1000000-0000-4000-8000-000000000001', 'listing', 'd1000000-0000-4000-8000-000000000002', 'mentioned', 'email', 'recepcion@clinica-demo.example', 'clinic',
+       now() - make_interval(secs => i), now()
+  from generate_series(1, 90) i;
+set role messaging_app;
+select pg_temp.act_as('b1000000-0000-4000-8000-000000000001') \g /dev/null
+select pg_temp.wrote('a0000000-0000-4000-8000-000000000001') \g /dev/null
+select messaging.queue_alert('a0000000-0000-4000-8000-000000000001', 'patient_wrote') as capped_one \gset
+select 'an address that had 90 alerts this hour gets no more; the other contact does',
+       jsonb_array_length((:'capped_one')::jsonb->'alerts') = 1
+   and ((:'capped_one')::jsonb->'alerts'->0->>'to') <> 'recepcion@clinica-demo.example';
+rollback;
+
+-- ============================================================ council audit: one clinic can't silence another; urgent always goes; one number however written
+select 'phones: +52 656, 52 1 656 and 0052 656 are one number', messaging.destination_key('phone', '+52 656 111 2222') = '6561112222'
+   and messaging.destination_key('phone', '52 1 656 111 2222') = '6561112222'
+   and messaging.destination_key('phone', '0052-656-111-2222') = '6561112222'
+   and messaging.destination_key('phone', '(656) 111.2222') = '6561112222';
+select 'e-mail: case and a +tag make no other inbox', messaging.destination_key('email', ' Recepcion+alerts@Clinica-Demo.example ') = 'recepcion@clinica-demo.example';
+select 'Gmail: dots make no other inbox; other domains keep them', messaging.destination_key('email', 'a.na.p+x@GoogleMail.com') = 'anap@gmail.com'
+   and messaging.destination_key('email', 'a.na@clinica-demo.example') = 'a.na@clinica-demo.example';
+
+begin;
+reset role;
+-- Another clinic (Clínica Demo 2, through Ana's conversation there) sends 90 alerts this hour to
+-- clinic 1's front-desk e-mail and phone, written other ways. Clinic 1's own alerts still go.
+insert into messaging.alerts (conversation_id, provider_id, recipient_kind, recipient_id, reason, channel, destination, source, created_at, cleared_at)
+select 'a0000000-0000-4000-8000-000000000002', 'c1000000-0000-4000-8000-000000000002', 'listing', 'c1000000-0000-4000-8000-000000000002', 'patient_wrote', ch, dest, 'settings',
+       now() - make_interval(secs => i), now()
+  from generate_series(1, 90) i, (values ('email', 'Recepcion+x@clinica-demo.example'), ('phone', '0012025550101')) d(ch, dest);
+set role messaging_app;
+select pg_temp.act_as('b1000000-0000-4000-8000-000000000001') \g /dev/null
+select pg_temp.wrote('a0000000-0000-4000-8000-000000000001') \g /dev/null
+select messaging.queue_alert('a0000000-0000-4000-8000-000000000001', 'patient_wrote') as other_clinic \gset
+select 'another clinic''s 90 alerts to this clinic''s numbers don''t hold back this clinic''s alert',
+       (:'other_clinic')::jsonb->>'status' = 'queued' and jsonb_array_length((:'other_clinic')::jsonb->'alerts') = 2
+   and not ((:'other_clinic')::jsonb->>'limited')::boolean;
+rollback;
+
+begin;
+reset role;
+-- This clinic itself sent 90 alerts this hour to both its contacts, written other ways (for a
+-- doctor who keeps none, so they came to the clinic's: the front desk's own ceiling stays clear).
+insert into messaging.alerts (conversation_id, provider_id, recipient_kind, recipient_id, reason, channel, destination, source, created_at, cleared_at)
+select 'a0000000-0000-4000-8000-000000000003', 'c1000000-0000-4000-8000-000000000001', 'listing', 'd1000000-0000-4000-8000-000000000002', 'mentioned', ch, dest, 'clinic',
+       now() - make_interval(secs => i), now()
+  from generate_series(1, 90) i, (values ('email', 'RECEPCION+y@clinica-demo.example'), ('phone', '1 (202) 555-0101')) d(ch, dest);
+set role messaging_app;
+select pg_temp.act_as('b1000000-0000-4000-8000-000000000001') \g /dev/null
+select pg_temp.wrote('a0000000-0000-4000-8000-000000000001') \g /dev/null
+select messaging.queue_alert('a0000000-0000-4000-8000-000000000001', 'patient_wrote',
+       '[{"channel": "phone", "value": "+526560000000"}]'::jsonb) as own_full \gset
+select 'the clinic''s own 90 alerts in other spellings fill its budget for those contacts; it says nobody was told, and why',
+       (:'own_full')::jsonb->>'status' = 'nowhere' and ((:'own_full')::jsonb->>'limited')::boolean;
+select 'and its alerts don''t spill over to the listing''s public numbers, which it didn''t choose',
+       not exists (select 1 from messaging.alerts where destination = '+526560000000');
+-- An urgent flag still reaches both contacts.
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000001', '{c1000000-0000-4000-8000-000000000001}') \g /dev/null
+select messaging.flag_message('9e000000-0000-4000-8000-000000000005', true) \g /dev/null
+select messaging.queue_alert('a0000000-0000-4000-8000-000000000001', 'urgent') as urgent_full \gset
+select 'an urgent alert goes even when the budget for those contacts is used up',
+       (:'urgent_full')::jsonb->>'status' = 'queued' and jsonb_array_length((:'urgent_full')::jsonb->'alerts') = 2;
+rollback;
+
+begin;
+reset role;
+-- Other clinics together sent 300 alerts this hour to clinic 1's front-desk e-mail (60 each, from five
+-- listings that typed it in): it gets no more ordinary alerts from anyone; its phone still does.
+insert into messaging.alerts (conversation_id, provider_id, recipient_kind, recipient_id, reason, channel, destination, source, created_at, cleared_at)
+select 'a0000000-0000-4000-8000-000000000002', ('c2000000-0000-4000-8000-00000000000' || p)::uuid, 'listing', 'c1000000-0000-4000-8000-000000000002', 'patient_wrote', 'email', 'recepcion@clinica-demo.example', 'settings',
+       now() - make_interval(secs => i), now()
+  from generate_series(1, 60) i, generate_series(1, 5) p;
+set role messaging_app;
+select pg_temp.act_as('b1000000-0000-4000-8000-000000000001') \g /dev/null
+select pg_temp.wrote('a0000000-0000-4000-8000-000000000001') \g /dev/null
+select messaging.queue_alert('a0000000-0000-4000-8000-000000000001', 'patient_wrote') as shared_full \gset
+select 'a number all clinics together sent 300 alerts this hour gets no more ordinary ones; the other contact does',
+       (:'shared_full')::jsonb->>'status' = 'queued' and jsonb_array_length((:'shared_full')::jsonb->'alerts') = 1
+   and ((:'shared_full')::jsonb->'alerts'->0->>'channel') = 'phone' and ((:'shared_full')::jsonb->>'limited')::boolean;
+-- The last 60 are kept for urgent alerts.
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000001', '{c1000000-0000-4000-8000-000000000001}') \g /dev/null
+select messaging.flag_message('9e000000-0000-4000-8000-000000000005', true) \g /dev/null
+select messaging.queue_alert('a0000000-0000-4000-8000-000000000001', 'urgent') as urgent_shared \gset
+select 'an urgent alert still reaches it: the last 60 of the hour are kept for urgent ones',
+       (select count(*) = 2 from jsonb_array_elements((:'urgent_shared')::jsonb->'alerts') a where a->>'reason' = 'urgent');
+rollback;
+
+begin;
+reset role;
+-- 360 to that e-mail this hour: then not even an urgent alert goes there (the phone still gets it).
+insert into messaging.alerts (conversation_id, provider_id, recipient_kind, recipient_id, reason, channel, destination, source, created_at, cleared_at)
+select 'a0000000-0000-4000-8000-000000000002', ('c2000000-0000-4000-8000-00000000000' || p)::uuid, 'listing', 'c1000000-0000-4000-8000-000000000002', 'patient_wrote', 'email', 'recepcion@clinica-demo.example', 'settings',
+       now() - make_interval(secs => i), now()
+  from generate_series(1, 60) i, generate_series(1, 6) p;
+set role messaging_app;
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000001', '{c1000000-0000-4000-8000-000000000001}') \g /dev/null
+select messaging.flag_message('9e000000-0000-4000-8000-000000000005', true) \g /dev/null
+select messaging.queue_alert('a0000000-0000-4000-8000-000000000001', 'urgent') as urgent_capped \gset
+select 'past 360 an hour to one number, even an urgent alert goes only to the clinic''s other contacts',
+       jsonb_array_length((:'urgent_capped')::jsonb->'alerts') = 1 and ((:'urgent_capped')::jsonb->'alerts'->0->>'channel') = 'phone';
+rollback;
+
+begin;
+reset role;
+-- Another clinic's conversations sent 60 alerts this hour to clinic 1's listing as a recipient:
+-- that doesn't use up clinic 1's own ceiling for it.
+insert into messaging.alerts (conversation_id, provider_id, recipient_kind, recipient_id, reason, channel, destination, source, created_at, cleared_at)
+select 'a0000000-0000-4000-8000-000000000002', 'c1000000-0000-4000-8000-000000000002', 'listing', 'c1000000-0000-4000-8000-000000000001', 'mentioned', 'email', 'elsewhere@clinica-demo.example', 'settings',
+       now() - make_interval(secs => i), now()
+  from generate_series(1, 60) i;
+set role messaging_app;
+select pg_temp.act_as('b1000000-0000-4000-8000-000000000001') \g /dev/null
+select pg_temp.wrote('a0000000-0000-4000-8000-000000000001') \g /dev/null
+select 'another clinic''s 60 alerts to a listing don''t use up this clinic''s ceiling for it',
+       messaging.queue_alert('a0000000-0000-4000-8000-000000000001', 'patient_wrote')->>'status' = 'queued';
+rollback;
+
+begin;
+set role messaging_app;
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000001', '{c1000000-0000-4000-8000-000000000001}') \g /dev/null
+select pg_temp.refused('a listing can''t keep its front-desk phone twice, written another way',
+    $q$insert into messaging.alert_contacts (owner_kind, owner_id, channel, value, added_by)
+       values ('listing', 'c1000000-0000-4000-8000-000000000001', 'phone', '0012025550101', 'f1000000-0000-4000-8000-000000000001')$q$);
+select pg_temp.refused('nor its e-mail with a +tag',
+    $q$insert into messaging.alert_contacts (owner_kind, owner_id, channel, value, added_by)
+       values ('listing', 'c1000000-0000-4000-8000-000000000001', 'email', 'recepcion+2@clinica-demo.example', 'f1000000-0000-4000-8000-000000000001')$q$);
+rollback;
+
+-- ============================================================ council audit: deletions one at a time; none fails unseen
+begin;
+reset role;
+select 'erasing reads summary entries by the message they cite (an index), not all of them',
+       exists (select 1 from pg_indexes where schemaname = 'messaging' and indexname = 'summary_entries_message_idx');
+select 'and alerts by conversation, cleared ones too', exists (select 1 from pg_indexes where schemaname = 'messaging' and indexname = 'alerts_conversation_idx');
+insert into messaging.erasure_requests (user_id, requested_at, due_at)
+values ('b1000000-0000-4000-8000-000000000001', now() - interval '9 days', now() - interval '2 days'),
+       ('b1000000-0000-4000-8000-000000000002', now() - interval '8 days', now() - interval '1 hour');
+select id as ana_req from messaging.erasure_requests where user_id = 'b1000000-0000-4000-8000-000000000001' \gset
+select id as luis_req from messaging.erasure_requests where user_id = 'b1000000-0000-4000-8000-000000000002' \gset
+set role messaging_app;
+select pg_temp.act_as('') \g /dev/null
+select 'the sweep sees both requests that are due, oldest first',
+       array(select messaging.erasures_due()) = array[:ana_req, :luis_req]::bigint[];
+select 'a request due two days ago and still open counts as failing, though no try recorded a failure',
+       messaging.erasures_failing() = 1;
+-- A try the database could not record (the API cancelled it for time): the API records it.
+select messaging.erasure_failed(:ana_req, '57014') \g /dev/null
+select messaging.erasure_failed(:luis_req, 'not a code') \g /dev/null
+reset role;
+select 'a try cancelled for time is recorded on the request, with its code',
+       (select failed_tries = 1 and last_error = '57014' from messaging.erasure_requests where id = :ana_req);
+select 'anything that isn''t a code is kept as XX000', (select last_error = 'XX000' from messaging.erasure_requests where id = :luis_req);
+set role messaging_app;
+select pg_temp.act_as('') \g /dev/null
+select 'one request carried out on its own', messaging.erase_one(:luis_req);
+select 'carrying out the same request again does nothing', not messaging.erase_one(:luis_req);
+select 'nor one that isn''t due', not messaging.erase_one(-1);
+select messaging.erasure_failed(:luis_req, '57014') \g /dev/null
+reset role;
+select 'carrying out one request leaves the other untouched',
+       (select count(*) = 2 from messaging.conversations where patient_user_id = 'b1000000-0000-4000-8000-000000000001')
+   and (select count(*) = 0 from messaging.conversations where patient_user_id = 'b1000000-0000-4000-8000-000000000002');
+select 'a failure recorded on a request already carried out changes nothing',
+       (select completed_at is not null and failed_tries = 1 and last_error = 'XX000' from messaging.erasure_requests where id = :luis_req);
+rollback;
+
+reset role;

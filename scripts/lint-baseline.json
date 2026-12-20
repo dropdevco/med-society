@@ -1,0 +1,55 @@
+{
+  "scripts/badges-selftest.ts": {
+    "@typescript-eslint/no-explicit-any": 2
+  },
+  "scripts/doctoralia/enrich.ts": {
+    "@typescript-eslint/no-explicit-any": 3
+  },
+  "scripts/doctoralia/http.ts": {
+    "@typescript-eslint/no-unused-vars": 1
+  },
+  "scripts/doctoralia/load-media.ts": {
+    "@typescript-eslint/no-unused-expressions": 1
+  },
+  "scripts/doctoralia/parse.ts": {
+    "@typescript-eslint/no-explicit-any": 21
+  },
+  "scripts/doctoralia/promote-google.ts": {
+    "@typescript-eslint/no-explicit-any": 2
+  },
+  "scripts/doctoralia/repair-coords.ts": {
+    "@typescript-eslint/no-explicit-any": 3
+  },
+  "scripts/doctoralia/sweep-targets.ts": {
+    "@typescript-eslint/no-explicit-any": 1
+  },
+  "scripts/doctoralia/sweep.ts": {
+    "@typescript-eslint/no-explicit-any": 6
+  },
+  "scripts/doctoralia/tijuana-selftest.ts": {
+    "@typescript-eslint/no-explicit-any": 6
+  },
+  "scripts/reviews/enrich.ts": {
+    "@typescript-eslint/no-explicit-any": 6
+  },
+  "scripts/seed-providers.ts": {
+    "@typescript-eslint/no-explicit-any": 3
+  },
+  "src/hooks/useGoogleReviews.ts": {
+    "@typescript-eslint/no-explicit-any": 2,
+    "react-hooks/set-state-in-effect": 1
+  },
+  "src/hooks/useMyClinic.ts": {
+    "react-hooks/set-state-in-effect": 1
+  },
+  "src/lib/supabase.ts": {
+    "@typescript-eslint/no-explicit-any": 1
+  },
+  "src/pages/AcerbacPage.tsx": {
+    "react-hooks/set-state-in-effect": 1,
+    "react-hooks/static-components": 4
+  },
+  "src/utils/money.ts": {
+    "no-irregular-whitespace": 1
+  }
+}

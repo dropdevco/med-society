@@ -80,6 +80,33 @@ export function contactLocation(p: ContactLocationInput): ContactLocation {
     };
 }
 
+export interface AddressLines {
+    /** The street address, or null when we hold none (empty, or only the city's name). */
+    street: string | null;
+    /** "City, MX · 22000", the city alone, or null when we hold neither. */
+    place: string | null;
+}
+
+/**
+ * What the card's address rows say. Only what we hold, once each:
+ * - no street address (empty, or just the city's name): the city, never an
+ *   empty row next to the pin icon;
+ * - a city-only address with a postal code: "Tijuana, MX · 22000", not
+ *   "Tijuana" and then "Tijuana, MX · 22000" under it.
+ */
+export function addressLines(p: { address?: string; city?: string; country?: string; postalCode?: string }): AddressLines {
+    const address = (p.address ?? '').trim();
+    const city = (p.city ?? '').trim();
+    const postal = (p.postalCode ?? '').trim();
+    const cityOnly = !address || (city !== '' && address.toLowerCase() === city.toLowerCase());
+    const street = cityOnly ? null : address;
+    const where = [city, (p.country ?? '').trim()].filter(Boolean).join(', ');
+    const place = postal
+        ? [where, postal].filter(Boolean).join(' · ')
+        : street ? null : (city || null);
+    return { street, place };
+}
+
 /**
  * The website as a link that leaves our site, or null. Stored websites are
  * kept as typed on some paths (the admin form suggests `clinic.com`), and a
