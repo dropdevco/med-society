@@ -1,11 +1,12 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { ProviderBadge } from '../../types/provider';
-import { cardRow, GROUPS, groupOf, idOf, monogram } from '../../utils/orgBadges';
+import { badgeImage, badgeLink, cardRow, GROUPS, groupOf, idOf, monogram } from '../../utils/orgBadges';
 import './orgBadges.css';
 
 function Tile({ badge, on, onToggle }: { badge: ProviderBadge; on: boolean; onToggle: () => void }) {
     const [broken, setBroken] = useState(false);
+    const image = badgeImage(badge);
     return (
         <button
             type="button"
@@ -15,43 +16,43 @@ function Tile({ badge, on, onToggle }: { badge: ProviderBadge; on: boolean; onTo
             // A card is one big link: a tile opens its details, not the profile.
             onClick={(e) => { e.preventDefault(); e.stopPropagation(); onToggle(); }}
         >
-            {badge.logo && !broken ? <img src={badge.logo} alt="" loading="lazy" onError={() => setBroken(true)} /> : monogram(badge.name)}
+            {image && !broken ? <img src={image} alt="" loading="lazy" onError={() => setBroken(true)} /> : monogram(badge.name)}
         </button>
     );
 }
 
 /**
  * What a tapped badge says, and no more: the specialty it certifies, who
- * certified it, and until when. The certificate number, the board's full name,
+ * certified it, until when, and where to check it. The certificate number, the board's full name,
  * the type and the verification date stay in the data, not on the card.
  */
 function Detail({ badge }: { badge: ProviderBadge }) {
     const { t, i18n } = useTranslation();
     const until = badge.valid_to ? new Date(badge.valid_to).toLocaleDateString(i18n.language, { dateStyle: 'medium', timeZone: 'UTC' }) : null;
+    const link = badgeLink(badge);
     return (
         <div className="ms-orgdetail" onClick={(e) => { e.preventDefault(); e.stopPropagation(); }}>
             <strong>{badge.label || badge.name}</strong>
             {badge.label && badge.label !== badge.name && <span className="ms-orgdetail-org">{badge.name}</span>}
             {until && <span className="ms-orgdetail-until">{t('badges.validTo')} {until}</span>}
+            {link && (
+                // The panel cancels clicks so a card does not open; the link must still work.
+                <a href={link.href} target="_blank" rel="noopener noreferrer" onClick={(e) => e.stopPropagation()}>
+                    {t(`badges.${link.kind}`, { name: badge.name })}
+                </a>
+            )}
         </div>
     );
 }
 
-function Grouped({ badges, open, toggle }: { badges: ProviderBadge[]; open: string | null; toggle: (id: string) => void }) {
-    const { t } = useTranslation();
+/** Every badge in one row, with no sub-headings: what was verified first, then who they belong to. */
+function AllBadges({ badges, open, toggle }: { badges: ProviderBadge[]; open: string | null; toggle: (id: string) => void }) {
     return (
-        <>
-            {GROUPS.filter((g) => badges.some((b) => groupOf(b) === g)).map((g) => (
-                <div key={g} className={`ms-orggroup is-${g}`}>
-                    <h4>{t(`badges.groups.${g}`)}</h4>
-                    <div className="ms-orgrow">
-                        {badges.filter((b) => groupOf(b) === g).map((b) => (
-                            <Tile key={idOf(b)} badge={b} on={open === idOf(b)} onToggle={() => toggle(idOf(b))} />
-                        ))}
-                    </div>
-                </div>
+        <div className="ms-orgrow">
+            {GROUPS.flatMap((g) => badges.filter((b) => groupOf(b) === g)).map((b) => (
+                <Tile key={idOf(b)} badge={b} on={open === idOf(b)} onToggle={() => toggle(idOf(b))} />
             ))}
-        </>
+        </div>
     );
 }
 
@@ -68,7 +69,7 @@ export function CardBadges({ badges }: { badges?: ProviderBadge[] }) {
 
     return (
         <div className="ms-orgbadges">
-            {expanded ? <Grouped badges={badges} open={open} toggle={toggle} /> : (
+            {expanded ? <AllBadges badges={badges} open={open} toggle={toggle} /> : (
                 <div className="ms-orgrow">
                     {verified.map((b) => <Tile key={idOf(b)} badge={b} on={open === idOf(b)} onToggle={() => toggle(idOf(b))} />)}
                     {verified.length > 0 && shown.length > 0 && <span className="ms-orgsep" aria-hidden="true" />}
@@ -85,7 +86,7 @@ export function CardBadges({ badges }: { badges?: ProviderBadge[] }) {
     );
 }
 
-/** Every badge on a profile, grouped, with the details of the one selected. */
+/** Every badge on a profile, with the details of the one selected. */
 export function ProfileBadges({ badges }: { badges?: ProviderBadge[] }) {
     const { t } = useTranslation();
     const [open, setOpen] = useState<string | null>(null);
@@ -94,7 +95,7 @@ export function ProfileBadges({ badges }: { badges?: ProviderBadge[] }) {
     return (
         <section className="ms-orgbadges is-profile" aria-label={t('badges.title')}>
             <h3>{t('badges.title')}</h3>
-            <Grouped badges={badges} open={open} toggle={(id) => setOpen((o) => (o === id ? null : id))} />
+            <AllBadges badges={badges} open={open} toggle={(id) => setOpen((o) => (o === id ? null : id))} />
             {current && <Detail badge={current} />}
         </section>
     );

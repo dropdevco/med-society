@@ -29,7 +29,7 @@ export interface LoadSummary {
  * sits and what it holds (GHA, JCI). The whole entry is in source_observations too.
  */
 const FACT_KEYS = [
-    'consejo', 'certificate', 'register',
+    'consejo', 'certificate', 'register', 'seal',
     'country', 'city', 'state', 'website', 'languages', 'programs', 'categories', 'accreditations', 'certifications', 'hcoId',
     'kind', 'siteId', 'slug', 'entityType', 'municipality', 'listedAt',
 ] as const;

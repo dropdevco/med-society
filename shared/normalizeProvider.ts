@@ -38,6 +38,7 @@ export function normalizeProvider(row: any): Provider {
         featuredRank:  row.featuredRank  ?? row.featuredrank  ?? undefined,
         tier:          row.tier ?? 'basic',
         licensed:      row.licensed ?? false,
+        licenceCheckedOn: row.licenceCheckedOn ?? row.licence_checked_on ?? undefined,
         languagesConfirmed: row.languagesConfirmed ?? row.languages_confirmed ?? row.languagesconfirmed ?? false,
         // Trimmed here, once, so the insurance facet groups "GNP " with "GNP"
         // instead of offering both as separate options.
