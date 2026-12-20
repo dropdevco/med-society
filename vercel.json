@@ -213,6 +213,14 @@
       "schedule": "30 14 * * *"
     },
     {
+      "path": "/api/lead-notify",
+      "schedule": "45 14 * * *"
+    },
+    {
+      "path": "/api/claim-notify?job=waiting",
+      "schedule": "15 16 * * *"
+    },
+    {
       "path": "/api/claim-notify?job=review",
       "schedule": "0 16 * * *"
     },

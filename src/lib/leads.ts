@@ -91,6 +91,9 @@ export async function submitInquiry(inquiry: ProviderInquiry): Promise<InquiryRe
             return { status: 'email', mailto: inquiryMailto(inquiry) };
         }
 
+        // Tell the server there is something to e-mail to the team. Fire and forget:
+        // the daily job sends it anyway if this never arrives.
+        void fetch('/api/lead-notify', { method: 'POST', keepalive: true }).catch(() => undefined);
         return { status: 'saved' };
     } catch (err) {
         console.error('[leads] unexpected failure:', err);

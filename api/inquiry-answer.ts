@@ -1,0 +1,108 @@
+/**
+ * POST /api/inquiry-answer   { inquiryId }
+ *
+ * E-mails the patient that the clinic answered their question, with the answer
+ * the team saved in Admin → Inquiries ("Clinic replied", `clinic_reply`, 0072).
+ * Admins only: the browser sends its access token and the database is asked
+ * `is_app_admin()`. The caller names the question; the answer is read here from
+ * the database, so the e-mail says exactly what is saved.
+ *
+ * The patient's own question is never repeated (14 Dec decision: no medical
+ * content in e-mail); only the clinic's answer, which is addressed to them.
+ * It goes to the confirmed account e-mail, else the e-mail typed on the form
+ * (same rule as the appointment e-mail), through GoHighLevel.
+ */
+import type { IncomingMessage, ServerResponse } from 'node:http';
+import { ghlMailConfig, ghlSendEmail } from './_ghlMail.js';
+import { isAdmin, maskEmail, recipientFor } from './appointment-notify.js';
+import { hello, renderMail } from './_mail.js';
+
+type Req = IncomingMessage & { body?: unknown };
+type Res = ServerResponse & { status: (code: number) => Res; json: (body: unknown) => void };
+
+const SITE = (process.env.PUBLIC_SITE_URL || 'https://medsociety.one').replace(/\/$/, '');
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export interface Answer { patientName: string; clinic: string; providerId: string | null; reply: string; language: 'en' | 'es' }
+
+/** The e-mail, in the patient's language only. Pure, so the self-test can read it. */
+export function renderAnswer(a: Answer, site = SITE): { subject: string; html: string } {
+    const es = a.language === 'es';
+    const profile = a.providerId ? `${site}/providers/${a.providerId}` : site;
+    return {
+        subject: es ? `${a.clinic} respondió a tu mensaje` : `${a.clinic} answered your message`,
+        html: renderMail({
+            lang: a.language,
+            preheader: es ? 'Esto fue lo que dijo la clínica.' : 'Here is what the clinic said.',
+            reason: es ? 'Recibes esto porque enviaste una pregunta a una clínica en MedSociety.' : 'You get this because you sent a question to a clinic on MedSociety.',
+            sections: [{
+                kicker: es ? 'Tu mensaje' : 'Your message',
+                heading: es ? `${a.clinic} te respondió` : `${a.clinic} replied`,
+                greeting: hello(a.patientName, a.language),
+                paragraphs: [es ? 'Nuestro equipo habló con la clínica. Esto fue lo que respondieron:' : 'Our team spoke with the clinic. Here is what they said:'],
+                quote: a.reply,
+                after: [es
+                    ? '¿Quieres dar el siguiente paso? Responde a este correo y te ayudamos a coordinar tu cita.'
+                    : 'Ready for the next step? Reply to this e-mail and we will help you arrange your appointment.'],
+                button: { label: es ? 'Ver el perfil de la clínica' : 'See the clinic profile', href: profile },
+                lang: a.language,
+            }],
+        }),
+    };
+}
+
+interface Cfg { url: string; anon: string; service: string }
+const cfg = (): Cfg | null => {
+    const url = (process.env.VITE_SUPABASE_URL ?? process.env.SUPABASE_URL ?? '').replace(/\/$/, '');
+    const service = process.env.SUPABASE_SERVICE_ROLE_KEY ?? '';
+    return url && service ? { url, anon: process.env.VITE_SUPABASE_ANON_KEY ?? process.env.SUPABASE_ANON_KEY ?? service, service } : null;
+};
+async function serviceGet<T>(c: Cfg, path: string): Promise<T | null> {
+    const r = await fetch(`${c.url}${path}`, { headers: { apikey: c.service, Authorization: `Bearer ${c.service}` } });
+    return r.ok ? ((await r.json()) as T) : null;
+}
+async function readBody(req: Req): Promise<Record<string, unknown>> {
+    let body = req.body;
+    if (typeof body === 'string') { try { body = JSON.parse(body); } catch { body = {}; } }
+    if (body === undefined) {
+        const chunks: Buffer[] = [];
+        for await (const ch of req) chunks.push(ch as Buffer);
+        try { body = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { body = {}; }
+    }
+    return body && typeof body === 'object' ? (body as Record<string, unknown>) : {};
+}
+
+export default async function handler(req: Req, res: Res) {
+    if (req.method !== 'POST') { res.setHeader('Allow', 'POST'); return res.status(405).json({ ok: false, error: 'method_not_allowed' }); }
+    const m = /^Bearer\s+(\S+)$/.exec(String(req.headers.authorization ?? '').trim());
+    if (!m) return res.status(401).json({ ok: false, error: 'not_signed_in' });
+    const c = cfg();
+    const ghl = ghlMailConfig();
+    if (!c || !ghl) return res.status(500).json({ ok: false, error: 'not_configured' });
+    if (!(await isAdmin(c, m[1]))) return res.status(403).json({ ok: false, error: 'admins_only' });
+
+    const id = String((await readBody(req)).inquiryId ?? '');
+    if (!UUID.test(id)) return res.status(400).json({ ok: false, error: 'bad_id' });
+    const rows = await serviceGet<{ patient_name: string; contact: string | null; contact_kind: string | null; language: string | null; user_id: string | null; provider_id: string | null; provider_name: string | null; clinic_reply: string | null }[]>(
+        c, `/rest/v1/patient_inquiries?select=patient_name,contact,contact_kind,language,user_id,provider_id,provider_name,clinic_reply&id=eq.${id}&limit=1`);
+    const row = rows?.[0];
+    if (!row) return res.status(404).json({ ok: false, error: 'not_found' });
+    if (!row.clinic_reply?.trim()) return res.status(409).json({ ok: false, error: 'no_reply' });
+
+    let account: string | null = null;
+    if (row.user_id && UUID.test(row.user_id)) {
+        const u = await serviceGet<{ email?: string; email_confirmed_at?: string | null }>(c, `/auth/v1/admin/users/${row.user_id}`);
+        account = u?.email && u.email_confirmed_at ? u.email : null;
+    }
+    const to = recipientFor(row.contact_kind, row.contact, account);
+    if (!to) return res.status(422).json({ ok: false, error: 'no_email' });
+
+    const mail = renderAnswer({ patientName: row.patient_name, clinic: row.provider_name ?? 'MedSociety', providerId: row.provider_id, reply: row.clinic_reply.trim(), language: row.language === 'en' ? 'en' : 'es' });
+    try {
+        await ghlSendEmail(ghl, { to, name: row.patient_name, subject: mail.subject, html: mail.html, source: 'MedSociety clinic answer' });
+    } catch (e) {
+        console.error('[inquiry-answer] GHL send failed:', String(e).slice(0, 300));
+        return res.status(502).json({ ok: false, error: 'send_failed' });
+    }
+    return res.status(200).json({ ok: true, sentTo: maskEmail(to) });
+}
