@@ -9,7 +9,8 @@
 insert into auth.users (id, email, email_confirmed_at) values
   (:DOC, 'contacto@clinicaejemplo.mx', now()), (:PAL, 'amigo@otro.mx', now()),
   (:DOC2, 'dr@segundo.mx', now()), (:ADM, 'admin@medsociety.test', now());
-insert into public.app_admins values (:ADM);
+insert into public.app_admins values ('admin@medsociety.test');
+select to_regprocedure('public.verified_doctor(uuid, uuid)') is not null as has85 \gset
 insert into public.providers (id, name, country, status, website) values
   (:P1, 'Dra. María Ejemplo', 'MX', 'live', 'https://clinicaejemplo.mx'), (:P2, 'Dr. Juan Segundo', 'MX', 'live', 'https://segundo.mx');
 insert into public.doctors (id, display_name) values
@@ -37,11 +38,18 @@ select 'submit: the real function takes the claim' as check,
 select 'submit: "received" to the doctor and "new claim" to the team are queued' as check, pg_temp.mail(:P1) = array['claimant_received', 'team_new_claim'] as ok;
 select 'facts: built from a real claim, nothing decided by a person' as check,
   f #>> '{claim,role}' = 'doctor' and f #>> '{claim,cedula}' = '1234567' and f #> '{claim,documents}' @> '["government_id","cedula"]'
-  and (f #>> '{registry,doctorsLinked}')::int = 1 and (f #>> '{listing,domainShared}')::int = 1 and not (f #>> '{claim,personDecided}')::boolean as ok
+  and (f #>> '{registry,doctorsLinked}')::int = 1 and (f #>> '{listing,domainShared}')::int = 1 and not (f #>> '{claim,personDecided}')::boolean
+  and f #> '{listing,contactDoubts}' = '[]' as ok
   from (select public.claim_auto_facts(id) f from public.provider_claims where provider_id = :P1) x;
 select 'rules approve' as check, pg_temp.judge(:P1, 'approve') = 'approved' as ok;
 select 'approved: "approved" to the doctor, the result to the team, nothing else' as check, pg_temp.mail(:P1) = array['claimant_approved', 'team_auto_approved'] as ok;
 select 'approved: the doctor may edit the listing' as check, public.manages_provider(:P1) as ok;
+-- Verified means a named person checked the licence (ADR 0005, 0086): the rules are not a person.
+select 'approved by the rules: no licence check is stored and no Verified badge shows' as check,
+  not exists (select 1 from public.licence_checks where provider_id = :P1) and not (select verified from public.providers where id = :P1) as ok;
+\if :has85
+select 'approved by the rules: not a verified doctor for messaging (0085)' as check, not public.verified_doctor(:P1, :DOC) as ok;
+\endif
 select 'approved: a second claim by the same doctor just says "owner"' as check,
   public.claim_submit(p_provider => :P1, p_role => 'doctor', p_legal_name => 'María Ejemplo', p_phone => '6561234567', p_cedula => '1234567',
                       p_documents => pg_temp.docs(:DOC, :P1), p_consent => true) ->> 'status' = 'owner' as ok;
@@ -66,6 +74,17 @@ select set_config('test.open', :'open_token', false);
 do $$ begin perform public.invite_accept(current_setting('test.open'));
   raise exception 'a revoked invitation worked'; exception when no_data_found then raise notice 'ok: the open invitation is dead'; end $$;
 
+-- ── It was the doctor after all: a person checks the licence and approves ───
+select set_config('test.uid', :ADM, false);
+select public.admin_claim_decide((select id from public.provider_claims where provider_id = :P1), 'approve', null, 'Video call with the doctor, holding the ID and the cédula',
+  '{"id_matches_name": true, "credential_verified": true, "video_call_verified": true}') ->> 'status' as decided \gset
+select 'a person approves the undone claim: the licence check is stored and Verified shows' as check,
+  :'decided' = 'approved' and (select verified from public.providers where id = :P1)
+  and (select count(*) from public.licence_checks where provider_id = :P1 and checked_by = :ADM) = 1 as ok;
+\if :has85
+select 'a person approved: a verified doctor for messaging (0085)' as check, public.verified_doctor(:P1, :DOC) as ok;
+\endif
+
 -- ── The rules cannot decide: a person steps in, rejects, and stays in charge ─
 select set_config('test.uid', :DOC2, false);
 select 'second claim submitted' as check,
@@ -85,3 +104,17 @@ select 'sent again after 30 days' as check,
                       p_documents => pg_temp.docs(:DOC2, :P2), p_consent => true) ->> 'status' = 'pending' as ok;
 select 'sent again: the facts remember that a person decided' as check,
   (public.claim_auto_facts((select id from public.provider_claims where provider_id = :P2)) #>> '{claim,personDecided}')::boolean as ok;
+
+-- ── A clinic that manages a listing changes its contact, then claims it ─────
+insert into public.providers (id, name, country, status, website) values ('00000000-0000-4000-8000-0000000000b3', 'Dr. Tres Ajeno', 'MX', 'live', null);
+insert into public.provider_owners (provider_id, user_id, role) values (:P2, :DOC2, 'owner');
+insert into public.clinic_practitioners (clinic_id, practitioner_id, status, managed) values (:P2, '00000000-0000-4000-8000-0000000000b3', 'active', true);
+set role authenticated;
+update public.providers set email = 'dr@segundo.mx', updated_at = now() where id = '00000000-0000-4000-8000-0000000000b3';
+reset role;
+insert into public.provider_claims (id, provider_id, user_id, status, claimant_role) values
+  ('00000000-0000-4000-8000-0000000000c3', '00000000-0000-4000-8000-0000000000b3', :DOC2, 'pending', 'doctor');
+select 'the clinic could set the e-mail, so a match with it proves nothing' as check,
+  f #>> '{listing,email}' = 'dr@segundo.mx' and f #> '{listing,contactDoubts}' @> '["linked_to_a_clinic", "edited_by_a_person"]'
+  and (not :'has85'::boolean or f #> '{listing,contactDoubts}' @> '["set_by_a_person"]') as ok
+  from (select public.claim_auto_facts('00000000-0000-4000-8000-0000000000c3') f) x;

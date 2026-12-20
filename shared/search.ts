@@ -298,10 +298,10 @@ export function badgeMatches(doc: SearchDoc, terms: readonly string[]): boolean 
  * comparable matches, never float a weak match above a strong one — a clinic
  * with 900 reviews still should not outrank the doctor you typed the name of.
  *
- * The credential term reads `licensed`, not `verified`: a paid plan still sets
- * `verified` (until ADR 0005 is fully built), and a paid plan buying a nudge in *text relevance* is not a
- * deal anyone agreed to. Placement is what a plan buys, and that is applied
- * once, visibly, in applyFilters.
+ * The credential term reads `licensed`, not `verified`: very few doctors have
+ * been checked (ADR 0005), so reading it would rank by how far our checking has
+ * got. Neither can be bought. Placement is what a plan buys, and that is
+ * applied once, visibly, in applyFilters.
  */
 export function qualityOf(p: Pick<Provider, 'rating' | 'reviewCount' | 'licensed'>): number {
     const reviews = Math.log1p(Math.max(0, p.reviewCount || 0)) / Math.log1p(1000); // ~0–1

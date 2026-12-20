@@ -41,7 +41,8 @@ What exists today:
   managed in the Stripe customer portal, turned into a listing tier by `api/billing.ts` (migrations `0029`,
   `0053`). GHL stays the CRM. Setup and go-live steps: `docs/stripe-billing.md`.
 - **Patient messages.** A signed-in patient sends one-way questions to a clinic (`api/inquiry.ts`). There is
-  no conversation, inbox or reply yet. 0 messages sent in production so far.
+  no conversation, inbox or reply in production yet. 0 messages sent in production so far. Two-way messaging
+  is built and not released: see section 14.
 - **Forums.** "Ask a Doctor" (patients) and "Med Society" (clinicians only), deployed but unlisted.
 - **Admin dashboard** at `/admin` (access is decided by the `app_admins` table): Overview, Form traffic,
   Survey responses, Directory, Accounts & leads, Feedback, Billing, Clinic lookup.
@@ -79,8 +80,9 @@ to watch a deploy.
 - Vercel: static app + serverless functions in `api/`. **11 of the 12 functions the Hobby plan allows are
   used**, which is why `api/agent.ts` is one 2.7k-line file. Four crons in `vercel.json`.
 - Google Maps JS API, Places and Geocoding. i18next (EN/ES). `@tanstack/react-virtual` for the list.
-- PostHog (product analytics, proxied through `/ingest`), plus Contentsquare and Microsoft Clarity scripts in
-  `index.html`.
+- PostHog (product analytics, proxied through `/ingest`; session recording off; nothing is sent from the
+  messaging pages, see `src/lib/analyticsPrivacy.ts`). No screen-recording tool: Contentsquare and Microsoft
+  Clarity were removed on 7 Dec 2026.
 - GoHighLevel (LeadConnector) for the CRM and billing. Resend is what the code uses to send e-mail today, but
   the team has decided to move every sender to the **GHL e-mail service** (plan task H7). Do not build new
   Resend code.
@@ -218,6 +220,10 @@ npx tsx scripts/feedback-selftest.ts    # escalation rules
 npx tsx scripts/stats-selftest.ts       # roll-up and report e-mails (not the PostHog queries)
 npx tsx scripts/inquiry-selftest.ts
 npx tsx scripts/images-selftest.ts
+npx tsx scripts/analytics-privacy-selftest.ts   # nothing from messaging reaches analytics; no screen recorder
+npx tsx scripts/working-hours-selftest.ts       # messaging: "no answer yet" after 8 working hours
+npx tsx scripts/messaging-consent-selftest.ts   # messaging: the privacy notice's words match its date
+npx tsx scripts/idle-signout-selftest.ts        # messaging: sign-out after 15 minutes without activity
 ```
 
 ## 9. Operations you will actually do
@@ -320,6 +326,42 @@ questions: what depends on the `Provider` type (`src/types/provider.ts`, the hig
 Plan streams E (verification) and J (organization badges), owned by Emilio. Recurring reads of outside directories (hospitals, consejos, colegios, regulators) live in `scripts/sources/`, separate from the Doctoralia importer, and run as one Docker image (`docker compose run --rm sources --source=<slug>`).
 
 - Roadmap and phase status: [`docs/roadmap/verification-and-badges.md`](docs/roadmap/verification-and-badges.md)
-- Decisions: [`docs/adr/`](docs/adr/README.md), including what "Verified" means (0005, accepted 18 Dec 2026, partly built)
+- Decisions: [`docs/adr/`](docs/adr/README.md), including what "Verified" means (0005, accepted 18 Dec 2026; how checks are made: [`docs/licence-checks.md`](docs/licence-checks.md))
 - Which sources we may read, and on what basis: [`docs/sources/README.md`](docs/sources/README.md)
 - How to run or add a source: [`scripts/sources/README.md`](scripts/sources/README.md)
+
+## 14. Patient–clinic messaging (built, not released)
+
+Two-way conversations between patients and clinics, in `messaging/`. The code is on `main`, switched off; its API is
+not deployed. It is off unless `VITE_MESSAGING=on`. Owned by Isaac.
+
+- What it is, how to run it and how access works: [`messaging/README.md`](messaging/README.md)
+- Every endpoint, with examples and errors: [`messaging/api/README.md`](messaging/api/README.md)
+- Decisions: [ADR 0017](docs/adr/0017-messaging-own-database.md) (its own Postgres and API; nothing else holds
+  message text) [ADR 0018](docs/adr/0018-messaging-threads-and-visibility.md) (front desk first, the append-only
+  summary) and [ADR 0020](docs/adr/0020-messaging-one-conversation.md) (one conversation per patient and
+  clinic with the care team in it; replaces 0018's private doctor threads) and [ADR 0021](docs/adr/0021-messaging-status-and-urgent.md)
+  (status worked out from what happens; urgent flags; the 911 line)
+- Still open: [`docs/open-questions.md`](docs/open-questions.md#patientclinic-messaging)
+
+```bash
+npm run messaging:demo                   # local demo with invented people (Docker running); Ctrl+C stops it
+bash messaging/db/test/run.sh            # access rules, in a throwaway Postgres
+(cd messaging/api && npm run selftest)   # API checks; resets the local demo data
+```
+
+What a newcomer most needs to know:
+
+- **Messages and summaries are not in Supabase.** They live in a separate Postgres that only `messaging/api`
+  talks to. Supabase is used to check who is signed in, with that person's own token.
+- **The database decides who sees what**, not the API: the clinic team and the doctors on a patient's care
+  team read the one conversation, the patient never sees a team note, and a doctor taken off reads only what
+  came before.
+- **With the flag on, the listing page's message box writes to messaging** instead of `api/inquiry.ts`, and
+  `/messages` and `/messages/patients` exist. With it off, nothing changes.
+- **Alerts are recorded, and sent only when switched on.** Who is told and where (a clinic's list, a doctor's own,
+  the listing's phone and e-mail) is built, with a settings screen at `/messages/alerts`. Sending through GHL is
+  built, off by default, and goes to a test recipient while it is tried out (a first real e-mail went out on 7 Dec).
+- **Not built yet:** a WhatsApp template for phone alerts, anywhere to run it in production, attachments, video,
+  and a test with a real sign-in.
+

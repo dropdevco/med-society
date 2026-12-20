@@ -66,6 +66,10 @@ check('rejected: mentions the 30-day wait', renderEmail({ ...base, kind: 'claima
     check('rejected without a note: no dangling "reason:" and no empty quote', !bare.includes('El motivo:') && !bare.includes('The reason:') && !bare.includes('<blockquote') && bare.includes('30 días') && bare.includes('30 days'));
 }
 check('approved: links to the dashboard', renderEmail({ ...base, kind: 'claimant_approved' }, 'https://medsociety.one').html.includes('/dashboard'));
+const approved = renderEmail({ ...base, kind: 'claimant_approved' }, 'https://medsociety.one').html;
+check('approved: tells them to invite their team from the Team tab, in both languages, instead of more claims',
+    approved.includes('Invite them from the Team tab') && approved.includes('pestaña Equipo')
+    && approved.includes('a claim of their own') && approved.includes('su propia solicitud'));
 const team = renderEmail({ ...base, kind: 'team_new_claim' }, 'https://medsociety.one');
 check('team: links to the admin queue', team.html.includes('/admin?tab=claims'));
 check('no name: neutral greeting', renderEmail({ ...base, legal_name: null }, 'https://medsociety.one').html.includes('Hola:'));

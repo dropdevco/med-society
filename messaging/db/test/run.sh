@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+# Applies the messaging migrations to a throwaway Postgres 17 (never the dev database,
+# never AWS), loads the invented seed and checks the access rules as the API role.
+#   bash messaging/db/test/run.sh
+set -euo pipefail
+export MSYS_NO_PATHCONV=1
+native() { if command -v cygpath >/dev/null; then cygpath -m "$1"; else echo "$1"; fi; }
+db="$(native "$(cd "$(dirname "$0")/.." && pwd)")"
+docker rm -f ms-messaging-test >/dev/null 2>&1 || true
+docker run -d --name ms-messaging-test -e POSTGRES_PASSWORD=localtest -e POSTGRES_DB=messaging \
+    -v "$db:/messaging-db:ro" postgres:17 >/dev/null
+trap 'docker rm -f ms-messaging-test >/dev/null' EXIT
+for _ in $(seq 1 40); do docker exec ms-messaging-test pg_isready -U postgres -d messaging -q && break; sleep 1; done
+sleep 2
+psql() { docker exec ms-messaging-test psql -U postgres -d messaging -v ON_ERROR_STOP=1 -q -X "$@"; }
+for m in "$db"/migrations/*.sql; do psql -f "/messaging-db/migrations/$(basename "$m")"; done
+# Twice: migrations must be safe to re-run.
+for m in "$db"/migrations/*.sql; do psql -f "/messaging-db/migrations/$(basename "$m")"; done
+psql -f /messaging-db/local-roles.sql
+psql -f /messaging-db/seed.sql
+out="$(psql -f /messaging-db/test/exercise.sql 2>&1)" || { echo "$out"; echo "FAILED: exercise stopped on an error"; exit 1; }
+echo "$out"
+if echo "$out" | grep -qE ' \| f$'; then echo "FAILED: a check returned false"; exit 1; fi
+echo "all checks passed: $(echo "$out" | grep -cE ' \| t$') true, $(echo "$out" | grep -c 'NOTICE:  ok') refused"

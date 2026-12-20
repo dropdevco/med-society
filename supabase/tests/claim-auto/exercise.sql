@@ -49,6 +49,15 @@ select public.claim_auto_facts('00000000-0000-4000-8000-0000000000c1') as f \gse
 select 'facts: account, listing and counts' as check,
   (:'f'::jsonb #>> '{account,email}') = 'contacto@clinicaejemplo.mx' and (:'f'::jsonb #>> '{account,emailConfirmed}')::boolean
   and (:'f'::jsonb #>> '{listing,websiteShared}')::int = 1 and (:'f'::jsonb #>> '{listing,emailShared}')::int = 1 as ok;
+select 'facts: nobody else could have set the contact' as check, (:'f'::jsonb #> '{listing,contactDoubts}') = '[]'::jsonb as ok;
+begin;
+insert into public.clinic_practitioners (clinic_id, practitioner_id, managed) values (:P2, :P1, true);
+select 'facts: a clinic has the listing, so its contact is in doubt' as check,
+  (public.claim_auto_facts('00000000-0000-4000-8000-0000000000c1') #> '{listing,contactDoubts}') = '["linked_to_a_clinic"]'::jsonb as ok;
+update public.providers set updated_at = now(), source = 'self' where id = :P1;
+select 'facts: self-listed and edited listings are in doubt' as check,
+  (public.claim_auto_facts('00000000-0000-4000-8000-0000000000c1') #> '{listing,contactDoubts}') @> '["self_listed", "edited_by_a_person"]'::jsonb as ok;
+rollback;
 select 'facts: registry doctor, cédulas on file' as check,
   (:'f'::jsonb #>> '{registry,doctorsLinked}')::int = 1 and (:'f'::jsonb #> '{registry,cedulasOnFile}') = '["1234567"]'::jsonb
   and (:'f'::jsonb #>> '{registry,doctorName,given}') = 'María' as ok;

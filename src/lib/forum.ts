@@ -18,6 +18,8 @@ export interface ForumAuthorClinic {
     imageUrl: string | null;
     specialty: string[];
     city: string | null;
+    /** A person checked this doctor's licence at the official registry (ADR 0005). */
+    verified: boolean;
 }
 
 export interface ForumThread {
@@ -58,7 +60,7 @@ export type ThreadSort = 'recent' | 'unanswered';
  * from this viewer (still pending review) comes back null and the post falls
  * back to `author_name` instead of disappearing.
  */
-const CLINIC_EMBED = 'clinic:providers(id, name, imageUrl, specialty, city)';
+const CLINIC_EMBED = 'clinic:providers(id, name, imageUrl, specialty, city, verified)';
 const THREAD_COLS =
     `id, forum, author_id, author_name, provider_id, title, body, specialty, is_prompt, pinned, reply_count, doctor_reply_count, last_activity_at, created_at, ${CLINIC_EMBED}`;
 const REPLY_COLS =

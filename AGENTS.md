@@ -16,6 +16,8 @@ MedSociety (medsociety.one): a bilingual (EN/ES) directory and lead marketplace 
 | `shared/` | Search, filters and their URL parameters, facets, ratings, distances, regions, home rows, row reading and the provider types: one copy, used by the site and by `api/`. `src/utils/*` and `src/types/provider.ts` re-export it. `findEngine.ts` is the server side of the directory search ([plan](docs/server-search-plan.md)) |
 | `api/` | Vercel functions. They cannot import from `src/`, only from `shared/`; other shared logic is copied and checked by self-tests |
 | `supabase/migrations/` | Applied by hand to production. Check production's `schema_migrations` and open PRs before choosing a number |
+| `messaging/` | Patient–clinic messaging, built and not released (off unless `VITE_MESSAGING=on`): its own Postgres (`db/`), its API (`api/`) and a local demo. Start with its [README](messaging/README.md); decisions are [ADR 0017](docs/adr/0017-messaging-own-database.md) and [0018](docs/adr/0018-messaging-threads-and-visibility.md) |
+| `messaging/infra/` | Messaging on AWS for the pilot: one CloudFormation stack (RDS, one API server, CloudTrail, GuardDuty, alerts) and start, stop, migrate and release scripts. Creating it costs money: tell David first. See its [README](messaging/infra/README.md) and [ADR 0023](docs/adr/0023-messaging-hosting-on-aws.md) |
 | `scripts/doctoralia/` | One-off listing importer (Doctoralia, Google Places) |
 | `scripts/sources/` | Recurring organization-source pipeline for badges and verification. See its [README](scripts/sources/README.md) |
 | `docs/adr/` | Architecture decision records |
@@ -27,6 +29,7 @@ MedSociety (medsociety.one): a bilingual (EN/ES) directory and lead marketplace 
 | `docs/clinics.md` | Clinics: teams, adding doctors, invites, the clinic page |
 | `docs/add-doctor.md` | /add-doctor (admins): create or find a doctor's profile, check it, send the doctor its link |
 | `docs/add-doctor-claude.md` | The same by telling Claude: per-admin keys, `/mcp/admin`, limits |
+| `docs/licence-checks.md` | The Verified badge: how a licence is checked, when the badge shows, going live |
 | `docs/hotels.md` | Hotels near the clinics: the Google Places finder, curation, where they show |
 | `docs/open-questions.md` | Decisions and checks waiting on someone. Add to it whenever work raises a question that is not answered right away |
 | `docs/wallet-passes.md` | What it takes to add a reservation to Apple, Google or Samsung Wallet (researched, not built) |
@@ -35,6 +38,7 @@ MedSociety (medsociety.one): a bilingual (EN/ES) directory and lead marketplace 
 ## Hard rules
 
 - **Contact data never comes from bulk reads.** Provider e-mail, phone, website and socials are revoked from the anon key (migration 0032); read one provider through `provider_public(p_id)` or `src/lib/providerRead.ts`. Never `select *` for contact fields.
+- **Message and summary text stays in the messaging database.** Never in Supabase, GHL, PostHog, logs, e-mail or the audit log, and no screen-recording script on the site; alerts say only that something is waiting ([ADR 0017](docs/adr/0017-messaging-own-database.md)). Who may read what is enforced in that database ([ADR 0020](docs/adr/0020-messaging-one-conversation.md), [ADR 0022](docs/adr/0022-messaging-every-doctor-every-patient.md)): one conversation per patient and clinic, read by the clinic team and every doctor at the clinic (the care team says who is on the patient, not who reads); the patient never sees a team note, and a doctor who leaves the clinic reads nothing there. Demo data is invented; never use real patients.
 - **Secrets stay out.** `SUPABASE_SERVICE_ROLE_KEY` and anything without a `VITE_` prefix never reach client code or this public repository. Never print a secret's value.
 - **Outside sources follow [ADR 0002](docs/adr/0002-source-access-policy.md):** read a source only when it is open or written permission is recorded in [`docs/sources/README.md`](docs/sources/README.md); identify as `MedSocietyBot`; never work around a CAPTCHA, login, robots.txt rule or block.
 - **Every source run has a UUIDv7 run ID, and every record it writes carries that ID and a UTC timestamp** (`runId`/`observedAt` in run files, `run_id` columns in the database). See [`scripts/sources/README.md`](scripts/sources/README.md#run-ids).
@@ -47,7 +51,7 @@ MedSociety (medsociety.one): a bilingual (EN/ES) directory and lead marketplace 
 - **Stage named paths only** (never `git add -A`); `docs/proposals/` holds third-party logos and screenshots and must not be committed.
 - **Every claim in a PR description is checked, and says how.** Each statement about behavior ("the patient now gets an e-mail", "the 500 is gone", "nothing else changes") must be checked by running the code (a self-test, the dev server, a script) or by reading the code path end to end, and must name how it was checked, e.g. "checked: `npx tsx scripts/inquiry-selftest.ts`" or "checked by reading `api/inquiry.ts` → `sendReceipt()`". Remove or reword any claim that was not checked; if it matters, say plainly that it is not verified.
 - **A decision that contradicts an ADR or the delegation plan is raised, not made quietly.**
-- **"Verified" means a named person checked the doctor's licence at the official registry, on a recorded date** ([ADR 0005](docs/adr/0005-meaning-of-verified.md)). Nothing new may set `verified` from a payment, an import or a licence number printed on another site; that last fact is `licensed`, shown as "Licence published". Billing still sets it until the ADR's remaining steps ship.
+- **"Verified" means a named person checked the doctor's licence at the official registry, on a recorded date** ([ADR 0005](docs/adr/0005-meaning-of-verified.md)). Nothing new may set `verified` from a payment, an import or a licence number printed on another site; that last fact is `licensed`, shown as "Licence published". Only a stored check sets it ([licence-checks.md](docs/licence-checks.md), migration 0086); the database overrules any other write.
 
 ## Commands
 
@@ -63,14 +67,23 @@ bash supabase/tests/add-doctor-connector/run.sh  # its migration in a throwaway 
 npx tsx scripts/bookings-selftest.ts   # reservations: record rules, e-mail, calendar file, no network
 npx tsx scripts/claim-auto-selftest.ts # claim auto-approval rules (ADR 0024) and the approval e-mail, no network
 bash supabase/tests/claim-auto/run.sh  # claim auto-approval migration (0081) in a throwaway Postgres
-bash supabase/tests/claim-flow/run.sh  # a whole claim through the real functions (0047-0049, 0081) in a throwaway Postgres
+bash supabase/tests/claim-flow/run.sh  # a whole claim through the real functions (0047-0049, 0081, 0086; with and without 0085) in a throwaway Postgres
 npx tsx scripts/trips-selftest.ts      # My trips: placing bookings in trips, the timeline, no network
+bash supabase/tests/licence-checks/run.sh  # licence checks and the Verified badge (0086, 0087) in a throwaway Postgres
 bash supabase/tests/trips/run.sh       # trips migration (0062) in a throwaway Postgres
 bash supabase/tests/review-search/run.sh   # smart search's review lookup (0077) in a throwaway Postgres
 npx tsx scripts/search-parity.ts --selftest   # server search answers as the page does (docs/server-search-plan.md), no network
 bash supabase/tests/doctors-and-badges/run.sh  # doctor and badge migrations in a throwaway Postgres
 npm run sources -- --source=hospital-angeles   # one source, dry run
 docker compose up -d scheduler dashboard       # weekly timer + health page on http://localhost:5180
+npx tsx scripts/analytics-privacy-selftest.ts  # analytics gets nothing from messaging; no screen-recording script
+npx tsx scripts/working-hours-selftest.ts      # messaging: "no answer yet" after 8 working hours, on the clinic's clock
+npx tsx scripts/messaging-consent-selftest.ts  # messaging: the privacy notice's words match its date, in both languages
+npx tsx scripts/idle-signout-selftest.ts       # messaging: clinic accounts are signed out after 15 minutes without activity
+npm run messaging:demo                         # messaging demo with invented people: resets its data, API on 5190, site on 5177
+npm run messaging:dev                          # messaging with real sign-ins against the local Docker database (never AWS): API on 5190, site on 5178
+bash messaging/db/test/run.sh                  # messaging access rules in a throwaway Postgres
+(cd messaging/api && npm run selftest)         # messaging API checks; RESETS the local demo data
 ```
 
 A self-test must pass with the plain command `npx tsx scripts/<name>.ts` (the runner and CI use no extra flags), and must not print "all passing" for a part it skipped.

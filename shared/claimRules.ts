@@ -18,7 +18,8 @@
  *   name       every word of that doctor's name appears in the claim's legal name
  *   channel    the confirmed sign-in e-mail IS the listing's e-mail, or is on the
  *              listing website's own domain (not a free or platform domain, and
- *              that address, host or whole e-mail domain is on at most three listings)
+ *              that address, host or whole e-mail domain is on at most three listings),
+ *              and nobody but MedSociety could have put them there
  *   documents  a photo ID and a cédula document were uploaded
  *   clean      no owner yet, no rival claim, no other open or rejected claim by
  *              this account, never auto-approved and undone before, and no person
@@ -139,6 +140,12 @@ export interface ClaimFacts {
          * drana.hospital.mx are two). 0 when it is not.
          */
         domainShared: number;
+        /**
+         * Why the listing's e-mail and website may have been put there by someone
+         * with a stake in the claim, so matching them proves nothing: it was
+         * self-listed, a clinic has it, or a person has edited it. Empty when not.
+         */
+        contactDoubts: string[];
     };
     registry: {
         /** Doctors in our registry linked to this listing. */
@@ -299,6 +306,16 @@ export function checkDocuments(f: ClaimFacts, readings: DocReading[] | null | un
     return { ok: idOk && cedOk, reasons, evidence };
 }
 
+/** The reasons claim_auto_facts (0081) and claim_contact_doubts (0085) give, in words. */
+const CONTACT_DOUBT: Record<string, string> = {
+    self_listed: 'the listing was added by its own team',
+    linked_to_a_clinic: 'the listing is, or was, a doctor at a clinic',
+    edited_by_a_person: 'a person has edited the listing',
+    set_by_a_person: 'a person set the phone or e-mail',
+    edited_before_tracking: 'the listing was edited before changes were recorded',
+    not_checked: 'not checked',
+};
+
 export interface EvaluateOptions {
     /** CLAIM_DOC_READ is on: the `idcheck` rule applies. */
     requireDocumentRead?: boolean;
@@ -338,8 +355,10 @@ export function evaluateClaim(f: ClaimFacts, opts: EvaluateOptions = {}): ClaimE
     const domainShared = Math.max(f.listing.websiteShared, f.listing.domainShared);
     const viaDomain = dom.ok && domainShared <= MAX_SHARED_CHANNEL;
     const channel: ClaimEvaluation['evidence']['channel'] = exact ? 'listing_email' : viaDomain ? 'website_domain' : null;
-    rule('channel', f.account.emailConfirmed && channel !== null,
+    const doubts = f.listing.contactDoubts ?? ['not_checked'];
+    rule('channel', f.account.emailConfirmed && channel !== null && doubts.length === 0,
         !f.account.emailConfirmed ? 'Sign-in e-mail not confirmed'
+            : channel !== null ? `Someone else may have set the listing's e-mail or website: ${doubts.map((d) => CONTACT_DOUBT[d] ?? d).join(', ')}`
             : accountEmail && listingEmail && accountEmail === listingEmail ? `Listing e-mail is shared by ${f.listing.emailShared} listings`
                 : dom.ok ? `Website domain is shared by ${domainShared} listings`
                     : 'Sign-in e-mail is neither the listing\'s e-mail nor on its website\'s own domain');

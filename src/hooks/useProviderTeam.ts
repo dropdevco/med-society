@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { supabase } from '../lib/supabase';
 import type { ProviderBadge, Specialty } from '../types/provider';
+import { demoTeam } from '../data/messagingDemo';
 
 /** A doctor on a clinic's page. Same public columns as a search card; never contact details. */
 export interface TeamDoctor {
@@ -41,11 +42,13 @@ const cache = new Map<string, ProviderTeam>();
  * when the database has no roster for it or the function is not there yet.
  */
 export function useProviderTeam(providerId: string | undefined) {
+    // Local messaging demo only: the invented clinic and its two doctors.
+    const demo = providerId ? demoTeam(providerId) : undefined;
     const [state, setState] = useState<{ id: string; team: ProviderTeam } | null>(() =>
         providerId && cache.has(providerId) ? { id: providerId, team: cache.get(providerId)! } : null);
 
     useEffect(() => {
-        if (!providerId || !supabase || cache.has(providerId)) return;
+        if (!providerId || !supabase || cache.has(providerId) || demoTeam(providerId)) return;
         let live = true;
         void supabase.rpc('provider_team', { p_id: providerId }).then(({ data, error }) => {
             const team: ProviderTeam = error || !data
@@ -66,5 +69,6 @@ export function useProviderTeam(providerId: string | undefined) {
         ? cache.get(providerId)!
         : state && state.id === providerId ? state.team : EMPTY;
     const loading = Boolean(providerId && supabase && !cache.has(providerId) && state?.id !== providerId);
+    if (demo) return { team: demo, loading: false };
     return { team, loading };
 }

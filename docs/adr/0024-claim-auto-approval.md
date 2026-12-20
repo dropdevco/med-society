@@ -28,7 +28,7 @@ Auto-approve a claim only when **all** of these hold. Anything else goes to the 
 | registry | The listing is linked to exactly one doctor in our registry |
 | cedula | The claim's cédula is on file for that doctor, and for no other doctor |
 | name | Every word of the registry doctor's name is in the claim's legal name (accents, titles, word order ignored; at least two words) |
-| channel | The confirmed sign-in e-mail **is** the listing's e-mail, or is on the listing website's own domain. Free mail (Gmail, Hotmail…) never counts for the domain test. Platform hosts (Doctoralia, Facebook, Wix…) never count. An address or domain on more than three live listings never counts (agency inboxes, hospital domains). The domain is counted whole: one hospital with a page per doctor on its own subdomain is one shared domain |
+| channel | The confirmed sign-in e-mail **is** the listing's e-mail, or is on the listing website's own domain. Free mail (Gmail, Hotmail…) never counts for the domain test. Platform hosts (Doctoralia, Facebook, Wix…) never count. An address or domain on more than three live listings never counts (agency inboxes, hospital domains). The domain is counted whole: one hospital with a page per doctor on its own subdomain is one shared domain. It also never counts when someone other than MedSociety could have put the e-mail or website there: the listing was self-listed, is a doctor at a clinic, or has been edited by a person (the same doubts as `0085`, whose fuller record is used once it is applied) |
 | documents | A photo ID and a cédula document were uploaded (already required to submit) |
 | clean | The listing has no owner, no one else is claiming it, the account has no other open or rejected claim, no admin has undone an auto-approval of this claim, and no person has already rejected it or asked for more (also after it is sent again) |
 | idcheck | Only with `CLAIM_DOC_READ=on` (below): Claude read the photo ID and the cédula document, the registry doctor's full name is on both, the claim's cédula number is on the cédula document, and the ID is an original that is not expired and shows no sign of editing |
@@ -63,8 +63,9 @@ The approval e-mail (bilingual, with the listing, the dashboard and three first 
 
 1. **No person sees the photo ID before ownership is granted.** With `CLAIM_DOC_READ=on` an AI has read it and the name matched, but no person has looked. An auto-approved owner could hold a listing for up to a day before an admin audits it. Mitigated by the team e-mail, the audit list, undo, and the daily cap.
 2. **Whoever controls the listing's published e-mail, or a mailbox on its own domain, and knows the doctor's public cédula and full name, gets the listing.** This is the case `0047` closed. The new rule narrows it (the cédula and name must also agree, shared inboxes and domains are excluded) but does not remove it. A former receptionist with the clinic's inbox is the realistic case.
-3. **A brand-new account is not held for its age.** Real doctors sign up and claim in the same session (all three pending claims on 17 Dec did). The channel rule carries the weight instead.
-4. **Edits made before an undo stay on the listing.** Undo removes access, not what was changed.
+3. **An auto-approval is not a licence check.** It never sets the Verified badge: that takes a named person's check at SEP ([ADR 0005](0005-meaning-of-verified.md), `0086`). Such a doctor manages the listing without the badge until someone records one.
+4. **A brand-new account is not held for its age.** Real doctors sign up and claim in the same session (all three pending claims on 17 Dec did). The channel rule carries the weight instead.
+5. **Edits made before an undo stay on the listing.** Undo removes access, not what was changed.
 
 ## What it does not solve
 

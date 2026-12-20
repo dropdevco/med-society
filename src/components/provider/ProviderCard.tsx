@@ -199,8 +199,7 @@ export function ProviderCard({
                         {/*
                           Two different claims, so two labels and two icons.
                           "Verified" means a person checked the licence at the
-                          official registry (ADR 0005; a paid plan still switches it
-                          on until that record's billing step ships). `licensed`
+                          official registry (ADR 0005, migration 0086). `licensed`
                           only means a licence number is printed on the source
                           profile, and nobody has checked it.
                         */}

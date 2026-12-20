@@ -271,7 +271,30 @@ export interface ClaimDetail {
     other_claims: { id: string; status: string; provider_name: string; created_at: string }[];
     rival_claims: { id: string; status: string; legal_name: string | null; email: string | null }[];
 }
-export interface ClaimChecks { id_matches_name: boolean; credential_verified: boolean; contact_confirmed: boolean }
+export interface ClaimChecks {
+    id_matches_name: boolean; credential_verified: boolean; contact_confirmed: boolean;
+    /** Check 3 by video call, when the listing's own phone and e-mail can't be trusted (0085). */
+    video_call_verified?: boolean;
+    /** An existing owner of the listing agreed to this claimant joining them (0085). */
+    existing_owner_consent?: boolean;
+}
+/** Whether check 3 may use the listing's own phone and e-mail, and whether the listing already has an owner (0085). */
+export interface ClaimContactCheck {
+    contact_trusted: boolean;
+    doubts: ('set_by_a_person' | 'self_listed' | 'linked_to_a_clinic' | 'edited_before_tracking')[];
+    /** Someone else is already on the listing's team: approving needs one of them to agree. */
+    has_team: boolean;
+}
+/**
+ * null only when the database doesn't have 0085 yet (PostgREST can't find the function): the
+ * screen then works as before. Any other failure is thrown, so a dropped request never turns
+ * the stricter checks off.
+ */
+export const fetchClaimContactCheck = (id: string) =>
+    rpc<ClaimContactCheck>('admin_claim_contact_check', { p_claim: id }).catch((e: Error) => {
+        if (/could not find the function/i.test(e.message)) return null;
+        throw e;
+    });
 export const fetchClaimQueue = () => rpc<ClaimQueue>('admin_claims_queue');
 export const fetchClaimDetail = (id: string) => rpc<ClaimDetail>('admin_claim_detail', { p_claim: id });
 export async function decideClaim(id: string, decision: 'approve' | 'reject' | 'needs_info', message: string, note: string, checks: ClaimChecks) {
@@ -279,6 +302,25 @@ export async function decideClaim(id: string, decision: 'approve' | 'reject' | '
     void pingClaimEmails();
     return out;
 }
+/** Licence checks (migration 0086): the only thing that sets the Verified badge, ADR 0005. */
+export type LicenceResult = 'match' | 'mismatch' | 'not_found';
+export interface LicenceToCheck {
+    provider_id: string; name: string; city: string | null; tier: string; verified: boolean; country: string | null; kind: string | null;
+    reason: 'plan' | 'renamed' | 'claim'; licence_number: string | null; legal_name: string | null; claim_reviewed_at: string | null;
+}
+export interface LicenceCheck {
+    id: string; provider_id: string; name: string; licence_number: string; registry_name: string; result: LicenceResult;
+    checked_on: string; created_at: string; checked_by_email: string; from_claim: boolean; note: string | null;
+    withdrawn_at: string | null; withdrawn_reason: string | null; verified: boolean;
+}
+export interface LicenceOverview { verified: number; to_check: LicenceToCheck[]; recent: LicenceCheck[] }
+export interface LicenceOutcome { verified: boolean; checked_on: string | null }
+export const fetchLicences = () => rpc<LicenceOverview>('admin_licence_overview');
+export const recordLicenceCheck = (provider: string, number: string, registryName: string, result: LicenceResult, note: string) =>
+    rpc<LicenceOutcome>('admin_licence_check_record', { p_provider: provider, p_licence_number: number, p_registry_name: registryName, p_result: result, p_note: note || null });
+export const withdrawLicenceCheck = (check: string, reason: string) =>
+    rpc<LicenceOutcome>('admin_licence_check_withdraw', { p_check: check, p_reason: reason });
+
 export interface ClaimEmail { kind: string; created_at: string; sent_at: string | null; attempts: number; last_error: string | null }
 export const fetchClaimEmails = (id: string) => rpc<ClaimEmail[]>('admin_claim_emails', { p_claim: id });
 // ── Claim auto-approval (migration 0081, ADR 0024) ──────────────────────────

@@ -172,6 +172,8 @@ declare
     v_domain  text;
     v_dshared int := 0;
     v_docs    text[];
+    v_doubts  text[];
+    v_more    text[];
 begin
     select * into c from public.provider_claims where id = p_claim;
     if not found then return null; end if;
@@ -220,6 +222,23 @@ begin
 
     select coalesce(array_agg(distinct kind), '{}') into v_docs from public.claim_documents where claim_id = c.id;
 
+    -- Why this listing's own e-mail and website may have been put there by someone
+    -- with a stake in the claim: a clinic that manages a listing can change both,
+    -- then sign in with that address. The dashboard form stamps updated_at; imports
+    -- do not. 0085 keeps a better record of it: once applied, its reasons count too.
+    v_doubts := array_remove(array[
+        case when p.source = 'self' then 'self_listed' end,
+        case when exists (select 1 from public.clinic_practitioners l
+                           where l.practitioner_id = p.id and l.status = 'active') then 'linked_to_a_clinic' end,
+        case when p.updated_at is not null
+               or exists (select 1 from public.provider_claims k where k.provider_id = p.id and k.id <> c.id and k.status = 'approved')
+               or exists (select 1 from public.provider_invites i where i.provider_id = p.id and i.accepted_at is not null)
+             then 'edited_by_a_person' end], null);
+    if to_regprocedure('public.claim_contact_doubts(uuid)') is not null then
+        execute 'select public.claim_contact_doubts($1)' into v_more using p.id;
+        v_doubts := array(select distinct unnest(v_doubts || coalesce(v_more, '{}')) order by 1);
+    end if;
+
     return jsonb_build_object(
         'claim', jsonb_build_object(
             'id', c.id, 'status', c.status, 'role', c.claimant_role, 'legalName', c.legal_name,
@@ -232,7 +251,8 @@ begin
         'account', jsonb_build_object('email', v_email, 'emailConfirmed', coalesce(v_conf, false), 'createdAt', v_created),
         'listing', jsonb_build_object(
             'id', p.id, 'status', p.status, 'country', p.country, 'email', p.email, 'website', p.website,
-            'emailShared', v_eshared, 'websiteShared', v_hshared, 'domainShared', v_dshared),
+            'emailShared', v_eshared, 'websiteShared', v_hshared, 'domainShared', v_dshared,
+            'contactDoubts', to_jsonb(v_doubts)),
         'registry', jsonb_build_object(
             'doctorsLinked', v_linked, 'doctorName', v_dname, 'cedulasOnFile', to_jsonb(v_onfile),
             'cedulaBelongsToOther', v_other),

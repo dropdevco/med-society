@@ -27,7 +27,7 @@ const strong = (): ClaimFacts => ({
         submittedAt: '2026-12-17T10:00:00Z', documents: ['government_id', 'cedula'], previouslyUndone: false, personDecided: false,
     },
     account: { email: 'contacto@clinicaejemplo.mx', emailConfirmed: true, createdAt: '2026-12-17T09:50:00Z' },
-    listing: { id: 'p-1', status: 'live', country: 'MX', email: 'citas@clinicaejemplo.mx', website: 'https://www.clinicaejemplo.mx/doctores', emailShared: 1, websiteShared: 1, domainShared: 1 },
+    listing: { id: 'p-1', status: 'live', country: 'MX', email: 'citas@clinicaejemplo.mx', website: 'https://www.clinicaejemplo.mx/doctores', emailShared: 1, websiteShared: 1, domainShared: 1, contactDoubts: [] },
     registry: {
         doctorsLinked: 1,
         doctorName: { display: 'Dra. María Ejemplo', given: null, surname1: null, surname2: null },
@@ -93,6 +93,10 @@ held('e-mail not confirmed', { account: { emailConfirmed: false } }, 'channel');
 held('listing e-mail shared by many listings (agency inbox)', { account: { email: 'agencia@gmail.com' }, listing: { email: 'agencia@gmail.com', website: null, emailShared: 12 } }, 'channel');
 held('website shared by many listings (hospital domain)', { listing: { websiteShared: 40 } }, 'channel');
 held('each doctor on their own subdomain of one hospital domain', { listing: { website: 'https://drjuan.clinicaejemplo.mx', websiteShared: 1, domainShared: 30 } }, 'channel');
+held('website match, but a clinic has the listing and could have set it', { listing: { contactDoubts: ['linked_to_a_clinic'] } }, 'channel');
+held('exact e-mail match, but a person has edited the listing', { account: { email: 'doc@gmail.com' }, listing: { email: 'doc@gmail.com', website: null, contactDoubts: ['edited_by_a_person'] } }, 'channel');
+held('facts from an older 0081 without contact doubts', { listing: { contactDoubts: undefined as unknown as string[] } }, 'channel');
+check('the team reads why in words', evaluateClaim(facts({ listing: { contactDoubts: ['linked_to_a_clinic'] } })).reasons.join() === 'Someone else may have set the listing\'s e-mail or website: the listing is, or was, a doctor at a clinic');
 held('a person already rejected it or asked for more, then it was sent again', { claim: { personDecided: true } }, 'clean');
 held('no ID document', { claim: { documents: ['cedula'] } }, 'documents');
 held('listing already owned', { context: { listingOwners: 1 } }, 'clean');

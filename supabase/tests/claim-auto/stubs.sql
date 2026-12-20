@@ -3,7 +3,7 @@
 -- tests touch, shaped as 0047 leaves them.
 create extension if not exists pgcrypto schema extensions;
 alter table auth.users add column email text, add column email_confirmed_at timestamptz, add column created_at timestamptz default now();
-alter table public.providers add column email text, add column website text, add column phone text;
+alter table public.providers add column email text, add column website text, add column phone text, add column updated_at timestamptz;
 
 create table public.provider_owners (
     provider_id uuid not null references public.providers (id) on delete cascade,

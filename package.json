@@ -5,6 +5,9 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "messaging:demo": "bash messaging/demo.sh",
+    "messaging:dev": "bash messaging/dev.sh",
+    "messaging:alert-test": "cd messaging/api && npm run -s alert-test --",
     "build": "tsc -b && vite build",
     "lint": "eslint .",
     "preview": "vite preview",

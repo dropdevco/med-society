@@ -14,7 +14,7 @@ import en from '../src/i18n/locales/en.json';
 import es from '../src/i18n/locales/es.json';
 import type { Provider, ProviderBadge } from '../src/types/provider';
 import { normalizeProvider } from '../src/utils/normalizeProvider';
-import { badgeLink, cardRow, currentBadges, GROUPS, groupOf, idOf, isWebLink, monogram, orgName, verifiedAsOf } from '../src/utils/orgBadges';
+import { badgeLink, cardRow, currentBadges, GROUPS, groupOf, idOf, isWebLink, monogram, licenceCheckedText, orgName, verifiedAsOf } from '../src/utils/orgBadges';
 import { buildFacets } from '../src/utils/facets';
 import { countActiveFilters, defaultFilters, matchesFilters } from '../src/utils/filters';
 import { providerJsonLd } from '../src/utils/structuredData';
@@ -150,7 +150,11 @@ check('logos ship with the site', !read('.gitignore').includes('public/logos/org
     const walk = (dir: string): string[] => readdirSync(new URL(`../${dir}`, import.meta.url), { withFileTypes: true })
         .flatMap((e) => (e.isDirectory() ? walk(`${dir}/${e.name}`) : [`${dir}/${e.name}`]));
     const publicCode = walk('src').filter((f) => /\.tsx?$/.test(f) && !f.includes('/admin/') && f !== 'src/lib/adminApi.ts');
-    const leaks = publicCode.filter((f) => /doctor_id|doctorId|doctors\.id/.test(read(f)));
+    // In patient–clinic messaging `doctorId` is the doctor's listing (providers.id, what /providers/:id
+    // shows; messaging.care_team.practitioner_id), never doctors.id. Only that one name is let through, only there.
+    const messagingCode = (f: string) => f.startsWith('src/components/messages/') || f === 'src/lib/messaging.ts'
+        || ['MessagesPage', 'PatientPage', 'PatientsPage'].some((p) => f === `src/pages/${p}.tsx`);
+    const leaks = publicCode.filter((f) => (messagingCode(f) ? /doctor_id|doctors\.id/ : /doctor_id|doctorId|doctors\.id/).test(read(f)));
     check('no public page or form uses the doctor ID', leaks.length === 0, leaks);
     check('the agent API never sends the doctor ID', !/doctor_id|doctorId/.test(read('api/agent.ts')));
     check('neither language asks for a doctor ID', ![en, es].some((l) => /doctor id|id del doctor|id de doctor|uuid/i.test(JSON.stringify(l))));
@@ -312,7 +316,7 @@ check('logos ship with the site', !read('.gitignore').includes('public/logos/org
 {
     const src = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
     for (const [lang, text] of [['en', en], ['es', es]] as const) {
-        check(`${lang}: a printed licence is never called verified`, ![text.drawer.licensed, text.filters.verified].some((label) => /verif/i.test(label)), [text.drawer.licensed, text.filters.verified]);
+        check(`${lang}: a printed licence is never called verified`, ![text.drawer.licensed, text.filters.verified, text.analytics.filter.verified].some((label) => /verif/i.test(label)), [text.drawer.licensed, text.filters.verified, text.analytics.filter.verified]);
         check(`${lang}: no plan sells a Verified badge`, !Object.values(text.account.plan).some((line) => /verif/i.test(line)));
     }
     const written = [...src('scripts/doctoralia/load.ts').matchAll(/^\s*verified:\s*(.+?),/gm)].map((m) => m[1]);
@@ -321,6 +325,26 @@ check('logos ship with the site', !read('.gitignore').includes('public/logos/org
         const line = src(file).split('\n').find((l) => l.includes("t('drawer.licensed')")) ?? '';
         check(`${file.split('/').pop()}: a printed licence has its own icon`, line.includes('<IconLicence') && !line.includes('<IconVerified'));
     }
+}
+
+// ── Verified comes only from a stored licence check (ADR 0005, migration 0086) ──
+{
+    const src = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
+    const words = i18next.createInstance();
+    await words.init({ lng: 'en', resources: { en: { translation: en }, es: { translation: es } }, interpolation: { escapeValue: false } });
+    for (const lang of ['en', 'es'] as const) {
+        const text = licenceCheckedText('2026-12-04', lang, words.getFixedT(lang)) ?? '';
+        check(`${lang}: the badge says where and when the licence was checked`, text.includes('SEP') && /2026/.test(text) && /\b4\b/.test(text), text);
+    }
+    check('no date, no sentence', licenceCheckedText(undefined, 'en', words.getFixedT('en')) === null && licenceCheckedText('not a date', 'en', words.getFixedT('en')) === null);
+    check('the profile reads the date from the row', normalizeProvider({ licence_checked_on: '2026-12-04', badges: [] }).licenceCheckedOn === '2026-12-04');
+    const forum = (text: object) => JSON.stringify(text).match(/verif[a-z]*/gi) ?? [];
+    check('the forum calls nobody verified, in both languages', forum(en.forum).length === 0 && forum(es.forum).length === 0, [forum(en.forum), forum(es.forum)]);
+    check('a forum post shows the badge only for a checked doctor', /clinic\.verified && \(\s*<span className="forum-verified"/.test(src('src/components/forum/ForumParts.tsx')) && src('src/lib/forum.ts').includes('city, verified)'));
+    check('forum e-mails call nobody verified', !/verified clinician|profesional verificado/i.test(src('api/forum-notify.ts')));
+    check('AI tools are not told the badge is paid', !/paid.{0,20}badge|badge is part of a paid plan|paid-plan badge/i.test(src('api/agent.ts')) && src('api/agent.ts').includes('no plan includes it'));
+    const plan = src('supabase/migrations/0086_licence_checks.sql').match(/function public\.recompute_provider_plan[\s\S]*?\$\$;/)?.[0] ?? '';
+    check('billing sets the tier and never the badge', plan.includes('tier = want') && !plan.includes('verified'));
 }
 
 console.log(failures ? `\n${failures} check(s) FAILED` : '\nall checks passed');

@@ -226,6 +226,10 @@ export function renderApprovedHtml(e: Pick<QueuedEmail, 'legal_name' | 'provider
                 { title: 'Check your details', body: 'Phone, WhatsApp, address, social links and the languages you speak.', href: `${dash}?tab=profile`, link: 'Edit my profile' },
                 { title: 'Look at the plans', body: 'Stand out in search and get a website of your own.', href: `${dash}?tab=plan`, link: 'See plans' },
             ])}</table>`
+            // One claim per listing (docs/claim-verification.md): everyone else joins by invite.
+            + `<p style="margin:4px 0 14px;font:15px/1.5 ${font};color:${ink}">${es
+                ? '¿Alguien más de tu equipo necesita acceso, como recepción u otro administrador? Invítalo desde la pestaña Equipo de tu panel. No hace falta que envíe su propia solicitud.'
+                : 'Does anyone else on your team need access, such as the front desk or another administrator? Invite them from the Team tab of your dashboard. They don\'t need to send a claim of their own.'}</p>`
             + `<p style="margin:8px 0 0;font:14px/1.5 ${font};color:${muted}">${es
                 ? '¿No hiciste esta solicitud? Responde a este correo y lo revisamos de inmediato.'
                 : 'Did not request this? Reply to this e-mail and we will look into it right away.'}</p>`
