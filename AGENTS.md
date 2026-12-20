@@ -61,6 +61,7 @@ MedSociety (medsociety.one): a bilingual (EN/ES) directory and lead marketplace 
 npm run dev                  # Vite on port 5174
 npm run build                # tsc -b && vite build
 npm run lint                 # has known errors, see HANDOFF.md section 10
+npx tsx scripts/lint-ratchet.ts      # fails if any file gains a lint error vs scripts/lint-baseline.json; `--write` lowers the baseline after a fix or a pure rename
 npx tsx scripts/run-selftests.ts   # every self-test in one go; CI runs this plus `npx tsc -b` on every pull request
 npm run sources:selftest     # source pipeline checks, no network
 npm run badges:selftest      # organization badges: links, card layout, API, both languages
