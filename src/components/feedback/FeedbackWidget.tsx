@@ -12,7 +12,9 @@ const KINDS: Kind[] = ['bug', 'content', 'idea', 'other'];
 const MAX = 2000;
 
 /** Pages where a floating button does not belong: the co-branded study, and the admin tool itself. */
-const HIDDEN_ON = ['/research', '/admin'];
+// Not on messaging pages: a report is sent to the team and to an AI model for sorting, and
+// there it could carry a patient's details or the ids in the page's address (AGENTS.md).
+const HIDDEN_ON = ['/research', '/admin', '/messages'];
 
 /** Server error code → translation key. Anything else is the generic message. */
 const ERROR_KEY: Record<string, string> = {

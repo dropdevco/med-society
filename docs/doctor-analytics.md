@@ -21,7 +21,7 @@ browser ── PostHog events ──▶ PostHog
 2. **PostHog → personal API key** (Settings → Personal API keys, scope "Query: read") and the
    project number from the PostHog URL. Add to Vercel:
    `POSTHOG_PERSONAL_API_KEY`, `POSTHOG_PROJECT_ID` (and `POSTHOG_API_HOST` for an EU project).
-   `STATS_NOTIFY_FROM` is optional (falls back to the forum/lead sender).
+   E-mail goes through GoHighLevel (see `docs/email.md`); `STATS_NOTIFY_FROM` is no longer read.
 3. **Deploy.** `vercel.json` already schedules the two jobs (sync 10:00 UTC, reports 15:00 UTC).
 4. **Check the pipe** (needs `CRON_SECRET`):
    ```bash
@@ -63,7 +63,7 @@ doesn't say you speak it"…) are rules in `src/utils/statsInsights.ts`.
 ## Notes
 
 - Visits by a listing's own signed-in owners are excluded from its numbers.
-- `/api/stats?job=reports` also emails `LEAD_NOTIFY_TO` when a patient inquiry has been "new" for
+- `/api/stats?job=reports` also emails the team address (`TEAM_NOTIFY_TO`) when a patient inquiry has been "new" for
   over a day, since the team contacts the clinic on the patient's behalf.
 - Event volume: one event per search for impressions (not one per listing), and a listing is
   counted once per visitor per half hour. Check PostHog's monthly event count after a week.

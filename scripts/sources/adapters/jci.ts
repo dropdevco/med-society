@@ -47,12 +47,13 @@ export function searchBody(offset: number, limit = PAGE_SIZE) {
 
 /** Program, decision and date from one of JCI's accreditation or certification items, whatever its key names. */
 type Titled = { title?: { value?: string } };
-type ProgramItem = Record<string, { program?: Titled; jsonValue?: { value?: string } } | undefined>;
+/** An accreditation's name sits under `program`, a certification's under `targetItem`. */
+type ProgramItem = Record<string, { program?: Titled; targetItem?: Titled; jsonValue?: { value?: string } } | undefined>;
 export function programLine(item: ProgramItem): { program: string; decision: string; date: string | null } | null {
     const titles: string[] = [];
     let date: string | null = null;
     for (const v of Object.values(item)) {
-        const t = v?.program?.title?.value;
+        const t = (v?.program ?? v?.targetItem)?.title?.value;
         if (t) titles.push(t);
         const d = v?.jsonValue?.value;
         if (typeof d === 'string' && /^\d{4}-\d{2}-\d{2}/.test(d)) date = d.slice(0, 10);
@@ -75,7 +76,10 @@ export function toEntry(r: JciRecord, observedAt: string): CollectedEntry | null
     const acc = (r.acc_org_jci_accreditation ?? []).map(programLine).filter((x) => x !== null);
     const cert = (r.acc_org_jci_certification ?? []).map(programLine).filter((x) => x !== null);
     const line = (p: { program: string; decision: string; date: string | null }) => `${p.program}: ${p.decision}${p.date ? ` (${p.date})` : ''}`;
-    const dates = acc.map((p) => p.date).filter((d): d is string => !!d).sort();
+    // JCI's two Gold Seals (public/logos/orgs/jci/<seal>.png). Named after what the label says; with
+    // neither on record there is no seal, and the badge shows JCI's logo.
+    const seal = acc.length ? 'accredited' : cert.length ? 'certified' : null;
+    const dates = (acc.length ? acc : cert).map((p) => p.date).filter((d): d is string => !!d).sort();
     return {
         externalId: id,
         name,
@@ -89,6 +93,7 @@ export function toEntry(r: JciRecord, observedAt: string): CollectedEntry | null
         observedAt,
         extra: {
             label: acc[0]?.program ?? cert[0]?.program ?? 'JCI accredited',
+            seal,
             hcoId: id,
             country,
             city,

@@ -15,7 +15,7 @@ const SPECIALTIES = Object.keys(SpecialtyLabels) as Specialty[];
 /**
  * Who wrote a post. Three shapes, deliberately unequal:
  *   - a clinician gets their listing — picture, name linked to their profile,
- *     a verified mark and their specialty. That link is the marketing a
+ *     the Verified mark if their licence was checked, and their specialty. That link is the marketing a
  *     doctor earns by answering, so it is the loudest of the three.
  *   - a team prompt is signed by MedSociety.
  *   - a patient is a first name and initials, and nothing that links anywhere.
@@ -53,10 +53,12 @@ export function AuthorLine({ name, clinic, isPrompt = false, at, small = false }
                 <div className="forum-author-text">
                     <strong>
                         <Link to={`/providers/${clinic.id}`} className="forum-author-link">{clinic.name}</Link>
-                        <span className="forum-verified" title={t('forum.verifiedClinician')}>
-                            <IconVerified size={15} />
-                            {!small && t('forum.verifiedClinician')}
-                        </span>
+                        {clinic.verified && (
+                            <span className="forum-verified" title={t('drawer.verified')}>
+                                <IconVerified size={15} />
+                                {!small && t('drawer.verified')}
+                            </span>
+                        )}
                     </strong>
                     <span>
                         {[specialty && t(`specialties.${specialty}`, { defaultValue: specialty }), clinic.city]
