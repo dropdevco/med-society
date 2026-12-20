@@ -88,6 +88,20 @@ async function listRepliesVia(client: ReturnType<typeof clientAnswering>, thread
     check('throttled (HTTP 429, real supabase-js result) is "failed"', r.state === 'failed', JSON.stringify(r));
 }
 {
+    // forum_threads.id is a uuid: Postgres rejects `/q-…/abc` or a link cut short
+    // with 22P02 (HTTP 400). That is an answer (no question can have that id),
+    // and retrying never helps, so it must read "not available", not "try again".
+    const notAUuid = clientAnswering(json(400, { code: '22P02', message: 'invalid input syntax for type uuid: "abc"', details: null, hint: null }));
+    const raw = await getThreadVia(notAUuid, 'abc');
+    check('a malformed id: supabase-js returns the 22P02 error', (raw.error as { code?: string } | null)?.code === '22P02', JSON.stringify(raw.error));
+    const r = await loadThread('abc', 'patients', (id) => getThreadVia(notAUuid, id));
+    check('a malformed id (HTTP 400 22P02, real supabase-js result) is "missing", not "failed"', r.state === 'missing', JSON.stringify(r));
+}
+{
+    const r = await loadThread('t1', 'patients', answer<Thread>(null, { code: '42501', message: 'permission denied' }));
+    check('another error with a code is still "failed"', r.state === 'failed', JSON.stringify(r));
+}
+{
     const empty = clientAnswering(json(200, []));
     const r = await loadThread('t1', 'patients', (id) => getThreadVia(empty, id));
     check('an empty answer (HTTP 200, no row, real supabase-js result) is "missing"', r.state === 'missing', JSON.stringify(r));

@@ -19,7 +19,7 @@ export interface ReadResult<T> { data: T | null; error: unknown }
 
 export type ThreadLoad<T> =
     | { state: 'found'; thread: T }
-    /** The database answered: no such question, or it belongs to the other forum (a wrong link). */
+    /** The database answered: no such question, an id that is not a uuid (22P02), or it belongs to the other forum (a wrong link). */
     | { state: 'missing' }
     /** The read failed; the question may well exist. Offer Try again, never "not available". */
     | { state: 'failed' };
@@ -31,6 +31,12 @@ export async function loadThread<T extends { forum: string }>(
 ): Promise<ThreadLoad<T>> {
     try {
         const { data, error } = await read(id);
+        // forum_threads.id is a uuid: an id that is not one (`/q-…/abc`, a
+        // link cut short by an e-mail client, a mistyped address) is rejected
+        // by Postgres with 22P02 before any row is looked at. That is an
+        // answer, not a failure: no question can have that id, and retrying
+        // never helps. Same rule as src/utils/directoryFallback.ts.
+        if (error && isNotAUuidError(error)) return { state: 'missing' };
         if (error) return { state: 'failed' };
         // A thread from the other forum under this URL is a wrong link,
         // not a page to render with the wrong rules.
@@ -39,6 +45,11 @@ export async function loadThread<T extends { forum: string }>(
     } catch {
         return { state: 'failed' };
     }
+}
+
+/** Postgres `invalid_text_representation` (22P02), as PostgREST passes it on: the id is not a uuid. */
+function isNotAUuidError(err: unknown): boolean {
+    return typeof err === 'object' && err !== null && (err as { code?: unknown }).code === '22P02';
 }
 
 /** The question's replies, or null when they could not be read (never an empty list in its place). */
