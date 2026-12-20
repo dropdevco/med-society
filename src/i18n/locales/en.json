@@ -130,19 +130,10 @@
     "validFrom": "Valid from",
     "validTo": "Valid to",
     "source": "See the source",
+    "list": "See the official list",
     "about": "What is {{name}}?",
     "more_one": "+{{count}} more",
-    "more_other": "+{{count}} more",
-    "group": {
-      "credential": "Credential",
-      "affiliation": "Affiliation",
-      "facility": "Facility"
-    },
-    "groups": {
-      "credential": "Credentials",
-      "affiliation": "Affiliations",
-      "facility": "Facility"
-    }
+    "more_other": "+{{count}} more"
   },
   "drawer": {
     "rating": "Rating",

@@ -130,19 +130,10 @@
     "validTo": "Vigente hasta",
     "register": "Número de registro",
     "source": "Ver la fuente",
+    "list": "Ver la lista oficial",
     "about": "¿Qué es {{name}}?",
     "more_one": "+{{count}} más",
-    "more_other": "+{{count}} más",
-    "group": {
-      "credential": "Credencial",
-      "affiliation": "Afiliación",
-      "facility": "Establecimiento"
-    },
-    "groups": {
-      "credential": "Credenciales",
-      "affiliation": "Afiliaciones",
-      "facility": "Establecimiento"
-    }
+    "more_other": "+{{count}} más"
   },
   "drawer": {
     "rating": "Calificación",
