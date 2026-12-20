@@ -327,7 +327,7 @@ export const fetchClaimEmails = (id: string) => rpc<ClaimEmail[]>('admin_claim_e
 export interface ClaimAutoDecision {
     id: string; mode: 'shadow' | 'on'; rule_version: string; decision: 'approve' | 'hold'; applied: boolean;
     not_applied_reason: string | null; passed: string[]; reasons: string[];
-    evidence: { channel?: 'listing_email' | 'website_domain' | null; emailDomain?: string | null; websiteHost?: string | null;
+    evidence: { channel?: 'listing_email' | 'website_domain' | null; proof?: 'channel' | 'documents' | 'channel+documents' | null; emailDomain?: string | null; websiteHost?: string | null;
         nameTokensMatched?: number; nameTokensNeeded?: number; cedulaOnFile?: boolean; documents?: string[] };
     submitted_at: string | null; decided_at: string; audited_at: string | null; undone_at: string | null; undo_reason: string | null;
 }

@@ -9,7 +9,7 @@
  *   npx tsx scripts/claim-auto-selftest.ts
  */
 import {
-    CLAIM_RULE_VERSION, DOC_RULE_VERSION, autoMode, checkDocuments, dailyCap, docReadMode, domainMatches, emailDomain, evaluateClaim,
+    CLAIM_RULE_VERSION, DOC_RULE_VERSION, autoMode, checkDocuments, dailyCap, docReadMode, domainMatches, emailDomain, evaluateClaim, readyForDocuments,
     nameMatches, nameTokens, websiteHost,
     type ClaimFacts, type DocReading,
 } from '../shared/claimRules';
@@ -150,6 +150,36 @@ check('doc read on: evidence keeps booleans only', JSON.stringify(withDocs.evide
 const noDocs = evaluateClaim(strong(), { requireDocumentRead: true, documents: null });
 check('doc read on, not read: held', noDocs.decision === 'hold' && noDocs.reasons.some((r) => r.includes('Documents were not read')) && noDocs.evidence.documentCheck === null);
 check('doc read off: no idcheck rule, as before', !evaluateClaim(strong()).passed.includes('idcheck') && evaluateClaim(strong()).evidence.documentCheck === undefined);
+
+// ── The documents as the proof (ADR 0024, amended 20 Dec 2026) ─────────────
+console.log('ID as the proof');
+const GMAIL = 'maria.ejemplo@gmail.com';
+const gmail = (p: Patch = {}) => facts({ ...p, account: { email: GMAIL, ...p.account } });
+const docsOn = (f: ClaimFacts, readings: DocReading[] | null = [idDoc(), cedDoc()]) => evaluateClaim(f, { requireDocumentRead: true, documents: readings });
+check('docs off: a Gmail sign-in is held, as before', evaluateClaim(gmail()).decision === 'hold' && !evaluateClaim(gmail()).passed.includes('channel'));
+const viaId = docsOn(gmail());
+check('docs on: a Gmail sign-in with a matching ID and cédula document is approved', viaId.decision === 'approve' && viaId.passed.includes('idcheck')
+    && viaId.passed.includes('confirmed') && !viaId.passed.includes('channel') && viaId.evidence.proof === 'documents', viaId.reasons);
+check('docs on: the listing e-mail as well says both', withDocs.evidence.proof === 'channel+documents' && withDocs.passed.includes('channel'), withDocs.evidence);
+check('docs off: the listing e-mail alone says channel', evaluateClaim(strong()).evidence.proof === 'channel' && evaluateClaim(gmail()).evidence.proof === null);
+const wrongId = docsOn(strong(), [idDoc({ fullName: 'JUAN OTRO PEREZ' }), cedDoc()]);
+check('docs on: an ID in another name holds even a claim from the listing e-mail', wrongId.decision === 'hold' && wrongId.evidence.proof === null, wrongId.reasons);
+const gmailWrongId = docsOn(gmail(), [idDoc({ fullName: 'JUAN OTRO PEREZ' }), cedDoc()]);
+check('docs on: a Gmail sign-in with an ID in another name is held', gmailWrongId.decision === 'hold' && gmailWrongId.reasons.some((r) => r.includes('photo ID does not match')), gmailWrongId.reasons);
+const unconfirmed = docsOn(gmail({ account: { emailConfirmed: false } }));
+check('docs on: an unconfirmed sign-in e-mail is held', unconfirmed.decision === 'hold' && unconfirmed.reasons.includes('Sign-in e-mail not confirmed'), unconfirmed.reasons);
+const otherCedula = docsOn(gmail({ claim: { cedula: '7654321' } }), [idDoc(), cedDoc({ cedulaNumber: '7654321' })]);
+check('docs on: documents never replace the registry cédula rule', otherCedula.decision === 'hold' && !otherCedula.passed.includes('cedula'), otherCedula.reasons);
+const otherName = docsOn(gmail({ claim: { legalName: 'Juan Otro Perez' } }), [idDoc({ fullName: 'JUAN OTRO PEREZ' }), cedDoc({ fullName: 'Juan Otro Perez' })]);
+check('docs on: documents in a name that is not the registry doctor\'s are held', otherName.decision === 'hold' && !otherName.passed.includes('name'), otherName.reasons);
+check('docs on: owner or staff claims still go to a person', docsOn(gmail({ claim: { role: 'owner' } })).decision === 'hold');
+check('docs on: a US listing still goes to a person', docsOn(gmail({ listing: { country: 'US' } })).decision === 'hold');
+check('docs on: a rival claim still goes to a person', docsOn(gmail({ context: { rivalOpenClaims: 1 } })).decision === 'hold');
+check('docs on: not read means held', docsOn(gmail(), null).decision === 'hold');
+check('ready to read: a Gmail claim that passes everything else', readyForDocuments(gmail()) && readyForDocuments(strong()));
+check('ready to read: not an owner claim, a rival, an unconfirmed e-mail or a missing upload', !readyForDocuments(gmail({ claim: { role: 'owner' } }))
+    && !readyForDocuments(gmail({ context: { rivalOpenClaims: 1 } })) && !readyForDocuments(gmail({ account: { emailConfirmed: false } }))
+    && !readyForDocuments(gmail({ claim: { documents: ['cedula'] } })));
 
 // ── E-mail and the API step ─────────────────────────────────────────────────
 async function apiChecks() {
@@ -374,6 +404,7 @@ async function docChecks() {
 
     const seen: { url: string; headers: Headers; body: Record<string, unknown> | null }[] = [];
     let turn = 'go';
+    let gmailToo = false;
     let answer: (kind: string) => Response = () => claudeReply({});
     let lastKind = '';
     globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
@@ -391,8 +422,10 @@ async function docChecks() {
             if (url.includes('missing')) return new Response('not found', { status: 404 });
             return new Response(url.includes('ced') ? PDF : url.includes('heic') ? HEIC : JPEG, { status: 200 });
         }
-        if (url.endsWith('/rpc/claim_auto_candidates')) return reply(200, [{ claim_id: 'c-1', submitted_at: '2026-12-17T10:00:00Z' }, { claim_id: 'c-2', submitted_at: '2026-12-17T11:00:00Z' }]);
-        if (url.endsWith('/rpc/claim_auto_facts')) return reply(200, body?.p_claim === 'c-1' ? strong() : facts({ claim: { id: 'c-2', role: 'owner' } }));
+        if (url.endsWith('/rpc/claim_auto_candidates')) return reply(200, [{ claim_id: 'c-1', submitted_at: '2026-12-17T10:00:00Z' }, { claim_id: 'c-2', submitted_at: '2026-12-17T11:00:00Z' },
+            ...(gmailToo ? [{ claim_id: 'c-3', submitted_at: '2026-12-17T12:00:00Z' }] : [])]);
+        if (url.endsWith('/rpc/claim_auto_facts')) return reply(200, body?.p_claim === 'c-1' ? strong()
+            : body?.p_claim === 'c-3' ? facts({ claim: { id: 'c-3' }, account: { email: 'maria.ejemplo@gmail.com' } }) : facts({ claim: { id: 'c-2', role: 'owner' } }));
         if (url.endsWith('/rpc/claim_auto_read_start')) return reply(200, turn);
         if (url.endsWith('/rpc/claim_auto_documents')) return reply(200, [{ kind: 'government_id', path: 'u1/p1/id.jpg' }, { kind: 'cedula', path: 'u1/p1/ced.pdf' }]);
         if (url.endsWith('/rpc/claim_auto_record')) return reply(200, { status: body?.p_decision === 'approve' ? 'approved' : 'recorded' });
@@ -441,13 +474,17 @@ async function docChecks() {
     process.env.CLAIM_DOC_READ = 'on';
     process.env.ANTHROPIC_API_KEY = 'test-key';
     seen.length = 0;
+    gmailToo = true;
     const run = await api.autoApprove(api.claimConfig());
+    gmailToo = false;
     const recs = seen.filter((c) => c.url.endsWith('/rpc/claim_auto_record'));
     const r1 = recs.find((c) => c.body?.p_claim === 'c-1')?.body;
     const r2 = recs.find((c) => c.body?.p_claim === 'c-2')?.body;
-    check('docs on: the strong claim is read and approved', r1?.p_decision === 'approve' && r1?.p_rule_version === `${CLAIM_RULE_VERSION}+${DOC_RULE_VERSION}` && run.documentsRead === 2, { r1, run });
-    check('docs on: only the claim that passed everything else is read', seen.filter((c) => c.url.endsWith('/rpc/claim_auto_documents')).every((c) => c.body?.p_claim === 'c-1')
-        && seen.filter((c) => c.url.includes('api.anthropic.com')).length === 2, seen.map((c) => c.url));
+    const r6 = recs.find((c) => c.body?.p_claim === 'c-3')?.body;
+    check('docs on: the strong claim is read and approved', r1?.p_decision === 'approve' && r1?.p_rule_version === `${CLAIM_RULE_VERSION}+${DOC_RULE_VERSION}` && run.documentsRead === 4, { r1, run });
+    check('docs on: a Gmail sign-in is read and approved on its documents', r6?.p_decision === 'approve' && (r6?.p_evidence as { proof?: string })?.proof === 'documents', r6);
+    check('docs on: only claims that passed everything else are read', seen.filter((c) => c.url.endsWith('/rpc/claim_auto_documents')).every((c) => c.body?.p_claim === 'c-1' || c.body?.p_claim === 'c-3')
+        && seen.filter((c) => c.url.includes('api.anthropic.com')).length === 4, seen.map((c) => c.url));
     check('docs on: the held claim says its documents were not read', r2?.p_decision === 'hold' && (r2?.p_reasons as string[]).some((x) => x.includes('Documents were not read')));
     check('docs on: nothing read off a document is recorded', !/maria|ejemplo prueba|1234567/i.test(JSON.stringify(recs.map((c) => c.body?.p_evidence))), recs.map((c) => c.body?.p_evidence));
     check('docs on: only the file goes to Claude, no claim facts', seen.filter((c) => c.url.includes('api.anthropic.com')).every((c) => !/contacto@|1234567|clinicaejemplo|Ejemplo Prueba/.test(JSON.stringify(c.body))));

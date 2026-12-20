@@ -73,7 +73,7 @@
  * conversations/messages 2021-04-15.
  */
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { autoMode, dailyCap, docReadMode, evaluateClaim, type AutoMode, type ClaimEvaluation, type ClaimFacts } from '../shared/claimRules.js';
+import { autoMode, dailyCap, docReadMode, evaluateClaim, readyForDocuments, type AutoMode, type ClaimEvaluation, type ClaimFacts } from '../shared/claimRules.js';
 import { DEFAULT_DOC_MODEL, readClaimDocuments } from './_claimDocs.js';
 import { ghlTokenRejected, rateLimited, senderFor, teamRecipients } from './_ghlMail.js';
 import { renderClaimsWaiting, renderEmailHealth, renderWelcome } from './_lifecycle.js';
@@ -543,10 +543,12 @@ export interface AutoOutcome { mode: AutoMode; evaluated: number; approved: numb
  * new claim after `budgetMs`, so the e-mails behind it still go out in this
  * run; what is left is judged on the next one.
  *
- * With CLAIM_DOC_READ=on the `idcheck` rule applies too. The documents are
- * read only for a claim that passes every other rule; any other claim is held
- * with "Documents were not read", and so is every claim if ANTHROPIC_API_KEY
- * is missing. Each submission's files are sent once at most: claim_auto_read_start
+ * With CLAIM_DOC_READ=on the documents are the proof (ADR 0024, amended 20 Dec
+ * 2026): the `idcheck` rule replaces `channel`, so a doctor who signs in with
+ * Gmail can be approved when the photo ID and cédula document match. They are
+ * read only for a claim that passes every other rule (readyForDocuments); any
+ * other claim is held with "Documents were not read", and so is every claim if
+ * ANTHROPIC_API_KEY is missing. Each submission's files are sent once at most: claim_auto_read_start
  * notes the start first, and a claim whose earlier read was stopped goes to a person.
  */
 export async function autoApprove(cfg: Cfg, budgetMs = 20_000): Promise<AutoOutcome> {
@@ -562,7 +564,7 @@ export async function autoApprove(cfg: Cfg, budgetMs = 20_000): Promise<AutoOutc
             let v: ClaimEvaluation = evaluateClaim(facts);
             if (cfg.docRead === 'on') {
                 let documents = null;
-                const turn = v.decision === 'approve' && cfg.anthropicKey
+                const turn = readyForDocuments(facts) && cfg.anthropicKey
                     ? await rpc<string>(cfg, 'claim_auto_read_start', { p_claim: row.claim_id, p_submitted_at: row.submitted_at, p_mode: cfg.auto })
                     : null;
                 // Another run is reading this claim now and will record the verdict.
