@@ -4,8 +4,31 @@
  * city-centre fallback point, and "Visit website" always leaves our site.
  *   npx tsx scripts/contact-card-selftest.ts
  */
+import { register } from 'node:module';
+import React, { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { readFileSync } from 'node:fs';
-import { CITY_CENTRE_FALLBACKS, contactLocation, isCityCentreFallback, websiteHref } from '../src/utils/contactLocation';
+import i18n from 'i18next';
+import { initReactI18next } from 'react-i18next';
+import en from '../src/i18n/locales/en.json';
+import es from '../src/i18n/locales/es.json';
+import { CITY_CENTRE_FALLBACKS, addressLines, contactLocation, isCityCentreFallback, websiteHref } from '../src/utils/contactLocation';
+import type { Provider } from '../src/types/provider';
+
+// The card's icons pull in image files, which Vite handles and Node does not.
+// Stand them in with an empty URL, then load the component. Plain tsx
+// compiles JSX the old way and needs `React` in scope.
+register('data:text/javascript,' + encodeURIComponent(
+    'export async function load(url, ctx, next) {'
+    + ' if (/\\.(webp|png|jpe?g|svg|gif|css)$/.test(url)) return { format: "module", source: "export default \\"\\"", shortCircuit: true };'
+    + ' return next(url, ctx); }',
+));
+(globalThis as { React?: typeof React }).React = React;
+const { ContactCard } = await import('../src/components/provider/ContactCard');
+await i18n.use(initReactI18next).init({
+    resources: { en: { translation: en }, es: { translation: es } },
+    lng: 'en', fallbackLng: 'en', interpolation: { escapeValue: false },
+});
 
 let failures = 0;
 const check = (label: string, ok: boolean, detail?: unknown) => {
@@ -66,6 +89,47 @@ check('website: empty / missing', websiteHref('') === null && websiteHref(undefi
 const card = readFileSync('src/components/provider/ContactCard.tsx', 'utf8');
 check('ContactCard uses contactLocation', /contactLocation\(provider\)/.test(card));
 check('ContactCard links the normalised website, not the raw field', /websiteHref\(provider\.website\)/.test(card) && !/href=\{provider\.website\}/.test(card));
+
+// Address rows: only what we hold, once each (addressLines).
+const street = 'Blvd. Agua Caliente 4558, Aviación';
+let a = addressLines({ address: street, city: 'Tijuana', country: 'MX', postalCode: '22014' });
+check('street + postal: street, then "city, country · postal"', a.street === street && a.place === 'Tijuana, MX · 22014', a);
+a = addressLines({ address: street, city: 'Tijuana', country: 'MX' });
+check('street, no postal: street only', a.street === street && a.place === null, a);
+a = addressLines({ address: '', city: 'Tijuana', country: 'MX' });
+check('no address: the city, not an empty row', a.street === null && a.place === 'Tijuana', a);
+a = addressLines({ address: '  ', city: 'Tijuana', country: 'MX' });
+check('blank address: the city', a.street === null && a.place === 'Tijuana', a);
+a = addressLines({ address: 'tijuana', city: 'Tijuana', country: 'MX', postalCode: '22000' });
+check('city-only address + postal: one line, city not repeated', a.street === null && a.place === 'Tijuana, MX · 22000', a);
+a = addressLines({ address: '', city: '', country: 'MX' });
+check('nothing held: no line at all', a.street === null && a.place === null, a);
+
+// The card itself, rendered the way the profile renders it (ProviderView → ContactCard).
+const provider = (over: Partial<Provider>): Provider => ({
+    id: 'p1', name: 'Dr. Ana Pérez', specialty: ['dentist'], country: 'MX', city: 'Tijuana',
+    address: street, lat: 32.5149, lng: -117.0382, rating: 0, reviewCount: 0,
+    languages: [], insurances: [], services: [], socials: {}, ...over,
+} as unknown as Provider);
+const render = (p: Provider) => renderToStaticMarkup(createElement(ContactCard, { provider: p }));
+const rows = (html: string) => [...html.matchAll(/<span style="word-break:break-word">([^<]*)<\/span>/g)].map((m) => m[1]);
+const ENVELOPE = 'M3.8 7l8.2 6 8.2-6';
+const GLOBE = 'M3.2 12h17.6';
+
+for (const lang of ['en', 'es']) {
+    await i18n.changeLanguage(lang);
+    let html = render(provider({ address: '', postalCode: undefined }));
+    check(`${lang} card, no address: pin row says the city`, rows(html)[0] === 'Tijuana', rows(html));
+    check(`${lang} card, no address: no empty row`, !rows(html).includes(''), rows(html));
+    html = render(provider({ address: 'Tijuana', postalCode: '22000' }));
+    check(`${lang} card, city-only address + postal: city said once`, rows(html)[0] === 'Tijuana, MX · 22000' && rows(html).filter((r) => r.includes('Tijuana')).length === 1 && !html.includes('>Tijuana</span>'), rows(html));
+    html = render(provider({ postalCode: '22014' }));
+    check(`${lang} card, street + postal: both lines`, rows(html)[0] === street && html.includes('Tijuana, MX · 22014'), rows(html));
+    html = render(provider({ email: 'citas@clinica.mx' }));
+    const mailLink = html.slice(html.indexOf('href="mailto:citas@clinica.mx"'));
+    const mailRow = mailLink.slice(0, mailLink.indexOf('</a>'));
+    check(`${lang} card: e-mail row has the envelope, not the website globe`, mailRow.includes(ENVELOPE) && !mailRow.includes(GLOBE), mailRow);
+}
 
 if (failures) { console.log(`\n${failures} failed`); process.exit(1); }
 console.log('\nall passed');
