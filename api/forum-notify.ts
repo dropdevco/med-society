@@ -500,13 +500,13 @@ function excerpt(text: string, max = 280): string {
 
 const FOOTER: Record<Lang, Record<Kind, string>> = {
     en: {
-        prompts: 'You get this because you’re a verified clinician on MedSociety.',
-        digest: 'You get this daily summary because you’re a verified clinician on MedSociety.',
+        prompts: 'You get this because you manage a listing on MedSociety.',
+        digest: 'You get this daily summary because you manage a listing on MedSociety.',
         answers: 'You get this because you asked a question on MedSociety.',
     },
     es: {
-        prompts: 'Recibes esto porque eres un profesional verificado en MedSociety.',
-        digest: 'Recibes este resumen diario porque eres un profesional verificado en MedSociety.',
+        prompts: 'Recibes esto porque administras un perfil en MedSociety.',
+        digest: 'Recibes este resumen diario porque administras un perfil en MedSociety.',
         answers: 'Recibes esto porque hiciste una pregunta en MedSociety.',
     },
 };

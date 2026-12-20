@@ -10,7 +10,7 @@ Every phase ends with a demo and a go/no-go. Nothing is applied to production, p
 
 | Phase | What | Done when | Status |
 |---|---|---|---|
-| 0 | Decisions and docs: [ADRs](../adr/README.md), [sources register](../sources/README.md) | ADRs approved; Carlos decides [0005](../adr/0005-meaning-of-verified.md) | Identity design approved by Carlos. **Open: [0005](../adr/0005-meaning-of-verified.md)** |
+| 0 | Decisions and docs: [ADRs](../adr/README.md), [sources register](../sources/README.md) | ADRs approved; Carlos decides [0005](../adr/0005-meaning-of-verified.md) | Identity design approved by Carlos. [0005](../adr/0005-meaning-of-verified.md) accepted 18 Dec 2026, partly built |
 | 1 | Pipeline core + Hospital Ángeles reader, Docker | Self-test passes; a dry run finds ~151 + 243 doctors, green, locally and in Docker | **Built 2 Nov**: 151 + 243 = 394, green locally and in Docker, second run +0 −0. Waiting for review |
 | 2 | Database tables + matching ([0003](../adr/0003-affiliation-data-model.md), [0004](../adr/0004-matching-and-freshness.md), [0007](../adr/0007-people-and-person-badges.md)) | Dry run reports matched / queued / unmatched; a second run changes nothing | **Built and tested in the local sandbox.** Migration `0035` written, **not applied to production** |
 | 3 | Star Médica Juárez reader (Playwright, per-specialty to beat the 100-result cap); **CONACEM** certification lookups | Union of specialty searches > 100 and stable; cédula matches confirm | **Built 4 Nov** (both permissions received 4 Nov). Star Médica: 137 doctors, all with cédulas |
@@ -27,6 +27,6 @@ Badges are the organizations' own logos, on white rounded tiles, grouped as **Cr
 
 ## Decisions waiting on others
 
-- **Carlos:** what "Verified" means ([0005](../adr/0005-meaning-of-verified.md)); service-role database access for the pipeline; the production migration list; a Hetzner account.
+- **Carlos:** who checks licences for the Verified badge, and their backup ([0005](../adr/0005-meaning-of-verified.md)); service-role database access for the pipeline; the production migration list; a Hetzner account.
 - **David / Emilio:** Star Médica letter; the rest in the order in the [register](../sources/README.md).
 - **Legal:** confirm our privacy notice covers storing doctors' public directory data (LFPDPPP).

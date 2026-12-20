@@ -1,4 +1,4 @@
--- 0082: the GHA and JCI badges show the accreditor's own seal instead of initials: GHA's for the
+-- 0088: the GHA and JCI badges show the accreditor's own seal instead of initials: GHA's for the
 -- program the badge names, JCI's Gold Seal, Accredited or Certified (facts.seal,
 -- public/logos/orgs/<org>/<seal>.png). With no seal known, the organization's logo shows.
 --

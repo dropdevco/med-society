@@ -6,6 +6,10 @@ clinics — into staging tables, dedupes them against the existing Google-Places
 
 ## Before you run it
 
+**Do not run the scraper now.** Since 18 December 2026 we read nothing from Doctoralia by script,
+not even one profile, until Doctoralia agrees in writing ([register](../../docs/sources/README.md)).
+The rest of this page is kept for the record and for the data already staged.
+
 Read this part. It changes what you can do with the output.
 
 - **robots.txt.** Doctoralia disallows `/buscar?`, `/api/` and `/ajax/`. This

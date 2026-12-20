@@ -11,7 +11,7 @@ Permission: letter of 21 Nov 2026, in the team vault. Scrape, store and display 
 - **robots.txt is not waived.** It allows our agent (`User-agent: *`, `Allow: /`) and is still read every run.
 - **No CAPTCHA is ever solved.** A real browser passes Cloudflare's automatic check by itself. If Cloudflare ever shows a check that wants a person, the run turns red with that reason, and the fix is on JCI's side: allowlist `MedSocietyBot/1.0 (+https://www.medsociety.one)`, or the API.
 
-Logo use is authorized, confirmed by Emilio on 18 Dec 2026 ([Logo use](README.md#logo-use)). Migration 0082 turns it on.
+Logo use is authorized, confirmed by Emilio on 18 Dec 2026 ([Logo use](README.md#logo-use)). Migration 0088 turns it on.
 
 **A JCI badge shows JCI's Gold Seal** (Emilio, 18 Dec 2026), from `public/logos/orgs/jci/<seal>.png`:
 

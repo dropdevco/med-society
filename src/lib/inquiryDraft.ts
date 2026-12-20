@@ -146,6 +146,47 @@ export function clearUnclaimedDrafts(): void {
 }
 
 /**
+ * When the site starts: drops every draft past its time (unclaimed after
+ * UNCLAIMED_TTL_MS, an account's after 48 hours) and the old single-slot drafts,
+ * for every listing, so a question never stays on a shared computer longer than
+ * that just because its page was not opened again.
+ */
+export function clearOldDrafts(): void {
+    try {
+        const keys: string[] = [];
+        for (let i = 0; i < localStorage.length; i++) {
+            const k = localStorage.key(i);
+            if (k?.startsWith(PREFIX)) keys.push(k);
+        }
+        for (const k of keys) {
+            if (k.startsWith(`${PREFIX}user:`)) readStored(k, ACCOUNT_TTL_MS);
+            else if (k.startsWith(`${PREFIX}anon:`)) readStored(k, UNCLAIMED_TTL_MS);
+            else localStorage.removeItem(k);
+        }
+    } catch {
+        // storage unavailable: nothing to clear
+    }
+}
+
+/**
+ * Every kept draft, the accounts' own included: on signing out (by hand or after
+ * a clinic account's idle time), so a health question written on a shared
+ * computer leaves with the person rather than waiting in this browser.
+ */
+export function clearAllDrafts(): void {
+    try {
+        const doomed: string[] = [];
+        for (let i = 0; i < localStorage.length; i++) {
+            const k = localStorage.key(i);
+            if (k?.startsWith(PREFIX)) doomed.push(k);
+        }
+        for (const k of doomed) localStorage.removeItem(k);
+    } catch {
+        // nothing to clear
+    }
+}
+
+/**
  * The autosave behind InquiryForm's message box, kept here so the self-test
  * drives the same code the form runs. The form's effect calls `change` with
  * the box's text whenever the text, the session or the send status changes,

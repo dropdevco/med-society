@@ -45,21 +45,14 @@ function Detail({ badge }: { badge: ProviderBadge }) {
     );
 }
 
-function Grouped({ badges, open, toggle }: { badges: ProviderBadge[]; open: string | null; toggle: (id: string) => void }) {
-    const { t } = useTranslation();
+/** Every badge in one row, with no sub-headings: what was verified first, then who they belong to. */
+function AllBadges({ badges, open, toggle }: { badges: ProviderBadge[]; open: string | null; toggle: (id: string) => void }) {
     return (
-        <>
-            {GROUPS.filter((g) => badges.some((b) => groupOf(b) === g)).map((g) => (
-                <div key={g} className={`ms-orggroup is-${g}`}>
-                    <h4>{t(`badges.groups.${g}`)}</h4>
-                    <div className="ms-orgrow">
-                        {badges.filter((b) => groupOf(b) === g).map((b) => (
-                            <Tile key={idOf(b)} badge={b} on={open === idOf(b)} onToggle={() => toggle(idOf(b))} />
-                        ))}
-                    </div>
-                </div>
+        <div className="ms-orgrow">
+            {GROUPS.flatMap((g) => badges.filter((b) => groupOf(b) === g)).map((b) => (
+                <Tile key={idOf(b)} badge={b} on={open === idOf(b)} onToggle={() => toggle(idOf(b))} />
             ))}
-        </>
+        </div>
     );
 }
 
@@ -76,7 +69,7 @@ export function CardBadges({ badges }: { badges?: ProviderBadge[] }) {
 
     return (
         <div className="ms-orgbadges">
-            {expanded ? <Grouped badges={badges} open={open} toggle={toggle} /> : (
+            {expanded ? <AllBadges badges={badges} open={open} toggle={toggle} /> : (
                 <div className="ms-orgrow">
                     {verified.map((b) => <Tile key={idOf(b)} badge={b} on={open === idOf(b)} onToggle={() => toggle(idOf(b))} />)}
                     {verified.length > 0 && shown.length > 0 && <span className="ms-orgsep" aria-hidden="true" />}
@@ -93,7 +86,7 @@ export function CardBadges({ badges }: { badges?: ProviderBadge[] }) {
     );
 }
 
-/** Every badge on a profile, grouped, with the details of the one selected. */
+/** Every badge on a profile, with the details of the one selected. */
 export function ProfileBadges({ badges }: { badges?: ProviderBadge[] }) {
     const { t } = useTranslation();
     const [open, setOpen] = useState<string | null>(null);
@@ -102,7 +95,7 @@ export function ProfileBadges({ badges }: { badges?: ProviderBadge[] }) {
     return (
         <section className="ms-orgbadges is-profile" aria-label={t('badges.title')}>
             <h3>{t('badges.title')}</h3>
-            <Grouped badges={badges} open={open} toggle={(id) => setOpen((o) => (o === id ? null : id))} />
+            <AllBadges badges={badges} open={open} toggle={(id) => setOpen((o) => (o === id ? null : id))} />
             {current && <Detail badge={current} />}
         </section>
     );
