@@ -271,6 +271,11 @@ check('featured: benchmark', wm.text.includes('80%'));
 // and answer exactly as main does; on, the e-mail gains a third part.
 {
     const H = 36e5;
+    // One clock for the whole block: the rows, the handler and the expected e-mail must agree on
+    // "now", or a row made exactly 14 h ago reads "10h left" in one and "9h left" in the other.
+    const realNow = Date.now;
+    const NOW = realNow();
+    Date.now = () => NOW;
     const ago = (h: number) => new Date(Date.now() - h * H).toISOString();
     const row = (id: string, name: string, createdH: number, status: string, extra: Partial<ChaseRow> = {}): ChaseRow => ({
         id, provider_name: name, created_at: ago(createdH), status, contacted_at: null, replied_at: null, appointment_on: null, ...extra,
@@ -473,6 +478,7 @@ check('featured: benchmark', wm.text.includes('80%'));
             JSON.stringify(chaseMail(lists, now)) === JSON.stringify(chaseMail(lists, now, { late: [], offers: { byQuestion: new Map() } })));
     }
     globalThis.fetch = realFetch;
+    Date.now = realNow;
 }
 
 // ── How many days the daily sync recomputes (GET /api/stats?job=sync) ─────────
