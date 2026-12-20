@@ -17,6 +17,7 @@ import { fetchDoctorRequests } from '../lib/addDoctor';
 import { HotelsPanel } from '../components/admin/HotelsPanel';
 import { TripActivitiesPanel, TripRequestsPanel } from '../components/admin/TripsAdminPanel';
 import { InquiryQueuePanel } from '../components/admin/InquiryQueuePanel';
+import { LicencePanel } from '../components/admin/LicencePanel';
 import { PilotScoreboard } from '../components/admin/PilotScoreboard';
 import { fetchInquiryQueue } from '../lib/inquiryQueue';
 import { queueCounts, type QueueCounts } from '../utils/inquiryQueue';
@@ -31,6 +32,7 @@ const TABS = [
     ['directory', 'Directory'],
     ['accounts', 'Accounts & leads'],
     ['claims', 'Claims'],
+    ['licences', 'Licence checks'],
     ['doctors', 'Added doctors'],
     ['feedback', 'Feedback'],
     ['verification', 'Verification'],
@@ -129,7 +131,7 @@ export function AdminPage() {
             </nav>
 
             {error && <p className="adm-err" role="alert">Could not load data: {error}</p>}
-            {!error && tab !== 'clinic' && tab !== 'billing' && tab !== 'feedback' && tab !== 'verification' && tab !== 'claims' && tab !== 'doctors' && tab !== 'hotels' && tab !== 'inquiries' && (!forms || !site) && <p className="adm-empty">Loading data…</p>}
+            {!error && tab !== 'clinic' && tab !== 'billing' && tab !== 'feedback' && tab !== 'verification' && tab !== 'claims' && tab !== 'licences' && tab !== 'doctors' && tab !== 'hotels' && tab !== 'inquiries' && (!forms || !site) && <p className="adm-empty">Loading data…</p>}
 
             {forms && site && tab === 'overview' && <Overview forms={forms} site={site} feedback={feedback} claimsPending={claimsPending} doctorsToCheck={doctorsToCheck} inquiries={inquiries} go={(t) => setParams({ tab: t }, { replace: true })} />}
             {forms && tab === 'traffic' && <TrafficPanel data={forms} />}
@@ -138,6 +140,7 @@ export function AdminPage() {
             {site && tab === 'accounts' && <AccountsPanel site={site} />}
             {tab === 'feedback' && <FeedbackPanel data={feedback} onChanged={loadFeedback} />}
             {tab === 'claims' && <ClaimsPanel onChanged={loadClaims} />}
+            {tab === 'licences' && <LicencePanel />}
             {tab === 'doctors' && <DoctorRequestsPanel onChanged={loadDoctors} />}
             {tab === 'verification' && <VerificationPanel />}
             {tab === 'billing' && <BillingPanel />}
