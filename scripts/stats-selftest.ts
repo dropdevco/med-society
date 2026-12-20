@@ -6,7 +6,7 @@
  *   npx tsx scripts/stats-selftest.ts
  */
 import handler, {
-    aggregateDemand, aggregateProviderEvents, chaseLists, chaseMail, isoWeek, localHour, reportMail, utcDay,
+    aggregateDemand, aggregateProviderEvents, chaseLists, chaseMail, clampInt, isoWeek, localHour, reportMail, syncDays, utcDay,
     type ChaseRow, type ImpressionRow, type ProfileEventRow, type SearchRow, type StatsPayload,
 } from '../api/stats';
 import { classifyVisit } from '../src/lib/attribution';
@@ -261,6 +261,50 @@ check('featured: benchmark', wm.text.includes('80%'));
         check('chaseLists keeps oldest first', ids(sorted.uncontacted) === 'n3,n2,n1' && ids(sorted.clinicSilent) === 's3,s2,s1', { u: ids(sorted.uncontacted), s: ids(sorted.clinicSilent) });
     }
     check('chaseMail is null when both lists are empty', chaseMail({ uncontacted: [], clinicSilent: [] }, Date.now()) === null);
+    globalThis.fetch = realFetch;
+}
+
+// ── How many days the daily sync recomputes (GET /api/stats?job=sync) ─────────
+// The cron calls it with no `days`. That must mean two days (yesterday in full,
+// and today so far), not one: with one, every day lost its visits after 10:00 UTC.
+check('sync with no days: 2', syncDays(null) === 2);
+check('sync with an empty days: 2', syncDays('') === 2 && syncDays(' ') === 2);
+check('sync days=7: 7', syncDays('7') === 7);
+check('sync days=0 and days=-3: at least 1', syncDays('0') === 1 && syncDays('-3') === 1);
+check('sync days=100: at most 45', syncDays('100') === 45);
+check('sync days=abc or 2.5: the default', syncDays('abc') === 2 && syncDays('2.5') === 2);
+check('clampInt keeps a value inside the range', clampInt('12', 1, 45, 2) === 12);
+{
+    // Through the cron's own entry point: PostHog and Supabase are stubbed, and the
+    // window PostHog is asked for is read back from the queries.
+    const realFetch = globalThis.fetch;
+    const hog: string[] = [];
+    globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+        const u = String(input);
+        if (u.startsWith('https://posthog.test/api/projects/')) {
+            hog.push((JSON.parse(String(init?.body)) as { query: { query: string } }).query.query);
+            return new Response(JSON.stringify({ results: [] }), { status: 200 });
+        }
+        throw new Error(`unexpected fetch ${u}`);
+    }) as typeof fetch;
+    Object.assign(process.env, {
+        CRON_SECRET: 'test-cron', VITE_SUPABASE_URL: 'https://db.test', SUPABASE_SERVICE_ROLE_KEY: 'test-only',
+        POSTHOG_PERSONAL_API_KEY: 'test-only', POSTHOG_PROJECT_ID: '1', POSTHOG_API_HOST: 'https://posthog.test',
+    });
+    const sync = async (q: string) => {
+        hog.length = 0;
+        let code = 0; let body: Record<string, unknown> = {};
+        const res = { status(c: number) { code = c; return res; }, json(b: unknown) { body = b as Record<string, unknown>; } };
+        await handler({ url: `/api/stats?job=sync${q}`, headers: { authorization: 'Bearer test-cron' } } as never, res as never);
+        return { code, body, windows: hog.map((h) => /timestamp >= toDateTime\('(\d{4}-\d{2}-\d{2}) 00:00:00'/.exec(h)?.[1]) };
+    };
+    const DAY = 86_400_000;
+    const yesterday = utcDay((Date.now() - DAY) / 1000);
+    const cron = await sync('');
+    check('the cron (no days) recomputes from yesterday', cron.code === 200 && cron.body.from === yesterday, cron.body);
+    check('…and asks PostHog from yesterday 00:00 UTC, all three queries', cron.windows.length === 3 && cron.windows.every((d) => d === yesterday), cron.windows);
+    const back = await sync('&days=45');
+    check('a recount with days=45 starts 44 days back', back.body.from === utcDay((Date.now() - 44 * DAY) / 1000), back.body);
     globalThis.fetch = realFetch;
 }
 

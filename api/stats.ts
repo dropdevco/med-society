@@ -74,8 +74,7 @@ export default async function handler(req: Req, res: Res) {
 
     try {
         if (job === 'sync') {
-            const days = clampInt(url.searchParams.get('days'), 1, 45, 2);
-            return res.status(200).json({ ok: true, ...(await syncStats(days)) });
+            return res.status(200).json({ ok: true, ...(await syncStats(syncDays(url.searchParams.get('days')))) });
         }
         if (job === 'reports') {
             const dry = url.searchParams.get('dry') === '1';
@@ -806,7 +805,23 @@ function esc(value: unknown): string {
     return String(value ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
 
-function clampInt(raw: string | null, min: number, max: number, fallback: number): number {
+/**
+ * How many days a sync recomputes: `&days=N` (1 to 45), or 2 when it is absent,
+ * which is how the daily cron calls it. Two days, because the cron runs at 10:00
+ * UTC: today so far, and yesterday in full, including its hours after 10:00.
+ */
+export function syncDays(raw: string | null): number {
+    return clampInt(raw, 1, 45, 2);
+}
+
+/**
+ * A whole number from a query parameter, kept within [min, max]; `fallback` when
+ * it is absent, empty or not a whole number. Absent must not count as 0: before
+ * 20 Dec 2026 `Number(null)` (0) was clamped to `min`, so the cron synced one day
+ * instead of two and every day lost its visits after 10:00 UTC.
+ */
+export function clampInt(raw: string | null, min: number, max: number, fallback: number): number {
+    if (raw === null || raw.trim() === '') return fallback;
     const n = Number(raw);
     return Number.isInteger(n) ? Math.min(max, Math.max(min, n)) : fallback;
 }
