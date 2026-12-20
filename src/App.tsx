@@ -196,7 +196,7 @@ export default function App() {
       <AppRoutes />
       <SiteFooter />
       <SiteFeedback />
-      {/* A clinic's team or doctor is signed out after 15 minutes without activity. */}
+      {/* A clinic's team or doctor is signed out after 75 minutes without activity. */}
       {MESSAGING_ON && <Suspense fallback={null}><IdleSignOut /></Suspense>}
       {/* Local messaging demo only: "Sign in as" an invented person. */}
       {MESSAGING_DEMO && <Suspense fallback={null}><DemoBar /></Suspense>}
