@@ -3,8 +3,8 @@ import { adminConfirm, adminRequests, deleteActivity, listAllActivities, saveAct
 import { Card } from './charts';
 import { Select } from '../form/Select';
 import { confirmDialog } from '../form/confirm';
-import { emailAppointment } from '../../lib/appointmentNotify';
-import { ADMIN_REQUESTS_LIMIT, localDay, requestView, type RequestFilter } from '../../utils/adminRequestView';
+import { APPOINTMENT_REMINDERS_ON, emailAppointment } from '../../lib/appointmentNotify';
+import { ADMIN_REQUESTS_LIMIT, localDay, requestFilters, requestView, type RequestFilter } from '../../utils/adminRequestView';
 
 /**
  * My trips, T4 (migration 0065). The team records the appointment date a
@@ -24,11 +24,11 @@ export function TripRequestsPanel() {
             <div className="adm-tools">
                 <label className="adm-sel">Show
                     <Select value={filter} onChange={(v) => setFilter(v as RequestFilter)}>
-                        <option value="open">Waiting for a date</option><option value="soon">Visits today or tomorrow</option><option value="all">All recent requests</option>
+                        {requestFilters(APPOINTMENT_REMINDERS_ON).map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
                     </Select>
                 </label>
                 <span className="adm-empty">
-                    Set the date only once the clinic has given it. The patient sees it in My trips as confirmed; after saving you are asked whether to e-mail it to them too. The day before a visit, open "Visits today or tomorrow" and send each patient a reminder. The clinic is not told by this.
+                    Set the date only once the clinic has given it. The patient sees it in My trips as confirmed; after saving you are asked whether to e-mail it to them too.{APPOINTMENT_REMINDERS_ON && ' The day before a visit, open "Visits today or tomorrow" and send each patient a reminder.'} The clinic is not told by this.
                 </span>
             </div>
             {error && <p className="adm-err" role="alert">{error}</p>}
@@ -92,8 +92,8 @@ function RequestRow({ r, onSaved }: { r: AdminRequest; onSaved: (notice?: string
         try { onSaved(`Reminder to ${r.patient_name} sent to ${await emailAppointment(r.id, 'reminder')}.`); }
         catch (e) { setProblem((e as Error).message); } finally { setBusy(false); }
     };
-    // Only for a visit still ahead; the server also refuses a day already past on the clinic's clock.
-    const upcoming = Boolean(r.appointment_on && r.appointment_on >= localDay(0) && r.status !== 'closed');
+    // Only while reminders are on, and for a visit still ahead; the server also refuses a day already past on the clinic's clock.
+    const upcoming = APPOINTMENT_REMINDERS_ON && Boolean(r.appointment_on && r.appointment_on >= localDay(0) && r.status !== 'closed');
     const resend = async () => {
         setBusy(true);
         setProblem('');

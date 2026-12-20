@@ -14,6 +14,19 @@ export const ADMIN_REQUESTS_LIMIT = 500;
 export type RequestFilter = 'open' | 'soon' | 'all';
 
 /**
+ * The "Show" choices, in order. "Visits today or tomorrow" exists only for
+ * sending reminders, so it is offered only while they are switched on
+ * (VITE_APPOINTMENT_REMINDERS, src/lib/appointmentNotify.ts).
+ */
+export function requestFilters(remindersOn: boolean): { value: RequestFilter; label: string }[] {
+    return [
+        { value: 'open', label: 'Waiting for a date' },
+        ...(remindersOn ? [{ value: 'soon' as const, label: 'Visits today or tomorrow' }] : []),
+        { value: 'all', label: 'All recent requests' },
+    ];
+}
+
+/**
  * A calendar date (YYYY-MM-DD) `days` from `now` on the browser's clock.
  * Counts calendar days, not 24-hour steps, so a daylight-saving change never
  * skips or repeats a day.

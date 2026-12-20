@@ -16,13 +16,18 @@
  * is saved and nothing a caller typed.
  *
  * Nothing is sent automatically. The admin presses "E-mail the patient" after
- * saving, and confirms. `{ inquiryId, kind: "reminder" }` sends the same
- * details again as a reminder (the admin presses "Send a reminder", best the
- * day before); it is refused with 409 past_date once the day has passed on the
- * clinic's clock, and with 409 closed for a closed request. Both kinds link
- * the region's travel guide (/getting-here), in the e-mail's language.
- * A wrong date is fixed by saving the right one and
- * sending again; the e-mail says to reply if anything is off.
+ * saving, and confirms. A wrong date is fixed by saving the right one and
+ * sending again; the e-mail says to reply if anything is off. Both kinds below
+ * link the region's travel guide (/getting-here), in the e-mail's language.
+ *
+ * ── Reminders (switched off) ─────────────────────────────────────────────────
+ * `{ inquiryId, kind: "reminder" }` sends the same details again as a
+ * reminder (the admin presses "Send a reminder", best the day before). Off
+ * unless APPOINTMENT_REMINDERS=on: until then it is refused with 403
+ * reminders_off (`off: true`) before anything is read or sent. When on, it is
+ * refused with 409 past_date once the day has passed on the clinic's clock,
+ * and with 409 closed for a closed request. Its subject line leaves out the
+ * clinic's name: a subject shows on a locked phone's screen.
  *
  * ── Where it goes, and how ───────────────────────────────────────────────────
  * To the patient's confirmed account e-mail; only when the account has none
@@ -34,6 +39,7 @@
  * ── Env (server-only) ───────────────────────────────────────────────────────
  *   VITE_SUPABASE_URL (or SUPABASE_URL), VITE_SUPABASE_ANON_KEY, SUPABASE_SERVICE_ROLE_KEY
  *   GHL_PIT_MEDSOCIETY, GHL_LOCATION_MEDSOCIETY, PATIENT_EMAIL_FROM   see api/_ghlMail.ts
+ *   APPOINTMENT_REMINDERS=on   allows kind "reminder" (the admin button is VITE_APPOINTMENT_REMINDERS)
  */
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { ghlMailConfig, ghlSendEmail } from './_ghlMail.js';
@@ -44,6 +50,9 @@ type Res = ServerResponse & { status: (code: number) => Res; json: (body: unknow
 const SITE = 'https://medsociety.one';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+
+/** Reminders are sent only when APPOINTMENT_REMINDERS is exactly "on". Read per request, so the self-test can switch it. */
+export const remindersOn = (): boolean => process.env.APPOINTMENT_REMINDERS === 'on';
 
 export interface Appointment {
     patientName: string;
@@ -199,8 +208,9 @@ export function renderAppointmentEmail(a: Appointment, site = SITE, kind: MailKi
     const es = a.language === 'es';
     const reminder = kind === 'reminder';
     const when = formatDay(a.day, a.language) + (a.time ? (es ? `, ${formatTime(a.time, 'es')} h` : ` at ${formatTime(a.time, 'en')}`) : '');
+    // The reminder's subject names no clinic: a subject shows on a locked phone, and a clinic's name says what care someone is getting.
     const subject = reminder
-        ? (es ? `Recordatorio: tu cita en ${a.clinic}, ${when}` : `Reminder: your appointment at ${a.clinic}, ${when}`)
+        ? (es ? `Recordatorio: tu cita, ${when}` : `Reminder: your appointment, ${when}`)
         : (es ? `Tu cita en ${a.clinic}: ${formatDay(a.day, 'es')}` : `Your appointment at ${a.clinic}: ${formatDay(a.day, 'en')}`);
     const profile = a.providerId ? `${site}/providers/${a.providerId}` : null;
     const phone = a.phone?.trim() || '';
@@ -328,6 +338,8 @@ export default async function handler(req: Req, res: Res) {
     const id = String(body.inquiryId ?? '');
     if (!UUID.test(id)) return res.status(400).json({ ok: false, error: 'bad_id' });
     const kind: MailKind = body.kind === 'reminder' ? 'reminder' : 'confirm';
+    // Switched off: refused before the request is read, so nothing is read, written or sent.
+    if (kind === 'reminder' && !remindersOn()) return res.status(403).json({ ok: false, error: 'reminders_off', off: true });
 
     const cols = 'patient_name,contact,contact_kind,language,user_id,provider_id,provider_name,appointment_on,appointment_time,appointment_note,status';
     const rows = await serviceGet<InquiryRecord[]>(c, `/rest/v1/patient_inquiries?select=${cols}&id=eq.${id}&limit=1`);
