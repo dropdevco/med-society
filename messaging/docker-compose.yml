@@ -1,0 +1,21 @@
+# Patient–clinic messaging database, local development only (production is AWS RDS).
+# Separate from the root docker-compose.yml so it needs no .env.local.
+#   bash messaging/db/reset.sh      # start it, apply migrations, load invented data
+# Loopback only. The password is a local throwaway, never used anywhere else.
+name: medsociety-messaging
+
+services:
+  messaging-db:
+    image: postgres:17
+    environment:
+      POSTGRES_PASSWORD: localdev
+      POSTGRES_DB: messaging
+    ports:
+      - "127.0.0.1:54340:5432"
+    volumes:
+      - messaging-db:/var/lib/postgresql/data
+      - ./db:/messaging-db:ro
+    restart: unless-stopped
+
+volumes:
+  messaging-db:

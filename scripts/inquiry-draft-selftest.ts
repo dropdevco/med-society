@@ -24,7 +24,7 @@ const guard = () => {
     },
 };
 
-const { saveDraft, loadDraft, clearDraft, clearUnclaimedDrafts, createDraftAutosave, MAX_DRAFT, UNCLAIMED_TTL_MS } = await import(
+const { saveDraft, loadDraft, clearDraft, clearUnclaimedDrafts, clearOldDrafts, clearAllDrafts, createDraftAutosave, MAX_DRAFT, UNCLAIMED_TTL_MS } = await import(
     '../src/lib/inquiryDraft'
 );
 
@@ -212,6 +212,31 @@ await wait(SETTLE);
 check('after sending, the same words typed again are kept', stored(B) === 'Hello clinic', stored(B));
 clearDraft(A, ANA);
 clearDraft(B, ANA);
+
+// When the site starts, and on signing out (shared computers).
+{
+    store.clear();
+    const now = Date.now();
+    const put = (k: string, ageMs: number) => store.set(k, JSON.stringify({ message: 'x', savedAt: now - ageMs }));
+    put(anonKey(A), UNCLAIMED_TTL_MS + 1000);
+    put(anonKey(B), 1000);
+    put(ownKey(ANA, A), 49 * 60 * 60 * 1000);
+    put(ownKey(ANA, B), 1000);
+    put('ms-inquiry-draft:provider-a', 1000); // the old single-slot form
+    store.set('unrelated', 'kept');
+    clearOldDrafts();
+    check('at start: an unclaimed draft past its time goes, a fresh one stays', !store.has(anonKey(A)) && store.has(anonKey(B)));
+    check("at start: an account's draft past 48 hours goes, a fresh one stays", !store.has(ownKey(ANA, A)) && store.has(ownKey(ANA, B)));
+    check('at start: old single-slot drafts go, other site data stays', !store.has('ms-inquiry-draft:provider-a') && store.get('unrelated') === 'kept');
+    clearAllDrafts();
+    check("signing out takes every draft, the account's own too, and nothing else", [...store.keys()].join() === 'unrelated', [...store.keys()]);
+    blocked = true;
+    clearOldDrafts();
+    clearAllDrafts();
+    blocked = false;
+    check('blocked site data: neither throws', true);
+    store.clear();
+}
 
 console.log(failures ? `\n${failures} check(s) failed` : '\nall inquiry draft checks passed');
 process.exit(failures ? 1 : 0);

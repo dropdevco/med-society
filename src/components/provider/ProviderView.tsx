@@ -2,6 +2,7 @@ import { ProfileBadges } from './OrgBadges';
 import { useEffect, useMemo, useRef } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
+import { licenceCheckedText } from '../../utils/orgBadges';
 import type { Provider } from '../../types/provider';
 import { useGoogleReviews } from '../../hooks/useGoogleReviews';
 import { useStoredReviews } from '../../hooks/useStoredReviews';
@@ -24,7 +25,7 @@ import { FORUMS_LISTED } from '../../lib/forumRoutes';
 import { useOwnerPhotos } from '../../hooks/useOwnerPhotos';
 import {
     IconStar, IconLanguage,
-    IconPromoted, IconVerified, IconReviews,
+    IconPromoted, IconVerified, IconLicence, IconReviews,
     SpecialtyIcon, CountryIcon,
 } from '../icons/Icons';
 import { placeLabel } from '../../utils/place';
@@ -124,9 +125,15 @@ export function ProviderView({ provider, titleId, focusTitle = false }: {
     const inquiry = (
         <div data-section="inquiry">
             <ReplyTime providerId={provider.id} />
-            <InquiryForm provider={provider} doctors={isClinic ? team.practitioners : undefined} />
+            <InquiryForm
+                provider={provider}
+                doctors={isClinic ? team.practitioners : undefined}
+                clinics={isClinic ? undefined : team.clinics}
+            />
         </div>
     );
+    // The badge with its evidence: who checked, where and when (ADR 0005).
+    const checkedOn = provider.verified ? licenceCheckedText(provider.licenceCheckedOn, i18n.language, t) : null;
     // One list, latest first, whatever the rating and wherever it came from: a
     // sample picked by stars would flatter the clinic, and the visitor wants
     // reviews, not a tour of our sources.
@@ -152,7 +159,7 @@ export function ProviderView({ provider, titleId, focusTitle = false }: {
                     {provider.verified ? (
                         <Badge icon={<IconVerified size={11} weight={2} />} label={t('drawer.verified')} bg="var(--gold-dim)" fg="var(--gold)" />
                     ) : provider.licensed ? (
-                        <Badge icon={<IconVerified size={11} weight={2} />} label={t('drawer.licensed')} bg="var(--surface)" fg="var(--gray-400)" />
+                        <Badge icon={<IconLicence size={11} weight={2} />} label={t('drawer.licensed')} bg="var(--surface)" fg="var(--gray-400)" />
                     ) : null}
                     <Badge
                         icon={<CountryIcon country={provider.country} size={11} weight={2} />}
@@ -186,6 +193,11 @@ export function ProviderView({ provider, titleId, focusTitle = false }: {
                         <p style={{ fontSize: '0.95rem', color: 'var(--gray-400)', marginTop: '0.35rem', lineHeight: 1.5 }}>
                             {subtitle}
                         </p>
+                        {checkedOn && (
+                            <p data-licence-checked style={{ fontSize: '0.85rem', color: 'var(--gold)', marginTop: '0.35rem', lineHeight: 1.5 }}>
+                                {checkedOn}
+                            </p>
+                        )}
                     </div>
                 </div>
 
