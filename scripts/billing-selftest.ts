@@ -1,7 +1,7 @@
 /**
  * Checks for api/billing.ts: the GHL webhook edge. Payload parsing, phone and
  * email normalisation, tag computation, auth, and the whole POST path with
- * `fetch` stubbed, so nothing reaches Supabase, GHL or Resend.
+ * `fetch` stubbed, so nothing reaches Supabase or GHL (every e-mail goes through GHL).
  *
  * The matching and plan arithmetic live in Postgres (0029_plan_billing.sql) and
  * are not covered here.
@@ -16,9 +16,8 @@ process.env.GHL_PIT_MEDSOCIETY = 'pit';
 process.env.GHL_PIT_READONLY = 'pit-read';
 process.env.BILLING_WEBHOOK_SECRET = 'hook-secret';
 process.env.CRON_SECRET = 'cron-secret';
-process.env.RESEND_API_KEY = 'resend-key';
-process.env.LEAD_NOTIFY_FROM = 'MedSociety <hi@example.com>';
-process.env.LEAD_NOTIFY_TO = 'team@example.com';
+process.env.EMAIL_FROM = 'MedSociety <hi@example.com>';
+process.env.TEAM_NOTIFY_TO = 'team@example.com';
 process.env.STRIPE_SECRET_KEY = 'sk_test_abc123';
 
 let failures = 0;
@@ -106,7 +105,7 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     if (url.includes('/tags') && init?.method === 'POST') return json(ghlTagStatus, {});
     if (url.includes('/tags') && init?.method === 'DELETE') return json(200, {});
     if (url.includes('/notes')) return json(200, {});
-    if (url.includes('api.resend.com')) return json(200, {});
+    if (url.includes('/conversations/messages')) return json(200, { messageId: 'm1' });
     return json(404, {});
 }) as typeof fetch;
 
@@ -251,7 +250,7 @@ async function main() {
     check('unmatched: flagged on the GHL contact and the team is emailed',
         r.code === 200 && r.body.outcome === 'unmatched'
         && calls.some((c) => c.url.includes('/contacts/c1/tags') && JSON.stringify(c.body).includes('medsociety-payment-unmatched'))
-        && calls.some((c) => c.url.includes('api.resend.com')), calls.map((c) => c.method + ' ' + c.url));
+        && calls.some((c) => c.url.includes('/conversations/messages')), calls.map((c) => c.method + ' ' + c.url));
 
     reset();
     pendingRows = [{ id: 'sub-1', provider_id: 'p-1', provider_name: 'Clinica Uno', plan: 'promoted', market: 'mx', status: 'active',
@@ -310,7 +309,7 @@ async function main() {
     r = await run({ body: { event: 'tag_added', contact_id: 'c1' } });
     const read = calls.find((c) => c.url.includes('/payments/transactions'));
     const applied = calls.find((c) => c.url.includes('/rpc/apply_billing_event'));
-    const mail = calls.find((c) => c.url.includes('api.resend.com'));
+    const mail = calls.find((c) => c.url.includes('/conversations/messages'));
     check('ping: reads that contact\'s payments from GHL, applies them, tags, and emails the team',
         r.code === 200 && r.body.mode === 'sync' && r.body.applied === 1 && r.body.ghl_synced === 1
         && Boolean(read?.url.includes('contactId=c1'))
@@ -352,13 +351,13 @@ async function main() {
     applyReply = { outcome: 'duplicate' };
     r = await run({ body: { event: 'tag_added', contact_id: 'c1' } });
     check('ping: a charge already recorded is a no-op and sends no email',
-        r.code === 200 && r.body.applied === 0 && r.body.already === 1 && !calls.some((c) => c.url.includes('api.resend.com')), r);
+        r.code === 200 && r.body.applied === 0 && r.body.already === 1 && !calls.some((c) => c.url.includes('/conversations/messages')), r);
 
     reset();
     pendingRows = [pendingRow];
     r = await run({ body: good });
     check('webhook payment: the team is told the plan switched on',
-        r.code === 200 && JSON.stringify(calls.find((c) => c.url.includes('api.resend.com'))?.body).includes('plan activated for Clinica Uno'), calls.map((c) => c.url));
+        r.code === 200 && JSON.stringify(calls.find((c) => c.url.includes('/conversations/messages'))?.body).includes('plan activated for Clinica Uno'), calls.map((c) => c.url));
 
     // ── cron ────────────────────────────────────────────────────────────────
     reset();
@@ -388,7 +387,7 @@ async function main() {
     applyReply = { outcome: 'unmatched', detail: 'no listing matches the payer email or phone' };
     r = await run({ method: 'GET', url: '/api/billing?job=sync', headers: { authorization: 'Bearer cron-secret' } });
     check('cron: a polled payment nobody can be matched to emails the team once',
-        (r.body.poll as { unmatched: number }).unmatched === 1 && calls.filter((c) => c.url.includes('api.resend.com')).length === 1, r);
+        (r.body.poll as { unmatched: number }).unmatched === 1 && calls.filter((c) => c.url.includes('/conversations/messages')).length === 1, r);
 
     // ── Featured → website ──────────────────────────────────────────────────
     check('subdomain: accents, ampersand, punctuation', siteSubdomain('Clínica Dental & Más, S.A.') === 'clinica-dental-and-mas-s-a', siteSubdomain('Clínica Dental & Más, S.A.'));
@@ -578,11 +577,11 @@ async function main() {
     stripeEvents = { evt_test_1: evt('invoice.paid', { id: 'in_1', subscription: 'sub_1', amount_paid: 4900, currency: 'usd', customer_email: 'x@y.com' }) };
     applyReply = { outcome: 'unmatched', detail: 'no listing' };
     r = await run({ url: '/api/billing?job=stripe', headers: {}, body: { id: 'evt_test_1' } });
-    check('webhook: an unmatched payment alerts the team', r.code === 200 && calls.some((c) => c.url.includes('api.resend.com')), r);
+    check('webhook: an unmatched payment alerts the team', r.code === 200 && calls.some((c) => c.url.includes('/conversations/messages')), r);
     stripeEvents = { evt_test_3: evt('invoice.payment_failed', { id: 'in_6', subscription: 'sub_1' }) };
     calls = [];
     r = await run({ url: '/api/billing?job=stripe', headers: {}, body: { id: 'evt_test_3' } });
-    check('webhook: an unmatched failure or cancel does not alert (only payments do)', r.code === 200 && !calls.some((c) => c.url.includes('api.resend.com')), r);
+    check('webhook: an unmatched failure or cancel does not alert (only payments do)', r.code === 200 && !calls.some((c) => c.url.includes('/conversations/messages')), r);
 
     reset();
     delete process.env.STRIPE_SECRET_KEY;

@@ -2,7 +2,7 @@
 
 Status: Accepted as revised by 0007 (Carlos, Nov 2026) · Owner: Emilio · Built in migrations 0042 and 0043
 
-> **Revised by [0007](0007-people-and-person-badges.md):** affiliations attach to a doctor, not a listing. `provider_affiliations` below became `doctors`, `doctor_cedulas`, `doctor_source_ids`, `doctor_listings` and `doctor_affiliations`; the source of truth is `supabase/migrations/0035_doctors_sources_badges.sql`. The run-ID rules here are unchanged.
+> **Revised by [0007](0007-people-and-person-badges.md):** affiliations attach to a doctor, not a listing. `provider_affiliations` below became `doctors`, `doctor_cedulas`, `doctor_source_ids`, `doctor_listings` and `doctor_affiliations`; the source of truth is `supabase/migrations/0042_doctor_identity.sql` (the four doctor tables) and `supabase/migrations/0043_sources_and_badges.sql` (`doctor_affiliations`). That file was first drafted as `0035_doctors_sources_badges.sql`, then renumbered and split ([0009](0009-identity-review-outcome.md)). The run-ID rules here are unchanged.
 
 ## Context
 

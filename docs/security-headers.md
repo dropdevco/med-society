@@ -9,19 +9,19 @@ for every visitor. Read this before changing it.
 
 ## Two things that will break the site
 
-**1. The inline-script hashes are load-bearing.**
+**1. The inline-script hash is load-bearing.**
 
-`index.html` has two inline scripts: the theme bootstrap (reads `localStorage`
-and sets `data-theme` before paint, so there is no flash of the wrong theme)
-and the Microsoft Clarity loader. Both are allowed by SHA-256 hash rather than
+`index.html` has one inline script: the theme bootstrap (reads `localStorage`
+and sets `data-theme` before paint, so there is no flash of the wrong theme).
+(There was a second, the Microsoft Clarity loader; it was removed with
+Contentsquare on 7 Dec 2026, see "No screen recording" below.) It is allowed by SHA-256 hash rather than
 `'unsafe-inline'`, which is what keeps `script-src` meaningful.
 
-A hash covers the script body **byte for byte**. Editing either script — even
+A hash covers the script body **byte for byte**. Editing the script — even
 reindenting it — invalidates the hash and the script stops executing: the theme
-flashes, or Clarity silently stops recording. Nothing in the build warns about
-this.
+flashes. Nothing in the build warns about this.
 
-After touching either inline script, rebuild and recompute:
+After touching the inline script (or adding another), rebuild and recompute:
 
 ```bash
 node -e '
@@ -50,19 +50,18 @@ npm run build
 # scripts/csp-preview.mjs serves dist/ with the headers from vercel.json
 ```
 
-Testing this way caught two breakages that would otherwise have reached
+Testing this way caught a breakage that would otherwise have reached
 production: the contact form's `form_embed.js` (the GHL embed loads a script,
-not just an iframe) and Clarity's pixel, which lives on a different subdomain
-from its loader.
+not just an iframe).
 
 ## What the policy allows, and why
 
 | Directive | Why these origins |
 |---|---|
-| `script-src` | Two inline hashes; Google Maps; Clarity; Contentsquare; `links.mylayerone.com` for the GHL contact-form embed |
+| `script-src` | One inline hash (the theme bootstrap); Google Maps; `links.mylayerone.com` for the GHL contact-form embed |
 | `style-src` | Keeps `'unsafe-inline'` — Google Maps injects `<style>` blocks. A known accepted gap, not an oversight |
-| `img-src` | Google (maps tiles, place photos via `lh3`), the two S3 buckets, Supabase storage, Clarity and Contentsquare beacons; `data:` and `blob:` for generated images |
-| `connect-src` | Supabase over HTTPS and WSS; Maps; Clarity; Contentsquare. PostHog needs **no** entry — `api_host` is `/ingest` in production, which is same-origin through the rewrites in `vercel.json` |
+| `img-src` | Google (maps tiles, place photos via `lh3`), the two S3 buckets, Supabase storage; `data:` and `blob:` for generated images |
+| `connect-src` | Supabase over HTTPS and WSS; Maps; the messaging API at `https://messaging-api.medsociety.one` (its own address on AWS, ADR 0023; change both if the address changes). PostHog needs **no** entry — `api_host` is `/ingest` in production, which is same-origin through the rewrites in `vercel.json` |
 | `frame-src` | The GHL form, YouTube, Google |
 | `frame-ancestors 'none'` | Nothing should embed this site. Paired with `X-Frame-Options: DENY` for older clients |
 
@@ -74,22 +73,17 @@ search, and the usual deny-everything baseline would break it.
 recommends it: `index.html` has intentional `dns-prefetch` hints for S3,
 Supabase and Google Fonts, and disabling prefetch would undo that.
 
-## Deliberately blocked: `c.bing.com`
+## No screen recording
 
-Microsoft Clarity tries to load `https://c.bing.com/c.gif?ctsa=mr&CtsSyncId=…`,
-which is an **advertising-identifier sync** between Clarity and Bing, not part
-of Clarity's analytics. It is blocked, and that is the intended behaviour:
+Contentsquare and Microsoft Clarity were removed on 7 Dec 2026: both record what
+is on screen, and the site now shows patient–clinic conversations and patient
+summaries ([ADR 0017](adr/0017-messaging-own-database.md)). The policy no longer
+allows either origin, so adding one back means changing `index.html` **and**
+`vercel.json`, which is the point: it should be a deliberate decision.
 
-- Clarity's session recording and heatmaps work fine without it (verified —
-  `window.clarity` loads and records with this blocked).
-- What it stops is Microsoft correlating this site's visitors with Bing ad
-  profiles. On a healthcare marketplace that is a privacy exposure we do not
-  need, and one a privacy review would reasonably ask about.
-
-So the console will show one blocked-image CSP error on every page load. **That
-is expected. Do not "fix" it by adding `c.bing.com` to `img-src`.** If the
-decision is ever revisited, it should be a deliberate privacy call, not a
-console-cleanup.
+PostHog stays, with session recording off, and sends nothing from the messaging
+pages (`src/lib/analyticsPrivacy.ts`). `npx tsx scripts/analytics-privacy-selftest.ts`
+fails if a recorder is back in the page or the policy, or if that guard is unwired.
 
 ## Not yet exercised under enforcement
 
@@ -110,6 +104,6 @@ gaps from users rather than from telemetry.
 ## Related
 
 `docs/privacy-policy-analytics-brief.md` covers what the policy needs to say
-about analytics. Note that it describes **PostHog only**, while the site also
-runs Microsoft Clarity and Contentsquare — both of which do session recording.
-Those two are unnamed processors in that brief and probably need adding.
+about analytics. It describes **PostHog only**, which is now accurate:
+Microsoft Clarity and Contentsquare, which both did session recording, were
+removed on 7 Dec 2026.
