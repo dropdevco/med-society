@@ -18,7 +18,7 @@ import {
 } from '../../lib/messaging';
 import { NO_CAPTURE } from '../../lib/analyticsPrivacy';
 import { ensureConsent } from '../messages/consent';
-import { InquiryStatusNote } from './InquiryStatusNote';
+import { INQUIRY_STATUS_ON, InquiryStatusNote } from './InquiryStatusNote';
 
 const MAX_MESSAGE = 1000;
 /** The character count only appears when the limit is in sight; until then it is noise. */
@@ -471,8 +471,8 @@ export function InquiryForm({ provider, onSent, doctors = [], clinics = [] }: {
                 </div>
             </div>
 
-            {/* Already asked this listing (messaging off): where that question stands. */}
-            {!messaging && sessionUser && <InquiryStatusNote providerId={provider.id} userId={sessionUser.id} />}
+            {/* Already asked this listing (messaging off): where that question stands. Off unless VITE_INQUIRY_STATUS=on. */}
+            {INQUIRY_STATUS_ON && !messaging && sessionUser && <InquiryStatusNote providerId={provider.id} userId={sessionUser.id} />}
 
             {/* Back from creating an account, with the message still here. */}
             {user && restored && (

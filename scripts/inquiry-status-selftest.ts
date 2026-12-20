@@ -8,7 +8,18 @@
 // "Sent on" is shown in the browser's own time zone; pin one so the dates below hold anywhere.
 process.env.TZ = 'UTC';
 import { readFileSync } from 'node:fs';
-import { inquiryNote, langOf, latestFor, noteText, stageOf, LATE_MS, RECENT_MS, type InquiryRow } from '../src/utils/inquiryStatus';
+import { inquiryNote as note, langOf, latestFor, stageOf, LATE_MS, RECENT_MS, type InquiryRow, type Lang, type Say } from '../src/utils/inquiryStatus';
+
+// The words come from the site's own locale files, read the way i18next fills {{name}}.
+type Tree = { [k: string]: string | Tree };
+const locale = (lang: Lang) => JSON.parse(readFileSync(new URL(`../src/i18n/locales/${lang}.json`, import.meta.url), 'utf8')) as Tree;
+const STATUS = { en: (locale('en').inquiry as Tree).status as Tree, es: (locale('es').inquiry as Tree).status as Tree };
+const sayIn = (lang: Lang): Say => (key, vars = {}) => {
+    const raw = STATUS[lang][key];
+    if (typeof raw !== 'string') throw new Error(`missing inquiry.status.${key} (${lang})`);
+    return raw.replace(/\{\{(\w+)\}\}/g, (_, v: string) => vars[v] ?? `{{${v}}}`);
+};
+const inquiryNote = (rows: readonly InquiryRow[], providerId: string, now: number, lang: Lang) => note(rows, providerId, now, lang, sayIn(lang));
 
 let failed = 0;
 let passed = 0;
@@ -61,14 +72,14 @@ check('closed 30 h → not late, no Contact', late({ status: 'closed', created_a
 // Text
 const en = inquiryNote([row({ status: 'contacted' })], P, NOW, 'en')!;
 const es = inquiryNote([row({ status: 'contacted' })], P, NOW, 'es')!;
-check('EN says when it was sent', /^You sent this clinic a question on Dec 20\.$/.test(en.lines[0]!), en.lines[0]);
-check('ES says when it was sent', /^Enviaste una pregunta a esta clínica el 20 dic\.?\.$/.test(es.lines[0]!), es.lines[0]);
+check('EN says when it was sent', /^You sent this listing a question on Dec 20\.$/.test(en.lines[0]!), en.lines[0]);
+check('ES says when it was sent', /^Enviaste una pregunta a este perfil el 20 dic\.?\.$/.test(es.lines[0]!), es.lines[0]);
 check('waiting and contacted say not to send it again',
     /No need to send it again/.test(en.lines[1]!) && /No hace falta enviarla de nuevo/.test(es.lines[1]!));
 const appt = inquiryNote([row({ appointment_on: '2027-01-05', appointment_time: '09:30:00' })], P, NOW, 'en')!;
-check('appointment: date as a calendar date and time without seconds', appt.lines[1] === 'The clinic gave you an appointment on Jan 5 at 09:30.', appt.lines[1]);
+check('appointment: date as a calendar date and time without seconds', appt.lines[1] === 'You have an appointment on Jan 5 at 09:30.', appt.lines[1]);
 const apptEs = inquiryNote([row({ appointment_on: '2027-01-05', appointment_time: null })], P, NOW, 'es')!;
-check('appointment with no time leaves the time out (ES)', apptEs.lines[1] === 'La clínica te dio una cita el 5 ene.', apptEs.lines[1]);
+check('appointment with no time leaves the time out (ES)', apptEs.lines[1] === 'Tienes una cita el 5 ene.', apptEs.lines[1]);
 const answered = inquiryNote([row({ status: 'replied' })], P, NOW, 'en')!;
 check('answered promises only what the form promised (we get back to you)', /get back to you/.test(answered.lines[1]!));
 const lateEn = late({ created_at: at(NOW - 25 * H) });
@@ -80,7 +91,14 @@ for (const o of [{}, { status: 'contacted' }, { status: 'replied' }, { status: '
     const b = inquiryNote([row(o)], P, NOW, 'es')!;
     check(`EN/ES same shape ${JSON.stringify(o)}`, a.lines.length === b.lines.length && a.stage === b.stage && a.contact === b.contact && a.lines.every((l, i) => l !== b.lines[i]));
 }
-check('title and link in both languages', noteText('en').title !== noteText('es').title && noteText('es').contactLink === 'Contáctanos');
+check('title and link in both languages', STATUS.en.title !== STATUS.es.title && STATUS.es.contactLink === 'Contáctanos');
+check('EN and ES have the same keys', JSON.stringify(Object.keys(STATUS.en).sort()) === JSON.stringify(Object.keys(STATUS.es).sort()), [Object.keys(STATUS.en), Object.keys(STATUS.es)]);
+// The listing may be a single doctor: the note never says "clinic".
+for (const lang of ['en', 'es'] as const) {
+    for (const [k, v] of Object.entries(STATUS[lang])) check(`${lang} ${k} does not say "clinic"`, typeof v === 'string' && !/cl[ií]nica?\b/i.test(v), v);
+}
+check('no {{…}} left unfilled', [{}, { status: 'replied' }, { appointment_on: '2027-01-05', appointment_time: '10:00' }, { created_at: at(NOW - 26 * H) }]
+    .every((o) => (['en', 'es'] as const).every((l) => inquiryNote([row(o)], P, NOW, l)!.lines.every((x) => !x.includes('{{')))));
 check('language: es-MX → es, en-US → en, missing → en', langOf('es-MX') === 'es' && langOf('en-US') === 'en' && langOf(undefined) === 'en');
 
 // Never the message, the contact or the answer: the note only knows these fields.
@@ -90,8 +108,12 @@ check('the note reads no message, contact or clinic reply', !/\b(message|clinic_
 // Wiring: the form shows it with messaging off and a signed-in account; the reader uses the own-rows RPC.
 const form = readFileSync(new URL('../src/components/provider/InquiryForm.tsx', import.meta.url), 'utf8');
 const comp = readFileSync(new URL('../src/components/provider/InquiryStatusNote.tsx', import.meta.url), 'utf8');
-check('InquiryForm renders the note only with messaging off and a session',
-    /\{!messaging && sessionUser && <InquiryStatusNote providerId=\{provider\.id\} userId=\{sessionUser\.id\} \/>\}/.test(form));
+check('InquiryForm renders the note only with the flag on, messaging off and a session',
+    /\{INQUIRY_STATUS_ON && !messaging && sessionUser && <InquiryStatusNote providerId=\{provider\.id\} userId=\{sessionUser\.id\} \/>\}/.test(form));
+check('the flag is on only when VITE_INQUIRY_STATUS is exactly "on"', /export const INQUIRY_STATUS_ON = import\.meta\.env\.VITE_INQUIRY_STATUS === 'on';/.test(comp));
+check('the flag is the only way in: InquiryStatusNote is rendered nowhere else',
+    (form.match(/<InquiryStatusNote\b/g) ?? []).length === 1);
+check('the note takes its words from inquiry.status', /t\(`inquiry\.status\.\$\{k\}`, v\)/.test(comp) && !/\b(sent|waiting):\s*['"(]/.test(util));
 check('the note reads my_patient_inquiries()', /rpc\('my_patient_inquiries'\)/.test(comp));
 check('rows read for another account are not shown', /rows\.key !== key/.test(comp));
 check('a failed read shows nothing (both paths)', /r\.error \? \[\]/.test(comp) && /\(\) => \{ if \(live\) setRows\(\{ key, rows: \[\], at: 0 \}\); \}/.test(comp));

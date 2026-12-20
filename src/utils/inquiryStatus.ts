@@ -1,5 +1,5 @@
 /**
- * "Your question to this clinic": where a patient's last question to a listing
+ * "Your question to this listing": where a patient's last question to a listing
  * stands, for the message box on its profile (InquiryForm, messaging off).
  *
  * Reads only what my_patient_inquiries() (migrations 0063, 0065) returns for the
@@ -8,8 +8,12 @@
  * the ones the team records in Admin → Inquiries (0072): new → contacted →
  * replied → closed, plus the appointment date from Trip requests (0065).
  *
- * Strings live here in both languages, like the other load and status notes
- * in src/utils, so the note ships EN and ES together.
+ * The words are in src/i18n/locales/{en,es}.json under inquiry.status; the
+ * caller passes a `say` that reads them (i18next's t in the page, the JSON
+ * files in scripts/inquiry-status-selftest.ts). "This listing", not "this
+ * clinic": the listing may be a single doctor.
+ *
+ * Shown only with VITE_INQUIRY_STATUS=on (InquiryStatusNote.tsx).
  */
 
 export interface InquiryRow {
@@ -75,45 +79,23 @@ function day(iso: string, lang: Lang, dateOnly: boolean): string {
     return new Intl.DateTimeFormat(LOCALE[lang], { month: 'short', day: 'numeric', ...(dateOnly ? { timeZone: 'UTC' } : {}) }).format(d);
 }
 
-const T = {
-    en: {
-        sent: (d: string) => `You sent this clinic a question on ${d}.`,
-        waiting: 'Our team will pass it on to the clinic. No need to send it again.',
-        contacted: 'Our team has passed it on to the clinic and is waiting for their answer. No need to send it again.',
-        answered: "The clinic has answered. Our team will get back to you at the e-mail or phone you gave.",
-        appointment: (d: string, t: string) => `The clinic gave you an appointment on ${d}${t ? ` at ${t}` : ''}.`,
-        closed: 'This question is closed. You can write a new one below.',
-        late: "It's been more than a day. If you haven't heard from us, write to us and we'll follow up.",
-        contactLink: 'Contact us',
-        title: 'Your question to this clinic',
-    },
-    es: {
-        sent: (d: string) => `Enviaste una pregunta a esta clínica el ${d}.`,
-        waiting: 'Nuestro equipo se la hará llegar a la clínica. No hace falta enviarla de nuevo.',
-        contacted: 'Nuestro equipo ya se la hizo llegar a la clínica y espera su respuesta. No hace falta enviarla de nuevo.',
-        answered: 'La clínica ya respondió. Nuestro equipo te contactará al correo o teléfono que nos diste.',
-        appointment: (d: string, t: string) => `La clínica te dio una cita el ${d}${t ? ` a las ${t}` : ''}.`,
-        closed: 'Esta pregunta está cerrada. Puedes escribir una nueva abajo.',
-        late: 'Ya pasó más de un día. Si no has sabido de nosotros, escríbenos y le daremos seguimiento.',
-        contactLink: 'Contáctanos',
-        title: 'Tu pregunta a esta clínica',
-    },
-} as const;
-
-export const noteText = (lang: Lang) => ({ title: T[lang].title, contactLink: T[lang].contactLink });
+/** Reads inquiry.status.<key> in the page's language, filling {{date}} and {{time}}. */
+export type Say = (key: string, vars?: Record<string, string>) => string;
 
 export const langOf = (language: string | undefined): Lang => (language?.startsWith('es') ? 'es' : 'en');
 
 /** The note for this listing, or null when the account has no recent question to it. */
-export function inquiryNote(rows: readonly InquiryRow[], providerId: string, now: number, lang: Lang): InquiryNote | null {
+export function inquiryNote(rows: readonly InquiryRow[], providerId: string, now: number, lang: Lang, say: Say): InquiryNote | null {
     const r = latestFor(rows, providerId, now);
     if (!r) return null;
-    const s = T[lang];
     const stage = stageOf(r);
     const late = (stage === 'waiting' || stage === 'contacted') && now - (time(r.created_at) ?? now) > LATE_MS;
-    const lines = [s.sent(day(r.created_at, lang, false))];
-    if (stage === 'appointment') lines.push(s.appointment(day(r.appointment_on!, lang, true), (r.appointment_time ?? '').slice(0, 5)));
-    else lines.push(s[stage]);
-    if (late) lines.push(s.late);
+    const lines = [say('sent', { date: day(r.created_at, lang, false) })];
+    if (stage === 'appointment') {
+        const date = day(r.appointment_on!, lang, true);
+        const t = (r.appointment_time ?? '').slice(0, 5);
+        lines.push(t ? say('appointmentAt', { date, time: t }) : say('appointment', { date }));
+    } else lines.push(say(stage));
+    if (late) lines.push(say('late'));
     return { id: r.id, stage, late, lines, contact: late };
 }
