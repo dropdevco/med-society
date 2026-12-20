@@ -45,10 +45,12 @@ export function DashboardPage() {
     const location = useLocation();
     const [params] = useSearchParams();
     // The pricing page sends `?tab=plan&buy=<plan>`; the payment page sends the
-    // customer back to `?tab=plan&paid=<plan>`. Read once, at mount.
+    // customer back to `?tab=plan&paid=<plan>`; the claim-approved e-mail links
+    // to `?tab=profile` and `?tab=photos`. Read once, at mount.
     const [tab, setTab] = useState<Tab>(() => {
         const wanted = params.get('tab');
-        return wanted === 'plan' || wanted === 'insights' || wanted === 'website' || wanted === 'team' ? wanted : 'overview';
+        return wanted === 'plan' || wanted === 'insights' || wanted === 'website' || wanted === 'team'
+            || wanted === 'profile' || wanted === 'photos' ? wanted : 'overview';
     });
     const planParam = (key: string): PlanKey | null => {
         const v = params.get(key);

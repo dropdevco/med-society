@@ -6,6 +6,8 @@ Orientation for AI coding agents (and a quick map for people). The full engineer
 
 MedSociety (medsociety.one): a bilingual (EN/ES) directory and lead marketplace for cross-border medical care in two regions, El Paso–Ciudad Juárez (`elpaso-juarez`) and San Diego–Tijuana (`sandiego-tijuana`). React 19 + Vite + TypeScript, Supabase (Postgres, RLS, Auth, Storage), Vercel serverless functions in `api/`.
 
+**Doctors are Mexican, for now.** Patients come from the US; the doctors we work with are on the Mexican side (Juárez, Tijuana). No US doctors are used for now (decided 17 Dec 2026): build doctor-side work (claims, verification, onboarding, outreach, badges) for Mexican doctors only. The database still holds US listings; leave them in place unless someone asks.
+
 ## Where things are
 
 | Path | What |
@@ -29,12 +31,14 @@ MedSociety (medsociety.one): a bilingual (EN/ES) directory and lead marketplace 
 | `docs/add-doctor-claude.md` | The same by telling Claude: per-admin keys, `/mcp/admin`, limits |
 | `docs/licence-checks.md` | The Verified badge: how a licence is checked, when the badge shows, going live |
 | `docs/hotels.md` | Hotels near the clinics: the Google Places finder, curation, where they show |
+| `docs/email.md` | Every e-mail the site sends: GHL only, one team address, who triggers what, rate limit, how to check |
 | `docs/open-questions.md` | Decisions and checks waiting on someone. Add to it whenever work raises a question that is not answered right away |
 | `docs/wallet-passes.md` | What it takes to add a reservation to Apple, Google or Samsung Wallet (researched, not built) |
 | `docs/travel-booking.md` | Hotels and flights: affiliate sign-ups, what we can do now, and what it takes to let people book from our site |
 
 ## Hard rules
 
+- **E-mail goes through GoHighLevel only** (`api/_ghlMail.ts`); never Resend or any other sender. Team alerts go to `TEAM_NOTIFY_TO`. `npx tsx scripts/email-selftest.ts` checks it. See [`docs/email.md`](docs/email.md).
 - **Contact data never comes from bulk reads.** Provider e-mail, phone, website and socials are revoked from the anon key (migration 0032); read one provider through `provider_public(p_id)` or `src/lib/providerRead.ts`. Never `select *` for contact fields.
 - **Message and summary text stays in the messaging database.** Never in Supabase, GHL, PostHog, logs, e-mail or the audit log, and no screen-recording script on the site; alerts say only that something is waiting ([ADR 0017](docs/adr/0017-messaging-own-database.md)). Who may read what is enforced in that database ([ADR 0020](docs/adr/0020-messaging-one-conversation.md), [ADR 0022](docs/adr/0022-messaging-every-doctor-every-patient.md)): one conversation per patient and clinic, read by the clinic team and every doctor at the clinic (the care team says who is on the patient, not who reads); the patient never sees a team note, and a doctor who leaves the clinic reads nothing there. Demo data is invented; never use real patients.
 - **Secrets stay out.** `SUPABASE_SERVICE_ROLE_KEY` and anything without a `VITE_` prefix never reach client code or this public repository. Never print a secret's value.
@@ -57,12 +61,16 @@ MedSociety (medsociety.one): a bilingual (EN/ES) directory and lead marketplace 
 npm run dev                  # Vite on port 5174
 npm run build                # tsc -b && vite build
 npm run lint                 # has known errors, see HANDOFF.md section 10
+npx tsx scripts/lint-ratchet.ts      # fails if any file gains a lint error vs scripts/lint-baseline.json; `--write` lowers the baseline after a fix or a pure rename
 npx tsx scripts/run-selftests.ts   # every self-test in one go; CI runs this plus `npx tsc -b` on every pull request
 npm run sources:selftest     # source pipeline checks, no network
 npm run badges:selftest      # organization badges: links, card layout, API, both languages
 npm run add-doctor-connector:selftest   # add a doctor by telling Claude, no network
 bash supabase/tests/add-doctor-connector/run.sh  # its migration in a throwaway Postgres (Docker)
 npx tsx scripts/bookings-selftest.ts   # reservations: record rules, e-mail, calendar file, no network
+npx tsx scripts/claim-auto-selftest.ts # claim auto-approval rules (ADR 0024) and the approval e-mail, no network
+bash supabase/tests/claim-auto/run.sh  # claim auto-approval migration (0081) in a throwaway Postgres
+bash supabase/tests/claim-flow/run.sh  # a whole claim through the real functions (0047-0049, 0081, 0086; with and without 0085) in a throwaway Postgres
 npx tsx scripts/trips-selftest.ts      # My trips: placing bookings in trips, the timeline, no network
 bash supabase/tests/licence-checks/run.sh  # licence checks and the Verified badge (0086, 0087) in a throwaway Postgres
 bash supabase/tests/trips/run.sh       # trips migration (0062) in a throwaway Postgres
