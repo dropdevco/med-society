@@ -5,8 +5,9 @@
  * decision 2026-12-14: symptoms and procedures stay out of e-mail).
  *
  * Runs the real POST /api/forum-notify {kind:'reply'} handler with fetch
- * stubbed (Supabase REST and Resend), so nothing touches the network and no
- * real key is needed.
+ * stubbed (Supabase REST and GoHighLevel, which sends every e-mail since PR 155),
+ * so nothing touches the network and no real key is needed. GoHighLevel sends
+ * the html part only, with no headers of our own, so the checks read the html.
  *
  *   npx tsx scripts/forum-notify-selftest.ts
  */
@@ -14,8 +15,7 @@ import { Readable } from 'node:stream';
 
 process.env.SUPABASE_URL = 'https://sb.test';
 process.env.SUPABASE_SERVICE_ROLE_KEY = 'service-test';
-process.env.RESEND_API_KEY = 'resend-test';
-process.env.FORUM_NOTIFY_FROM = 'MedSociety <hello@example.test>';
+process.env.GHL_PIT_MEDSOCIETY = 'ghl-test';
 process.env.PUBLIC_SITE_URL = 'https://medsociety.one';
 
 const { default: handler, renderAnswerMail } = await import('../api/forum-notify');
@@ -32,9 +32,9 @@ const QUESTION = 'Bulto en el pecho después de mi implante de mama';
 const QUESTION_BODY = 'Me hice un aumento hace 3 semanas y tengo dolor e inflamación.';
 const ANSWER = 'Una inflamación así a las 3 semanas puede ser un seroma; necesita ultrasonido.';
 
-type Sent = { to: string[]; subject: string; html: string; text: string; headers: Record<string, string> };
+type Sent = { to: string[]; subject: string; html: string };
 
-/** One reply notification through the real handler; returns what Resend was asked to send. */
+/** One reply notification through the real handler; returns what GoHighLevel was asked to send. */
 async function runReply(lang: 'en' | 'es' | null): Promise<{ status: number; body: unknown; sent: Sent[] }> {
     const sent: Sent[] = [];
     globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
@@ -48,9 +48,15 @@ async function runReply(lang: 'en' | 'es' | null): Promise<{ status: number; bod
         }
         if (url.startsWith('https://sb.test/rest/v1/forum_replies?id=eq.') && init?.method === 'PATCH') return json([{ id: REPLY_ID }]);
         if (url === 'https://sb.test/rest/v1/rpc/forum_user_contact') return json([{ email: 'patient@example.test', token: '33333333-3333-4333-8333-333333333333' }]);
-        if (url === 'https://api.resend.com/emails/batch') {
-            sent.push(...(JSON.parse(String(init?.body)) as Sent[]));
-            return json({ data: [] });
+        // GoHighLevel: the token check, then a contact per address, then the message to that contact.
+        if (url.startsWith('https://services.leadconnectorhq.com/contacts/?')) return json({ contacts: [] });
+        if (url === 'https://services.leadconnectorhq.com/contacts/upsert') {
+            return json({ contact: { id: `c:${(JSON.parse(String(init?.body)) as { email: string }).email}` } });
+        }
+        if (url === 'https://services.leadconnectorhq.com/conversations/messages') {
+            const m = JSON.parse(String(init?.body)) as { contactId: string; subject: string; html: string };
+            sent.push({ to: [m.contactId.replace(/^c:/, '')], subject: m.subject, html: m.html });
+            return json({ messageId: 'msg-1' });
         }
         return json({ message: `unexpected ${url}` }, 500);
     }) as typeof fetch;
@@ -70,7 +76,7 @@ async function runReply(lang: 'en' | 'es' | null): Promise<{ status: number; bod
 }
 
 const leaks = (m: Sent) => [QUESTION, QUESTION_BODY, ANSWER, 'implante', 'seroma', 'inflamación']
-    .filter((s) => m.subject.includes(s) || m.html.includes(s) || m.text.includes(s));
+    .filter((s) => m.subject.includes(s) || m.html.includes(s));
 
 // ── Spanish question ─────────────────────────────────────────────────────────
 {
@@ -83,10 +89,10 @@ const leaks = (m: Sent) => [QUESTION, QUESTION_BODY, ANSWER, 'implante', 'seroma
         check('ES: subject names the doctor, in Spanish', m.subject === 'Dra. Ana López respondió tu pregunta', m.subject);
         // The forum's path is unlisted on purpose (src/lib/forumRoutes.ts), so it is matched, not copied here.
         const answerLink = new RegExp(`https://medsociety\\.one/[^"\\s/]+/${THREAD_ID}`);
-        check('ES: links to the answer on the site', answerLink.test(m.html) && answerLink.test(m.text));
-        check('ES: says why the text is not in the e-mail', m.html.includes('no copiamos preguntas ni respuestas') && m.text.includes('no copiamos preguntas ni respuestas'));
+        check('ES: links to the answer on the site', answerLink.test(m.html));
+        check('ES: says why the text is not in the e-mail', m.html.includes('no copiamos preguntas ni respuestas'));
         check('ES: html lang and button in Spanish', m.html.includes('<html lang="es">') && m.html.includes('Leer la respuesta'));
-        check('ES: keeps one-click unsubscribe', /k=answers/.test(m.headers['List-Unsubscribe'] ?? '') && m.headers['List-Unsubscribe-Post'] === 'List-Unsubscribe=One-Click', m.headers);
+        check('ES: keeps the unsubscribe link for answers', /job=unsubscribe[^"]*k=answers/.test(m.html.replace(/&amp;/g, '&')));
     }
 }
 
@@ -97,7 +103,7 @@ for (const lang of ['en', null] as const) {
     check(`${lang ?? 'no lang'}: one e-mail, in English`, sent.length === 1 && m.subject === 'Dra. Ana López answered your question' && m.html.includes('<html lang="en">'), m?.subject);
     if (m) {
         check(`${lang ?? 'no lang'}: quotes neither the question nor the answer`, leaks(m).length === 0, leaks(m));
-        check(`${lang ?? 'no lang'}: says why the text is not in the e-mail`, m.text.includes('we don’t copy questions or answers into e-mail'));
+        check(`${lang ?? 'no lang'}: says why the text is not in the e-mail`, m.html.includes('we don’t copy questions or answers into e-mail'));
     }
 }
 
