@@ -20,6 +20,7 @@ A change in Vercel only reaches new deployments: redeploy after changing one.
 |---|---|---|---|
 | Claim received, more info needed, approved, rejected | Doctor | `api/claim-notify.ts` | Queue `claim_emails` (0048): drained by a ping after a claim and a daily cron (14:30 UTC) |
 | New claim | Team | `api/claim-notify.ts` | Same queue |
+| The rules approved a claim, or left it to a person (with the reasons) | Team | `api/claim-notify.ts` | Same queue, only with `CLAIM_AUTO_APPROVE=on` (migration 0081, ADR 0024) |
 | Uncertain AI matches near the 80 bar | Team | `api/claim-notify.ts?job=review` | Daily cron, 16:00 UTC; nothing to report, nothing sent |
 | Doctor's profile link (`/add-doctor`) | Doctor | `api/claim-notify.ts` | Queue `doctor_request_emails` (0068), same drain |
 | New listing request (pricing form) | Team | `api/lead-notify.ts` | Drains `leads` (0083): browser ping after the form, plus a daily cron at 14:45 UTC |
@@ -44,7 +45,7 @@ A change in Vercel only reaches new deployments: redeploy after changing one.
 | The clinic answered | the patient | Admin → Inquiries → "E-mail the patient the answer" (admins only, after "Clinic replied") | `api/inquiry-answer.ts` |
 | A patient wrote to you | the doctor who manages the listing (approved claim) | a patient sends a question; no medical content | `notifyDoctor` in `api/inquiry.ts` |
 | Plan activated / cancelled / refunded / failed | the payer | the same events that alert the team | `announce` in `api/billing.ts` |
-| Claims waiting over 2 days; queued e-mails gave up | the team | daily 16:15 UTC cron `claim-notify?job=waiting` | `watchAlert` in `api/claim-notify.ts` |
+| Every claim waiting for a person (until migration 0081 is applied, only those over 2 days); queued e-mails gave up | the team | daily 16:15 UTC cron `claim-notify?job=waiting` | `watchAlert` in `api/claim-notify.ts` |
 | Welcome to MedSociety | a doctor whose claim is approved | automatic on claim approval, **in place of** the plain approval e-mail, only when `WELCOME_EMAIL=on` (off until its look is approved) | `renderWelcome` in `api/_lifecycle.ts` |
 | Listing request received | whoever asked for a listing | **built, not wired** | `renderListingRequestReceived` |
 

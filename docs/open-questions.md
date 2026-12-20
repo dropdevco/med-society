@@ -8,7 +8,7 @@ When work raises a new question that isn't answered right away, it's added here 
 
 This repository is public: no keys, personal data or security details here.
 
-Last updated 15 December 2026.
+Last updated 19 December 2026.
 
 ## Hotel and flight booking
 
@@ -318,6 +318,20 @@ David (12 Dec): signing a business associate agreement with Supabase needs its e
 *Why it matters:* it decides where patients' profiles and sign-in live, and what a move costs later. *Since 12 Dec.*
 
 **Answer:** For now: keep Supabase and AWS split through the pilot and decide after (Isaac, 15 Dec; the first estimate for a move was about a month). Emilio's EMR is on AWS either way, which argues for moving. Next: Isaac's short recommendation for the 16 Dec standup; Isaac gives Carlos a summary of the AWS setup, Carlos writes Supabase's with an estimate of how long a move takes, and the two cases are argued in a shared page. Carlos asked about vector search: RDS Postgres has the pgvector extension, as Supabase does.
+
+### E11 · Claim auto-approval
+Do we approve the strongest claims without a person? [ADR 0024](adr/0024-claim-auto-approval.md) proposes a narrow rule (cédula on file, full name, and the sign-in e-mail is the listing's e-mail or on its own website domain), off by default, with a shadow mode, a daily cap, an audit list and undo. It reverses part of the "every claim is reviewed" rule of `0047`, and accepts that no one sees the photo ID before the listing is handed over. It would only ever cover a few hundred listings; the bigger step is a one-time code to the listing's published phone, which needs its own decision.
+*Why it matters:* the claim queue grows with every doctor we invite. *Since 17 Dec.*
+*19 Dec, answered (Carlos):* yes, the rules approve clear cases, at most 10 a day. AI reading of IDs (E10) stays off. Not switched on yet.
+
+**Answer:** 
+
+### E10 · May an AI read the claim ID photos?
+Built, off: with `CLAIM_DOC_READ=on`, Claude (Anthropic API) reads the photo ID and cédula document of a claim that already passes every other auto-approval rule, and the claim is held unless the name and cédula number match ([ADR 0024](adr/0024-claim-auto-approval.md#reading-the-documents-its-own-flag-off)). Nothing read off a document is stored. To turn it on: change the claim form's sentence that only our team opens the documents, update the privacy notice (LFPDPPP), check Anthropic's commercial terms on data use and retention (and zero data retention), and add `ANTHROPIC_API_KEY` in Vercel.
+*Why it matters:* it is the only automatic check that the claimant holds an ID in the doctor's name. *Since 17 Dec.*
+*17 Dec, direction:* Anthropic should not keep the documents. Ask Anthropic for zero data retention (ZDR) and switch reading on only once it is approved; then remove the model fallback so a refused document goes to a person. Our own copies are deleted 90 days after a claim stops needing them ([claim-verification.md](claim-verification.md#document-retention)). Still open: who asks Anthropic, and the lawyer's check of the privacy text.
+
+**Answer:** 
 
 ## Settled
 
