@@ -72,10 +72,20 @@ const welcomed = renderEmail({ ...base, kind: 'claimant_approved' }, 'https://me
 check('approved, WELCOME_EMAIL=on: the welcome, with dashboard and profile links', welcomed.subject.includes('Welcome to MedSociety') && welcomed.html.includes('/dashboard') && welcomed.html.includes(`/providers/${base.provider_id}`));
 delete process.env.WELCOME_EMAIL;
 check('approved: links to the dashboard', renderEmail({ ...base, kind: 'claimant_approved' }, 'https://medsociety.one').html.includes('/dashboard'));
-const approved = renderEmail({ ...base, kind: 'claimant_approved' }, 'https://medsociety.one').html;
-check('approved: tells them to invite their team from the Team tab, in both languages, instead of more claims',
-    approved.includes('Invite them from the Team tab') && approved.includes('pestaña Equipo')
-    && approved.includes('a claim of their own') && approved.includes('su propia solicitud'));
+const approvedMx = renderEmail({ ...base, kind: 'claimant_approved' }, 'https://medsociety.one');
+const approvedUs = renderEmail({ ...base, kind: 'claimant_approved', provider_country: 'US' }, 'https://medsociety.one');
+check('approved: tells them to invite their team from the Team tab, instead of more claims',
+    approvedMx.html.includes('pestaña Equipo') && approvedMx.html.includes('su propia solicitud')
+    && approvedUs.html.includes('Invite them from the Team tab') && approvedUs.html.includes('a claim of their own'));
+check('approved, MX listing: Spanish only, subject, body and footer',
+    approvedMx.subject === 'Tu perfil en MedSociety ya es tuyo: Clínica Dental López'
+    && !/lang="en"|Welcome|We approved|Go to my dashboard|You get this because/.test(approvedMx.html), approvedMx.subject);
+check('approved, no country on the listing: Spanish only too',
+    !renderEmail({ ...base, kind: 'claimant_approved', provider_country: null }, 'https://medsociety.one').html.includes('lang="en"'));
+check('approved, US listing: English first, Spanish after',
+    approvedUs.subject.startsWith('Your MedSociety profile is now yours') && approvedUs.html.indexOf('We approved your claim') < approvedUs.html.indexOf('Aprobamos tu solicitud'));
+check('approved: a doctor is never told "Dr. X is yours"',
+    !/(López<\/h1>)|López ya es tuy|López is now yours/.test(approvedMx.html + approvedUs.html + approvedMx.subject + approvedUs.subject));
 const team = renderEmail({ ...base, kind: 'team_new_claim' }, 'https://medsociety.one');
 check('team: links to the admin queue', team.html.includes('/admin?tab=claims'));
 check('no name: neutral greeting', renderEmail({ ...base, legal_name: null }, 'https://medsociety.one').html.includes('Hola,'));
