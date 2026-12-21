@@ -22,6 +22,10 @@
  *                    keeps it when the date changes; same rule as 0090
  *                    `_review_visit_missed`)
  *   409 no_clinic    the question names no clinic, so there is no page to open
+ *   409 no_account   the question has no account on it (saved before 0026, or
+ *                    the account was deleted: `on delete set null`); the form
+ *                    opens only for that account, so the patient could never
+ *                    answer it
  *   422 no_email     no confirmed account e-mail and no typed e-mail
  *
  * ── What it says ─────────────────────────────────────────────────────────────
@@ -148,6 +152,8 @@ export default async function handler(req: Req, res: Res) {
     const row = (await serviceGet<Row[]>(c, `/rest/v1/patient_inquiries?select=${cols}&id=eq.${id}&limit=1`))?.[0];
     if (!row) return res.status(404).json({ ok: false, error: 'not_found' });
     if (!row.provider_id || !UUID.test(row.provider_id)) return res.status(409).json({ ok: false, error: 'no_clinic' });
+    // The form opens only for the account that sent the question (0074: i.user_id = auth.uid()).
+    if (!row.user_id || !UUID.test(row.user_id)) return res.status(409).json({ ok: false, error: 'no_account' });
     if (!row.appointment_on) return res.status(409).json({ ok: false, error: 'no_date' });
     const missed = visitMissed(row.visit_outcome, row.visit_outcome_on, row.appointment_on);
     if (missed) return res.status(409).json({ ok: false, error: missed });
@@ -156,11 +162,8 @@ export default async function handler(req: Req, res: Res) {
     // Asked on the clinic's clock, so an evening visit in Tijuana counts as today there.
     if (row.appointment_on > clinicToday(p?.[0]?.region ?? null)) return res.status(409).json({ ok: false, error: 'not_yet' });
 
-    let account: string | null = null;
-    if (row.user_id && UUID.test(row.user_id)) {
-        const u = await serviceGet<{ email?: string; email_confirmed_at?: string | null }>(c, `/auth/v1/admin/users/${row.user_id}`);
-        account = u?.email && u.email_confirmed_at ? u.email : null;
-    }
+    const u = await serviceGet<{ email?: string; email_confirmed_at?: string | null }>(c, `/auth/v1/admin/users/${row.user_id}`);
+    const account = u?.email && u.email_confirmed_at ? u.email : null;
     const to = recipientFor(row.contact_kind, row.contact, account);
     if (!to) return res.status(422).json({ ok: false, error: 'no_email' });
 

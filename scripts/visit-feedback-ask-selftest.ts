@@ -126,6 +126,10 @@ async function main() {
     reset(); sendStatus = 500;
     r = await post();
     check('GoHighLevel refuses → 502 send_failed', r.code === 502 && r.json.error === 'send_failed', r);
+    // Saved before 0026, or the account was deleted since (on delete set null): the form (0074) opens only for i.user_id = auth.uid().
+    reset(); row = { ...baseRow(), user_id: null };
+    r = await post();
+    check('no account on the question → 409 no_account, nothing sent, no account lookup', r.code === 409 && r.json.error === 'no_account' && !sentMail() && called('/auth/v1/admin/users/').length === 0, r);
 
     console.log('handler: sends');
     reset(); row = { ...baseRow(), appointment_on: TODAY };
@@ -185,7 +189,7 @@ async function main() {
     const marks = [null, 'attended', 'no_show', 'rescheduled'];
     const days = [null, '2027-01-06', '2026-12-01'];
     check('Admin and server agree on which marks block', marks.every((o) => days.every((on) => days.every((ap) => visitMissedApi(o, on, ap) === visitMissed(o, on, ap)))));
-    const codes = ['off', 'no_date', 'not_yet', 'no_show', 'rescheduled', 'no_clinic', 'no_email', 'admins_only', 'not_signed_in', 'not_found', 'not_configured', 'send_failed'];
+    const codes = ['off', 'no_date', 'not_yet', 'no_show', 'rescheduled', 'no_clinic', 'no_account', 'no_email', 'admins_only', 'not_signed_in', 'not_found', 'not_configured', 'send_failed'];
     check('every refusal the server gives has words for the admin', codes.every((c) => ASK_ERRORS[c]), codes.filter((c) => !ASK_ERRORS[c]));
 
     console.log(failures ? `\n${failures} check(s) failed` : '\nall passing');

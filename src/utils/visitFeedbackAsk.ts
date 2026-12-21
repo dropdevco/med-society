@@ -12,6 +12,7 @@ export const ASK_ERRORS: Record<string, string> = {
     no_show: 'This visit is marked as a no-show for the date saved now. Clear that mark first if the patient did go.',
     rescheduled: 'This visit is marked as rescheduled for the date saved now. Save the new date in Trip requests first.',
     no_clinic: 'This question names no clinic, so there is no page for the form. Nothing was sent.',
+    no_account: 'This question has no patient account, so the form cannot open for them. Nothing was sent.',
     no_email: 'This patient left only a phone number and their account has no confirmed e-mail. Copy the link and message them instead.',
     admins_only: 'Only admins can send this.', not_signed_in: 'Sign in again, then retry.', not_found: 'This question no longer exists.',
     not_configured: 'E-mail is not set up on the server. Nothing was sent.', send_failed: 'The e-mail service refused it. Nothing was sent; try again later.',
