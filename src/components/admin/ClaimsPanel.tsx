@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-    auditAutoClaim, claimDocumentUrl, keepClaimDocuments, decideClaim, fetchClaimAuto, fetchClaimAutoSummary, fetchClaimContactCheck, fetchClaimDetail, fetchClaimEmails, fetchClaimQueue, undoAutoClaim,
+    auditAutoClaim, claimDocumentUrl, keepClaimDocuments, decideClaim, fetchClaimAuto, fetchClaimAutoSummary, fetchClaimContactCheck, fetchClaimDetail, fetchClaimEmails, fetchClaimQueue, undoAutoClaim, undoClaim,
     type ClaimAutoDecision, type ClaimAutoSummary, type ClaimChecks, type ClaimContactCheck, type ClaimEmail, type ClaimDetail, type ClaimQueue, type ClaimQueueItem, type ClaimStatus,
 } from '../../lib/adminApi';
 import { confirmDialog } from '../form/confirm';
@@ -266,6 +266,7 @@ function ClaimReview({ id, onDecided }: { id: string; onDecided: () => void }) {
             )}
 
             {auto && auto.length > 0 && <AutoSection id={id} decisions={auto} status={c.status} onChanged={onDecided} />}
+            {c.status === 'approved' && c.reviewer_checks?.auto !== true && c.reviewed_at && <PersonUndoSection id={id} reviewedAt={c.reviewed_at} onChanged={onDecided} />}
 
             <section>
                 <h3>History</h3>
@@ -432,6 +433,33 @@ function AutoSection({ id, decisions, status, onChanged }: { id: string; decisio
     );
 }
 
+/**
+ * Undo an approval a reviewer made by hand (migration 0092). Auto-approvals have
+ * their own undo in AutoSection, which also marks the rules' decision undone.
+ */
+function PersonUndoSection({ id, reviewedAt, onChanged }: { id: string; reviewedAt: string; onChanged: () => void }) {
+    const [reason, setReason] = useState('');
+    const [busy, setBusy] = useState(false);
+    const [error, setError] = useState<string | null>(null);
+    const undo = async () => {
+        if (reason.trim().length < 10) { setError('Write why (10+ characters). It goes in the internal note.'); return; }
+        if (!(await confirmDialog('Undo this approval? The claimant loses access to the listing now, and so does everyone they added since. The claim goes back to To review. Edits they already made stay.', { confirm: 'Undo approval', danger: true }))) return;
+        setBusy(true); setError(null);
+        try { await undoClaim(id, reason.trim()); onChanged(); } catch (e) { setError(friendly((e as Error).message)); } finally { setBusy(false); }
+    };
+    return (
+        <section className="adm-decide">
+            <h3>Undo this approval</h3>
+            <p className="adm-fb-why">Approved by a reviewer on {reviewedAt.slice(0, 16).replace('T', ' ')}. Undoing also removes everyone this owner added, their open invitations and any clinic links made since. The team is e-mailed; the claimant is not.</p>
+            <textarea className="adm-input adm-input-lg" rows={2} placeholder="Why you are undoing it (internal, required)" value={reason} onChange={(e) => setReason(e.target.value)} />
+            {error && <p className="adm-err" role="alert">{error}</p>}
+            <div className="adm-fb-acts">
+                <button type="button" className="adm-btn ghost" disabled={busy} onClick={() => void undo()}>{busy ? 'Undoing…' : 'Undo approval'}</button>
+            </div>
+        </section>
+    );
+}
+
 /** A listing's website as a link only when it is http(s): the listing's team types it, so never a javascript: or data: address. */
 function webLink(value: string): string | null {
     try {
@@ -465,6 +493,8 @@ function friendly(message: string): string {
     if (message.includes('approve_only_pending')) return 'This claim is waiting on the claimant; it can be approved once they respond.';
     if (message.includes('claim_not_open')) return 'This claim was already decided. Refresh the list.';
     if (message.includes('reason_required')) return 'Write why you are undoing it (10+ characters).';
+    if (message.includes('not_person_approved')) return 'Only an approval a reviewer made can be undone here. Refresh the list.';
+    if (message.includes('function public.admin_claim_undo(') || message.includes('admin_claim_undo(p_claim')) return 'Undo needs migration 0092, which is not applied yet.';
     if (message.includes('not_auto_approved')) return 'This claim is not an active auto-approval any more. Refresh the list.';
     if (message.includes('nothing_to_audit')) return 'Already audited. Refresh the list.';
     return message;
