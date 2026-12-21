@@ -222,7 +222,7 @@ npx tsx scripts/images-selftest.ts
 npx tsx scripts/analytics-privacy-selftest.ts   # nothing from messaging reaches analytics; no screen recorder
 npx tsx scripts/working-hours-selftest.ts       # messaging: "no answer yet" after 8 working hours
 npx tsx scripts/messaging-consent-selftest.ts   # messaging: the privacy notice's words match its date
-npx tsx scripts/idle-signout-selftest.ts        # messaging: sign-out after 15 minutes without activity
+npx tsx scripts/idle-signout-selftest.ts        # messaging: sign-out after 75 minutes without activity
 ```
 
 ## 9. Operations you will actually do

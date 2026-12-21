@@ -85,7 +85,7 @@ docker compose up -d scheduler dashboard       # weekly timer + health page on h
 npx tsx scripts/analytics-privacy-selftest.ts  # analytics gets nothing from messaging; no screen-recording script
 npx tsx scripts/working-hours-selftest.ts      # messaging: "no answer yet" after 8 working hours, on the clinic's clock
 npx tsx scripts/messaging-consent-selftest.ts  # messaging: the privacy notice's words match its date, in both languages
-npx tsx scripts/idle-signout-selftest.ts       # messaging: clinic accounts are signed out after 15 minutes without activity
+npx tsx scripts/idle-signout-selftest.ts       # messaging: clinic accounts are signed out after 75 minutes without activity
 npm run messaging:demo                         # messaging demo with invented people: resets its data, API on 5190, site on 5177
 npm run messaging:dev                          # messaging with real sign-ins against the local Docker database (never AWS): API on 5190, site on 5178
 bash messaging/db/test/run.sh                  # messaging access rules in a throwaway Postgres

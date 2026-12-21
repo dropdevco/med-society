@@ -73,7 +73,7 @@ The invented people: Marta Nueva (never wrote), Ana Prueba and Luis Ejemplo (pat
 
 **8. Spanish:** **ES** at the top. Everything follows: "Recepción", "Mensaje eliminado", "Avisar a:", the 911 line.
 
-**Mention without showing:** clinic accounts are signed out after 15 minutes idle; after 8 working hours without an answer the patient is offered other doctors of the same specialty; after 3 days waiting on the patient the clinic is offered a follow-up, after 30 days it closes itself.
+**Mention without showing:** clinic accounts are signed out after 75 minutes idle; after 8 working hours without an answer the patient is offered other doctors of the same specialty; after 3 days waiting on the patient the clinic is offered a follow-up, after 30 days it closes itself.
 
 ## Optional: messages switched off
 
