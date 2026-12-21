@@ -392,7 +392,8 @@ function AddSpecialist({ clinic, linkedIds, onDone, onCancel }: {
     const { t } = useTranslation();
     const toast = useToast();
     const [name, setName] = useState('');
-    const [results, setResults] = useState<{ q: string; list: DirectoryMatch[] } | null>(null);
+    const [results, setResults] = useState<{ q: string; list: DirectoryMatch[] | null } | null>(null);
+    const [retry, setRetry] = useState(0);
     const [specialty, setSpecialty] = useState<string>(clinic.specialty[0] ?? 'general');
     const [busy, setBusy] = useState(false);
 
@@ -402,13 +403,14 @@ function AddSpecialist({ clinic, linkedIds, onDone, onCancel }: {
         let cancelled = false;
         const id = window.setTimeout(() => {
             void searchDirectory(q, clinic.city).then((list) => {
-                if (!cancelled) setResults({ q, list: list.filter((m) => m.id !== clinic.id) });
+                if (!cancelled) setResults({ q, list: list && list.filter((m) => m.id !== clinic.id) });
             });
         }, 350);
         return () => { cancelled = true; window.clearTimeout(id); };
-    }, [q, clinic.city, clinic.id]);
+    }, [q, clinic.city, clinic.id, retry]);
 
     const matches = results && results.q === q ? results.list : null;
+    const searchFailed = !!results && results.q === q && results.list === null;
 
     const link = async (m: DirectoryMatch) => {
         setBusy(true);
@@ -468,6 +470,13 @@ function AddSpecialist({ clinic, linkedIds, onDone, onCancel }: {
                         );
                     })}
                 </ul>
+            )}
+
+            {searchFailed && q.length >= 3 && (
+                <p className="acct-msg acct-msg--error acct-msg--block" role="alert">
+                    {t('team.searchFailed')}{' '}
+                    <button type="button" className="acct-link" onClick={() => setRetry((n) => n + 1)}>{t('account.tryAgain')}</button>
+                </p>
             )}
 
             {matches && q.length >= 3 && (

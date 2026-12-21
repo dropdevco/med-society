@@ -178,11 +178,14 @@ export interface DirectoryMatch {
  * matcher (bh_match_providers), which already ignores titles like "Dra." and
  * never returns contact details.
  */
-export async function searchDirectory(name: string, city?: string): Promise<DirectoryMatch[]> {
+export async function searchDirectory(name: string, city?: string): Promise<DirectoryMatch[] | null> {
     if (!supabase || name.trim().length < 3) return [];
-    const { data } = await supabase.rpc('bh_match_providers', {
+    const { data, error } = await supabase.rpc('bh_match_providers', {
         p_name: name, p_org: null, p_phone: null, p_email: null, p_city: city ?? null,
     });
+    // Null when the search failed: "no matches" would offer to create a second
+    // copy of a doctor who is already listed.
+    if (error) return null;
     return (data ?? []) as DirectoryMatch[];
 }
 
