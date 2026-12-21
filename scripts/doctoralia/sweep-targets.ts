@@ -405,8 +405,15 @@ export interface UsAddressParts {
   postalCode: string | null;
 }
 
+/** One entry of Place Details `address_components` (only the fields read here). */
+export interface AddressComponent {
+  long_name?: string | null;
+  short_name?: string | null;
+  types?: string[];
+}
+
 /** From Place Details `address_components`, falling back to the formatted address. */
-export function usAddressParts(components: any[] | null | undefined, formatted: string | null): UsAddressParts {
+export function usAddressParts(components: AddressComponent[] | null | undefined, formatted: string | null): UsAddressParts {
   let countryCode: string | null = null;
   let locality: string | null = null;
   let postalCode: string | null = null;

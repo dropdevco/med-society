@@ -234,7 +234,7 @@ check('logos ship with the site', !read('.gitignore').includes('public/logos/org
     check('groups: a cluster and a wellness center read as affiliations', groupOf({ ...cluster, kind: 'cluster' }) === 'affiliation' && groupOf({ ...cluster, kind: 'wellness_center' }) === 'affiliation');
     const api = __test.organizationsOf([{ org: 'starmedica', name: 'Star Médica', kind: 'hospital', label: 'x', url: null, info_url: null, confirmed_at: null, valid_to: null }]);
     check('groups: the API names each organization by slug, the value its filter takes', api[0]?.slug === 'starmedica');
-    check('groups: the filter label exists in both languages', !!(en as any).filters?.orgGroup && !!(es as any).filters?.orgGroup);
+    check('groups: the filter label exists in both languages', !!(en.filters as Record<string, unknown> | undefined)?.orgGroup && !!(es.filters as Record<string, unknown> | undefined)?.orgGroup);
 }
 
 // ── Expired certifications, read again at display time ─────────────────────
