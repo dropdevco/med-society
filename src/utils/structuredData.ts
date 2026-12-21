@@ -54,9 +54,23 @@ function membershipLd(b: ProviderBadge): Record<string, unknown> {
     return { '@type': 'Organization', name: b.label, parentOrganization: group };
 }
 
+/**
+ * The rating marked up as `aggregateRating`, or null to leave it out.
+ *
+ * A Google-only listing's `rating` / `reviewCount` are Google's own figures,
+ * copied at import. Google's terms let us store only the place ID and show the
+ * rating fetched live, with attribution (the profile does that: profileRating.ts).
+ * Handing the stored copy to search engines as our own rating breaks both, so
+ * it is left out. api/agent.ts applies the same rule, and
+ * scripts/agent-selftest.ts checks that the two agree.
+ */
+export function jsonLdRatingOf(p: Pick<Provider, 'rating' | 'reviewCount' | 'source'>): number | null {
+    return p.source === 'google' ? null : ratingOf(p);
+}
+
 export function providerJsonLd(p: Provider, team?: JsonLdTeam): Record<string, unknown> {
     const url = `${SITE_ORIGIN}/providers/${p.id}`;
-    const rating = ratingOf(p);
+    const rating = jsonLdRatingOf(p);
     const specialties = p.specialty.map((s) => MEDICAL_SPECIALTY[s]).filter((s): s is string => Boolean(s));
     const offers = (p.services ?? []).filter((s) => typeof s.priceMxn === 'number').slice(0, 25).map((s) => ({
         '@type': 'Offer',

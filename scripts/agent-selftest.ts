@@ -82,6 +82,8 @@ const FULL = {
         { name: 'Consulta' },
     ],
 };
+/** A Google-only listing (source 'google'): its stored rating is Google's copy. Not in LIST, so search counts are unchanged. */
+const GOOGLE_ONLY = { ...FULL, id: U(97), name: 'Clinica Google Uno', source: 'google', rating: 4.6, reviewCount: 212, badges: [] };
 const SHELL = '<!doctype html><html lang="en"><head><title>Old</title>\n<meta name="description" content="old" />\n<meta property="og:title" content="old" />\n<meta name="twitter:card" content="summary" />\n</head><body><div id="root"></div></body></html>';
 
 /** The trip planner tests answer their own requests first (null = not theirs). */
@@ -135,7 +137,8 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     if (url.includes('/rest/v1/rpc/provider_public')) {
         const id = (JSON.parse(String(init?.body ?? '{}')) as { p_id?: string }).p_id;
         const other = LIST.find((r) => r.id === id);
-        return json(id === FULL.id ? FULL : other ? { ...other, services: [], status: 'live' } : null);
+        if (id === GOOGLE_ONLY.id) return json(GOOGLE_ONLY);
+        return json(id === FULL.id ? FULL : other ?{ ...other, services: [], status: 'live' } : null);
     }
     if (url.includes('/rest/v1/hotels?')) {
         // Made-up hotels. Only published rows of the asked region may be requested.
@@ -285,6 +288,14 @@ const serverLd = __test.providerJsonLd({
 const siteLd = siteJsonLd({ ...asProvider(FULL), description: 'Dental care.', socials: { facebook: 'https://facebook.com/ana' } } as Provider);
 check('server and client schema.org JSON-LD agree', JSON.stringify(stripUndefined(serverLd)) === JSON.stringify(stripUndefined(siteLd)),
     { server: serverLd, client: siteLd });
+// Google's terms: store only the place ID. A Google-only listing's stored rating is never marked up as ours.
+{
+    const gServer = __test.providerJsonLd({ row: __test.toRow(GOOGLE_ONLY)!, description: null, hours: null, phone: null, website: null, socials: {}, gallery: [], services: [] });
+    const gSite = siteJsonLd({ ...asProvider(GOOGLE_ONLY), description: undefined, phone: undefined, website: undefined, socials: {}, services: [] } as unknown as Provider);
+    check('JSON-LD: a Google-only listing has no aggregateRating, on the server or the site', !('aggregateRating' in gServer) && !('aggregateRating' in gSite), { server: gServer.aggregateRating, site: gSite.aggregateRating });
+    check('JSON-LD: a Doctoralia listing keeps its aggregateRating on both', 'aggregateRating' in serverLd && 'aggregateRating' in siteLd);
+    check('JSON-LD: the Google-only listing\'s other fields still agree between server and site', JSON.stringify(stripUndefined(gServer)) === JSON.stringify(stripUndefined(gSite)), { server: gServer, client: gSite });
+}
 {
     const memberOf = (serverLd.memberOf ?? []) as { name: string; url?: string; parentOrganization?: { name: string; url?: string } }[];
     const creds = (serverLd.hasCredential ?? []) as { name: string; recognizedBy: { name: string }; expires?: string }[];
@@ -637,6 +648,11 @@ check('hostile text from a profile cannot break out of the page or the JSON-LD',
 check('the visible page is not changed by the readable copy (hidden with a clip, not display:none)', /clip:rect\(0,0,0,0\)/.test(r.body));
 check('Link header advertises the OpenAPI description', /rel="service-desc"/.test(r.headers.link));
 check('HTML is cacheable and varies on Accept', /s-maxage/.test(r.headers['cache-control']) && r.headers.vary === 'Accept');
+check('provider HTML: a Doctoralia listing\'s JSON-LD carries its rating', r.body.includes('"aggregateRating"'));
+{
+    const g = await get(`route=page&kind=provider&id=${GOOGLE_ONLY.id}`, { accept: 'text/html,application/xhtml+xml', host: 'localhost:5174' });
+    check('provider HTML: a Google-only listing\'s JSON-LD has no aggregateRating', g.status === 200 && g.body.includes('<h1>Clinica Google Uno</h1>') && !g.body.includes('"aggregateRating"'), g.status);
+}
 r = await get(`route=page&kind=provider&id=${U(1)}`, { accept: 'text/markdown, text/html;q=0.8' });
 check('Accept: text/markdown returns Markdown', r.headers['content-type'].startsWith('text/markdown'));
 r = await get(`route=page&kind=provider&id=${U(1)}`, { accept: 'application/json' });
