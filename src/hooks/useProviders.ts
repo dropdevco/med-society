@@ -342,7 +342,9 @@ export function useClientDirectory(filters: ProviderFilters, enabled: boolean) {
      * Rows for one region, tagged with it, so a region switch never shows the
      * previous region's rows (or their settled state) as the new one's.
      */
-    const [loaded, setLoaded] = useState<{ region: RegionId; providers: Provider[] } | null>(null);
+    const [loaded, setLoaded] = useState<{ region: RegionId; providers: Provider[]; failed: boolean } | null>(null);
+    /** Bumped by `retry`: the load runs again (a failed fetch already left regionPromises). */
+    const [attempt, setAttempt] = useState(0);
 
     useEffect(() => {
         // Already fetched this session: painted synchronously below.
@@ -362,7 +364,7 @@ export function useClientDirectory(filters: ProviderFilters, enabled: boolean) {
             sample: () => mockFor(region),
             dev: import.meta.env.DEV,
             isMounted: () => mounted,
-            paint: (providers) => setLoaded({ region, providers }),
+            paint: (providers, failed) => setLoaded({ region, providers, failed }),
             onFetched: (data, providers) => {
                 // An empty region is a real answer (a region with no sweep yet).
                 loadedRegions.set(region, providers);
@@ -381,7 +383,19 @@ export function useClientDirectory(filters: ProviderFilters, enabled: boolean) {
         return () => {
             mounted = false;
         };
-    }, [region, enabled]);
+    }, [region, enabled, attempt]);
+
+    /**
+     * The load failed and nothing is on screen (no cached rows from an earlier
+     * visit): the page says so and offers `retry`, rather than "no results".
+     */
+    const failed = enabled && !loadedRegions.has(region) && loaded?.region === region && loaded.failed;
+
+    /** Try the region again: back to the loading skeleton, then a fresh fetch. */
+    const retry = useCallback(() => {
+        setLoaded(null);
+        setAttempt((n) => n + 1);
+    }, []);
 
     const allProviders = useMemo(
         () => !enabled ? EMPTY : loadedRegions.get(region)
@@ -516,6 +530,8 @@ export function useClientDirectory(filters: ProviderFilters, enabled: boolean) {
         facets,
         vocabulary,
         loading,
+        failed,
+        retry,
         /** Lets the UI tell "no providers near 32300" apart from "no such code". */
         postalCentroids,
         postalPending,

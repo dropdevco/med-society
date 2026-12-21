@@ -8,6 +8,7 @@ import { readAllByKeyset, sliceBounds, type KeysetPage } from '../src/utils/keys
 import { insurerSections, isUsPlan } from '../src/utils/insurers';
 import { loadProvider, loadRegion, rowsAfterLoadFailure } from '../src/utils/directoryFallback';
 import { profileLoadFailedCopy } from '../src/utils/profileLoadCopy';
+import { focusIsFree, retryFocusTracker } from '../src/utils/retryFocus';
 import { providerFetch, providerLoadState, type ProviderFetch, type SettledProvider } from '../src/utils/providerLoadState';
 import type { Provider } from '../src/types/provider';
 
@@ -89,31 +90,43 @@ await (async () => {
     type Raw = { id: string };
     const later = <T>(ms: number, v: T) => new Promise<T>((r) => setTimeout(() => r(v), ms));
     const failAfter = (ms: number) => new Promise<Raw[]>((_, rej) => setTimeout(() => rej(new Error('offline')), ms));
+    // Each paint's `failed` flag, in the order painted (the page shows "try again" on the last one).
+    let flags: boolean[] = [];
     const run = async (o: { cache: () => Promise<Raw[] | null>; fetch: () => Promise<Raw[]>; dev: boolean; mounted?: () => boolean }) => {
         const painted: string[][] = [];
+        flags = [];
         await loadRegion<Raw, Raw>({
             readCache: o.cache, fetchRows: o.fetch, normalize: (r) => r,
             sample: () => [{ id: 'ep-001' }], dev: o.dev,
             isMounted: o.mounted ?? (() => true),
-            paint: (rows) => painted.push(rows.map((r) => r.id)),
+            paint: (rows, failed) => { painted.push(rows.map((r) => r.id)); flags.push(failed); },
         });
         await later(30, null); // let any late cache paint land
         return painted;
     };
     const last = (p: string[][]) => JSON.stringify(p.at(-1));
+    const failedAtEnd = () => flags.at(-1) === true;
 
     let p = await run({ cache: () => later(20, [{ id: 'real-1' }]), fetch: () => failAfter(1), dev: false });
     check('load order, live site, offline, cache slower than the failure: keeps the cached real rows', last(p) === '["real-1"]', p);
+    check('load failed with cached rows on screen: not shown as failed', !failedAtEnd(), flags);
     p = await run({ cache: () => later(1, [{ id: 'real-1' }]), fetch: () => failAfter(10), dev: false });
     check('load order, live site, cache faster than the failure: cached real rows stay', last(p) === '["real-1"]', p);
+    check('cache painted, then the load failed: not shown as failed', flags.every((f) => !f), flags);
     p = await run({ cache: () => later(20, null), fetch: () => failAfter(1), dev: false });
     check('load order, live site, nothing cached: empty, no sample clinics', last(p) === '[]', p);
+    check('load failed, nothing cached: shown as failed (try again), not "no results"', failedAtEnd(), flags);
     p = await run({ cache: () => Promise.reject(new Error('idb')), fetch: () => failAfter(1), dev: false });
     check('load order, live site, cache read throws: empty, no sample clinics', last(p) === '[]', p);
+    check('load failed, cache read throws: shown as failed', failedAtEnd(), flags);
     p = await run({ cache: () => later(20, null), fetch: () => failAfter(1), dev: true });
     check('load order, local dev, nothing cached: sample clinics', last(p) === '["ep-001"]', p);
+    check('local dev, sample clinics on screen: not shown as failed', !failedAtEnd(), flags);
+    p = await run({ cache: () => later(20, null), fetch: () => later(1, []), dev: false });
+    check('a region that loads with no rows is a real answer, not a failure', last(p) === '[]' && !failedAtEnd(), { p, flags });
     p = await run({ cache: () => later(20, [{ id: 'stale' }]), fetch: () => later(1, [{ id: 'fresh' }]), dev: false });
     check('load order, network wins: a slower cache never replaces fresh rows', JSON.stringify(p) === '[["fresh"]]', p);
+    check('fresh rows: not shown as failed', flags.every((f) => !f), flags);
     p = await run({ cache: () => later(20, [{ id: 'real-1' }]), fetch: () => failAfter(1), dev: false, mounted: () => false });
     check('load order, unmounted: nothing painted', p.length === 0, p);
 })();
@@ -231,6 +244,85 @@ await (async () => {
     check('retry focus, effect run twice for a retry: still a retry', s9.provider === doc && s9.retried, s9);
     const s6 = providerLoadState(undefined, 0, null);
     check('retry focus, no id: not loading, nothing to focus', !s6.loading && !s6.retried && s6.provider === null, s6);
+})();
+
+(() => {
+    // The directory's "couldn't load" panel (src/pages/SearchPage.tsx keeps one
+    // retryFocusTracker): the Try again click calls press, each panel's mount
+    // effect calls mounted (true = focus its button), and an effect on the
+    // directory's loading/failed calls settled. Children's mount effects run
+    // before the page's, so `mounted` comes before `settled` in one render.
+    const home = { region: 'sandiego-tijuana', view: 'home' } as const;
+    const results = { region: 'sandiego-tijuana', view: 'results' } as const;
+    const other = { region: 'elpaso-juarez', view: 'results' } as const;
+    const loadingNow = { loading: true, failed: false };
+    const failedNow = { loading: false, failed: true };
+    const loadedNow = { loading: false, failed: false };
+
+    // `mounted` is told whether focus is free (document.activeElement is null
+    // or <body>). After Try again is pressed, the button is removed and focus
+    // falls to <body>, so `true` is what the page passes unless the person has
+    // clicked somewhere else since.
+    const f = retryFocusTracker();
+    f.settled(loadingNow);
+    check('directory retry focus, first load fails: focus left alone', !f.mounted(home, true));
+    f.settled(failedNow);
+    f.press(home);
+    f.settled(loadingNow);
+    check('directory retry focus, Try again fails again: focus moves to the new Try again', f.mounted(home, true));
+    f.settled(failedNow);
+    // The reviewer's steps: after that, a search (or a specialty tile) mounts the results panel.
+    check('directory retry focus, searched after a failed retry: focus left alone', !f.mounted(results, true));
+    check('directory retry focus, back home after that: focus left alone', !f.mounted(home, true));
+
+    // A retry that loads, then another city that fails with nothing cached.
+    const g = retryFocusTracker();
+    g.mounted(results, true);
+    g.press(results);
+    g.settled(loadingNow);
+    g.settled(loadedNow);
+    g.settled(loadingNow);
+    check('directory retry focus, retry loaded, later city fails: focus left alone', !g.mounted(other, true));
+
+    // Pressed on the home page, then searched before the retry answered.
+    const h = retryFocusTracker();
+    h.press(home);
+    h.settled(loadingNow);
+    check('directory retry focus, searched while the retry loaded: focus left alone', !h.mounted(results, true));
+
+    // Pressed in one city, switched city before the retry answered.
+    const k = retryFocusTracker();
+    k.press(results);
+    k.settled(loadingNow);
+    check('directory retry focus, changed city while the retry loaded: focus left alone', !k.mounted(other, true));
+
+    // Pressed on the results, then clicked into the search box (or a filter)
+    // and changed the search while it loaded, still in the results view. The
+    // retry fails: the results panel answers the press, but focus is in the
+    // search box, so it stays there.
+    const m = retryFocusTracker();
+    m.press(results);
+    m.settled(loadingNow);
+    check('directory retry focus, changed the search on the results while the retry loaded: focus left alone', !m.mounted(results, false));
+    m.settled(failedNow);
+    check('directory retry focus, and the press is used up after that', !m.mounted(results, true));
+
+    // Pressed on the home page, clicked into the search box without typing.
+    const n = retryFocusTracker();
+    n.press(home);
+    n.settled(loadingNow);
+    check('directory retry focus, clicked into the search box on home while the retry loaded: focus left alone', !n.mounted(home, false));
+
+    // A second press after the first one was used still moves focus.
+    f.press(results);
+    f.settled(loadingNow);
+    check('directory retry focus, a second Try again that fails: focus moves again', f.mounted(results, true));
+
+    // What the page passes as "focus is free".
+    const body = {};
+    check('directory retry focus, focus free when nothing is active', focusIsFree(null, body));
+    check('directory retry focus, focus free when <body> is active', focusIsFree(body, body));
+    check('directory retry focus, focus not free when the search box is active', !focusIsFree({ tag: 'input' }, body));
 })();
 
 (() => {

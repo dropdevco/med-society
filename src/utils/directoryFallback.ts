@@ -33,8 +33,13 @@ export interface RegionLoad<Raw, Row> {
     dev: boolean;
     /** False once the component is gone; nothing is painted after that. */
     isMounted: () => boolean;
-    /** Paint rows: cached rows, fresh rows, or what a failure leaves on screen. */
-    paint: (rows: Row[]) => void;
+    /**
+     * Paint rows: cached rows, fresh rows, or what a failure leaves on screen.
+     * `failed` is true only when the load failed and there is nothing to show:
+     * the page then says so and offers a retry, instead of "no results" (an
+     * empty region that loaded is a real answer and stays `false`).
+     */
+    paint: (rows: Row[], failed: boolean) => void;
     /** The network answered: store and cache `raw` (called before `paint`). */
     onFetched?: (raw: Raw[], rows: Row[]) => void;
     onError?: (err: unknown) => void;
@@ -57,7 +62,7 @@ export function loadRegion<Raw, Row>(o: RegionLoad<Raw, Row>): Promise<void> {
 
     void cachedRows.then((rows) => {
         if (!rows || networkSettled || !o.isMounted()) return;
-        o.paint(rows);
+        o.paint(rows, false);
     });
 
     return o.fetchRows()
@@ -65,13 +70,14 @@ export function loadRegion<Raw, Row>(o: RegionLoad<Raw, Row>): Promise<void> {
             networkSettled = true;
             const rows = raw.map(o.normalize);
             o.onFetched?.(raw, rows);
-            if (o.isMounted()) o.paint(rows);
+            if (o.isMounted()) o.paint(rows, false);
         })
         .catch(async (err) => {
             networkSettled = true;
             o.onError?.(err);
             const cached = await cachedRows;
-            if (o.isMounted()) o.paint(rowsAfterLoadFailure(cached, o.sample(), o.dev));
+            const rows = rowsAfterLoadFailure(cached, o.sample(), o.dev);
+            if (o.isMounted()) o.paint(rows, rows.length === 0);
         });
 }
 

@@ -5,6 +5,7 @@ import type { Provider } from '../types/provider';
 import { supabase } from '../lib/supabase';
 import { fetchProviderRow } from '../lib/providerRead';
 import { normalizeProvider } from '../utils/normalizeProvider';
+import { loadClaimPage } from '../utils/claimLoad';
 import {
     DOC_ACCEPT, MAX_DOC_BYTES, fetchMyClaim, npiValid, requiredDocs, submitClaim, uploadClaimDocument,
     type ClaimError, type ClaimRole, type DocKind, type MyClaim,
@@ -45,6 +46,9 @@ export function ClaimPage() {
     const [provider, setProvider] = useState<Provider | null>(null);
     const [claim, setClaim] = useState<MyClaim | null>(null);
     const [loading, setLoading] = useState(true);
+    /** The listing or the person's claim could not be read; Try again bumps `attempt`. */
+    const [failed, setFailed] = useState(false);
+    const [attempt, setAttempt] = useState(0);
     const [editing, setEditing] = useState(false);
 
     const [role, setRole] = useState<ClaimRole | null>(null);
@@ -67,18 +71,18 @@ export function ClaimPage() {
     useEffect(() => {
         if (!supabase || !providerId || !userId) { setLoading(false); return; }
         let live = true;
-        Promise.all([
-            fetchProviderRow(providerId).catch(() => null),
-            fetchMyClaim(providerId).catch(() => null),
-        ]).then(([row, mine]) => {
+        void loadClaimPage(providerId, fetchProviderRow, fetchMyClaim).then((res) => {
             if (!live) return;
-            setProvider(row ? normalizeProvider(row) : null);
-            setClaim(mine);
-            if (mine?.claimant_role) setRole(mine.claimant_role);
+            setFailed(res.kind === 'failed');
+            if (res.kind === 'ready') {
+                setProvider(res.row ? normalizeProvider(res.row) : null);
+                setClaim(res.claim);
+                if (res.claim?.claimant_role) setRole(res.claim.claimant_role);
+            }
             setLoading(false);
         });
         return () => { live = false; };
-    }, [providerId, userId]);
+    }, [providerId, userId, attempt]);
 
     // Sign in first, and come straight back here afterwards rather than to a
     // generic dashboard — the person was halfway through claiming something.
@@ -86,6 +90,18 @@ export function ClaimPage() {
         return <Navigate to={`/login?mode=signup&next=/claim/${providerId}`} replace />;
     }
     if (loading || sessionLoading) return <AuthShell title={t('account.loading')} />;
+
+    if (failed) {
+        return (
+            <AuthShell title={t('account.claimError.unknown')}>
+                {/* After a Try again that failed again, focus goes back to the button: the one pressed was replaced by the loading screen. */}
+                <button type="button" className="press" style={authButton} autoFocus={attempt > 0}
+                    onClick={() => { setLoading(true); setAttempt((n) => n + 1); }}>
+                    {t('inquiry.retry')}
+                </button>
+            </AuthShell>
+        );
+    }
 
     if (!provider) {
         return (

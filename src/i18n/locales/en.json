@@ -277,6 +277,10 @@
   "map": {
     "loading": "Loading doctors and clinics",
     "noResults": "No doctors or clinics match these filters",
+    "loadFailedTitle": "We couldn’t load doctors and clinics",
+    "loadFailedBody": "Something went wrong between your device and our server. Check your connection and try again.",
+    "loadFailedCount": "Not loaded",
+    "retry": "Try again",
     "otherRegion_one": "1 result for this in {{city}}",
     "otherRegion_other": "{{count}} results for this in {{city}}",
     "searchIn": "Search in {{city}}",

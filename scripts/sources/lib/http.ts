@@ -64,6 +64,14 @@ export async function politePost(url: string, body: unknown, headers: Record<str
     return politeRequest(url, { method: 'POST', body: JSON.stringify(body), headers: { 'Content-Type': 'application/json', ...headers } }, []);
 }
 
+/**
+ * POST a form to a WordPress admin-ajax action a page itself calls (Star Médica's directory,
+ * docs/sources/starmedica.md). Same identity, pacing and refusals as politeGet.
+ */
+export async function politePostForm(url: string, form: Record<string, string>): Promise<Fetched> {
+    return politeRequest(url, { method: 'POST', body: new URLSearchParams(form).toString(), headers: { 'Content-Type': 'application/x-www-form-urlencoded' } }, []);
+}
+
 async function politeRequest(url: string, init: { method: 'GET' | 'POST'; body?: string; headers?: Record<string, string> }, accept: number[]): Promise<Fetched> {
     for (let attempt = 0; ; attempt++) {
         await throttle();

@@ -2141,7 +2141,9 @@ function schemaTypeOf(p: Row): string {
 
 function providerJsonLd(d: Detail): Record<string, unknown> {
     const p = d.row;
-    const r = ratingOf(p);
+    // A Google-only listing's rating is Google's figure copied at import: not ours to mark up, and
+    // Google's terms allow storing only the place ID. Same rule as jsonLdRatingOf in src/utils/structuredData.ts.
+    const r = p.source === 'google' ? null : ratingOf(p);
     const specialties = p.specialty.map(s => SPECIALTY_SCHEMA[s as SpecialtyId]).filter((s): s is string => Boolean(s));
     const offers = d.services.filter((s) => s.price_mxn !== null).slice(0, 25).map((s) => ({
         '@type': 'Offer',

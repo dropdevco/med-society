@@ -34,7 +34,7 @@ const badge = (org: string, name: string, kind: ProviderBadge['kind'], label: st
 });
 
 const angeles = badge('hospital-angeles', 'Hospital Ángeles', 'hospital', 'Hospital Angeles Tijuana', 'https://hospitalangeles.com/medico/ana-prueba', 'https://hospitalangeles.com');
-const star = badge('starmedica', 'Star Médica', 'hospital', 'Star Médica Ciudad Juárez', 'https://www.starmedica.com/s/directorio-medico?doctorId=a8qXX', 'https://www.starmedica.com');
+const star = badge('starmedica', 'Star Médica', 'hospital', 'Star Médica Ciudad Juárez', 'https://starmedica.com/directorio-medico/?hospital=ciudad-juarez&nombre=Ana%20Prueba', 'https://www.starmedica.com');
 const conacem = badge('conacem', 'CONACEM', 'consejo', 'Pediatría', null, 'https://conacem.org.mx/quienes-somos', { valid_to: '2029-01-01', facts: { consejo: 'Consejo de Prueba', certificate: '9999' } });
 const coepris = badge('coepris-bc', 'COEPRIS Baja California', 'regulator', 'REPSSABI', 'https://bajahealthtourism.com/catalogo/casa-prueba', 'https://www.coeprisbc.gob.mx', { valid_to: '2028-09-03', facts: { register: '20260000001' } });
 const padron = badge('padron-salud-bc', 'Padrón Estatal de Salud', 'regulator', 'Padrón Estatal de Salud', 'https://bajahealthtourism.com/catalogo/casa-prueba', 'https://bajahealthtourism.com', { facts: { register: '20260000001' } });
@@ -55,7 +55,7 @@ for (const [b, group, kind] of expected) {
     check(`${b.org}: link is "${kind}"`, badgeLink(b)?.kind === kind, badgeLink(b));
 }
 check('Hospital Ángeles links to one doctor', badgeLink(angeles)?.href.includes('/medico/') === true);
-check('Star Médica links to one doctor', badgeLink(star)?.href.includes('doctorId=') === true);
+check('Star Médica links to one doctor', badgeLink(star)?.href.includes('nombre=') === true);
 check('CONACEM links to what it is, never the empty search', badgeLink(conacem)?.href.endsWith('/quienes-somos') === true && !badgeLink(conacem)?.href.includes('/buscador'));
 for (const bad of ['javascript:alert(1)', 'JAVASCRIPT:alert(1)', 'data:text/html,x', 'vbscript:x', '//evil.test', 'www.example.test', ' ', 'https://a b']) {
     check(`a scraped address never becomes a link: ${bad}`, !isWebLink(bad) && badgeLink({ ...cluster, url: bad, info_url: null }) === null);
@@ -188,7 +188,7 @@ check('logos ship with the site', !read('.gitignore').includes('public/logos/org
 // ── Migrations ────────────────────────────────────────────────────────────
 {
     const files = readdirSync(new URL('../supabase/migrations', import.meta.url)).filter((f) => f.endsWith('.sql'));
-    const ours = ['0042_doctor_identity.sql', '0043_sources_and_badges.sql', '0044_facility_badges.sql', '0045_organization_logos.sql', '0046_facility_candidates_index.sql', '0050_organization_groups.sql', '0051_match_scores.sql', '0055_review_compare.sql', '0067_juarez_med_travel.sql', '0088_accreditor_logos.sql', '0089_accreditor_listings.sql'];
+    const ours = ['0042_doctor_identity.sql', '0043_sources_and_badges.sql', '0044_facility_badges.sql', '0045_organization_logos.sql', '0046_facility_candidates_index.sql', '0050_organization_groups.sql', '0051_match_scores.sql', '0055_review_compare.sql', '0067_juarez_med_travel.sql', '0088_accreditor_logos.sql', '0089_accreditor_listings.sql', '0094_one_badge_per_duplicate_page.sql'];
     for (const f of ours) {
         check(`${f}: exists and no other file has its number`, files.filter((x) => x.startsWith(f.slice(0, 4))).join() === f);
         check(`${f}: says how to undo it`, /rollback/i.test(read(`supabase/migrations/${f}`)));
@@ -234,7 +234,7 @@ check('logos ship with the site', !read('.gitignore').includes('public/logos/org
     check('groups: a cluster and a wellness center read as affiliations', groupOf({ ...cluster, kind: 'cluster' }) === 'affiliation' && groupOf({ ...cluster, kind: 'wellness_center' }) === 'affiliation');
     const api = __test.organizationsOf([{ org: 'starmedica', name: 'Star Médica', kind: 'hospital', label: 'x', url: null, info_url: null, confirmed_at: null, valid_to: null }]);
     check('groups: the API names each organization by slug, the value its filter takes', api[0]?.slug === 'starmedica');
-    check('groups: the filter label exists in both languages', !!(en as any).filters?.orgGroup && !!(es as any).filters?.orgGroup);
+    check('groups: the filter label exists in both languages', !!(en.filters as Record<string, unknown> | undefined)?.orgGroup && !!(es.filters as Record<string, unknown> | undefined)?.orgGroup);
 }
 
 // ── Expired certifications, read again at display time ─────────────────────

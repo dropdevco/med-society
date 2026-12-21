@@ -1,130 +1,83 @@
 /**
  * Star Médica Ciudad Juárez doctor directory (no Star Médica in Tijuana).
- * A Salesforce site: cards only exist after JavaScript runs, so this reads it
- * with a real browser. One search returns at most 100 doctors, so the run
- * searches the hospital once per specialty (the full list is read from the
- * site's own search box each run) and merges by the card's Salesforce ID.
+ * Since December 2026 a WordPress site: the directory page asks admin-ajax for
+ * `filtrar_medicos`, 20 cards a page, with a "sentinel" while more pages follow.
+ * Plain form requests, no browser, no token (reCAPTCHA guards only the contact forms).
+ * A card has no record ID or doctor page, so a doctor is known by the "Ced. Prof."
+ * number every card prints.
  * Source notes: docs/sources/starmedica.md
  */
-import type { Page } from 'playwright';
-import { openBrowser, pace } from '../lib/browser';
+import * as cheerio from 'cheerio';
+import { politePostForm } from '../lib/http';
 import type { Collected, CollectedEntry, SourceAdapter, SourceEntry } from '../lib/types';
 
 export const HOSPITAL = 'Star Médica Ciudad Juárez';
-export const RESULT_CAP = 100;
-const BASE = 'https://www.starmedica.com/s/';
-export const listUrl = (specialty: string) =>
-    `${BASE}directorio-medico?hospital=${encodeURIComponent(HOSPITAL)}${specialty ? `&especialidad=${encodeURIComponent(specialty)}` : ''}`;
+export const HOSPITAL_SLUG = 'ciudad-juarez';
+export const AJAX_URL = 'https://starmedica.com/wp-admin/admin-ajax.php';
+const DIRECTORY = 'https://starmedica.com/directorio-medico/';
+/** A safety stop: 103 doctors filled 6 pages on 21 Dec 2026. */
+export const MAX_PAGES = 30;
 
-/** One doctor's own card: the directory page reads `doctorId` and shows only that record. */
-export const doctorUrl = (externalId: string) => `${BASE}directorio-medico?doctorId=${encodeURIComponent(externalId)}`;
+export const listUrl = () => `${DIRECTORY}?hospital=${HOSPITAL_SLUG}`;
+/** The directory filtered to one doctor: the page fills its filters from these parameters. */
+export const doctorUrl = (name: string) => `${DIRECTORY}?hospital=${HOSPITAL_SLUG}&nombre=${encodeURIComponent(name)}`;
+
+export const pageForm = (page: number): Record<string, string> => ({
+    action: 'filtrar_medicos', hospital: HOSPITAL_SLUG, especialidad: '', subespecialidad: '', nombre: '', paged: String(page),
+});
 
 const clean = (s: string | undefined | null) => (s ?? '').replace(/\s+/g, ' ').trim();
 
-/** What the page gives us per card, before interpretation. */
-export interface RawCard {
-    /** The name span's id: the Salesforce record ID plus a "-NN" render suffix. */
-    id: string;
-    name: string;
-    specialty: string;
-    /** The card's visible text, line by line. */
-    text: string;
-}
-
-export function parseCard(card: RawCard): SourceEntry | null {
-    const externalId = card.id.replace(/-\d+$/, '');
-    if (!externalId || !clean(card.name)) return null;
-    const lines = card.text.split('\n').map(clean).filter(Boolean);
-    const office = lines.map((l) => l.match(/^Consultorio\s+(.+)$/i)?.[1]).find(Boolean) ?? null;
-    const cedLine = lines.find((l) => /Ced\.?\s*Prof/i.test(l)) ?? '';
-    const cedulas = [...new Set((cedLine.match(/\d{6,9}/g) ?? []))];
-    return {
-        externalId,
-        name: clean(card.name),
-        title: null, // the cards print no "Dr." / "Dra."
-        specialties: clean(card.specialty).split(/\s*\/+\s*/).filter(Boolean),
-        cedulas,
-        sites: [{ name: lines.find((l) => /^Star M[eé]dica/i.test(l)) ?? HOSPITAL, address: null, tower: null, office }],
-        region: 'elpaso-juarez',
-        url: doctorUrl(externalId),
-        photoUrl: null, // a generic avatar on every card
-    };
-}
-
-/** The specialty list from the site's search box: about 120 values, typos included. */
-async function specialties(page: Page): Promise<string[]> {
-    await pace();
-    await page.goto(`${BASE}directorio-medico-header`, { waitUntil: 'networkidle', timeout: 90_000 });
-    const before = new Set(await page.locator('li, [role=option]').allInnerTexts());
-    await page.getByText('Especialidad', { exact: true }).first().click();
-    await page.waitForTimeout(1500);
-    const after = await page.locator('li, [role=option]').allInnerTexts();
-    return [...new Set(after.map(clean))].filter((t) => t && !before.has(t)
-        && !/^(Star M[eé]dica|Hospital|Especialidad|Subespecialidad)/i.test(t));
-}
-
-async function cardsOnPage(page: Page): Promise<RawCard[]> {
-    // Wait until the number of cards stops changing: results arrive in pieces.
-    let last = -1;
-    for (let i = 0; i < 10; i++) {
-        const n = await page.locator('span.nombre').count();
-        if (n === last) break;
-        last = n;
-        await page.waitForTimeout(1200);
-    }
-    // Plain script text, not a function: tsx's compiled helpers don't exist inside the page.
-    return page.evaluate<RawCard[]>(CARDS_SCRIPT);
-}
-
-/** Collect every card, walking into Salesforce's shadow roots. */
-const CARDS_SCRIPT = `(() => {
-    const out = [];
-    const walk = (root) => {
-        root.querySelectorAll('span.nombre').forEach((n) => {
-            let card = n;
-            for (let i = 0; i < 10 && card && !(card.classList && card.classList.contains('container-card')); i++) {
-                card = card.parentElement || (card.getRootNode() && card.getRootNode().host) || null;
-            }
-            const spec = card && card.querySelector('.especialidad');
-            out.push({ id: n.id, name: n.textContent || '', specialty: spec ? spec.textContent || '' : '', text: card ? card.innerText || '' : '' });
+/** One page of results: its cards, and whether the site says more follow. */
+export function parsePage(html: string): { entries: SourceEntry[]; more: boolean } {
+    const $ = cheerio.load(html);
+    const entries: SourceEntry[] = [];
+    $('.card-doctor').each((_, el) => {
+        const card = $(el);
+        const name = clean(card.find('.personal-info h3').first().text());
+        const training = card.find('.right-content p').map((_, p) => clean($(p).text())).get();
+        const number = (label: RegExp) => training.map((t) => t.match(label)?.[1]).filter((x): x is string => !!x);
+        const prof = number(/Ced\.?\s*Prof\.?\s*(\d{5,9})/i);
+        const esp = number(/Ced\.?\s*Esp\.?\s*(\d{5,9})/i);
+        if (!name || !prof.length) return;
+        const info = card.find('.personal-info > p').map((_, p) => clean($(p).text())).get();
+        const office = info.map((l) => l.match(/^Consultorio\s+(.+)$/i)?.[1]).find(Boolean) ?? null;
+        entries.push({
+            externalId: prof[0],
+            name,
+            title: null, // the cards print no "Dr." / "Dra."
+            specialties: clean(card.find('.especialidades').text()).split(/\s*\/+\s*/).filter(Boolean),
+            cedulas: [...new Set([...prof, ...esp])],
+            sites: [{ name: info.find((l) => /^Star M[eé]dica/i.test(l)) ?? HOSPITAL, address: null, tower: null, office }],
+            region: 'elpaso-juarez',
+            url: doctorUrl(name),
+            photoUrl: null, // a generic drawing on every card
         });
-        root.querySelectorAll('*').forEach((e) => { if (e.shadowRoot) walk(e.shadowRoot); });
-    };
-    walk(document);
-    return out;
-})()`;
+    });
+    return { entries, more: $('#medicos-sentinel').length > 0 };
+}
 
 async function collect(): Promise<Collected> {
-    const open = await openBrowser(starMedica.permission);
-    try {
-        const page = await open.context.newPage();
-        const list = await specialties(page);
-        if (list.length < 50) throw new Error(`specialty list has only ${list.length} values (layout change?)`);
-
-        const entries: CollectedEntry[] = [];
-        const detail: Record<string, number> = {};
-        const reasons: string[] = [];
-        for (const specialty of list) {
-            await pace();
-            await page.goto(listUrl(specialty), { waitUntil: 'networkidle', timeout: 90_000 });
-            const raw = await cardsOnPage(page);
-            const observedAt = new Date().toISOString();
-            detail[specialty] = raw.length;
-            if (raw.length >= RESULT_CAP) reasons.push(`"${specialty}" returned ${raw.length} doctors, the site's cap: some may be missing`);
-            for (const card of raw) {
-                const e = parseCard(card);
-                if (e) entries.push({ ...e, observedAt });
-            }
-        }
-        const unique = new Set(entries.map((e) => e.externalId)).size;
-        return {
-            targets: [{ key: 'ciudadjuarez', url: listUrl(''), ok: true, count: unique, fetchedAt: new Date().toISOString(), detail }],
-            entries,
-            reasons,
-        };
-    } finally {
-        await open.close();
+    const entries: CollectedEntry[] = [];
+    const detail: Record<string, number> = {};
+    const reasons: string[] = [];
+    let page = 1;
+    for (; page <= MAX_PAGES; page++) {
+        const res = await politePostForm(AJAX_URL, pageForm(page));
+        const { entries: found, more } = parsePage(res.body);
+        const observedAt = new Date().toISOString();
+        detail[`page ${page}`] = found.length;
+        for (const e of found) entries.push({ ...e, observedAt });
+        if (!more) break;
     }
+    if (page > MAX_PAGES) reasons.push(`still more pages after ${MAX_PAGES}: the list may be cut off`);
+    if (!entries.length) reasons.push('no doctor cards (layout change?)');
+    const unique = new Set(entries.map((e) => e.externalId)).size;
+    return {
+        targets: [{ key: 'ciudadjuarez', url: listUrl(), ok: entries.length > 0, count: unique, fetchedAt: new Date().toISOString(), detail }],
+        entries,
+        reasons,
+    };
 }
 
 export const starMedica: SourceAdapter = {
@@ -138,6 +91,6 @@ export const starMedica: SourceAdapter = {
         conditions: 'As recorded from the team on 4 Nov 2026; weekly runs keep it current',
         reference: 'Signed letter in the team vault; see docs/sources/README.md',
     },
-    targets: [{ key: 'ciudadjuarez', label: HOSPITAL, url: listUrl(''), region: 'elpaso-juarez' }],
+    targets: [{ key: 'ciudadjuarez', label: HOSPITAL, url: listUrl(), region: 'elpaso-juarez' }],
     collect,
 };

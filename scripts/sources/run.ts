@@ -176,7 +176,19 @@ async function main() {
     }
     if (arg('all')) {
         let worst = 0;
-        for (const a of Object.values(ADAPTERS)) worst = Math.max(worst, await runAndReport(a, commit));
+        // One source that fails, on the site or in the database, must not stop the others.
+        const failed: string[] = [];
+        for (const a of Object.values(ADAPTERS)) {
+            try {
+                worst = Math.max(worst, await runAndReport(a, commit));
+            } catch (err) {
+                console.error(`${a.slug}: FAILED, the run goes on with the next source`);
+                console.error(err);
+                failed.push(a.slug);
+                worst = Math.max(worst, 1);
+            }
+        }
+        if (failed.length) console.error(`failed: ${failed.join(', ')}`);
         process.exit(worst);
     }
     const slug = arg('source');

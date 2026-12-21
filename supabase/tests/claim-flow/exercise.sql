@@ -118,3 +118,25 @@ select 'the clinic could set the e-mail, so a match with it proves nothing' as c
   f #>> '{listing,email}' = 'dr@segundo.mx' and f #> '{listing,contactDoubts}' @> '["linked_to_a_clinic", "edited_by_a_person"]'
   and (not :'has85'::boolean or f #> '{listing,contactDoubts}' @> '["set_by_a_person"]') as ok
   from (select public.claim_auto_facts('00000000-0000-4000-8000-0000000000c3') f) x;
+
+-- ── A second claim on a listing someone already runs (0093, or 0085) ────────
+-- The owner of P2 is DOC2. PAL claims P2 too; a person may approve it only with
+-- DOC2's agreement on record.
+insert into public.provider_claims (id, provider_id, user_id, status, claimant_role, legal_name, submitted_at, history) values
+  ('00000000-0000-4000-8000-0000000000c9', :P2, :PAL, 'pending', 'manager', 'Amigo Recepción', now(), '[]');
+select set_config('test.uid', :ADM, false);
+do $$ begin perform public.admin_claim_decide('00000000-0000-4000-8000-0000000000c9', 'approve', null, 'Video call with the front desk person',
+  '{"id_matches_name": true, "credential_verified": true, "video_call_verified": true}');
+  raise exception 'a second person joined without the owner agreeing'; exception when invalid_parameter_value then
+  if sqlerrm like 'owner_consent_required%' then raise notice 'ok: a second claim needs the owner''s agreement'; else raise; end if; end $$;
+select 'a second claim: the refused attempt changes nothing' as check,
+  (select status = 'pending' from public.provider_claims where id = '00000000-0000-4000-8000-0000000000c9')
+  and not exists (select 1 from public.provider_owners where provider_id = :P2 and user_id = :PAL) as ok;
+-- Its own statement: a check in the same statement would read the owners as they were before.
+select public.admin_claim_decide('00000000-0000-4000-8000-0000000000c9', 'approve', null,
+    'Video call with the front desk person; Dr. Segundo agreed by phone on 21 Dec',
+    '{"id_matches_name": true, "credential_verified": true, "video_call_verified": true, "existing_owner_consent": true}') ->> 'status' as second \gset
+select 'a second claim: approved once the owner agreed, on record' as check,
+  :'second' = 'approved'
+  and exists (select 1 from public.provider_owners where provider_id = :P2 and user_id = :PAL and role = 'staff')
+  and exists (select 1 from public.provider_owners where provider_id = :P2 and user_id = :DOC2 and role = 'owner') as ok;
