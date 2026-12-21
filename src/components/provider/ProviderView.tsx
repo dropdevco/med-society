@@ -6,6 +6,7 @@ import { licenceCheckedText } from '../../utils/orgBadges';
 import type { Provider } from '../../types/provider';
 import { useGoogleReviews } from '../../hooks/useGoogleReviews';
 import { useStoredReviews } from '../../hooks/useStoredReviews';
+import { usePatientReviews } from '../../hooks/usePatientReviews';
 import { mergeReviews } from '../../utils/mergeReviews';
 import { usePortraitPhoto } from '../../hooks/usePortraitPhoto';
 import { useProviderTeam } from '../../hooks/useProviderTeam';
@@ -69,6 +70,8 @@ export function ProviderView({ provider, titleId, focusTitle = false }: {
     // the listing itself, and gating on `doctoraliaId` hid them on listings
     // that have reviews but no such id.
     const { reviews: storedReviews, loading: storedLoading } = useStoredReviews(provider.id);
+    // Reviews written on MedSociety. Does nothing (no request) unless VITE_REVIEWS=on.
+    const patient = usePatientReviews(provider.id);
     const { url: portrait } = usePortraitPhoto(provider);
     // Doctors at this clinic, or clinics this doctor practises at.
     const { team, loading: teamLoading } = useProviderTeam(provider.id);
@@ -137,10 +140,14 @@ export function ProviderView({ provider, titleId, focusTitle = false }: {
     // One list, latest first, whatever the rating and wherever it came from: a
     // sample picked by stars would flatter the clinic, and the visitor wants
     // reviews, not a tour of our sources.
-    const allReviews = useMemo(() => mergeReviews(storedReviews, reviews), [storedReviews, reviews]);
+    const allReviews = useMemo(() => mergeReviews(patient.reviews, storedReviews, reviews), [patient.reviews, storedReviews, reviews]);
     const reviewBlock = (
         <div data-section="reviews">
-            <ReviewCarousel reviews={allReviews} loading={storedLoading || reviewsLoading} />
+            <ReviewCarousel
+                reviews={allReviews}
+                loading={storedLoading || reviewsLoading || patient.loading}
+                patient={patient.enabled ? { providerId: provider.id, summary: patient.summary } : undefined}
+            />
         </div>
     );
 

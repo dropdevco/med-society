@@ -8,7 +8,29 @@ When work raises a new question that isn't answered right away, it's added here 
 
 This repository is public: no keys, personal data or security details here.
 
-Last updated 19 December 2026.
+Last updated 20 December 2026.
+
+## Patient reviews
+
+Merged switched off on 20 Dec (PR 158): `VITE_REVIEWS` and `REVIEWS` unset, migrations 0080 and 0090 not applied, no cron. The full list for turning it on is in [patient-reviews.md](patient-reviews.md#turning-it-on).
+
+### R1 · Who checks reviews
+Who reads **Admin → Reviews**, and how often? Nothing shows on a profile until someone approves it ([patient-reviews.md](patient-reviews.md)).
+*Why it matters:* patients are told a person will read their review. *Since 15 Dec.*
+
+**Answer:** 
+
+### R2 · The review rules
+Are these right? Anyone with a confirmed e-mail may review, with "Visit confirmed" when we recorded the appointment; the team approves every review before it shows; only claimed doctors get e-mail; our stars show beside the imported rating and don't change search order.
+*Why it matters:* they were chosen as defaults, not confirmed. *Since 15 Dec.*
+
+**Answer:** 
+
+### R3 · The consent text on the write page
+Has a lawyer read the box a patient ticks before sending a review ("I wrote this review myself, about my own visit...", `patientReviews.write.consent` in both languages)? A published review says the writer was a patient of that listing.
+*Why it matters:* it is the patient's only agreement to publishing health-related information about themselves. *Since 20 Dec.*
+
+**Answer:** 
 
 ## Hotel and flight booking
 

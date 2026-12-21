@@ -1,11 +1,11 @@
-// Self-test: analytics knows nothing about patient–clinic messaging.
+// Self-test: analytics knows nothing about patient–clinic messaging, nor who reviews whom.
 // Checks src/lib/analyticsPrivacy.ts (the last stop before an event leaves the
 // browser) and that no screen-recording script is back in the page or the
 // security policy. No network, no browser.
 //   npx tsx scripts/analytics-privacy-selftest.ts
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { MESSAGING_URLS, NO_AUTOCAPTURE_URLS, NO_CAPTURE, guardMessagingEvent, isMessagingPath } from '../src/lib/analyticsPrivacy';
+import { MESSAGING_URLS, NO_AUTOCAPTURE_URLS, NO_CAPTURE, PRIVATE_URLS, REVIEW_URLS, guardMessagingEvent, isMessagingPath, isPrivatePath, isReviewPath, scrubAddress } from '../src/lib/analyticsPrivacy';
 
 let passed = 0;
 function check(label: string, fn: () => void): void {
@@ -53,6 +53,43 @@ check('an encoded messaging address inside another address is cut back too (a si
     });
     const plain = { event: '$pageview', properties: { $current_url: 'https://medsociety.one/login?next=%2Fmessagesx' } };
     assert.deepEqual(guardMessagingEvent(plain, '/login'), plain);
+});
+
+// Patient reviews (docs/patient-reviews.md): writing a review says the person was that listing's patient.
+const WRITE = '/providers/d0000000-0000-4000-8000-000000000001/review';
+check('review pages are the write-a-review page and My reviews, nothing else', () => {
+    for (const p of [WRITE, `${WRITE}/`, '/my-reviews', '/my-reviews/']) assert.ok(isReviewPath(p) && isPrivatePath(p), p);
+    for (const p of ['/providers/x', '/providers/x/reviews', '/providers/x/review/y', '/review', '/my-reviewsx', '/dashboard']) assert.ok(!isReviewPath(p), p);
+    assert.ok(isPrivatePath(THREAD) && !isPrivatePath('/providers/x'));
+});
+check('click capture is switched off on the review pages, and the ignore list holds both kinds', () => {
+    const hit = (url: string) => REVIEW_URLS.some((r) => r.test(url));
+    assert.ok(hit(`https://medsociety.one${WRITE}`) && hit(`https://medsociety.one${WRITE}?edit=1`) && hit('https://medsociety.one/my-reviews') && hit('http://localhost:5174/my-reviews#x'));
+    assert.ok(!hit('https://medsociety.one/providers/abc') && !hit('https://medsociety.one/providers/abc/reviews') && !hit('https://medsociety.one/my-reviewsx'));
+    assert.deepEqual(PRIVATE_URLS, [...MESSAGING_URLS, ...REVIEW_URLS]);
+});
+check('every event from a review page is dropped; sign-in bookkeeping is kept without the listing', () => {
+    for (const path of [WRITE, '/my-reviews']) for (const event of ['$pageview', '$autocapture', '$pageleave', 'feedback_opened']) {
+        assert.equal(guardMessagingEvent({ event, properties: { $current_url: `https://medsociety.one${path}` } }, path), null, `${path} ${event}`);
+    }
+    const out = guardMessagingEvent({ event: '$identify', properties: { $current_url: `https://medsociety.one${WRITE}?x=1` } }, WRITE);
+    assert.deepEqual(out, { event: '$identify', properties: { $current_url: 'https://medsociety.one/review' } });
+});
+check('elsewhere, a write-a-review address (plain or encoded in a sign-in link) is cut back to /review', () => {
+    const out = guardMessagingEvent({ event: '$pageview', properties: {
+        $referrer: `https://medsociety.one${WRITE}`,
+        $current_url: `https://medsociety.one/login?next=${encodeURIComponent(WRITE)}&lang=es`,
+        $elements: [{ attr__href: WRITE }],
+        profile: '/providers/d0000000-0000-4000-8000-000000000001',
+    } }, '/login');
+    const text = JSON.stringify(out);
+    assert.ok(!/d0000000[^"]*review/.test(text) && !/d0000000[^"]*%2Freview/i.test(text), text);
+    assert.deepEqual(out?.properties, {
+        $referrer: 'https://medsociety.one/review',
+        $current_url: 'https://medsociety.one/login?next=%2Freview&lang=es',
+        $elements: [{ attr__href: '/review' }],
+        profile: '/providers/d0000000-0000-4000-8000-000000000001',
+    });
 });
 
 check('an ordinary event is passed through unchanged; a dropped one stays dropped', () => {
@@ -129,6 +166,12 @@ check('PostHog session recording stays off and the guard is wired in', () => {
     assert.ok(src.includes('disable_session_recording: true'));
     assert.ok(src.includes('before_send: (event) => guardMessagingEvent(event, window.location.pathname)'));
     assert.ok(src.includes('autocapture: { url_ignorelist: NO_AUTOCAPTURE_URLS }'));
+    assert.ok(readFileSync('src/components/AnalyticsBridge.tsx', 'utf8').includes('if (isPrivatePath(location.pathname)) return;'));
+    // Both private sets reach autocapture's ignore list: the review pages (158) and feedback links (152).
+    assert.ok(PRIVATE_URLS.every((r) => NO_AUTOCAPTURE_URLS.includes(r)));
+    assert.ok(NO_AUTOCAPTURE_URLS.some((r) => r.test('https://medsociety.one/providers/p1/review')));
+    assert.ok(NO_AUTOCAPTURE_URLS.some((r) => r.test('https://medsociety.one/providers/p1?visit=q1')));
+    assert.equal(scrubAddress('https://medsociety.one/providers/p1/review?visit=q1&a=1'), 'https://medsociety.one/review');
 });
 
 check('no Feedback button on messaging pages: a report goes to the team and to an AI model', () => {

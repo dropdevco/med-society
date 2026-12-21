@@ -12,7 +12,7 @@ import { NO_AUTOCAPTURE_URLS, guardMessagingEvent } from './analyticsPrivacy';
  * counts, booleans and enum-like labels only. Never the text of a search or
  * symptom description, an inquiry message, a name, an email or a phone number.
  * Session replay is off for the same reason, and nothing at all is sent from the
- * patient–clinic messaging pages (see analyticsPrivacy.ts).
+ * patient–clinic messaging pages or the patient review pages (see analyticsPrivacy.ts).
  *
  * In production events go through `/ingest` (a Vercel rewrite to PostHog, see
  * vercel.json) so ad blockers that match posthog.com do not drop them.
@@ -40,11 +40,12 @@ export function initAnalytics(language?: string): void {
             person_profiles: 'identified_only',
             respect_dnt: true,
             disable_session_recording: true,
-            // Patient–clinic messaging is off limits: no clicks recorded on its pages, and every
-            // event passes guardMessagingEvent, which drops what comes from them and removes
-            // their addresses (thread and patient ids) from everything else. A "How did your
-            // visit go?" link is treated the same way: no clicks recorded on a page opened from
-            // it, and its `?visit=` question id is taken out of every event.
+            // Patient–clinic messaging and the patient review pages are off limits: no clicks
+            // recorded on their pages, and every event passes guardMessagingEvent, which drops
+            // what comes from them and removes their addresses (thread and patient ids, which
+            // listing someone reviewed) from everything else. A "How did your visit go?" link is
+            // treated the same way: no clicks recorded on a page opened from it, and its `?visit=`
+            // question id is taken out of every event.
             autocapture: { url_ignorelist: NO_AUTOCAPTURE_URLS },
             before_send: (event) => guardMessagingEvent(event, window.location.pathname),
             // Keep what autocapture records from carrying page text.
