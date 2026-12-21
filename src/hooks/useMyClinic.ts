@@ -56,6 +56,9 @@ export function useMyClinic(userId: string | null) {
     const [pendingLinks, setPendingLinks] = useState<PendingClinicLink[]>([]);
     const [claims, setClaims] = useState<ClaimRow[]>([]);
     const [loading, setLoading] = useState(true);
+    // A read failed (offline, a server hiccup). The dashboard then says so and offers
+    // Try again, instead of telling an approved doctor they have no clinic.
+    const [failed, setFailed] = useState(false);
 
     const reload = useCallback(async () => {
         if (!supabase || !userId) {
@@ -69,11 +72,16 @@ export function useMyClinic(userId: string | null) {
         }
 
         setLoading(true);
+        setFailed(false);
+        // Keep what was shown before: a failed reload must not empty the page.
+        const fail = () => { setFailed(true); setLoading(false); };
 
         const [ownerRes, claimRes] = await Promise.all([
             supabase.from('provider_owners').select('provider_id, role'),
             supabase.from('provider_claims').select('id, provider_id, status, created_at, review_note'),
         ]);
+
+        if (ownerRes.error || claimRes.error) { fail(); return; }
 
         const next: Record<string, ListingAccess> = {};
         for (const row of ownerRes.data ?? []) {
@@ -93,6 +101,7 @@ export function useMyClinic(userId: string | null) {
                     .select('clinic_id, practitioner_id, clinic:providers!clinic_practitioners_clinic_id_fkey(name, city)')
                     .in('practitioner_id', mine).eq('status', 'pending'),
             ]);
+            if (managedRes.error || pendingRes.error) { fail(); return; }
             for (const l of managedRes.data ?? []) {
                 const id = l.practitioner_id as string;
                 if (!next[id]) next[id] = 'managed';
@@ -117,7 +126,8 @@ export function useMyClinic(userId: string | null) {
             // Own rows only, contact fields included (migration 0032): the
             // table grant no longer lets the browser `select *` providers.
             // my_providers also returns the doctors' listings a clinic manages.
-            const rows = await fetchMyProviderRows(ids).catch(() => []);
+            let rows: Awaited<ReturnType<typeof fetchMyProviderRows>>;
+            try { rows = await fetchMyProviderRows(ids); } catch { fail(); return; }
             // The user's own listings first, then the doctors they run.
             setOwned(rows.map(normalizeProvider).sort((a, b) =>
                 Number(next[a.id] === 'managed') - Number(next[b.id] === 'managed')
@@ -149,5 +159,5 @@ export function useMyClinic(userId: string | null) {
         [access, managedByOwner],
     );
 
-    return { owned, access, canEditContact, speaksAs, pendingLinks, claims, loading, reload };
+    return { owned, access, canEditContact, speaksAs, pendingLinks, claims, loading, failed, reload };
 }

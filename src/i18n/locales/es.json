@@ -569,6 +569,11 @@
     "pageDescription": "Publica tu clínica gratis en MedSociety, o destácala para llegar a pacientes de toda la frontera entre México y Estados Unidos. Sin costo de alta ni contrato."
   },
   "account": {
+    "loadFailedTitle": "No pudimos cargar tu panel",
+    "loadFailedBody": "Revisa tu conexión e inténtalo de nuevo. Tu perfil y sus datos están a salvo.",
+    "tryAgain": "Intentar de nuevo",
+    "photosLoadFailed": "No pudimos cargar tus fotos en este momento.",
+    "planStatusFailed": "No pudimos revisar tu plan en este momento, así que comprar y administrarlo están en pausa.",
     "kindTitle": "Este perfil es",
     "kindClinic": "Una clínica",
     "kindClinicHint": "Varios médicos. Tu página muestra a tus médicos y lo que atienden.",
@@ -1438,6 +1443,7 @@
     }
   },
   "team": {
+    "searchFailed": "No pudimos buscar en el directorio en este momento. Inténtalo de nuevo antes de crear un perfil nuevo, para que el médico no aparezca dos veces.",
     "membersTitle": "Quiénes administran este perfil",
     "membersBody": "Todas estas personas pueden editar {{name}}, sus fotos y sus especialistas, e invitar a otras.",
     "you": "(tú)",
