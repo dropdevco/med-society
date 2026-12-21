@@ -303,7 +303,8 @@ function ClaimReview({ id, onDecided }: { id: string; onDecided: () => void }) {
                     ) : (
                         <label><input type="checkbox" checked={checks.contact_confirmed} onChange={(e) => setChecks({ ...checks, contact_confirmed: e.target.checked })} /> I reached the clinic through the phone or email <b>already on the listing</b> (not the claimant’s), and they confirmed this person</label>
                     )}
-                    {contact?.has_team && (
+                    {/* 0093 needs this agreement whenever someone is on the team; 0085's contact check also says so. */}
+                    {(contact?.has_team || d.owners.length > 0) && (
                         <label><input type="checkbox" checked={checks.existing_owner_consent ?? false} onChange={(e) => setChecks({ ...checks, existing_owner_consent: e.target.checked })} /> This listing already has people on it (owners above), and <b>one of them agreed</b> to this person joining (say who and how in the internal note)</label>
                     )}
                     <textarea className="adm-input adm-input-lg" rows={2} placeholder="Message to the claimant (required to reject or ask for more; shown to them)" value={message} onChange={(e) => setMessage(e.target.value)} />
