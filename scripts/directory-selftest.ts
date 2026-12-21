@@ -8,6 +8,7 @@ import { readAllByKeyset, sliceBounds, type KeysetPage } from '../src/utils/keys
 import { insurerSections, isUsPlan } from '../src/utils/insurers';
 import { loadProvider, loadRegion, rowsAfterLoadFailure } from '../src/utils/directoryFallback';
 import { profileLoadFailedCopy } from '../src/utils/profileLoadCopy';
+import { retryFocusTracker } from '../src/utils/retryFocus';
 import { providerFetch, providerLoadState, type ProviderFetch, type SettledProvider } from '../src/utils/providerLoadState';
 import type { Provider } from '../src/types/provider';
 
@@ -243,6 +244,58 @@ await (async () => {
     check('retry focus, effect run twice for a retry: still a retry', s9.provider === doc && s9.retried, s9);
     const s6 = providerLoadState(undefined, 0, null);
     check('retry focus, no id: not loading, nothing to focus', !s6.loading && !s6.retried && s6.provider === null, s6);
+})();
+
+(() => {
+    // The directory's "couldn't load" panel (src/pages/SearchPage.tsx keeps one
+    // retryFocusTracker): the Try again click calls press, each panel's mount
+    // effect calls mounted (true = focus its button), and an effect on the
+    // directory's loading/failed calls settled. Children's mount effects run
+    // before the page's, so `mounted` comes before `settled` in one render.
+    const home = { region: 'sandiego-tijuana', view: 'home' } as const;
+    const results = { region: 'sandiego-tijuana', view: 'results' } as const;
+    const other = { region: 'elpaso-juarez', view: 'results' } as const;
+    const loadingNow = { loading: true, failed: false };
+    const failedNow = { loading: false, failed: true };
+    const loadedNow = { loading: false, failed: false };
+
+    const f = retryFocusTracker();
+    f.settled(loadingNow);
+    check('directory retry focus, first load fails: focus left alone', !f.mounted(home));
+    f.settled(failedNow);
+    f.press(home);
+    f.settled(loadingNow);
+    check('directory retry focus, Try again fails again: focus moves to the new Try again', f.mounted(home));
+    f.settled(failedNow);
+    // The reviewer's steps: after that, a search (or a specialty tile) mounts the results panel.
+    check('directory retry focus, searched after a failed retry: focus left alone', !f.mounted(results));
+    check('directory retry focus, back home after that: focus left alone', !f.mounted(home));
+
+    // A retry that loads, then another city that fails with nothing cached.
+    const g = retryFocusTracker();
+    g.mounted(results);
+    g.press(results);
+    g.settled(loadingNow);
+    g.settled(loadedNow);
+    g.settled(loadingNow);
+    check('directory retry focus, retry loaded, later city fails: focus left alone', !g.mounted(other));
+
+    // Pressed on the home page, then searched before the retry answered.
+    const h = retryFocusTracker();
+    h.press(home);
+    h.settled(loadingNow);
+    check('directory retry focus, searched while the retry loaded: focus left alone', !h.mounted(results));
+
+    // Pressed in one city, switched city before the retry answered.
+    const k = retryFocusTracker();
+    k.press(results);
+    k.settled(loadingNow);
+    check('directory retry focus, changed city while the retry loaded: focus left alone', !k.mounted(other));
+
+    // A second press after the first one was used still moves focus.
+    f.press(results);
+    f.settled(loadingNow);
+    check('directory retry focus, a second Try again that fails: focus moves again', f.mounted(results));
 })();
 
 (() => {
