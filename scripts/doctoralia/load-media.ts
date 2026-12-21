@@ -137,7 +137,10 @@ async function run() {
         return !error;
       }),
     );
-    for (const good of results) good ? ok++ : failed++;
+    for (const good of results) {
+      if (good) ok++;
+      else failed++;
+    }
     process.stdout.write(`\r  ${Math.min(i + BATCH, updates.length)}/${updates.length}`);
   }
   console.log(`\n  updated ${ok}, failed ${failed}\n`);

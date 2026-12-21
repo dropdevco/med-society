@@ -4,7 +4,8 @@
 # invite_accept (0049), the automatic approval (0081) and the licence checks
 # behind the Verified badge (0086), in a throwaway local Postgres 17 (never
 # production) with made-up people. Runs twice: as production is, and with
-# 0085_claims_and_contacts (held) applied last. ../claim-auto covers 0081 alone.
+# 0085_claims_and_contacts (held) applied last. 0093 (the second-owner guard
+# on its own) is applied in both runs, before 0085, as production must. ../claim-auto covers 0081 alone.
 #   bash supabase/tests/claim-flow/run.sh
 set -euo pipefail
 export MSYS_NO_PATHCONV=1   # Git Bash: keep /sql paths inside the container as written
@@ -21,7 +22,7 @@ for last in "" 0085_claims_and_contacts; do
     for _ in $(seq 1 60); do docker exec $name pg_isready -h 127.0.0.1 -U postgres -q && break; sleep 1; done
     for s in doctors-and-badges clinic-teams claim-flow; do psql -f "/sql/$s/stubs.sql"; done
     for m in 0020b_clinic_teams 0042_doctor_identity 0043_sources_and_badges 0047_claim_verification 0048_claim_emails 0049_clinic_listings \
-             0078_clinic_link_owner_only 0086_licence_checks 0081_claim_auto_approval $last; do
+             0078_clinic_link_owner_only 0086_licence_checks 0081_claim_auto_approval 0093_second_owner_guard $last; do
         psql -f "/migrations/$m.sql"
         echo "$m applied"
     done
