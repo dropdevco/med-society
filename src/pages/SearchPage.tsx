@@ -109,6 +109,12 @@ export function SearchPage() {
     const waitMs = useWaitTime(filters, searching, answered);
     /** Nothing on screen is worth counting yet. */
     const waiting = loading || (!settled && total === 0);
+    /** The directory did not load and nothing is on screen: "try again", never "no results". */
+    const loadFailed = directory.failed === true;
+    /** A failed Try again comes back to a new panel: focus goes to its button, not to <body>. */
+    const [retried, setRetried] = useState(false);
+    const retryDirectory = directory.retry;
+    const retryLoad = useCallback(() => { setRetried(true); retryDirectory?.(); }, [retryDirectory]);
 
     /**
      * Symptom search runs beside the keyword search, not instead of it.
@@ -121,11 +127,12 @@ export function SearchPage() {
      */
     const termCount = tokenize(filters.search).length;
     // A name typed while browsing the other city finds nothing here; ask that city.
-    const otherRegion = useOtherRegionMatches(filters.search, region, settled && !filters.smart && total === 0);
+    // Not after a failed load: zero results there says nothing about this city.
+    const otherRegion = useOtherRegionMatches(filters.search, region, settled && !loadFailed && !filters.smart && total === 0);
     const switchToOtherRegion = useCallback((to: OtherRegionMatches['region']) => patchFilters({
         region: to, country: defaultFilters.country, postalCode: defaultFilters.postalCode, mapArea: null,
     }), [patchFilters]);
-    const keywordText = !filters.smart && settled && (termCount >= 3 || (termCount >= 1 && total === 0))
+    const keywordText = !filters.smart && settled && !loadFailed && (termCount >= 3 || (termCount >= 1 && total === 0))
         ? filters.search.trim()
         : null;
     const keywordAi = useAiSearch(keywordText, lang, region);
@@ -161,7 +168,7 @@ export function SearchPage() {
     const lastSearchSig = useRef('');
     useEffect(() => {
         if (!searching || !answered) return;
-        const sig = JSON.stringify([filters.search.trim().toLowerCase(), filters.smart, smartFailed, filters.specialty, activeCount, region]);
+        const sig = JSON.stringify([filters.search.trim().toLowerCase(), filters.smart, smartFailed, loadFailed, filters.specialty, activeCount, region]);
         if (sig === lastSearchSig.current) return;
         const timer = window.setTimeout(() => {
             lastSearchSig.current = sig;
@@ -192,14 +199,16 @@ export function SearchPage() {
                 region,
                 result_count: resultCount.current,
                 // A smart search that broke says nothing about whether anyone offers this.
-                no_results: resultCount.current === 0 && !smartFailed,
+                // Nor does a directory that failed to load.
+                no_results: resultCount.current === 0 && !smartFailed && !loadFailed,
                 smart_failed: smartFailed,
+                load_failed: loadFailed,
                 engine: searchEngine(),
                 wait_ms: waitMs.current,
             });
         }, 1500);
         return () => window.clearTimeout(timer);
-    }, [searching, answered, smartFailed, filters.search, filters.smart, filters.specialty, filters.insurances.length, filters.languages, filters.verifiedOnly, filters.clinicsOnly, activeCount, region, waitMs]);
+    }, [searching, answered, smartFailed, loadFailed, filters.search, filters.smart, filters.specialty, filters.insurances.length, filters.languages, filters.verifiedOnly, filters.clinicsOnly, activeCount, region, waitMs]);
 
     const [view, setView] = useState<'list' | 'map'>('list');
 
@@ -696,7 +705,7 @@ export function SearchPage() {
                                 resetFilters={resetFilters}
                                 count={total}
                                 // Not "0 providers": nothing has been counted yet.
-                                countLabel={waiting ? `${t('map.loading')}…` : (filters.smart || total === 0) && aiHasAnswer
+                                countLabel={loadFailed ? t('map.loadFailedCount') : waiting ? `${t('map.loading')}…` : (filters.smart || total === 0) && aiHasAnswer
                                     ? (ai.loading ? t('ai.countLoading') : t('ai.countLabel'))
                                     : smartFailed && total === 0 ? t('ai.countFailed') : undefined}
                                 activeCount={activeCount}
@@ -746,6 +755,8 @@ export function SearchPage() {
                                         />
                                     ))}
                                 </div>
+                            ) : loadFailed ? (
+                                <LoadFailed onRetry={retryLoad} focusRetry={retried} />
                             ) : total === 0 ? (
                                 // The AI panel above is the answer; a "no clinics" box under it reads as a contradiction.
                                 aiHasAnswer || smartFailed ? null : <EmptyState onClear={resetFilters} other={otherRegion} onSwitch={switchToOtherRegion} />
@@ -917,13 +928,13 @@ export function SearchPage() {
                     </div>
 
                     <div className="ms-discover">
-                        <Discover
+                        {loadFailed ? <LoadFailed onRetry={retryLoad} focusRetry={retried} /> : <Discover
                             rows={directory.homeRows}
                             loading={loading}
                             onSelect={handleSelect}
                             onSeeAll={runSearch}
                             afterFirst={TRAVEL_SHOWN ? <><HotelRow region={filters.region} /><HotelRow region={filters.region} side="us" /></> : undefined}
-                        />
+                        />}
                     </div>
                         </>
                     )}
@@ -959,6 +970,45 @@ function MapPlaceholder({ label }: { label: string }) {
             }}>
                 {label}
             </p>
+        </div>
+    );
+}
+
+/**
+ * The directory could not be loaded (no cached rows to fall back on): say so
+ * and offer Try again. Before this, the page said "no doctors match these
+ * filters", which a first-time visitor reads as "nobody here".
+ */
+function LoadFailed({ onRetry, focusRetry }: {
+    onRetry: () => void;
+    /** Focus Try again on mount: set after a Try again that failed again, whose button the skeleton replaced. */
+    focusRetry: boolean;
+}) {
+    const { t } = useTranslation();
+    const retryRef = useRef<HTMLButtonElement>(null);
+    // Mount only: a later change to `focusRetry` must not pull focus back.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    useEffect(() => { if (focusRetry) retryRef.current?.focus(); }, []);
+    return (
+        <div role="alert" style={{ textAlign: 'center', padding: '4rem 1rem', maxWidth: 480, margin: '0 auto' }}>
+            <p style={{ marginBottom: '0.5rem', fontSize: '1.05rem', color: 'var(--white)', fontWeight: 700 }}>
+                {t('map.loadFailedTitle')}
+            </p>
+            <p style={{ marginBottom: '1.5rem', fontSize: '0.9rem', color: 'var(--gray-400)', lineHeight: 1.55 }}>
+                {t('map.loadFailedBody')}
+            </p>
+            <button
+                ref={retryRef}
+                type="button"
+                onClick={onRetry}
+                className="press"
+                style={{
+                    display: 'inline-flex', padding: '0.65rem 1.4rem', borderRadius: 'var(--radius-pill)',
+                    background: 'var(--brand)', color: 'var(--on-brand)', fontWeight: 700, fontSize: '0.9rem',
+                }}
+            >
+                {t('map.retry')}
+            </button>
         </div>
     );
 }
