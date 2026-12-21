@@ -146,7 +146,7 @@ sandbox/                    local throwaway database
 lib/browser.ts              Playwright launcher with identity and pacing
 adapters/index.ts           every adapter the CLI knows, in run order
 adapters/hospital-angeles.ts  static HTML, two city pages
-adapters/starmedica.ts      real browser, one search per specialty (100-result cap)
+adapters/starmedica.ts      WordPress admin-ajax form, 20 doctors a page (since Dec 2026)
 adapters/conacem.ts         lookups by surname pair for doctors the hospital sources list
 adapters/juarez-med-travel.ts  static HTML, 14 specialty pages read as one target
 selftest.ts                 synthetic fixtures only

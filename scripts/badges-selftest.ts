@@ -34,7 +34,7 @@ const badge = (org: string, name: string, kind: ProviderBadge['kind'], label: st
 });
 
 const angeles = badge('hospital-angeles', 'Hospital Ángeles', 'hospital', 'Hospital Angeles Tijuana', 'https://hospitalangeles.com/medico/ana-prueba', 'https://hospitalangeles.com');
-const star = badge('starmedica', 'Star Médica', 'hospital', 'Star Médica Ciudad Juárez', 'https://www.starmedica.com/s/directorio-medico?doctorId=a8qXX', 'https://www.starmedica.com');
+const star = badge('starmedica', 'Star Médica', 'hospital', 'Star Médica Ciudad Juárez', 'https://starmedica.com/directorio-medico/?hospital=ciudad-juarez&nombre=Ana%20Prueba', 'https://www.starmedica.com');
 const conacem = badge('conacem', 'CONACEM', 'consejo', 'Pediatría', null, 'https://conacem.org.mx/quienes-somos', { valid_to: '2029-01-01', facts: { consejo: 'Consejo de Prueba', certificate: '9999' } });
 const coepris = badge('coepris-bc', 'COEPRIS Baja California', 'regulator', 'REPSSABI', 'https://bajahealthtourism.com/catalogo/casa-prueba', 'https://www.coeprisbc.gob.mx', { valid_to: '2028-09-03', facts: { register: '20260000001' } });
 const padron = badge('padron-salud-bc', 'Padrón Estatal de Salud', 'regulator', 'Padrón Estatal de Salud', 'https://bajahealthtourism.com/catalogo/casa-prueba', 'https://bajahealthtourism.com', { facts: { register: '20260000001' } });
@@ -55,7 +55,7 @@ for (const [b, group, kind] of expected) {
     check(`${b.org}: link is "${kind}"`, badgeLink(b)?.kind === kind, badgeLink(b));
 }
 check('Hospital Ángeles links to one doctor', badgeLink(angeles)?.href.includes('/medico/') === true);
-check('Star Médica links to one doctor', badgeLink(star)?.href.includes('doctorId=') === true);
+check('Star Médica links to one doctor', badgeLink(star)?.href.includes('nombre=') === true);
 check('CONACEM links to what it is, never the empty search', badgeLink(conacem)?.href.endsWith('/quienes-somos') === true && !badgeLink(conacem)?.href.includes('/buscador'));
 for (const bad of ['javascript:alert(1)', 'JAVASCRIPT:alert(1)', 'data:text/html,x', 'vbscript:x', '//evil.test', 'www.example.test', ' ', 'https://a b']) {
     check(`a scraped address never becomes a link: ${bad}`, !isWebLink(bad) && badgeLink({ ...cluster, url: bad, info_url: null }) === null);
