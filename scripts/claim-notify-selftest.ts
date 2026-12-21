@@ -11,7 +11,7 @@
  *
  *   npx tsx scripts/claim-notify-selftest.ts
  */
-import handler, { parseBand, renderDoctorEmail, renderEmail, renderReviewDigest, type NearBarItem, type QueuedDoctorEmail, type QueuedEmail } from '../api/claim-notify';
+import handler, { parseBand, renderDoctorEmail, renderEmail, renderReviewDigest, welcomeEs, type NearBarItem, type QueuedDoctorEmail, type QueuedEmail } from '../api/claim-notify';
 
 process.env.VITE_SUPABASE_URL = 'https://example.supabase.co';
 process.env.SUPABASE_SERVICE_ROLE_KEY = 'service-key';
@@ -78,12 +78,16 @@ check('approved: tells them to invite their team from the Team tab, instead of m
     approvedMx.html.includes('pestaña Equipo') && approvedMx.html.includes('su propia solicitud')
     && approvedUs.html.includes('Invite them from the Team tab') && approvedUs.html.includes('a claim of their own'));
 check('approved, MX listing: Spanish only, subject, body and footer',
-    approvedMx.subject === 'Tu perfil en MedSociety ya es tuyo: Clínica Dental López'
-    && !/lang="en"|Welcome|We approved|Go to my dashboard|You get this because/.test(approvedMx.html), approvedMx.subject);
+    approvedMx.subject === '¡Te damos la bienvenida a MedSociety, Clínica Dental López!'
+    && !/lang="en"|Welcome to|We approved|Go to my dashboard|You get this because/.test(approvedMx.html), approvedMx.subject);
 check('approved, no country on the listing: Spanish only too',
     !renderEmail({ ...base, kind: 'claimant_approved', provider_country: null }, 'https://medsociety.one').html.includes('lang="en"'));
 check('approved, US listing: English first, Spanish after',
-    approvedUs.subject.startsWith('Your MedSociety profile is now yours') && approvedUs.html.indexOf('We approved your claim') < approvedUs.html.indexOf('Aprobamos tu solicitud'));
+    approvedUs.subject.startsWith('Welcome to MedSociety, Clínica Dental López!') && approvedUs.html.indexOf('We approved your claim') < approvedUs.html.indexOf('Aprobamos tu solicitud'));
+check('approved: Bienvenido to a doctor, Bienvenida to a doctora, no gender for anyone else',
+    welcomeEs('Dr. Omar Ejemplo', 'doctor') === '¡Bienvenido a MedSociety' && welcomeEs('Dra. Ana Ejemplo', 'doctor') === '¡Bienvenida a MedSociety' && welcomeEs('DRA Ana Ejemplo', 'doctor') === '¡Bienvenida a MedSociety'
+    && [['Clínica Dental López', 'doctor'], ['Dr. Omar Ejemplo', 'manager'], ['Draco Dental', 'doctor'], ['Ana Ejemplo', null]].every(([l, r]) => welcomeEs(l as string, r) === '¡Te damos la bienvenida a MedSociety'));
+check('approved: still says the claim was approved', approvedMx.html.includes('Aprobamos tu solicitud') && approvedUs.html.includes('We approved your claim'));
 check('approved: a doctor is never told "Dr. X is yours"',
     !/(López<\/h1>)|López ya es tuy|López is now yours/.test(approvedMx.html + approvedUs.html + approvedMx.subject + approvedUs.subject));
 const team = renderEmail({ ...base, kind: 'team_new_claim' }, 'https://medsociety.one');

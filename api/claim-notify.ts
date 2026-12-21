@@ -165,6 +165,15 @@ export function parseBand(v: string | undefined): { low: number; high: number } 
 type Block = MailSection;
 const page = (blocks: Block[], extra: Partial<MailPage> = {}) => renderMail({ sections: blocks, ...extra });
 
+/**
+ * "¡Bienvenido" to a doctor, "¡Bienvenida" to a doctora. Anyone else (a clinic, a manager, a
+ * listing with no title) gets the form with no gender, rather than a guess from a name.
+ */
+export function welcomeEs(listing: string, role: string | null): string {
+    const title = role === 'doctor' ? /^(dra|dr)\.?\s/i.exec(listing.trim())?.[1].toLowerCase() : undefined;
+    return title === 'dra' ? '¡Bienvenida a MedSociety' : title === 'dr' ? '¡Bienvenido a MedSociety' : '¡Te damos la bienvenida a MedSociety';
+}
+
 /** Subject and HTML for one queued e-mail. Exported for the self-test. */
 export function renderEmail(e: QueuedEmail, site: string): { subject: string; html: string } {
     const listing = e.provider_name;
@@ -213,28 +222,29 @@ export function renderEmail(e: QueuedEmail, site: string): { subject: string; ht
                 return renderWelcome({ name, listing, providerId: e.provider_id, site, spanishFirst });
             }
             // A Mexican listing gets Spanish only (Carlos, 21 Dec 2026): most providers are Mexican. A US
-            // one keeps both. "Your profile", never "<listing> is yours": the listing is often the doctor.
+            // one keeps both. It opens as a welcome, and says "your profile", never "<listing> is yours":
+            // the listing is often the doctor.
             {
-                const es: Block = { kicker: 'Te damos la bienvenida', heading: 'Tu perfil en MedSociety ya es tuyo', greeting: hiEs, paragraphs: [
-                    `Aprobamos tu solicitud. Ya administras tu perfil en MedSociety: ${listing}. Desde tu panel decides lo que ven los pacientes que buscan atención al otro lado de la frontera.`,
-                    'Para empezar, en tu panel:',
+                const es: Block = { kicker: 'Solicitud aprobada', heading: `${welcomeEs(listing, e.claimant_role)}!`, greeting: hiEs, paragraphs: [
+                    `¡Qué gusto tenerte con nosotros! Aprobamos tu solicitud y ya administras tu perfil: ${listing}. A partir de ahora, tú decides cómo te ven los pacientes que buscan atención al otro lado de la frontera.`,
+                    'Para empezar, tres pasos en tu panel:',
                     '1. Agrega fotos de tu consultorio y tu equipo.\n2. Indica los idiomas que hablas.\n3. Confirma tu teléfono y tu WhatsApp para que los pacientes te encuentren.',
                     // One claim per listing (docs/claim-verification.md): everyone else joins by invite.
                     '¿Alguien más de tu equipo necesita acceso, como recepción u otro administrador? Invítalo desde la pestaña Equipo de tu panel. No hace falta que envíe su propia solicitud.',
                 ], after: ['¿No hiciste esta solicitud? Responde a este correo y lo revisamos de inmediato.'], button: { label: 'Ir a mi panel', href: `${site}/dashboard` }, link: { label: 'Ver cómo se ve mi perfil', href: `${site}/providers/${e.provider_id}` }, lang: 'es' };
-                const subjectEs = `Tu perfil en MedSociety ya es tuyo: ${listing}`;
+                const subjectEs = `${welcomeEs(listing, e.claimant_role)}, ${listing}!`;
                 if (spanishFirst) {
-                    return { subject: subjectEs, html: page([es], { preheader: 'Así empiezas: fotos, idiomas y contacto.', reason: 'Recibes esto porque solicitaste administrar un perfil en MedSociety.' }) };
+                    return { subject: subjectEs, html: page([es], { preheader: 'Aprobamos tu solicitud. Tu perfil ya es tuyo; así empiezas.', reason: 'Recibes esto porque solicitaste administrar un perfil en MedSociety.' }) };
                 }
-                const en: Block = { kicker: 'Welcome', heading: 'Your MedSociety profile is now yours', greeting: hiEn, paragraphs: [
-                    `We approved your claim. You now manage your MedSociety profile: ${listing}. From your dashboard you decide what patients looking for care across the border see.`,
-                    'To get started, in your dashboard:',
+                const en: Block = { kicker: 'Claim approved', heading: 'Welcome to MedSociety!', greeting: hiEn, paragraphs: [
+                    `We are so glad to have you! We approved your claim and you now manage your profile: ${listing}. From now on, you decide how patients looking for care across the border see you.`,
+                    'To get started, three steps in your dashboard:',
                     '1. Add photos of your practice and team.\n2. Add the languages you speak.\n3. Confirm your phone and WhatsApp so patients can reach you.',
                     'Does anyone else on your team need access, such as the front desk or another administrator? Invite them from the Team tab of your dashboard. They don\'t need to send a claim of their own.',
                 ], after: ['Did not request this? Reply to this e-mail and we will look into it right away.'], button: { label: 'Go to my dashboard', href: `${site}/dashboard` }, link: { label: 'See how my profile looks', href: `${site}/providers/${e.provider_id}` }, lang: 'en' };
                 return {
-                    subject: `Your MedSociety profile is now yours: ${listing} · ${subjectEs}`,
-                    html: page([en, es], { preheader: 'Here is how to start: photos, languages and contact.', reason: why }),
+                    subject: `Welcome to MedSociety, ${listing}! · ${subjectEs}`,
+                    html: page([en, es], { preheader: 'We approved your claim. Your profile is yours; here is how to start.', reason: why }),
                 };
             }
         case 'team_auto_approved':
