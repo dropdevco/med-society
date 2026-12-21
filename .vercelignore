@@ -1,0 +1,3 @@
+# Vercel CLI uploads the working folder, gitignored files included.
+# Keep local env files (secrets) off any CLI upload.
+.env*.local
