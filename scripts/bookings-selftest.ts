@@ -53,6 +53,7 @@ const ics = calendarFile({ reference: 'FH-1', details: details! }, new Date('202
 check('one event a flight, at the airport’s own time', ics.includes('DTSTART:20261210T080500') && ics.includes('DTEND:20261210T091000') && ics.split('BEGIN:VEVENT').length === 2, ics);
 const stay = calendarFile({ reference: 'H9', details: { title: 'Hotel, Centro', checkin: '2026-12-10', checkout: '2026-12-12' } });
 check('a stay is all-day, text escaped', stay.includes('DTSTART;VALUE=DATE:20261210') && stay.includes('SUMMARY:Hotel\\, Centro'));
+check('"USD" is joined by a non-breaking space, so it never wraps alone', ['en', 'es'].every(l => usd(674.96, l).endsWith('\u00a0USD')), [usd(674.96, 'en'), usd(674.96, 'es')]);
 check('prices name the currency', usd(674.96, 'es') === '$674.96 USD' || usd(674.96, 'es').replace(/\s/g, ' ') === 'USD 674.96 USD' || /674[.,]96\sUSD$/.test(usd(674.96, 'es')), usd(674.96, 'es'));
 
 console.log('the endpoint');

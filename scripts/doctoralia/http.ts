@@ -34,7 +34,7 @@ function writeCache(url: string, body: string) {
   try {
     fs.writeFileSync(tmp, zlib.gzipSync(Buffer.from(body, 'utf-8')));
     fs.renameSync(tmp, file); // atomic: a killed run never leaves a half-written entry
-  } catch (err) {
+  } catch {
     // The cache is an optimisation, never a correctness requirement. On Windows
     // an on-access AV scanner can hold or remove the .tmp between write and
     // rename; letting that throw would bubble into politeGet's retry loop and
