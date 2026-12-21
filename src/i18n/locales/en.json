@@ -978,7 +978,19 @@
     "errorGeneric": "Something went wrong on our side. Your message wasn't lost, please try again.",
     "errorNetwork": "Check your connection and try again.",
     "errorTooMany": "Too many requests just now. Please wait a few minutes and try again.",
-    "retry": "Try again"
+    "retry": "Try again",
+    "status": {
+      "title": "Your question to this listing",
+      "sent": "You sent this listing a question on {{date}}.",
+      "waiting": "Our team will pass it on. No need to send it again.",
+      "contacted": "Our team has passed it on and is waiting for an answer. No need to send it again.",
+      "answered": "There is an answer. Our team will get back to you at the e-mail or phone you gave.",
+      "appointment": "You have an appointment on {{date}}.",
+      "appointmentAt": "You have an appointment on {{date}} at {{time}}.",
+      "closed": "This question is closed. You can write a new one below.",
+      "late": "It's been more than a day. If you haven't heard from us, write to us and we'll follow up.",
+      "contactLink": "Contact us"
+    }
   },
   "ai": {
     "title": "From patient reviews",
