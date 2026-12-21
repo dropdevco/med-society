@@ -188,7 +188,7 @@ check('logos ship with the site', !read('.gitignore').includes('public/logos/org
 // ── Migrations ────────────────────────────────────────────────────────────
 {
     const files = readdirSync(new URL('../supabase/migrations', import.meta.url)).filter((f) => f.endsWith('.sql'));
-    const ours = ['0042_doctor_identity.sql', '0043_sources_and_badges.sql', '0044_facility_badges.sql', '0045_organization_logos.sql', '0046_facility_candidates_index.sql', '0050_organization_groups.sql', '0051_match_scores.sql', '0055_review_compare.sql', '0067_juarez_med_travel.sql', '0088_accreditor_logos.sql', '0089_accreditor_listings.sql'];
+    const ours = ['0042_doctor_identity.sql', '0043_sources_and_badges.sql', '0044_facility_badges.sql', '0045_organization_logos.sql', '0046_facility_candidates_index.sql', '0050_organization_groups.sql', '0051_match_scores.sql', '0055_review_compare.sql', '0067_juarez_med_travel.sql', '0088_accreditor_logos.sql', '0089_accreditor_listings.sql', '0094_one_badge_per_duplicate_page.sql'];
     for (const f of ours) {
         check(`${f}: exists and no other file has its number`, files.filter((x) => x.startsWith(f.slice(0, 4))).join() === f);
         check(`${f}: says how to undo it`, /rollback/i.test(read(`supabase/migrations/${f}`)));
@@ -234,7 +234,7 @@ check('logos ship with the site', !read('.gitignore').includes('public/logos/org
     check('groups: a cluster and a wellness center read as affiliations', groupOf({ ...cluster, kind: 'cluster' }) === 'affiliation' && groupOf({ ...cluster, kind: 'wellness_center' }) === 'affiliation');
     const api = __test.organizationsOf([{ org: 'starmedica', name: 'Star Médica', kind: 'hospital', label: 'x', url: null, info_url: null, confirmed_at: null, valid_to: null }]);
     check('groups: the API names each organization by slug, the value its filter takes', api[0]?.slug === 'starmedica');
-    check('groups: the filter label exists in both languages', !!(en as any).filters?.orgGroup && !!(es as any).filters?.orgGroup);
+    check('groups: the filter label exists in both languages', !!(en.filters as Record<string, unknown> | undefined)?.orgGroup && !!(es.filters as Record<string, unknown> | undefined)?.orgGroup);
 }
 
 // ── Expired certifications, read again at display time ─────────────────────
