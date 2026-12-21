@@ -256,6 +256,7 @@
     "orgGroup": "Hospitals and organizations",
     "availabilityGroup": "Availability",
     "verified": "Licence published",
+    "clinicsOnly": "Clinics only",
     "priceGroup": "Price",
     "withPricing": "Publishes prices",
     "priceAny": "Any",
@@ -1378,7 +1379,8 @@
     "filter": {
       "insurance": "Insurance",
       "language": "Language",
-      "verified": "Licence published"
+      "verified": "Licence published",
+      "clinic": "Clinics only"
     },
     "insights": "Suggestions for your profile",
     "insightGo": "Fix it",

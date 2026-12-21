@@ -115,6 +115,12 @@ check('term counted', pick('dentist', 'term', 'dental_implants')?.searches === 2
 check('filter counted only when used', pick('dentist', 'filter', 'insurance')?.searches === 1);
 check('unspecified searches go to _any', pick('_any', 'searches', 'all')?.searches === 1);
 check('a search with no region is dropped', demand.every((d) => d.region === 'sandiego-tijuana'));
+{
+    // "Clinics only" (sent only while VITE_CLINIC_FILTER is on): counted when used, absent on older events.
+    const withClinics = aggregateDemand([search({ clinicsOnly: 'true' }), search({ clinicsOnly: 'false' }), search({})], { fromDay: day, toDay: day });
+    const clinicRow = withClinics.find((d) => d.specialty === 'dentist' && d.kind === 'filter' && d.key === 'clinic');
+    check('"Clinics only" counted as filter clinic, only when used', clinicRow?.searches === 1, clinicRow);
+}
 
 // ── Dates ────────────────────────────────────────────────────────────────────
 check('ISO week', isoWeek(new Date(Date.UTC(2026, 10, 2))) === '2026-W45', isoWeek(new Date(Date.UTC(2026, 10, 2))));

@@ -939,7 +939,7 @@ function findNumber(params: URLSearchParams, name: string, min: number, max: num
 }
 
 function findQuery(params: URLSearchParams, region: RegionId): FindQuery {
-    const filters = { ...parseFilters(params, () => region), region };
+    const filters = { ...parseFilters(params, () => region, { clinics: clinicFilterOn() }), region };
     if (filters.search.length > 300) throw new ApiError(400, 'invalid_parameter', 'q: up to 300 characters.', { param: 'q' });
     const lat = findNumber(params, 'near_lat', -90, 90);
     const lng = findNumber(params, 'near_lng', -180, 180);
@@ -983,7 +983,10 @@ async function findRoute(res: Res, params: URLSearchParams) {
             if (!box) throw new ApiError(400, 'invalid_parameter', 'box: south,west,north,east in degrees.', { param: 'box' });
             return sendJson(res, 200, { v, pins: engine.pins(engine.search(q).matches, BOX_PINS, box) }, CACHE_FIND);
         }
-        case 'facets': return sendJson(res, 200, { v, ...engine.facets(findQuery(params, region)) }, CACHE_FIND);
+        case 'facets': {
+            const { clinics, ...counts } = engine.facets(findQuery(params, region));
+            return sendJson(res, 200, { v, ...counts, ...(clinicFilterOn() ? { clinics } : {}) }, CACHE_FIND);
+        }
         case 'names': return sendJson(res, 200, { v, names: engine.names((params.get('q') ?? '').slice(0, 100)) }, CACHE_FIND);
         case 'rows': {
             const ids = toList(params.getAll('ids')).slice(0, 20);
@@ -1058,6 +1061,11 @@ const SEARCH_PARAMS: readonly ParamDef[] = [
         description: 'Only providers whose professional licence (cédula profesional) is published on their source profile. The number is printed there; nobody has checked it. This is the "Licence published" filter on the site (URL parameter verified=1).',
     },
     {
+        name: 'clinics_only', type: 'boolean',
+        description: 'Only clinics (a practice with several doctors), not one doctor\'s own listing. This is the "Clinics only" filter on the site (URL parameter clinic=1).',
+        // Built but switched off: offered and read only with CLINIC_FILTER=on (searchParams below).
+    },
+    {
         name: 'priced_only', type: 'boolean',
         description: 'Only providers that publish at least one price. Roughly a third of the directory does.',
     },
@@ -1107,7 +1115,18 @@ const SEARCH_PARAMS: readonly ParamDef[] = [
     },
 ];
 
-const SEARCH_PARAM_NAMES = new Set(SEARCH_PARAMS.map((p) => p.name));
+/**
+ * "Clinics only" (clinics_only, the site's clinic=1) is built but off until
+ * CLINIC_FILTER=on, together with VITE_CLINIC_FILTER on the site. While off the
+ * API neither offers nor reads it: a clinics_only sent anyway is reported as an
+ * unknown parameter and filters nothing, exactly as before it existed.
+ */
+const clinicFilterOn = () => process.env.CLINIC_FILTER === 'on';
+
+/** The search parameters on offer right now: SEARCH_PARAMS less any switched off. */
+function searchParams(): readonly ParamDef[] {
+    return clinicFilterOn() ? SEARCH_PARAMS : SEARCH_PARAMS.filter((p) => p.name !== 'clinics_only');
+}
 /** Parameters the transport adds itself; never reported as unknown. */
 const TRANSPORT_PARAMS = new Set(['route', 'path', 'id', 'name', 'kind', 'format', 'callback']);
 
@@ -1122,6 +1141,7 @@ interface Query {
     organization: string[];
     language: string[];
     licensedOnly: boolean;
+    clinicsOnly: boolean;
     pricedOnly: boolean;
     maxPriceMxn: number | null;
     sort: SortMode;
@@ -1203,7 +1223,9 @@ function coerceOne(def: ParamDef, raw: unknown): string | number | boolean {
 /** Validate and normalise search parameters. Throws ApiError(400) naming the parameter and what is allowed. */
 function parseSearch(input: Input): Query {
     const got = new Map<string, unknown>();
-    for (const def of SEARCH_PARAMS) {
+    const defs = searchParams();
+    const names = new Set(defs.map((p) => p.name));
+    for (const def of defs) {
         const raw = input[def.name];
         if (raw === undefined || raw === null || raw === '' || (Array.isArray(raw) && raw.length === 0)) continue;
         if (def.list) got.set(def.name, toList(raw).map((v) => coerceOne(def, v)));
@@ -1237,6 +1259,7 @@ function parseSearch(input: Input): Query {
         organization: [...new Set(get<string[]>('organization', []))],
         language: [...new Set(get<string[]>('language', []))],
         licensedOnly: get<boolean>('licensed_only', false),
+        clinicsOnly: get<boolean>('clinics_only', false),
         pricedOnly: get<boolean>('priced_only', false) || maxPrice !== undefined,
         maxPriceMxn: maxPrice ?? null,
         sort: get<SortMode>('sort', 'relevance'),
@@ -1247,7 +1270,7 @@ function parseSearch(input: Input): Query {
         limit: get<number>('limit', DEFAULT_LIMIT),
         offset: get<number>('offset', 0),
         lang: get<Lang>('lang', 'en'),
-        ignored: Object.keys(input).filter((k) => !SEARCH_PARAM_NAMES.has(k) && !TRANSPORT_PARAMS.has(k)),
+        ignored: Object.keys(input).filter((k) => !names.has(k) && !TRANSPORT_PARAMS.has(k)),
     };
 }
 
@@ -1300,6 +1323,7 @@ async function runSearch(q: Query): Promise<SearchResult> {
                 if (!p.languagesConfirmed || !q.language.some((l) => p.languages.includes(l))) continue;
             }
             if (q.licensedOnly && !p.licensed) continue;
+            if (q.clinicsOnly && p.kind !== 'clinic') continue;
             if (q.pricedOnly) {
                 if (p.priceFromMxn == null) continue;
                 if (q.maxPriceMxn != null && p.priceFromMxn > q.maxPriceMxn) continue;
@@ -1467,6 +1491,7 @@ function querySummary(q: Query) {
         organization: q.organization,
         language: q.language,
         licensed_only: q.licensedOnly,
+        ...(clinicFilterOn() ? { clinics_only: q.clinicsOnly } : {}),
         priced_only: q.pricedOnly,
         max_price_mxn: q.maxPriceMxn,
         paid_placement: q.paidPlacement,
@@ -1865,7 +1890,7 @@ function paramSchema(p: ParamDef): Record<string, unknown> {
 }
 
 function openApiSpec(): Record<string, unknown> {
-    const searchParameters = SEARCH_PARAMS.map((p) => ({
+    const searchParameters = searchParams().map((p) => ({
         name: p.name,
         in: 'query',
         required: false,
@@ -2346,6 +2371,7 @@ function spaParamsToInput(sp: URLSearchParams): Input {
         // `org=` is the site's "Hospitals and organizations" filter (docs/groupings.md); same slug check as parseFilters.
         organization: sp.getAll('org').filter((o) => /^[a-z0-9-]+$/.test(o)),
         licensed_only: sp.get('verified') === '1' ? true : undefined,
+        ...(clinicFilterOn() ? { clinics_only: sp.get('clinic') === '1' ? true : undefined } : {}),
         priced_only: sp.get('priced') === '1' ? true : undefined,
         max_price_mxn: sp.get('max'),
         sort: sp.get('sort'),
@@ -2368,7 +2394,7 @@ const agentLinks = (): Inline[] => [
 async function homePage(sp: URLSearchParams): Promise<PageDoc> {
     const canonical = `${SITE}/`;
     const smart = sp.get('smart') === '1';
-    const searching = [...sp.keys()].some((k) => ['q', 'spec', 'country', 'rating', 'ins', 'lang', 'org', 'verified', 'priced', 'near', 'list'].includes(k));
+    const searching = [...sp.keys()].some((k) => ['q', 'spec', 'country', 'rating', 'ins', 'lang', 'org', 'verified', ...(clinicFilterOn() ? ['clinic'] : []), 'priced', 'near', 'list'].includes(k));
 
     let query: Query | null = null;
     let problem = '';
@@ -2968,7 +2994,7 @@ async function llmsText(full: boolean): Promise<string> {
         '',
         '## Search parameters (GET /api/v1/providers, and the `search_providers` MCP tool)',
         '',
-        ...SEARCH_PARAMS.map((p) => {
+        ...searchParams().map((p) => {
             const type = p.values ? p.values.join(' | ') : p.type;
             return `- \`${p.name}\` (${p.list ? 'list of ' : ''}${type}${p.default !== undefined ? `, default ${p.default}` : ''}): ${p.description}`;
         }),
@@ -2989,7 +3015,7 @@ async function llmsText(full: boolean): Promise<string> {
         '',
         '## The website\'s own URL parameters (the same search, as a link a person can open)',
         '',
-        `Base ${SITE}/ with: \`region\` (${REGION_IDS.join(' | ')}), \`q\` free text, \`spec\` (repeatable specialty id), \`country\` (US | MX), \`rating\` (minimum stars), \`ins\` (repeatable insurer, exact name), \`lang\` (repeatable spoken language code), \`verified=1\` (licence published), \`priced=1\` with \`max\` (MXN ceiling), \`sort\` (${SORTS.join(' | ')}), \`near\` (postal code) with \`r\` (radius km), \`list=1\` (show results), \`smart=1\` (the free-text box is a symptom description). Example: ${SITE}/?region=sandiego-tijuana&spec=dentist&country=MX&list=1`,
+        `Base ${SITE}/ with: \`region\` (${REGION_IDS.join(' | ')}), \`q\` free text, \`spec\` (repeatable specialty id), \`country\` (US | MX), \`rating\` (minimum stars), \`ins\` (repeatable insurer, exact name), \`lang\` (repeatable spoken language code), \`verified=1\` (licence published), ${clinicFilterOn() ? '`clinic=1` (clinics only), ' : ''}\`priced=1\` with \`max\` (MXN ceiling), \`sort\` (${SORTS.join(' | ')}), \`near\` (postal code) with \`r\` (radius km), \`list=1\` (show results), \`smart=1\` (the free-text box is a symptom description). Example: ${SITE}/?region=sandiego-tijuana&spec=dentist&country=MX&list=1`,
         '',
         '## Examples',
         '',
@@ -3047,11 +3073,14 @@ function paramJsonSchema(p: ParamDef): Record<string, unknown> {
     return { ...s, description: p.description };
 }
 
-const SEARCH_INPUT_SCHEMA = {
+/** search_providers' input schema, from the parameters on offer right now. */
+const searchInputSchema = () => ({
     type: 'object',
-    properties: Object.fromEntries(SEARCH_PARAMS.map((p) => [p.name, paramJsonSchema(p)])),
+    properties: Object.fromEntries(searchParams().map((p) => [p.name, paramJsonSchema(p)])),
     additionalProperties: false,
-};
+});
+
+const SEARCH_INPUT_SCHEMA = searchInputSchema();
 
 const READ_ONLY = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false };
 
@@ -4497,7 +4526,9 @@ const ACCOUNT_TOOLS = [
 
 /** The tools this connection offers: the directory, plus planning when on, plus the traveller's trips on /mcp/account. */
 function mcpTools(account: boolean) {
-    return [...MCP_TOOLS, ...(tripAiOn() ? PLAN_TOOLS : []), ...(account && tripAccountOn() ? ACCOUNT_TOOLS : [])];
+    // The search schema is rebuilt per call: it follows CLINIC_FILTER.
+    const directory = MCP_TOOLS.map((t) => (t.name === 'search_providers' ? { ...t, inputSchema: searchInputSchema() } : t));
+    return [...directory, ...(tripAiOn() ? PLAN_TOOLS : []), ...(account && tripAccountOn() ? ACCOUNT_TOOLS : [])];
 }
 
 /** RFC 9728: where an MCP client learns that /mcp/account signs in through Supabase Auth. */
@@ -4751,7 +4782,7 @@ async function siteGrabRoute(req: Req, res: Res) {
 /** Exported for scripts/agent-selftest.ts, which checks these against the site's own src/utils. */
 export const __test = {
     tokenize, scoreDoc, badgeMatches, buildDoc, shrunkScore, ratingOf, parseSearch, negotiate, toRow, blocksToMarkdown, organizationsOf,
-    openApiSpec, languageCodes, expandTerm, fold, SEARCH_PARAMS, MCP_TOOLS, providerJsonLd, rpcHandle,
+    openApiSpec, languageCodes, expandTerm, fold, SEARCH_PARAMS, searchParams, MCP_TOOLS, mcpTools, providerJsonLd, rpcHandle,
     parseCopy, copyWarnings, parseSiteHtml, isPublicIp, fetchPublicHtml, BORDER_CROSSINGS,
     planFacts, askPlanner, PLAN_SYSTEM, hasSpecialty, isFocusedOn, SPECIALTY_NAMES,
     /** Forget the regions in memory, as a new instance would. */

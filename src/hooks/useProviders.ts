@@ -11,7 +11,7 @@ import { loadRegion } from '../utils/directoryFallback';
 import { readAllByKeyset } from '../utils/keysetPages';
 import { buildSearchIndex, tokenize } from '../utils/search';
 import { buildVocabulary, buildFacets } from '../utils/facets';
-import { applyFilters, defaultFilters, type FilterContext } from '../utils/filters';
+import { applyFilters, CLINIC_FILTER_ON, defaultFilters, type FilterContext } from '../utils/filters';
 import { priorMean } from '../utils/rating';
 import { resolvePostal, type PostalHit } from '../utils/postalGeocode';
 import { postalCentroidsOf } from '../utils/postalCentroids';
@@ -171,7 +171,8 @@ const mockFor = (region: RegionId) =>
 // rather than in a useState means every search is shareable and bookmarkable,
 // and the back button works, without a second copy to keep in sync.
 
-const parseFilters = (params: URLSearchParams) => parseUrlFilters(params, readLastRegion);
+// `clinic=1` means something only while the "Clinics only" filter is switched on.
+const parseFilters = (params: URLSearchParams) => parseUrlFilters(params, readLastRegion, { clinics: CLINIC_FILTER_ON });
 
 /** The filters, read from and written to the URL. */
 export function useSearchFilters() {

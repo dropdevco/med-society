@@ -236,6 +236,7 @@ function syntheticRows(): Row[] {
             priceFromMxn: i % 3 === 0 ? 300 + i * 20 : null,
             service_names: i % 2 ? ['Limpieza dental', 'Dental cleaning'] : ['Consulta general'],
             imageUrl: i % 2 ? `https://example.com/p/${i}.jpg` : null,
+            ...(i % 6 === 1 ? { kind: 'clinic' } : {}),
         });
     }
     return rows;
@@ -299,6 +300,26 @@ async function selftest(): Promise<number> {
 
     const area = answer(prep, byName('area=downtown'));
     check('a map area search has no frame of its own', area.frame === null);
+
+    // "Clinics only": with CLINIC_FILTER off the server ignores clinic=1 and counts no clinics; on, it answers as the page does.
+    const asClinics = { name: 'clinics', filters: { clinicsOnly: true } } satisfies Case;
+    const all = await server.search(region, 'es', { name: 'browse', filters: {} });
+    const offClinics = await server.search(region, 'es', asClinics);
+    check('CLINIC_FILTER off: the server ignores clinic=1 and sends no clinics count', offClinics.total === all.total && offClinics.facets.clinics === undefined);
+    check('CLINIC_FILTER off: no clinics case is run', !cases.some((c) => c.filters.clinicsOnly));
+    process.env.CLINIC_FILTER = 'on';
+    try {
+        const onCases = casesFor(region, prep);
+        check('CLINIC_FILTER on: the clinics cases run', onCases.some((c) => c.name === 'clinics'));
+        const clinicIds = new Set(prep.providers.filter((p) => p.kind === 'clinic').map((p) => p.id));
+        const page = answer(prep, asClinics);
+        check('"Clinics only" on the page lists every clinic and nothing else', page.total === clinicIds.size && page.total > 0 && page.ids.every((id) => clinicIds.has(id)));
+        const onServer = await runCompare(a, server, [region], ['es']);
+        check(`CLINIC_FILTER on: the server's search, clinics included, answers as the page does (${onServer.cases} checks)`, onServer.failed === 0);
+        check('CLINIC_FILTER on: the server counts the clinics', (await server.search(region, 'es', asClinics)).facets.clinics === clinicIds.size);
+    } finally {
+        delete process.env.CLINIC_FILTER;
+    }
 
     console.log(failures ? `\n${failures} failure(s)` : '\nall checks passed');
     return failures;

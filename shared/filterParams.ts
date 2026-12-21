@@ -11,7 +11,17 @@ import { isRegionId, type RegionId } from './region.js';
 const SPECIALTY_KEYS = new Set(Object.keys(SpecialtyLabels));
 const SORT_MODES = new Set<SortMode>(['relevance', 'rating', 'reviews', 'distance', 'price']);
 
-export function parseFilters(params: URLSearchParams, lastRegion: () => RegionId): ProviderFilters {
+/** Filters that are built but switched off until their flag is on. */
+export interface FilterSwitches {
+    /**
+     * "Clinics only" (`clinic=1`): VITE_CLINIC_FILTER on the site, CLINIC_FILTER
+     * on the server. Off by default, and while off a `clinic=1` in a URL is
+     * ignored rather than filtering the results without a visible control.
+     */
+    clinics?: boolean;
+}
+
+export function parseFilters(params: URLSearchParams, lastRegion: () => RegionId, switches: FilterSwitches = {}): ProviderFilters {
     const num = (key: string, fallback: number) => {
         const v = Number(params.get(key));
         return Number.isFinite(v) && params.get(key) !== null ? v : fallback;
@@ -38,6 +48,7 @@ export function parseFilters(params: URLSearchParams, lastRegion: () => RegionId
         languages: params.getAll('lang'),
         orgs: params.getAll('org').filter((o) => /^[a-z0-9-]+$/.test(o)),
         verifiedOnly: params.get('verified') === '1',
+        clinicsOnly: switches.clinics === true && params.get('clinic') === '1',
         withPricing: params.get('priced') === '1',
         maxPriceMxn: params.has('max') ? num('max', 0) : null,
         sort: sort && SORT_MODES.has(sort) ? sort : 'relevance',
@@ -100,6 +111,7 @@ export function serializeFilters(f: ProviderFilters): URLSearchParams {
     if (f.country) p.set('country', f.country);
     if (f.minRating > 0) p.set('rating', String(f.minRating));
     if (f.verifiedOnly) p.set('verified', '1');
+    if (f.clinicsOnly) p.set('clinic', '1');
     if (f.withPricing) p.set('priced', '1');
     if (f.withPricing && f.maxPriceMxn != null) p.set('max', String(f.maxPriceMxn));
     if (f.sort !== 'relevance') p.set('sort', f.sort);

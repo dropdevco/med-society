@@ -123,6 +123,8 @@ export interface SearchRow {
     insuranceFilter: string | null;     // 'true' | 'false'
     languageFilter: string | null;      // JSON array
     verifiedOnly: string | null;
+    /** "Clinics only"; absent (null) on events from before the filter was switched on. */
+    clinicsOnly?: string | null;
     noResults: string | null;
 }
 
@@ -284,6 +286,7 @@ export function aggregateDemand(
         if (clean(s.insuranceFilter) === 'true') filters.push('insurance');
         if (parseList(s.languageFilter).length > 0) filters.push('language');
         if (clean(s.verifiedOnly) === 'true') filters.push('verified');
+        if (clean(s.clinicsOnly) === 'true') filters.push('clinic');
 
         for (const spec of targets) {
             add(day, region, spec, 'searches', 'all', none);
@@ -315,7 +318,8 @@ async function syncStats(days: number) {
         hogqlAll(
             `toUnixTimestamp(timestamp), toString(properties.region), toString(properties.demand_specialties),
              toString(properties.terms), toString(properties.insurance_filter),
-             toString(properties.language_filter), toString(properties.verified_only), toString(properties.no_results)`,
+             toString(properties.language_filter), toString(properties.verified_only), toString(properties.no_results),
+             toString(properties.clinics_only)`,
             `event = 'search_performed' and ${window}`,
         ),
     ]);
@@ -332,6 +336,7 @@ async function syncStats(days: number) {
         ts: Number(r[0]), region: r[1] as string | null, demandSpecialties: r[2] as string | null,
         terms: r[3] as string | null, insuranceFilter: r[4] as string | null, languageFilter: r[5] as string | null,
         verifiedOnly: r[6] as string | null, noResults: r[7] as string | null,
+        clinicsOnly: r[8] as string | null,
     }));
 
     // Everything needed to interpret the events: which listings they name, who
