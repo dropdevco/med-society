@@ -6,9 +6,9 @@
  *
  *   npx tsx scripts/visit-feedback-ask-selftest.ts
  */
-import handler, { askLink, renderAsk, visitFeedbackOn } from '../api/visit-feedback-ask';
+import handler, { askLink, renderAsk, visitFeedbackOn, visitMissed as visitMissedApi } from '../api/visit-feedback-ask';
 import { clinicToday } from '../api/appointment-notify';
-import { ASK_ERRORS, canAskFeedback } from '../src/utils/visitFeedbackAsk';
+import { ASK_ERRORS, askToday, canAskFeedback, visitMissed } from '../src/utils/visitFeedbackAsk';
 import { isFeedbackPath, isQuestionId } from '../src/utils/visitFeedback';
 import { scrubAddress } from '../src/lib/analyticsPrivacy';
 
@@ -113,9 +113,13 @@ async function main() {
     reset(); row = { ...baseRow(), appointment_on: dayOffset(1) };
     r = await post();
     check('visit tomorrow → 409 not_yet, nothing sent', r.code === 409 && r.json.error === 'not_yet' && !sentMail(), r);
-    reset(); row = { ...baseRow(), visit_outcome: 'no_show' };
+    reset(); row = { ...baseRow(), visit_outcome: 'no_show', visit_outcome_on: dayOffset(-1) };
     r = await post();
-    check('marked no-show → 409 no_show, nothing sent', r.code === 409 && r.json.error === 'no_show' && !sentMail(), r);
+    check('marked no-show for the saved date → 409 no_show, nothing sent', r.code === 409 && r.json.error === 'no_show' && !sentMail(), r);
+    reset(); row = { ...baseRow(), visit_outcome: 'rescheduled', visit_outcome_on: dayOffset(-1) };
+    r = await post();
+    check('marked rescheduled for the saved date → 409 rescheduled, nothing sent', r.code === 409 && r.json.error === 'rescheduled' && !sentMail(), r);
+    check('the question’s mark date is read', called('patient_inquiries').every((c) => /visit_outcome_on/.test(c.url)));
     reset(); row = { ...baseRow(), contact: '+52 664 123 4567', contact_kind: 'phone' }; account = { email: 'account@example.com', email_confirmed_at: null };
     r = await post();
     check('phone only and unconfirmed account → 422 no_email', r.code === 422 && r.json.error === 'no_email' && !sentMail(), r);
@@ -127,6 +131,13 @@ async function main() {
     reset(); row = { ...baseRow(), appointment_on: TODAY };
     r = await post();
     check('visit today (clinic clock) → sent', r.code === 200 && !!sentMail(), r);
+    // 0080 keeps the old mark when the date moves: Dec 1 marked no-show, then Dec 10 saved and the patient went.
+    reset(); row = { ...baseRow(), visit_outcome: 'no_show', visit_outcome_on: dayOffset(-10) };
+    r = await post();
+    check('no-show left from an earlier date, new date passed → sent', r.code === 200 && !!sentMail(), r);
+    reset(); row = { ...baseRow(), visit_outcome: 'rescheduled', visit_outcome_on: dayOffset(-10) };
+    r = await post();
+    check('rescheduled from an earlier date, new date passed → sent', r.code === 200 && !!sentMail(), r);
     reset(); row = { ...baseRow(), visit_outcome: 'attended' };
     r = await post();
     let m = sentMail();
@@ -154,10 +165,27 @@ async function main() {
     check('link: analytics drops visit= and keeps nothing that ties patient to clinic', !scrubAddress(l).includes(ID), scrubAddress(l));
     const es = renderAsk({ patientName: 'Sam', clinic: 'C', day: '2027-01-06', link: l, language: 'es' });
     check('date written as a calendar day in Spanish', es.html.includes('miércoles, 6 de enero de 2027'));
-    const q = { provider_id: PROVIDER, appointment_on: '2027-01-06', visit_outcome: null };
-    check('button: shown on the visit day and after', canAskFeedback(q, '2027-01-06') && canAskFeedback(q, '2027-01-09'));
-    check('button: hidden before the visit, with no date, no clinic, or a no-show', !canAskFeedback(q, '2027-01-05') && !canAskFeedback({ ...q, appointment_on: null }, '2027-01-09') && !canAskFeedback({ ...q, provider_id: null }, '2027-01-09') && !canAskFeedback({ ...q, visit_outcome: 'no_show' }, '2027-01-09'));
-    const codes = ['off', 'no_date', 'not_yet', 'no_show', 'no_clinic', 'no_email', 'admins_only', 'not_signed_in', 'not_found', 'not_configured', 'send_failed'];
+    // Noon UTC is the same calendar day in Tijuana and Denver.
+    const at = (day: string, hhmm = '12:00') => Date.parse(`${day}T${hhmm}:00Z`);
+    const q = { provider_id: PROVIDER, appointment_on: '2027-01-06', visit_outcome: null as string | null, visit_outcome_on: null as string | null };
+    check('button: shown on the visit day and after', canAskFeedback(q, at('2027-01-06', '20:00')) && canAskFeedback(q, at('2027-01-09')));
+    check('button: hidden before the visit, with no date, no clinic', !canAskFeedback(q, at('2027-01-05')) && !canAskFeedback({ ...q, appointment_on: null }, at('2027-01-09')) && !canAskFeedback({ ...q, provider_id: null }, at('2027-01-09')));
+    check('button: hidden for a no-show or "rescheduled" marked for the saved date', !canAskFeedback({ ...q, visit_outcome: 'no_show', visit_outcome_on: '2027-01-06' }, at('2027-01-09')) && !canAskFeedback({ ...q, visit_outcome: 'rescheduled', visit_outcome_on: '2027-01-06' }, at('2027-01-09')));
+    check('button: shown when the no-show or "rescheduled" mark is about an earlier date', canAskFeedback({ ...q, visit_outcome: 'no_show', visit_outcome_on: '2026-12-01' }, at('2027-01-09')) && canAskFeedback({ ...q, visit_outcome: 'rescheduled', visit_outcome_on: '2026-12-01' }, at('2027-01-09')));
+    check('button: an "attended" mark does not hide it', canAskFeedback({ ...q, visit_outcome: 'attended', visit_outcome_on: '2027-01-06' }, at('2027-01-09')));
+    // 07:30 UTC on Jan 6 is 00:30 Jan 6 in Denver but 23:30 Jan 5 in Tijuana: the server says not_yet for a Tijuana clinic.
+    const edge = at('2027-01-06', '07:30');
+    check('button: hidden in the hour Denver is a day ahead of Tijuana (server would say not_yet)', clinicToday('sandiego-tijuana', new Date(edge)) === '2027-01-05' && !canAskFeedback(q, edge), askToday(edge));
+    let clockOk = true;
+    for (let t = at('2026-12-31', '00:00'); t < at('2027-07-02', '00:00'); t += 15 * 60_000) {
+        const a = askToday(t);
+        if (a !== clinicToday('sandiego-tijuana', new Date(t)) || a > clinicToday('elpaso-juarez', new Date(t)) || a !== clinicToday(null, new Date(t))) { clockOk = false; break; }
+    }
+    check('button clock = server clock for Tijuana and unknown regions, never ahead of El Paso (every 15 min, winter and summer)', clockOk);
+    const marks = [null, 'attended', 'no_show', 'rescheduled'];
+    const days = [null, '2027-01-06', '2026-12-01'];
+    check('Admin and server agree on which marks block', marks.every((o) => days.every((on) => days.every((ap) => visitMissedApi(o, on, ap) === visitMissed(o, on, ap)))));
+    const codes = ['off', 'no_date', 'not_yet', 'no_show', 'rescheduled', 'no_clinic', 'no_email', 'admins_only', 'not_signed_in', 'not_found', 'not_configured', 'send_failed'];
     check('every refusal the server gives has words for the admin', codes.every((c) => ASK_ERRORS[c]), codes.filter((c) => !ASK_ERRORS[c]));
 
     console.log(failures ? `\n${failures} check(s) failed` : '\nall passing');

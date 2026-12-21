@@ -16,7 +16,11 @@
  *                    in the function's environment); nothing is read or sent
  *   409 no_date      no appointment date saved (Admin → Trip requests)
  *   409 not_yet      the appointment day has not come yet on the clinic's clock
- *   409 no_show      the team marked the visit as a no-show
+ *   409 no_show      the team marked the visit on the saved date as a no-show
+ *   409 rescheduled  the team marked the visit on the saved date as moved
+ *                    (a mark left from an earlier date does not block: 0080
+ *                    keeps it when the date changes; same rule as 0090
+ *                    `_review_visit_missed`)
  *   409 no_clinic    the question names no clinic, so there is no page to open
  *   422 no_email     no confirmed account e-mail and no typed e-mail
  *
@@ -53,6 +57,17 @@ export const visitFeedbackOn = (): boolean => process.env.VITE_VISIT_FEEDBACK ==
  */
 export function askLink(site: string, providerId: string, inquiryId: string, language: 'en' | 'es'): string {
     return `${site.replace(/\/+$/, '')}/providers/${encodeURIComponent(providerId)}?visit=${encodeURIComponent(inquiryId)}&lng=${language}`;
+}
+
+/**
+ * The team marked the visit on the date saved now as a no-show or as moved. A
+ * mark about an earlier date does not count. Same rule as migration 0090
+ * `_review_visit_missed` and src/utils/visitFeedbackAsk.ts `visitMissed`
+ * (repeated here because api/ cannot import src/; the self-test checks both agree).
+ */
+export function visitMissed(outcome: string | null | undefined, outcomeOn: string | null | undefined, appointmentOn: string | null | undefined): 'no_show' | 'rescheduled' | null {
+    if (!appointmentOn || outcomeOn !== appointmentOn) return null;
+    return outcome === 'no_show' || outcome === 'rescheduled' ? outcome : null;
 }
 
 export interface Ask { patientName: string; clinic: string; day: string; link: string; language: 'en' | 'es' }
@@ -113,7 +128,7 @@ async function readBody(req: Req): Promise<Record<string, unknown>> {
 interface Row {
     patient_name: string; contact: string | null; contact_kind: string | null; language: string | null;
     user_id: string | null; provider_id: string | null; provider_name: string | null;
-    appointment_on: string | null; visit_outcome: string | null;
+    appointment_on: string | null; visit_outcome: string | null; visit_outcome_on: string | null;
 }
 
 export default async function handler(req: Req, res: Res) {
@@ -129,12 +144,13 @@ export default async function handler(req: Req, res: Res) {
 
     const id = String((await readBody(req)).inquiryId ?? '');
     if (!UUID.test(id)) return res.status(400).json({ ok: false, error: 'bad_id' });
-    const cols = 'patient_name,contact,contact_kind,language,user_id,provider_id,provider_name,appointment_on,visit_outcome';
+    const cols = 'patient_name,contact,contact_kind,language,user_id,provider_id,provider_name,appointment_on,visit_outcome,visit_outcome_on';
     const row = (await serviceGet<Row[]>(c, `/rest/v1/patient_inquiries?select=${cols}&id=eq.${id}&limit=1`))?.[0];
     if (!row) return res.status(404).json({ ok: false, error: 'not_found' });
     if (!row.provider_id || !UUID.test(row.provider_id)) return res.status(409).json({ ok: false, error: 'no_clinic' });
     if (!row.appointment_on) return res.status(409).json({ ok: false, error: 'no_date' });
-    if (row.visit_outcome === 'no_show') return res.status(409).json({ ok: false, error: 'no_show' });
+    const missed = visitMissed(row.visit_outcome, row.visit_outcome_on, row.appointment_on);
+    if (missed) return res.status(409).json({ ok: false, error: missed });
 
     const p = await serviceGet<{ region: string | null }[]>(c, `/rest/v1/providers?select=region&id=eq.${row.provider_id}&limit=1`);
     // Asked on the clinic's clock, so an evening visit in Tijuana counts as today there.

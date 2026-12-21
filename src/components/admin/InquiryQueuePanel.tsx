@@ -156,7 +156,7 @@ function QueueItem({ r, late, now, onSaved }: { r: QueueRow; late: boolean; now:
                 </>}
                 <button type="button" className="adm-link" disabled={busy} onClick={() => void run(closed ? 'reopen' : 'closed')}>{closed ? 'Reopen' : 'Close'}</button>
                 {VISIT_FEEDBACK_ON && r.provider_id && <FeedbackLink providerId={r.provider_id} inquiryId={r.id} />}
-                {VISIT_FEEDBACK_ON && canAskFeedback(r, today) && <button type="button" className="adm-link" disabled={busy} onClick={() => void askFeedback()}>E-mail the feedback link</button>}
+                {VISIT_FEEDBACK_ON && canAskFeedback(r, now) && <button type="button" className="adm-link" disabled={busy} onClick={() => void askFeedback()}>E-mail the feedback link</button>}
                 {askedTo && <span role="status">Feedback link sent to {askedTo}.</span>}
             </span>
             {problem && <p className="adm-err" role="alert">{problem}</p>}
