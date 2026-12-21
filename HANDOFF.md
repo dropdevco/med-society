@@ -83,9 +83,9 @@ to watch a deploy.
 - PostHog (product analytics, proxied through `/ingest`; session recording off; nothing is sent from the
   messaging pages, see `src/lib/analyticsPrivacy.ts`). No screen-recording tool: Contentsquare and Microsoft
   Clarity were removed on 7 Dec 2026.
-- GoHighLevel (LeadConnector) for the CRM and billing. Resend is what the code uses to send e-mail today, but
-  the team has decided to move every sender to the **GHL e-mail service** (plan task H7). Do not build new
-  Resend code.
+- GoHighLevel (LeadConnector) for the CRM, billing and **all e-mail**. Every sender goes through
+  `api/_ghlMail.ts`; Resend is gone and must not come back (`scripts/email-selftest.ts` fails if it does).
+  See `docs/email.md`.
 - OpenRouter / OpenAI embeddings and Claude Haiku for smart search and feedback triage.
 - No test framework. Each area has a runnable self-test instead (section 8).
 
@@ -186,7 +186,7 @@ other and run the self-test.
 | `form-event.ts` | Survey form analytics into `form_events` | service role, `FORM_EVENT_SALT` |
 | `forum-notify.ts` | Forum e-mails, daily digest cron, unsubscribe | `CRON_SECRET`, sender |
 | `inquiry.ts` | Patient message to a clinic; account required, 5 per 10 min | service role, sender |
-| `lead-notify.ts` | Supabase webhook on `leads` to an e-mail (the webhook was never created) | sender, `LEAD_NOTIFY_*` |
+| `lead-notify.ts` | E-mails the team about each new row in `leads` (drains the table; no webhook; cron 14:45 + browser ping) | `TEAM_NOTIFY_TO`, `GHL_PIT_MEDSOCIETY`, migration 0083 |
 | `place-photo.ts` | Redirect proxy for a Google Place cover photo | Maps key |
 | `stats.ts` | PostHog to `provider_stats_daily`, then report e-mails (crons 10:00 and 15:00 UTC) | PostHog keys, `CRON_SECRET` |
 
@@ -199,11 +199,10 @@ four refuse to run without `CRON_SECRET`.
 `VITE_` prefix is bundled into the browser on purpose; `SUPABASE_SERVICE_ROLE_KEY` has no prefix and must never
 reach client code (`src/lib/supabase.ts` throws in dev if the anon key decodes to a service role).
 
-**Not set in production as of 19 Oct:** `RESEND_API_KEY`, `LEAD_NOTIFY_FROM`, `LEAD_NOTIFY_TO`,
-`LEAD_NOTIFY_SECRET`, `FORUM_NOTIFY_FROM`, `CRON_SECRET`, `BILLING_WEBHOOK_SECRET`. Consequence: no site e-mail
-sends, no cron runs, and the claim and new-listing triggers write `leads` rows that nobody is told about. This is
-workstream H in the plan. Re-check with `vercel env ls production --scope dropdevs-projects-25301cf7` before
-assuming it changed.
+**E-mail settings:** `GHL_PIT_MEDSOCIETY` (a valid token: GHL answers 401 otherwise), `TEAM_NOTIFY_TO` (where
+every team alert goes) and optionally `EMAIL_FROM`. Nothing else is needed; `RESEND_API_KEY`, `LEAD_NOTIFY_*`,
+`FORUM_NOTIFY_FROM` and `STATS_NOTIFY_FROM` are no longer read. Full list and the checks: `docs/email.md`.
+Re-check what is set in production before assuming anything.
 
 Secrets (GHL tokens, service role) are kept in the team password vault. Never paste them into chat, issues or
 this file.

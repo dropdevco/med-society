@@ -22,7 +22,7 @@ interface ResultsAnswer {
     pins?: FindPin[];
 }
 
-const NO_FACETS: FacetCounts = { specialty: new Map(), insurance: new Map(), language: new Map(), org: new Map(), verified: 0, withPricing: 0 };
+const NO_FACETS: FacetCounts = { specialty: new Map(), insurance: new Map(), language: new Map(), org: new Map(), verified: 0, clinics: 0, withPricing: 0 };
 const NO_VOCABULARY: SuggestVocabulary = { specialties: [], services: [], cities: [], postals: [], insurers: [], providers: [] };
 const NO_ROWS: DiscoverRow[] = [];
 const NO_PINS: Provider[] = [];
@@ -183,7 +183,7 @@ export function useServerDirectory(filters: ProviderFilters, o: ServerDirectoryO
         asks ? `${at}/facets?${facetParams(filters, { geocoded })}` : null, onFail), region);
     const facets = useMemo<FacetCounts>(() => (counts ? {
         specialty: new Map(counts.specialty), insurance: new Map(counts.insurance), language: new Map(counts.language),
-        org: new Map(counts.org), verified: counts.verified, withPricing: counts.withPricing,
+        org: new Map(counts.org), verified: counts.verified, clinics: counts.clinics ?? 0, withPricing: counts.withPricing,
     } : NO_FACETS), [counts]);
 
     // ── One provider by id ──────────────────────────────────────────────────

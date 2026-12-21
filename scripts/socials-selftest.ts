@@ -1,8 +1,13 @@
 /**
- * Run with:  npx tsx src/utils/socials.test-cases.ts
+ * The clinic profile form's link rules (src/utils/socials.ts): what a clinic
+ * types into the website and social boxes of ClinicProfileForm and
+ * SocialLinksEditor, and the link or error each one turns into.
+ *
+ * Run with:  npx tsx scripts/socials-selftest.ts
+ * (scripts/run-selftests.ts and CI run it too.)
  * Throws (non-zero exit) if any case fails.
  */
-import { normalizeSocial, normalizeWebsite, type SocialNetwork } from './socials';
+import { normalizeSocial, normalizeWebsite, type SocialNetwork } from '../src/utils/socials';
 
 interface Case {
     name: string;

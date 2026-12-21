@@ -4,7 +4,8 @@ import { useTranslation } from 'react-i18next';
 import { useSession } from '../hooks/useSession';
 import { useNoIndex } from '../hooks/useNoIndex';
 import { signOut } from '../lib/auth';
-import { acceptInvite, invitePreview, type InvitePreview } from '../lib/team';
+import { acceptInvite, invitePreview } from '../lib/team';
+import { loadInvite, type InviteLoad } from '../utils/inviteLoad';
 import { AuthShell } from '../components/account/AuthShell';
 import { authButton } from '../components/account/authStyles';
 
@@ -14,14 +15,18 @@ import { authButton } from '../components/account/authStyles';
  * Signed out, it says who invited you to what and sends you to sign up or in
  * (with ?next= back here). Signed in with the invited email, one button
  * accepts. Signed in as someone else, it says so plainly — the database will
- * refuse anyway, and "permission denied" is not an explanation.
+ * refuse anyway, and "permission denied" is not an explanation. If the
+ * invitation cannot be read at all (offline, server error), it says so and
+ * offers Try again, instead of calling a good link invalid.
  */
 export function InvitePage() {
     const { t } = useTranslation();
     const navigate = useNavigate();
     const { token = '' } = useParams<{ token: string }>();
     const { user, loading: sessionLoading } = useSession();
-    const [preview, setPreview] = useState<InvitePreview | null>(null);
+    const [load, setLoad] = useState<InviteLoad>({ kind: 'loading' });
+    /** Bumped by Try again; re-runs the read. */
+    const [attempt, setAttempt] = useState(0);
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState<string | null>(null);
 
@@ -29,13 +34,26 @@ export function InvitePage() {
 
     useEffect(() => {
         let cancelled = false;
-        void invitePreview(token).then((res) => {
-            if (!cancelled) setPreview(res.data ?? { state: 'invalid' });
+        void loadInvite(token, invitePreview).then((next) => {
+            if (!cancelled) setLoad(next);
         });
         return () => { cancelled = true; };
-    }, [token]);
+    }, [token, attempt]);
 
-    if (sessionLoading || !preview) return <AuthShell title={t('account.loading')} />;
+    if (sessionLoading || load.kind === 'loading') return <AuthShell title={t('account.loading')} />;
+
+    if (load.kind === 'failed') {
+        return (
+            <AuthShell title={t('team.err.unknown')}>
+                {/* After a Try again that failed again, focus goes back to the button: the one pressed was replaced by the loading screen. */}
+                <button type="button" style={authButton} autoFocus={attempt > 0} onClick={() => { setLoad({ kind: 'loading' }); setAttempt((n) => n + 1); }}>
+                    {t('inquiry.retry')}
+                </button>
+            </AuthShell>
+        );
+    }
+
+    const preview = load.preview;
 
     if (preview.state !== 'valid') {
         return (

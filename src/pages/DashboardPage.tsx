@@ -27,8 +27,10 @@ import type { CompletenessTarget } from '../utils/profileCompleteness';
 import { IconViews } from '../components/icons/Icons';
 import { Select } from '../components/form/Select';
 import { confirmDialog } from '../components/form/confirm';
+import { REVIEWS_ON } from '../lib/reviews';
+import { OwnerReviewsPanel } from '../components/account/OwnerReviewsPanel';
 
-type Tab = 'overview' | 'insights' | 'profile' | 'photos' | 'website' | 'team' | 'plan';
+type Tab = 'overview' | 'insights' | 'profile' | 'photos' | 'website' | 'team' | 'plan' | 'reviews';
 
 /**
  * What a clinic can actually do once it has claimed a listing — which, until
@@ -45,10 +47,12 @@ export function DashboardPage() {
     const location = useLocation();
     const [params] = useSearchParams();
     // The pricing page sends `?tab=plan&buy=<plan>`; the payment page sends the
-    // customer back to `?tab=plan&paid=<plan>`. Read once, at mount.
+    // customer back to `?tab=plan&paid=<plan>`; the claim-approved e-mail links
+    // to `?tab=profile` and `?tab=photos`. Read once, at mount.
     const [tab, setTab] = useState<Tab>(() => {
         const wanted = params.get('tab');
-        return wanted === 'plan' || wanted === 'insights' || wanted === 'website' || wanted === 'team' ? wanted : 'overview';
+        return wanted === 'plan' || wanted === 'insights' || wanted === 'website' || wanted === 'team'
+            || wanted === 'profile' || wanted === 'photos' || (wanted === 'reviews' && REVIEWS_ON) ? wanted : 'overview';
     });
     const planParam = (key: string): PlanKey | null => {
         const v = params.get(key);
@@ -196,8 +200,10 @@ export function DashboardPage() {
     const insightsReady = Boolean(stats?.ready);
     const visibleTabs = (managed
         ? ['overview', 'profile', 'photos'] as Tab[]
-        : (['overview', 'insights', 'profile', 'photos', 'website', 'team', 'plan'] as Tab[])
-            .filter((key) => (key !== 'insights' || insightsReady) && (key !== 'website' || site !== null)));
+        : (['overview', 'insights', 'profile', 'photos', 'website', 'team', 'reviews', 'plan'] as Tab[])
+            .filter((key) => (key !== 'insights' || insightsReady) && (key !== 'website' || site !== null)
+                // Reviews: only with the feature on, and not for a managed listing (already excluded above).
+                && (key !== 'reviews' || REVIEWS_ON)));
     const activeTab: Tab = visibleTabs.includes(tab) ? tab : 'overview';
 
     return (
@@ -286,7 +292,7 @@ export function DashboardPage() {
                             marginBottom: '-1px',
                         }}
                     >
-                        {t(`account.tab.${key}`)}
+                        {key === 'reviews' ? t('patientReviews.owner.tab') : t(`account.tab.${key}`)}
                     </button>
                 ))}
             </div>
@@ -335,6 +341,7 @@ export function DashboardPage() {
                     onEdit={(id) => switchTo(id, 'profile')}
                 />
             )}
+            {activeTab === 'reviews' && <OwnerReviewsPanel key={clinic.id} clinic={clinic} canReply={access[clinic.id] === 'owner'} />}
             {activeTab === 'plan' && (
                 <ClinicPlanPanel
                     key={clinic.id}

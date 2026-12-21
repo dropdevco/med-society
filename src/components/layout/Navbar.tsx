@@ -6,6 +6,7 @@ import { Logo } from '../brand/Logo';
 import { IconSun, IconMoon, IconLanguage, IconMenu, IconClose } from '../icons/Icons';
 import { useSession } from '../../hooks/useSession';
 import { RECORDS_ON, TRIPS_ON } from '../../utils/trips';
+import { REVIEWS_ON } from '../../lib/reviews';
 import { MESSAGING_DEMO, MESSAGING_ON, useUnreadCount } from '../../lib/messaging';
 import { useIsClinician } from '../../hooks/useIsClinician';
 import { FORUMS_LISTED, FORUM_PATH } from '../../lib/forumRoutes';
@@ -247,6 +248,11 @@ export function Navbar() {
                         ) : RECORDS_ON && session && (
                             <Link to="/reservations" className="ms-menu-link press" aria-current={pathname === '/reservations' ? 'page' : undefined}>
                                 {t('ticket.mine')}
+                            </Link>
+                        )}
+                        {REVIEWS_ON && session && (
+                            <Link to="/my-reviews" className="ms-menu-link press" aria-current={pathname === '/my-reviews' ? 'page' : undefined}>
+                                {t('patientReviews.my.menu')}
                             </Link>
                         )}
                         <Link

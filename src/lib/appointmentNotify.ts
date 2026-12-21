@@ -1,11 +1,19 @@
 import { supabase } from './supabase';
 
 /**
- * Asks api/appointment-notify to e-mail the patient the appointment saved for
- * their question. Admins only (the function checks). Resolves to the masked
- * address it went to, or throws with a sentence the admin can act on.
+ * Appointment reminders: the admin's "Send a reminder" button and its
+ * "Visits today or tomorrow" view. Off unless VITE_APPOINTMENT_REMINDERS=on;
+ * the server refuses reminders on its own unless APPOINTMENT_REMINDERS=on.
  */
-export async function emailAppointment(inquiryId: string): Promise<string> {
+export const APPOINTMENT_REMINDERS_ON = import.meta.env?.VITE_APPOINTMENT_REMINDERS === 'on';
+
+/**
+ * Asks api/appointment-notify to e-mail the patient the appointment saved for
+ * their question (`confirm`), or the same details again as a reminder before
+ * the visit (`reminder`). Admins only (the function checks). Resolves to the
+ * masked address it went to, or throws with a sentence the admin can act on.
+ */
+export async function emailAppointment(inquiryId: string, kind: 'confirm' | 'reminder' = 'confirm'): Promise<string> {
     if (!supabase) throw new Error('Supabase is not configured.');
     const { data: { session } } = await supabase.auth.getSession();
     if (!session) throw new Error('Sign in again, then retry.');
@@ -14,7 +22,7 @@ export async function emailAppointment(inquiryId: string): Promise<string> {
         res = await fetch('/api/appointment-notify', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session.access_token}` },
-            body: JSON.stringify({ inquiryId }),
+            body: JSON.stringify({ inquiryId, kind }),
         });
     } catch {
         throw new Error('Could not reach the server. Nothing was sent; try again.');
@@ -26,6 +34,9 @@ export async function emailAppointment(inquiryId: string): Promise<string> {
 
 const APPOINTMENT_ERRORS: Record<string, string> = {
     no_date: 'Save a date first, then send.',
+    past_date: "This appointment day has already passed on the clinic's clock. No reminder was sent.",
+    closed: 'This request is closed, so no reminder was sent. Reopen it first if the visit is still on.',
+    reminders_off: 'Reminders are switched off on the server (APPOINTMENT_REMINDERS). Nothing was sent.',
     no_email: 'This patient left only a phone number and their account has no confirmed e-mail. Call or message them instead.',
     admins_only: 'Only admins can send this.',
     not_signed_in: 'Sign in again, then retry.',

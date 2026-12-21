@@ -16,10 +16,13 @@ import { DoctorRequestsPanel } from '../components/admin/DoctorRequestsPanel';
 import { fetchDoctorRequests } from '../lib/addDoctor';
 import { HotelsPanel } from '../components/admin/HotelsPanel';
 import { TripActivitiesPanel, TripRequestsPanel } from '../components/admin/TripsAdminPanel';
+import { ReviewsPanel } from '../components/admin/ReviewsPanel';
+import { REVIEWS_ON, fetchAdminReviews } from '../lib/reviews';
 import { InquiryQueuePanel } from '../components/admin/InquiryQueuePanel';
 import { LicencePanel } from '../components/admin/LicencePanel';
 import { PilotScoreboard } from '../components/admin/PilotScoreboard';
 import { fetchInquiryQueue } from '../lib/inquiryQueue';
+import { fetchVisitFeedbackIds } from '../lib/visitFeedback';
 import { queueCounts, type QueueCounts } from '../utils/inquiryQueue';
 import { SEGMENTS, SEGMENT_LABEL, regionName } from '../components/admin/labels';
 import '../components/admin/admin.css';
@@ -32,6 +35,7 @@ const TABS = [
     ['directory', 'Directory'],
     ['accounts', 'Accounts & leads'],
     ['claims', 'Claims'],
+    ['reviews', 'Reviews'],
     ['licences', 'Licence checks'],
     ['doctors', 'Added doctors'],
     ['feedback', 'Feedback'],
@@ -77,6 +81,9 @@ export function AdminPage() {
     // Patient questions waiting for the clinic; null until loaded or if migration 0072 is not applied.
     const [inquiries, setInquiries] = useState<QueueCounts | null>(null);
 
+    // Patient reviews waiting; null until loaded, if the feature is off, or if migration 0090 is not applied.
+    const [reviewCounts, setReviewCounts] = useState<{ waiting: number; replies: number; reported: number; failed_emails: number } | null>(null);
+
     const userId = user?.id ?? null;
     useEffect(() => {
         if (!userId) return;
@@ -95,18 +102,21 @@ export function AdminPage() {
     const loadClaims = useCallback(() => { fetchClaimQueue().then((q) => setClaimsPending(q.counts.pending)).catch(() => setClaimsPending(null)); }, []);
     const loadDoctors = useCallback(() => { fetchDoctorRequests().then((d) => setDoctorsToCheck(d.counts.to_check + d.counts.queued)).catch(() => setDoctorsToCheck(null)); }, []);
     const loadInquiries = useCallback(() => { fetchInquiryQueue().then((q) => setInquiries(queueCounts(q))).catch(() => setInquiries(null)); }, []);
-    const refresh = () => { setLoading(true); apply(fetchAll()); loadFeedback(); loadClaims(); loadDoctors(); loadInquiries(); };
+    const loadReviews = useCallback(() => { if (REVIEWS_ON) fetchAdminReviews('waiting', 1).then((r) => setReviewCounts(r.counts)).catch(() => setReviewCounts(null)); }, []);
+    const refresh = () => { setLoading(true); apply(fetchAll()); loadFeedback(); loadClaims(); loadDoctors(); loadInquiries(); loadReviews(); };
 
     useEffect(() => {
-        if (allowed) { apply(Promise.all([fetchForms(), fetchSite()])); loadFeedback(); loadClaims(); loadDoctors(); loadInquiries(); }
-    }, [allowed, apply, loadFeedback, loadClaims, loadDoctors, loadInquiries]);
+        if (allowed) { apply(Promise.all([fetchForms(), fetchSite()])); loadFeedback(); loadClaims(); loadDoctors(); loadInquiries(); loadReviews(); }
+    }, [allowed, apply, loadFeedback, loadClaims, loadDoctors, loadInquiries, loadReviews]);
 
     if (sessionLoading) return <main className="adm-gate" id="main-content"><p>Loading…</p></main>;
     if (!user) return <Navigate to="/login?next=/admin" replace />;
     if (allowed === null) return <main className="adm-gate" id="main-content"><p>Loading…</p></main>;
     if (!allowed) return <NotFound />;
 
-    const tab = (TABS.find(([k]) => k === params.get('tab'))?.[0] ?? 'overview') as Tab;
+    const tabs = TABS.filter(([k]) => k !== 'reviews' || REVIEWS_ON);
+    const tab = (tabs.find(([k]) => k === params.get('tab'))?.[0] ?? 'overview') as Tab;
+    const reviewsWaiting = reviewCounts ? reviewCounts.waiting + reviewCounts.replies : 0;
 
     return (
         <main className="adm" id="main-content">
@@ -119,11 +129,12 @@ export function AdminPage() {
             </header>
 
             <nav className="adm-tabs" aria-label="Dashboard sections">
-                {TABS.map(([k, l]) => (
+                {tabs.map(([k, l]) => (
                     <button key={k} type="button" className={tab === k ? 'on' : ''} aria-current={tab === k ? 'page' : undefined}
                         onClick={() => setParams(k === 'overview' ? {} : { tab: k }, { replace: true })}>
                         {l}{k === 'feedback' && feedback && feedback.counts.needs_attention > 0 ? ` (${feedback.counts.needs_attention})` : ''}
                         {k === 'claims' && claimsPending ? ` (${claimsPending})` : ''}
+                        {k === 'reviews' && reviewsWaiting ? ` (${reviewsWaiting})` : ''}
                         {k === 'doctors' && doctorsToCheck ? ` (${doctorsToCheck})` : ''}
                         {k === 'inquiries' && inquiries?.waiting ? ` (${inquiries.waiting})` : ''}
                     </button>
@@ -131,15 +142,16 @@ export function AdminPage() {
             </nav>
 
             {error && <p className="adm-err" role="alert">Could not load data: {error}</p>}
-            {!error && tab !== 'clinic' && tab !== 'billing' && tab !== 'feedback' && tab !== 'verification' && tab !== 'claims' && tab !== 'licences' && tab !== 'doctors' && tab !== 'hotels' && tab !== 'inquiries' && (!forms || !site) && <p className="adm-empty">Loading data…</p>}
+            {!error && tab !== 'clinic' && tab !== 'billing' && tab !== 'feedback' && tab !== 'verification' && tab !== 'claims' && tab !== 'licences' && tab !== 'doctors' && tab !== 'hotels' && tab !== 'inquiries' && tab !== 'reviews' && (!forms || !site) && <p className="adm-empty">Loading data…</p>}
 
-            {forms && site && tab === 'overview' && <Overview forms={forms} site={site} feedback={feedback} claimsPending={claimsPending} doctorsToCheck={doctorsToCheck} inquiries={inquiries} go={(t) => setParams({ tab: t }, { replace: true })} />}
+            {forms && site && tab === 'overview' && <Overview forms={forms} site={site} feedback={feedback} claimsPending={claimsPending} doctorsToCheck={doctorsToCheck} inquiries={inquiries} reviewCounts={reviewCounts} go={(t) => setParams({ tab: t }, { replace: true })} />}
             {forms && tab === 'traffic' && <TrafficPanel data={forms} />}
             {forms && tab === 'responses' && <ResponsesPanel data={forms} />}
             {site && tab === 'directory' && <DirectoryPanel site={site} />}
             {site && tab === 'accounts' && <AccountsPanel site={site} />}
             {tab === 'feedback' && <FeedbackPanel data={feedback} onChanged={loadFeedback} />}
             {tab === 'claims' && <ClaimsPanel onChanged={loadClaims} />}
+            {tab === 'reviews' && <ReviewsPanel onChanged={loadReviews} />}
             {tab === 'licences' && <LicencePanel />}
             {tab === 'doctors' && <DoctorRequestsPanel onChanged={loadDoctors} />}
             {tab === 'verification' && <VerificationPanel />}
@@ -153,7 +165,7 @@ export function AdminPage() {
     );
 }
 
-function Overview({ forms, site, feedback, claimsPending, doctorsToCheck, inquiries, go }: { forms: FormsOverview; site: SiteOverview; feedback: FeedbackOverview | null; claimsPending: number | null; doctorsToCheck: number | null; inquiries: QueueCounts | null; go: (t: Tab) => void }) {
+function Overview({ forms, site, feedback, claimsPending, doctorsToCheck, inquiries, reviewCounts, go }: { forms: FormsOverview; site: SiteOverview; feedback: FeedbackOverview | null; claimsPending: number | null; doctorsToCheck: number | null; inquiries: QueueCounts | null; reviewCounts: { waiting: number; replies: number; reported: number; failed_emails: number } | null; go: (t: Tab) => void }) {
     const live = site.providers.completeness.live ?? 0;
     const liveBy = (r: string) => site.providers.by_region.filter((x) => x.region === r && x.status === 'live').reduce((s, x) => s + x.n, 0);
     const regs = [...new Set(site.providers.by_region.map((r) => r.region))].filter((r) => r !== '(none)').sort();
@@ -172,6 +184,11 @@ function Overview({ forms, site, feedback, claimsPending, doctorsToCheck, inquir
 
     const attention: string[] = [];
     if (inquiries?.late) attention.push(`${inquiries.late} patient question(s) waiting over 24 hours for a clinic reply (Inquiries tab)`);
+    if (reviewCounts) {
+        const n = reviewCounts.waiting + reviewCounts.replies + reviewCounts.reported;
+        if (n) attention.push(`${n} patient review(s), reply(ies) or report(s) waiting for a decision (Reviews tab)`);
+        if (reviewCounts.failed_emails) attention.push(`${reviewCounts.failed_emails} review e-mail(s) failed to send (Reviews tab)`);
+    }
     if (claimsPending) attention.push(`${claimsPending} listing claim(s) waiting for verification (Claims tab)`);
     if (doctorsToCheck) attention.push(`${doctorsToCheck} added doctor(s) have not been sent their profile link (Added doctors tab)`);
     if (site.providers.flags.pending_review > 0) attention.push(`${site.providers.flags.pending_review} listing(s) waiting for review`);
@@ -197,7 +214,7 @@ function Overview({ forms, site, feedback, claimsPending, doctorsToCheck, inquir
                 </Card>
             )}
 
-            <PilotScoreboard load={fetchInquiryQueue} />
+            <PilotScoreboard load={fetchInquiryQueue} loadFeedback={fetchVisitFeedbackIds} />
 
             <div className="adm-grid2">
                 <Card title="Form visits and submissions" hint="last 90 days">
