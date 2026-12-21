@@ -6,8 +6,9 @@
  *   npx tsx scripts/stats-selftest.ts
  */
 import handler, {
-    aggregateDemand, aggregateProviderEvents, chaseLists, chaseMail, clampInt, isoWeek, localHour, reportMail, syncDays, utcDay,
-    type ChaseRow, type ImpressionRow, type ProfileEventRow, type SearchRow, type StatsPayload,
+    aggregateDemand, aggregateProviderEvents, alternatives, chaseLists, chaseMail, chaseOffersOn, clampInt, isoWeek, localHour, mainSpecialty,
+    offersText, pastDay, POOL_PAGE, reportMail, syncDays, utcDay,
+    type AltListing, type ChaseRow, type ImpressionRow, type ProfileEventRow, type SearchRow, type StatsPayload,
 } from '../api/stats';
 import { classifyVisit } from '../src/lib/attribution';
 import { matchSearchTerms } from '../src/utils/searchTerms';
@@ -268,6 +269,222 @@ check('featured: benchmark', wm.text.includes('80%'));
     }
     check('chaseMail is null when both lists are empty', chaseMail({ uncontacted: [], clinicSilent: [] }, Date.now()) === null);
     globalThis.fetch = realFetch;
+}
+
+// ── The 24-hour "other clinics" part of the chase, behind CHASE_OFFERS ─────────
+// Same stubs as above (Supabase at db.test, GoHighLevel recorded), plus made-up
+// provider_list rows. Off (unset or anything but 'on'), the chase must read, mail
+// and answer exactly as main does; on, the e-mail gains a third part.
+{
+    const H = 36e5;
+    // One clock for the whole block: the rows, the handler and the expected e-mail must agree on
+    // "now", or a row made exactly 14 h ago reads "10h left" in one and "9h left" in the other.
+    const realNow = Date.now;
+    const NOW = realNow();
+    Date.now = () => NOW;
+    const ago = (h: number) => new Date(Date.now() - h * H).toISOString();
+    const row = (id: string, name: string, createdH: number, status: string, extra: Partial<ChaseRow> = {}): ChaseRow => ({
+        id, provider_name: name, created_at: ago(createdH), status, contacted_at: null, replied_at: null, appointment_on: null, ...extra,
+    });
+    const flat = (t: string) => t.split('\n').filter(Boolean).join('\n');   // the e-mail goes as one <p> per non-empty line
+    const P = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+    const L = (n: number, name: string, specialty: string[], extra: Partial<AltListing> = {}): AltListing => ({
+        id: P(n), name, specialty, region: 'sandiego-tijuana', country: 'MX', rating: null, reviewCount: null, kind: null, ...extra,
+    });
+    let LISTINGS: AltListing[] = [
+        L(1, 'Clinica Nadie', ['dentist', 'orthodontist']),                                        // the one asked, a day late
+        L(2, 'Dental Alta', ['dentist'], { rating: 4.9, reviewCount: 10 }),
+        L(3, 'Orto y Dental', ['dentist', 'orthodontist'], { rating: 4.0, reviewCount: 3 }),     // two specialties in common: first
+        L(4, 'Dental Baja', ['dentist'], { rating: 3.1, reviewCount: 50 }),                       // third best: left out (two offered)
+        L(5, 'Hotel Dental', ['dentist'], { kind: 'stay', rating: 5, reviewCount: 99 }),          // a hotel: never offered
+        L(6, 'Dental Juarez', ['dentist'], { region: 'elpaso-juarez', rating: 5, reviewCount: 99 }), // other region
+        L(7, 'Ojos Tijuana', ['ophthalmologist'], { rating: 5, reviewCount: 99 }),                // no specialty in common
+        L(8, 'Dental San Diego', ['dentist', 'orthodontist'], { country: 'US', rating: 5, reviewCount: 400 }), // US: never offered
+    ];
+    let listingsFail = false;
+    const ALL: ChaseRow[] = [
+        row('a', 'Clinica Nadie', 30, 'new', { provider_id: P(1), language: 'es' }),             // not contacted after a day
+        row('b', 'Clinica Pronto', 14, 'new'),                                                   // not contacted, under a day: not yet
+        row('c', 'Clinica Callada', 14, 'contacted', { contacted_at: ago(13) }),                  // contacted, no answer at 14 h
+        row('d', 'Clinica Contesto', 20, 'contacted', { contacted_at: ago(19), replied_at: ago(2) }),
+        row('h', 'Clinica Reciente', 10, 'contacted', { contacted_at: ago(9) }),                  // under 12 h
+    ];
+    let served: ChaseRow[] = ALL;
+    const sent: { subject: string; text: string; to: string }[] = [];
+    const queries: string[] = [];
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+        const u = String(input);
+        if (u.startsWith('https://db.test/rest/v1/patient_inquiries')) { queries.push(decodeURIComponent(u)); return new Response(JSON.stringify(served), { status: 200 }); }
+        if (u.startsWith('https://db.test/rest/v1/provider_list')) {
+            const d = decodeURIComponent(u);
+            queries.push(d);
+            if (listingsFail) return new Response('{"message":"boom"}', { status: 503 });
+            const ids = /id=in\.\(([^)]*)\)/.exec(d)?.[1].split(',');
+            if (ids) return new Response(JSON.stringify(LISTINGS.filter((p) => ids.includes(p.id))), { status: 200 });
+            // A pool query: limit, id=gt. and order=id.asc are honoured as PostgREST would; the region,
+            // country, hotel and specialty rules are left to the code, so a missing filter shows up.
+            const after = /[&?]id=gt\.([^&]*)/.exec(d)?.[1];
+            const limit = Number(/[&?]limit=(\d+)/.exec(d)?.[1] ?? Infinity);
+            let rows = d.includes('order=id.asc') ? [...LISTINGS].sort((a, b) => (a.id < b.id ? -1 : 1)) : LISTINGS;
+            if (after) rows = rows.filter((p) => p.id > after);
+            return new Response(JSON.stringify(rows.slice(0, limit)), { status: 200 });
+        }
+        if (u.endsWith('/contacts/upsert')) return new Response(JSON.stringify({ contact: { id: `c:${JSON.parse(String(init?.body)).email}` } }), { status: 200 });
+        if (u.endsWith('/conversations/messages')) {
+            const b = JSON.parse(String(init?.body)) as { contactId: string; subject: string; html: string };
+            const text = b.html.replace(/<\/p>/g, '\n').replace(/<[^>]+>/g, '').replace(/&quot;/g, '"').replace(/&gt;/g, '>').replace(/&lt;/g, '<').replace(/&amp;/g, '&').trim();
+            sent.push({ subject: b.subject, text, to: b.contactId.replace(/^c:/, '') });
+            return new Response(JSON.stringify({ messageId: 'm1' }), { status: 200 });
+        }
+        throw new Error(`unexpected fetch ${u}`);
+    }) as typeof fetch;
+    Object.assign(process.env, {
+        CRON_SECRET: 'test-cron', VITE_SUPABASE_URL: 'https://db.test', SUPABASE_SERVICE_ROLE_KEY: 'test-only',
+        GHL_PIT_MEDSOCIETY: 'test-only', EMAIL_FROM: 'team@example.com', TEAM_NOTIFY_TO: 'a@example.com, b@example.com',
+    });
+    type Team = { waiting: number; clinic_silent: number; past_24h?: number; offered?: number | null; emailed: boolean };
+    const call = async (q: string) => {
+        let code = 0; let body: Record<string, unknown> = {};
+        const res = { status(c: number) { code = c; return res; }, json(b: unknown) { body = b as Record<string, unknown>; } };
+        await handler({ url: `/api/stats?job=reports&date=2026-12-16${q}`, headers: { authorization: 'Bearer test-cron' } } as never, res as never);
+        return { code, team: body.team as Team };
+    };
+    const setFlag = (v: string | undefined) => { if (v === undefined) delete process.env.CHASE_OFFERS; else process.env.CHASE_OFFERS = v; };
+    const run = async (flag: string | undefined, q = '') => {
+        setFlag(flag); sent.length = 0; queries.length = 0;
+        const r = await call(q);
+        return { ...r, sent: sent.map((x) => ({ ...x })), queries: [...queries] };
+    };
+    const site = (process.env.PUBLIC_SITE_URL || 'https://medsociety.one').replace(/\/$/, '');
+
+    // ── Off: exactly main ──
+    check('chaseOffersOn: only the exact value "on"', chaseOffersOn({ CHASE_OFFERS: 'on' }) && !chaseOffersOn({}) && !chaseOffersOn({ CHASE_OFFERS: 'ON' })
+        && !chaseOffersOn({ CHASE_OFFERS: 'true' }) && !chaseOffersOn({ CHASE_OFFERS: '1' }) && !chaseOffersOn({ CHASE_OFFERS: 'off' }));
+    const off = await run(undefined);
+    check('flag off: reads patient_inquiries with main\'s exact columns, and never provider_list',
+        off.queries.length === 1 && off.queries[0].startsWith('https://db.test/rest/v1/patient_inquiries?select=id,provider_name,created_at,status,contacted_at,replied_at,appointment_on&status=in.(new,contacted)&created_at=lt.'),
+        off.queries);
+    check('flag off: the JSON answer has main\'s keys only', JSON.stringify(Object.keys(off.team).sort()) === '["clinic_silent","emailed","waiting"]'
+        && off.team.waiting === 1 && off.team.clinic_silent === 1 && off.team.emailed === true, off.team);
+    check('flag off: the e-mail has no third part', off.sent.length === 2 && !off.sent[0].text.includes('24 hours or more') && !off.sent[0].text.includes('/providers/')
+        && off.sent[0].text.split('———').length === 2, off.sent[0]?.text);
+    const offText = flat(chaseMail(chaseLists(ALL, Date.now()), Date.now())!.text);
+    check('flag off: the e-mail is chaseMail as main builds it, word for word', off.sent[0]?.text === offText && off.sent[0]?.subject === '2 patient inquiries are waiting', { got: off.sent[0]?.text, want: offText });
+    for (const v of ['off', 'ON', 'true', '1', '']) {
+        const o = await run(v);
+        check(`flag "${v}": same reads, answer and e-mail as with the flag unset`,
+            JSON.stringify(o.team) === JSON.stringify(off.team) && JSON.stringify(o.sent) === JSON.stringify(off.sent)
+            && o.queries.length === 1 && o.queries[0].split('&created_at=')[0] === off.queries[0].split('&created_at=')[0], { o: o.team, q: o.queries });
+    }
+    const offDry = await run(undefined, '&dry=1');
+    check('flag off, dry run: main\'s counts, nothing sent, no listing read', JSON.stringify(offDry.team) === '{"waiting":1,"clinic_silent":1,"emailed":false}'
+        && offDry.sent.length === 0 && offDry.queries.length === 1, offDry);
+
+    // ── On: the third part ──
+    const dry = await run('on', '&dry=1');
+    check('on, dry run: counts the day-late patient and the one offered other clinics, sends nothing',
+        dry.team.waiting === 1 && dry.team.clinic_silent === 1 && dry.team.past_24h === 1 && dry.team.offered === 1 && dry.sent.length === 0, dry.team);
+    check('on: the chase also reads provider_id and language',
+        dry.queries[0]?.startsWith('https://db.test/rest/v1/patient_inquiries?select=id,provider_id,provider_name,language,created_at,status,contacted_at,replied_at,appointment_on&status=in.(new,contacted)'), dry.queries[0]);
+    check('on: reads the listing asked by id, then the whole Mexican pool for its region and main specialty, in id order',
+        dry.queries[1] === `https://db.test/rest/v1/provider_list?select=id,name,specialty,region,country,rating,reviewCount,kind&id=in.(${P(1)})`
+        && dry.queries[2] === `https://db.test/rest/v1/provider_list?select=id,name,specialty,region,country,rating,reviewCount,kind&region=eq.sandiego-tijuana&country=eq.MX&specialty=ov.{dentist,orthodontist}&order=id.asc&limit=${POOL_PAGE}`
+        && dry.queries.length === 3, dry.queries.slice(1));
+
+    const on = await run('on');
+    const m = on.sent[0];
+    check('on: the e-mail goes to each team address, as before', on.team.emailed && on.sent.length === 2 && on.sent.map((x) => x.to).join() === 'a@example.com,b@example.com', on.team);
+    check('on: subject and the first two parts are main\'s, word for word', m?.subject === off.sent[0].subject && !!m?.text.startsWith(`${off.sent[0].text}\n———\n`), m?.text);
+    const offerPart = `1 patient has had no answer from the clinic for 24 hours or more. Offer each one other clinics for the same need; the patient chooses, and the first clinic may still answer:\n`
+        + `Clinica Nadie — question sent 30h ago, patient writes in Spanish\n`
+        + `   · Orto y Dental, 4.0 stars from 3 reviews: ${site}/providers/${P(3)}\n`
+        + `   · Dental Alta, 4.9 stars from 10 reviews: ${site}/providers/${P(2)}\n`
+        + `Find the patient in Admin → Inquiries by the clinic and time: ${site}/admin?tab=inquiries`;
+    check('on: third part names the day-late patient and two other clinics, most in common first, then rating', m?.text.endsWith(`\n———\n${offerPart}`), m?.text);
+    for (const [name, why] of [['Dental Baja', 'third best'], ['Hotel Dental', 'a hotel'], ['Dental Juarez', 'other region'],
+        ['Ojos Tijuana', 'no specialty in common'], ['Dental San Diego', 'a US listing, the best rated of all']] as const) {
+        check(`on: does not offer ${name} (${why})`, !m?.text.includes(name));
+    }
+    check('on: Clinica Callada (14 h) is chased but not yet offered other clinics', (m?.text.match(/Clinica Callada/g) ?? []).length === 1, m?.text);
+
+    listingsFail = true;
+    const failed = await run('on');
+    listingsFail = false;
+    check('on, listing lookup fails: the e-mail still goes, says the lookup failed, offered is null',
+        failed.sent.length === 2 && failed.team.offered === null && failed.team.past_24h === 1
+        && failed.sent[0].text.includes('Clinica Nadie — question sent 30h ago, patient writes in Spanish\nOther clinics could not be looked up today (supabase 503 provider_list')
+        && failed.sent[0].text.includes('Clinica Callada — patient wrote 14h ago'), { team: failed.team, text: failed.sent[0]?.text });
+
+    served = [row('r', 'Clinica Redondeo', 30 + 40 / 60, 'new')];
+    const noId = await run('on');
+    check('on, a question with no listing id: the line says there is nothing to match',
+        !!noId.sent[0]?.text.includes('Clinica Redondeo — question sent 30h ago\n   · the listing is no longer live, so there is no specialty to match; search the directory')
+        && noId.team.offered === 0 && noId.team.past_24h === 1, noId.sent[0]?.text);
+
+    served = [ALL[1], ALL[3], ALL[4]];
+    const quiet = await run('on');
+    check('on, nothing to chase: no e-mail, no listing read', quiet.sent.length === 0 && quiet.team.emailed === false && quiet.team.past_24h === 0 && quiet.queries.length === 1, quiet);
+
+    {
+        // A pool bigger than one page: 1,200 dentists with one 5.0 review each, stored first, and the
+        // clinic with 800 reviews stored last. Every page must be read, so it is still found.
+        const saved = LISTINGS;
+        LISTINGS = [
+            L(1, 'Clinica Nadie', ['dentist']),
+            ...Array.from({ length: 1200 }, (_, i) => L(2000 + i, `Dental Uno ${i}`, ['dentist'], { rating: 5, reviewCount: 1 })),
+            L(9999, 'Dental Grande', ['dentist'], { rating: 4.9, reviewCount: 800 }),
+        ];
+        served = [ALL[0]];
+        const big = await run('on');
+        LISTINGS = saved;
+        const pages = big.queries.filter((q) => q.includes('region=eq.'));
+        check('on, pool over one page: every page is read in id order, and the best-reviewed clinic is offered first',
+            pages.length === 2 && pages[1].includes(`&id=gt.${P(2000 + POOL_PAGE - 2)}&order=id.asc`)
+            && !!big.sent[0]?.text.includes('Clinica Nadie — question sent 30h ago, patient writes in Spanish\n   · Dental Grande, 4.9 stars from 800 reviews'),
+            { pages, text: big.sent[0]?.text });
+    }
+    served = ALL;
+    setFlag(undefined);
+
+    {
+        // The 24-hour line, and which listings may be offered.
+        const now = Date.now();
+        const s23 = row('s23', 'Callada 23', 23, 'contacted', { contacted_at: ago(22) });
+        const s25 = row('s25', 'Callada 25', 25, 'contacted', { contacted_at: ago(24) });
+        const n26 = row('n26', 'Nueva 26', 26, 'new');
+        const lists = chaseLists([s23, s25, n26], now);
+        check('pastDay: 25 h silent and 26 h uncontacted are day-late, 23 h is not; oldest first',
+            pastDay(lists, now).map((r) => r.id).join(',') === 'n26,s25', pastDay(lists, now).map((r) => r.id));
+        const asked = LISTINGS[0];
+        check('alternatives: a listing that is itself a day late is not offered',
+            alternatives(asked, LISTINGS, new Set([P(1), P(3)])).map((p) => p.name).join(',') === 'Dental Alta,Dental Baja');
+        check('alternatives: only Mexican listings, however well rated a US one is',
+            alternatives(L(30, 'Pedida', ['dentist']), [L(31, 'US Top', ['dentist'], { country: 'US', rating: 5, reviewCount: 900 }),
+                L(32, 'Sin Pais', ['dentist'], { country: null, rating: 5, reviewCount: 900 }), L(33, 'MX Uno', ['dentist'], { rating: 3, reviewCount: 2 })], new Set())
+                .map((p) => p.name).join(',') === 'MX Uno');
+        check('alternatives: no specialty on the listing asked, nothing offered', alternatives({ ...asked, specialty: null }, LISTINGS, new Set()).length === 0);
+        check('alternatives: unrated listings come after rated ones',
+            alternatives(asked, [L(8, 'Sin Nota', ['dentist']), L(9, 'Con Nota', ['dentist'], { rating: 2, reviewCount: 1 })], new Set()).map((p) => p.name).join(',') === 'Con Nota,Sin Nota');
+        check('alternatives: 4.9 stars from 300 reviews ranks above 5.0 from one (shared/rating.ts)',
+            alternatives(L(10, 'Pedida', ['dentist']), [L(11, 'Una Resena', ['dentist'], { rating: 5, reviewCount: 1 }), L(12, 'Trescientas', ['dentist'], { rating: 4.9, reviewCount: 300 })], new Set())
+                .map((p) => p.name).join(',') === 'Trescientas,Una Resena');
+        const kids = L(20, 'Pediatra Asked', ['general', 'pediatrics']);
+        const kidsPool = [L(21, 'Medico General', ['general'], { rating: 5, reviewCount: 900 }), L(22, 'Pediatra Uno', ['pediatrics'], { rating: 4.5, reviewCount: 4 })];
+        check('alternatives: a {general,pediatrics} listing asked is offered a pediatrician, never a plain GP',
+            alternatives(kids, kidsPool, new Set()).map((p) => p.name).join(',') === 'Pediatra Uno', alternatives(kids, kidsPool, new Set()).map((p) => p.name));
+        check('mainSpecialty: the first tag, but general gives way to any other; general alone stays general',
+            mainSpecialty(kids) === 'pediatrics' && mainSpecialty(L(23, 'x', ['cardiologist', 'general'])) === 'cardiologist'
+            && mainSpecialty(L(24, 'x', ['general'])) === 'general' && mainSpecialty(L(25, 'x', [])) === null);
+        check('alternatives: an orthodontist-only listing still counts as a dentist, as on the site',
+            alternatives(L(26, 'Pedida', ['dentist']), [L(27, 'Solo Orto', ['orthodontist'])], new Set()).map((p) => p.name).join(',') === 'Solo Orto');
+        const none = offersText([n26], { byQuestion: new Map([['n26', []]]) }, now);
+        check('offersText: says plainly when there is no other listing', none.includes('Nueva 26 — question sent 26h ago\n   · no other live listing in Mexico with the same specialty in this region'), none);
+        check('chaseMail without the fallback is the same as with an empty one',
+            JSON.stringify(chaseMail(lists, now)) === JSON.stringify(chaseMail(lists, now, { late: [], offers: { byQuestion: new Map() } })));
+    }
+    globalThis.fetch = realFetch;
+    Date.now = realNow;
 }
 
 // ── How many days the daily sync recomputes (GET /api/stats?job=sync) ─────────

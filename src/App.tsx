@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect } from 'react';
 import { BOOKING_ON } from './utils/hotelBooking';
 import { RECORDS_ON, TRIPS_ON } from './utils/trips';
+import { REVIEWS_ON } from './lib/reviews';
 import { TRIP_AI_ACCOUNT_ON } from './lib/tripPlanner';
 import { FLIGHT_BOOKING_ON, FLIGHT_LIVE } from './utils/flightSearch';
 import { MESSAGING_DEMO, MESSAGING_DEV, MESSAGING_ON } from './lib/messaging';
@@ -31,6 +32,8 @@ const TripsPage = lazy(() => import('./pages/MyTripsPage').then((m) => ({ defaul
 const TripPage = lazy(() => import('./pages/MyTripsPage').then((m) => ({ default: m.TripPage })));
 const SharedTripPage = lazy(() => import('./pages/MyTripsPage').then((m) => ({ default: m.SharedTripPage })));
 const JoinTripPage = lazy(() => import('./pages/MyTripsPage').then((m) => ({ default: m.JoinTripPage })));
+const WriteReviewPage = lazy(() => import('./pages/WriteReviewPage').then((m) => ({ default: m.WriteReviewPage })));
+const MyReviewsPage = lazy(() => import('./pages/MyReviewsPage').then((m) => ({ default: m.MyReviewsPage })));
 const OAuthConsentPage = lazy(() => import('./pages/OAuthConsentPage').then((m) => ({ default: m.OAuthConsentPage })));
 const FlightsPage = lazy(() => import('./pages/FlightsPage').then((m) => ({ default: m.FlightsPage })));
 const FlightBookDonePage = lazy(() => import('./pages/FlightsPage').then((m) => ({ default: m.FlightBookDonePage })));
@@ -93,6 +96,9 @@ function AppRoutes() {
         <Route path="/dashboard" element={<DashboardPage />} />
         <Route path="/invite/:token" element={<InvitePage />} />
         <Route path="/providers/:providerId" element={<ProviderPage />} />
+        {/* Patient reviews (docs/patient-reviews.md). Off in builds without VITE_REVIEWS=on. */}
+        {REVIEWS_ON && <Route path="/providers/:providerId/review" element={<Suspense fallback={null}><WriteReviewPage /></Suspense>} />}
+        {REVIEWS_ON && <Route path="/my-reviews" element={<Suspense fallback={null}><MyReviewsPage /></Suspense>} />}
         {/* Curated hotels near the clinics (docs/hotels.md). */}
         <Route path="/hotels" element={<Suspense fallback={null}><HotelsPage /></Suspense>} />
         {/* Test booking through LiteAPI's sandbox (docs/travel-booking.md). Off in builds without the flag. */}

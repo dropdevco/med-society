@@ -15,6 +15,8 @@
  *       nothing — an email saying "0 views" is worse than silence. Also emails the
  *       team any patient inquiry still untouched after a day, and any clinic that
  *       was contacted but has not answered 12 hours after the patient wrote.
+ *       With CHASE_OFFERS=on, that e-mail also names two other live Mexican
+ *       listings for each patient with no answer after 24 hours (team only).
  *       `&dry=1` lists what would go out and sends nothing.
  *
  * Both need `Authorization: Bearer $CRON_SECRET`.
@@ -38,11 +40,16 @@
  *                              already set for the other jobs
  *   GHL_PIT_MEDSOCIETY, EMAIL_FROM   every e-mail goes through GoHighLevel (api/_ghlMail.ts)
  *   TEAM_NOTIFY_TO             where the team's "inquiry waiting" alert goes
+ *   CHASE_OFFERS               optional; 'on' adds the 24-hour "other clinics"
+ *                              part to that alert. Anything else: off, and the
+ *                              alert is exactly as without this feature.
  *   PUBLIC_SITE_URL            optional, default https://medsociety.one
  */
 import { timingSafeEqual } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { ghlMailConfig, ghlTokenRejected, htmlFromLines, sendMany, sendToTeam, teamRecipients } from './_ghlMail.js';
+import { hasSpecialty } from '../shared/filters.js';
+import { FALLBACK_PRIOR, ratingOf, shrunkScore } from '../shared/rating.js';
 
 type Req = IncomingMessage & { body?: unknown };
 type Res = ServerResponse & {
@@ -554,6 +561,8 @@ async function sendReports(now: Date, dry: boolean) {
 export interface ChaseRow {
     id: string; provider_name: string | null; created_at: string; status: string;
     contacted_at: string | null; replied_at: string | null; appointment_on: string | null;
+    /** The listing asked (providers.id) and the patient's language; read only when CHASE_OFFERS is on. */
+    provider_id?: string | null; language?: string | null;
 }
 
 const HOUR_MS = 36e5;
@@ -582,8 +591,167 @@ export function chaseLists(rows: ChaseRow[], now: number): { uncontacted: ChaseR
     };
 }
 
-/** The team's reminder: subject and plain text. Null when there is nothing to chase. */
-export function chaseMail(lists: { uncontacted: ChaseRow[]; clinicSilent: ChaseRow[] }, now: number): { subject: string; text: string } | null {
+/* ─── The 24-hour fallback: other clinics to offer the patient ─────────── */
+
+/**
+ * The third part of the chase e-mail is behind a server flag: only
+ * `CHASE_OFFERS=on` turns it on. Off (the default), the chase reads, mails and
+ * answers exactly as it did before the feature existed. Team-only either way:
+ * nothing is ever sent to the patient.
+ */
+export const chaseOffersOn = (env: NodeJS.ProcessEnv = process.env): boolean => env.CHASE_OFFERS === 'on';
+
+/** A live listing as provider_list (0043) has it: hotels are kind 'stay', doctors and clinics are not. */
+export interface AltListing {
+    id: string; name: string; specialty: string[] | null; region: string | null; country: string | null;
+    rating: number | null; reviewCount: number | null; kind: string | null;
+}
+export const ALT_COLUMNS = 'id,name,specialty,region,country,rating,reviewCount,kind';
+/** How many other listings are offered per patient. */
+export const ALTERNATIVES = 2;
+/** Only Mexican listings are offered (decision of 17 Dec 2026: no US doctors for now). */
+export const OFFER_COUNTRY = 'MX';
+
+/**
+ * Questions with no answer on record 24 hours or more after the patient wrote:
+ * every row of both chase lists that old (the uncontacted list already is).
+ * Oldest first. These are the patients to offer other clinics.
+ */
+export function pastDay(lists: { uncontacted: ChaseRow[]; clinicSilent: ChaseRow[] }, now: number): ChaseRow[] {
+    return [...lists.uncontacted, ...lists.clinicSilent.filter((r) => now - Date.parse(r.created_at) >= DAY_MS)]
+        .sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at));
+}
+
+const SPECIALTY_KEY = /^[a-z][a-z0-9_]*$/;
+
+/**
+ * The specialty an offered listing must carry: the listing's main one
+ * (`specialty[1]` in SQL, the first tag), except that 'general' gives way to
+ * any other tag, so a `{general,pediatrics}` listing needs a pediatrician and
+ * not any GP. Null when the listing has no specialty usable in a query.
+ */
+export function mainSpecialty(asked: Pick<AltListing, 'specialty'>): string | null {
+    const tags = (asked.specialty ?? []).filter((s) => SPECIALTY_KEY.test(s));
+    return tags.find((s) => s !== 'general') ?? tags[0] ?? null;
+}
+
+/** The shared rating rules want numbers; provider_list may hold null (never rated) or a numeric string. */
+const rated = (p: AltListing) => ({ rating: Number(p.rating ?? 0), reviewCount: Number(p.reviewCount ?? 0) });
+
+/**
+ * Up to two other listings for a patient whose clinic has not answered in a
+ * day: in Mexico (OFFER_COUNTRY), in the same region, carrying the main
+ * specialty of the listing asked (see mainSpecialty; Dentist also finds
+ * orthodontists, as on the site), not a hotel, and not in `skip` (the listing
+ * asked and every other listing that is itself a day late with a patient).
+ * Most specialties in common first, then the site's confidence-weighted rating
+ * (shared/rating.ts), then review count, name and id, so the same rows give the
+ * same pick every day. Paid tier plays no part.
+ *
+ * The rating is the stored one, Google copies included, as on the site; when
+ * stored Google ratings stop counting (issue #79, step 3), the picks change too.
+ *
+ * The prior is FALLBACK_PRIOR, the directory-wide mean the site shrinks toward,
+ * not the pool's own mean: a pool is one specialty in one region and mostly
+ * 5.0, and shrinking toward 5.0 would leave a 5.0 from one review on top again.
+ */
+export function alternatives(asked: AltListing, pool: AltListing[], skip: ReadonlySet<string>, n = ALTERNATIVES, prior = FALLBACK_PRIOR): AltListing[] {
+    const need = mainSpecialty(asked);
+    if (!need) return [];
+    const want = new Set(asked.specialty ?? []);
+    const shared = (p: AltListing) => (p.specialty ?? []).filter((s) => want.has(s)).length;
+    const score = new Map(pool.map((p) => [p.id, shrunkScore(rated(p), prior)]));
+    return pool
+        .filter((p) => p.country === OFFER_COUNTRY && p.region === asked.region && p.kind !== 'stay' && !skip.has(p.id) && p.id !== asked.id
+            && hasSpecialty({ specialty: p.specialty ?? [] }, need))
+        .sort((a, b) => shared(b) - shared(a) || score.get(b.id)! - score.get(a.id)!
+            || rated(b).reviewCount - rated(a).reviewCount || a.name.localeCompare(b.name) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+        .slice(0, n);
+}
+
+/** The pool query asks for these tags: Dentist also finds orthodontists, as hasSpecialty does. */
+export const poolTags = (need: string): string[] => need === 'dentist' ? ['dentist', 'orthodontist'] : [need];
+/** Rows per pool request, read in id order until a short page, so no listing is ever cut. */
+export const POOL_PAGE = 1000;
+/** A guard against a runaway loop: more pages than this is an error, not a silent cut. */
+const POOL_MAX_PAGES = 20;
+
+/** Every live Mexican listing in a region carrying one of `tags`, in id order, read page by page. */
+async function readPool(region: string, tags: string[]): Promise<AltListing[]> {
+    const out: AltListing[] = [];
+    for (let after = '', pages = 0; ; pages++) {
+        if (pages === POOL_MAX_PAGES) throw new Error(`pool ${region}/${tags[0]} has more than ${POOL_PAGE * POOL_MAX_PAGES} listings`);
+        const next = await db<AltListing[]>(`provider_list?select=${ALT_COLUMNS}&region=eq.${encodeURIComponent(region)}&country=eq.${OFFER_COUNTRY}`
+            + `&specialty=ov.%7B${tags.join(',')}%7D${after ? `&id=gt.${after}` : ''}&order=id.asc&limit=${POOL_PAGE}`);
+        out.push(...next);
+        if (next.length < POOL_PAGE) return out;
+        after = next[next.length - 1].id;
+        if (!UUID.test(after)) throw new Error('pool page ended on a row with no id');
+    }
+}
+
+/**
+ * What the e-mail offers for each day-late question, keyed by question id:
+ * the other listings, 'gone' when the listing asked is no longer live (nothing
+ * to match), or an error message when the lookup failed.
+ */
+export type Offers = { byQuestion: Map<string, AltListing[] | 'gone'> } | { error: string };
+
+/** Reads the listings asked, then, once per region and main specialty, every listing that could be offered. */
+async function lookUpOffers(late: ChaseRow[]): Promise<Offers> {
+    try {
+        const ids = [...new Set(late.map((r) => r.provider_id).filter((id): id is string => !!id && UUID.test(id)))];
+        const asked = ids.length ? await db<AltListing[]>(`provider_list?select=${ALT_COLUMNS}&id=in.(${ids.join(',')})`) : [];
+        const byId = new Map(asked.map((p) => [p.id, p]));
+        const poolKey = (p: AltListing) => { const need = mainSpecialty(p); return p.region && need ? `${p.region}|${need}` : null; };
+        const pools = new Map<string, AltListing[]>();
+        for (const p of asked) {
+            const key = poolKey(p);
+            if (key && !pools.has(key)) pools.set(key, await readPool(p.region!, poolTags(mainSpecialty(p)!)));
+        }
+        // Listings that are themselves a day late with a patient are not offered.
+        const skip = new Set(late.map((r) => r.provider_id).filter((id): id is string => !!id));
+        const byQuestion = new Map<string, AltListing[] | 'gone'>();
+        for (const r of late) {
+            const a = r.provider_id ? byId.get(r.provider_id) : undefined;
+            const key = a && poolKey(a);
+            byQuestion.set(r.id, a ? alternatives(a, key ? pools.get(key) ?? [] : [], skip) : 'gone');
+        }
+        return { byQuestion };
+    } catch (e) {
+        return { error: (e as Error).message.slice(0, 200) };
+    }
+}
+
+/** The e-mail's third part: each day-late patient, with the other clinics to offer. */
+export function offersText(late: ChaseRow[], offers: Offers, now: number): string {
+    const n = late.length;
+    const head = `${n} ${n === 1 ? 'patient has' : 'patients have'} had no answer from the clinic for 24 hours or more. `
+        + `Offer each one other clinics for the same need; the patient chooses, and the first clinic may still answer:`;
+    const lines = late.map((r) => {
+        const lang = r.language === 'es' ? ', patient writes in Spanish' : r.language === 'en' ? ', patient writes in English' : '';
+        const title = `${r.provider_name ?? 'A clinic'} — question sent ${Math.floor((now - Date.parse(r.created_at)) / HOUR_MS)}h ago${lang}`;
+        if ('error' in offers) return title;
+        const alts = offers.byQuestion.get(r.id);
+        if (alts === 'gone' || alts === undefined) return `${title}\n   · the listing is no longer live, so there is no specialty to match; search the directory`;
+        if (alts.length === 0) return `${title}\n   · no other live listing in Mexico with the same specialty in this region`;
+        return [title, ...alts.map((p) => {
+            const r = ratingOf(rated(p)), c = rated(p).reviewCount;
+            const stars = r !== null ? `, ${r.toFixed(1)} stars from ${c} ${c === 1 ? 'review' : 'reviews'}` : '';
+            return `   · ${p.name}${stars}: ${SITE}/providers/${p.id}`;
+        })].join('\n');
+    });
+    const failed = 'error' in offers ? `\n\nOther clinics could not be looked up today (${offers.error}); search the directory: ${SITE}/` : '';
+    return `${head}\n\n${lines.join('\n')}${failed}\n\nFind the patient in Admin → Inquiries by the clinic and time: ${SITE}/admin?tab=inquiries`;
+}
+
+/**
+ * The team's reminder: subject and plain text. Null when there is nothing to chase.
+ * `fallback`, when given (CHASE_OFFERS on), adds a third part for the patients
+ * waiting 24 hours or more. Without it the e-mail is exactly as before.
+ */
+export function chaseMail(lists: { uncontacted: ChaseRow[]; clinicSilent: ChaseRow[] }, now: number,
+    fallback?: { late: ChaseRow[]; offers: Offers }): { subject: string; text: string } | null {
     const { uncontacted, clinicSilent } = lists;
     if (uncontacted.length === 0 && clinicSilent.length === 0) return null;
     // The new list floors hours so "wrote Xh ago" and "Yh left" never add up past 24.
@@ -605,6 +773,7 @@ export function chaseMail(lists: { uncontacted: ChaseRow[]; clinicSilent: ChaseR
             }).join('\n')
             + `\n\nWhen the clinic answers, press "Clinic replied" with what they said (or set the appointment date in Trip requests): ${link}`);
     }
+    if (fallback && fallback.late.length) parts.push(offersText(fallback.late, fallback.offers, now));
     const n = uncontacted.length + clinicSilent.length;
     return {
         subject: clinicSilent.length && !uncontacted.length
@@ -620,18 +789,35 @@ export function chaseMail(lists: { uncontacted: ChaseRow[]; clinicSilent: ChaseR
  * goes to the team, who chase the clinic: once when nobody has contacted it
  * after a day, and once when the clinic was contacted but has not answered
  * 12 hours after the patient wrote (the cron runs daily, so "12 hours or more").
+ * With CHASE_OFFERS=on, for every patient with no answer 24 hours or more after
+ * writing, the e-mail also names up to two other live Mexican listings with the
+ * same specialty in the same region, for the team to offer the patient, and the
+ * answer gains `past_24h` and `offered`. Nothing is sent to the patient.
  */
 async function chaseInquiries(dry: boolean) {
     const to = teamRecipients(process.env);
     const now = Date.now();
+    const offersOn = chaseOffersOn();
     const rows = await db<ChaseRow[]>(
-        `patient_inquiries?select=id,provider_name,created_at,status,contacted_at,replied_at,appointment_on&status=in.(new,contacted)`
+        `patient_inquiries?select=id,${offersOn ? 'provider_id,' : ''}provider_name,${offersOn ? 'language,' : ''}created_at,status,contacted_at,replied_at,appointment_on&status=in.(new,contacted)`
         + `&created_at=lt.${new Date(now - CHASE_CLINIC_AFTER_HOURS * HOUR_MS).toISOString()}&created_at=gt.${new Date(now - CHASE_WINDOW_DAYS * DAY_MS).toISOString()}`
         + `&order=created_at.asc&limit=100`,
     );
     const lists = chaseLists(rows, now);
-    const counts = { waiting: lists.uncontacted.length, clinic_silent: lists.clinicSilent.length };
-    const mail = chaseMail(lists, now);
+    const base = { waiting: lists.uncontacted.length, clinic_silent: lists.clinicSilent.length };
+    let counts: typeof base & { past_24h?: number; offered?: number | null } = base;
+    let fallback: { late: ChaseRow[]; offers: Offers } | undefined;
+    if (offersOn) {
+        const late = pastDay(lists, now);
+        const offers: Offers = late.length ? await lookUpOffers(late) : { byQuestion: new Map() };
+        fallback = { late, offers };
+        counts = {
+            ...base, past_24h: late.length,
+            // How many day-late patients got at least one other clinic to offer; null when the lookup failed.
+            offered: 'error' in offers ? null : late.filter((r) => { const a = offers.byQuestion.get(r.id); return Array.isArray(a) && a.length > 0; }).length,
+        };
+    }
+    const mail = chaseMail(lists, now, fallback);
     if (!mail || dry) return { ...counts, emailed: false };
 
     const cfg = ghlMailConfig();

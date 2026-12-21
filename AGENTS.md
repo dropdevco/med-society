@@ -31,6 +31,7 @@ MedSociety (medsociety.one): a bilingual (EN/ES) directory and lead marketplace 
 | `docs/add-doctor-claude.md` | The same by telling Claude: per-admin keys, `/mcp/admin`, limits |
 | `docs/licence-checks.md` | The Verified badge: how a licence is checked, when the badge shows, going live |
 | `docs/hotels.md` | Hotels near the clinics: the Google Places finder, curation, where they show |
+| `docs/patient-reviews.md` | Patient reviews (`VITE_REVIEWS`, off by default): rules, screens, e-mails, turning it on |
 | `docs/email.md` | Every e-mail the site sends: GHL only, one team address, who triggers what, rate limit, how to check |
 | `docs/open-questions.md` | Decisions and checks waiting on someone. Add to it whenever work raises a question that is not answered right away |
 | `docs/wallet-passes.md` | What it takes to add a reservation to Apple, Google or Samsung Wallet (researched, not built) |
@@ -74,6 +75,8 @@ bash supabase/tests/claim-flow/run.sh  # a whole claim through the real function
 npx tsx scripts/trips-selftest.ts      # My trips: placing bookings in trips, the timeline, no network
 bash supabase/tests/licence-checks/run.sh  # licence checks and the Verified badge (0086, 0087) in a throwaway Postgres
 bash supabase/tests/trips/run.sh       # trips migration (0062) in a throwaway Postgres
+npm run reviews:selftest     # patient review e-mails, no network
+bash supabase/tests/patient-reviews/run.sh # patient reviews migration (0090; needs 0080) in a throwaway Postgres
 bash supabase/tests/review-search/run.sh   # smart search's review lookup (0077) in a throwaway Postgres
 npx tsx scripts/search-parity.ts --selftest   # server search answers as the page does (docs/server-search-plan.md), no network
 bash supabase/tests/doctors-and-badges/run.sh  # doctor and badge migrations in a throwaway Postgres

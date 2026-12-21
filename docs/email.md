@@ -10,7 +10,7 @@ Every e-mail the site sends goes through **GoHighLevel (GHL)**, with one shared 
 | `GHL_LOCATION_MEDSOCIETY` | The GHL location. Defaults to the MedSociety one. |
 | `TEAM_NOTIFY_TO` | Where every team alert goes (comma-separated for several). Currently `hello@medsociety.one`. |
 | `EMAIL_FROM` | Optional sender, `MedSociety <address>`. Unset: GHL's default sender (`hello@medsociety.one`). |
-| `CLAIM_NOTIFY_TO`, `REVIEW_ALERT_TO`, `FEEDBACK_NOTIFY_TO`, `LEAD_NOTIFY_TO`, `CLAIM_EMAIL_FROM`, `PATIENT_EMAIL_FROM` | Optional overrides for one job. Not needed. |
+| `CLAIM_NOTIFY_TO`, `REVIEW_ALERT_TO`, `FEEDBACK_NOTIFY_TO`, `REVIEW_NOTIFY_TO` (patient reviews; `REVIEW_ALERT_TO` is the AI claim-match report), `LEAD_NOTIFY_TO`, `CLAIM_EMAIL_FROM`, `PATIENT_EMAIL_FROM` | Optional overrides for one job. Not needed. |
 
 A change in Vercel only reaches new deployments: redeploy after changing one.
 
@@ -48,6 +48,7 @@ A change in Vercel only reaches new deployments: redeploy after changing one.
 | Every claim waiting for a person (until migration 0081 is applied, only those over 2 days); queued e-mails gave up | the team | daily 16:15 UTC cron `claim-notify?job=waiting` | `watchAlert` in `api/claim-notify.ts` |
 | Welcome to MedSociety | a doctor whose claim is approved | automatic on claim approval, **in place of** the plain approval e-mail, only when `WELCOME_EMAIL=on` (off until its look is approved) | `renderWelcome` in `api/_lifecycle.ts` |
 | Listing request received | whoever asked for a listing | **built, not wired** | `renderListingRequestReceived` |
+| Patient reviews: waiting for a decision (team); published, not published, replied (writer); new review, reply not published (owners); review request after a visit (patient) | team, writer, listing owners, patient | queue `review_emails` (0090) drained after each change and by a daily cron. **Off** until `REVIEWS=on` (the cron is added back to `vercel.json` then); no review or reply text in any e-mail | `api/review-notify.ts`, [patient-reviews.md](patient-reviews.md) |
 
 Every e-mail is made by `api/_mail.ts` (wordmark, a greeting with the person's name, one button, a footer that says why they got it). Words for the lifecycle e-mails are in `api/_lifecycle.ts`. `npx tsx scripts/email-preview.ts <folder>` writes all of them as .html files to look at; it sends nothing. If GHL itself rejects the token the team cannot be told by e-mail; the cron answers 503 `ghl_token_rejected` and Vercel's logs say so.
 
