@@ -20,6 +20,7 @@ import { InquiryQueuePanel } from '../components/admin/InquiryQueuePanel';
 import { LicencePanel } from '../components/admin/LicencePanel';
 import { PilotScoreboard } from '../components/admin/PilotScoreboard';
 import { fetchInquiryQueue } from '../lib/inquiryQueue';
+import { fetchVisitFeedbackIds } from '../lib/visitFeedback';
 import { queueCounts, type QueueCounts } from '../utils/inquiryQueue';
 import { SEGMENTS, SEGMENT_LABEL, regionName } from '../components/admin/labels';
 import '../components/admin/admin.css';
@@ -197,7 +198,7 @@ function Overview({ forms, site, feedback, claimsPending, doctorsToCheck, inquir
                 </Card>
             )}
 
-            <PilotScoreboard load={fetchInquiryQueue} />
+            <PilotScoreboard load={fetchInquiryQueue} loadFeedback={fetchVisitFeedbackIds} />
 
             <div className="adm-grid2">
                 <Card title="Form visits and submissions" hint="last 90 days">

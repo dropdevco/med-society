@@ -17,7 +17,17 @@
  *
  * Nothing is sent automatically. The admin presses "E-mail the patient" after
  * saving, and confirms. A wrong date is fixed by saving the right one and
- * sending again; the e-mail says to reply if anything is off.
+ * sending again; the e-mail says to reply if anything is off. Both kinds below
+ * link the region's travel guide (/getting-here), in the e-mail's language.
+ *
+ * ── Reminders (switched off) ─────────────────────────────────────────────────
+ * `{ inquiryId, kind: "reminder" }` sends the same details again as a
+ * reminder (the admin presses "Send a reminder", best the day before). Off
+ * unless APPOINTMENT_REMINDERS=on: until then it is refused with 403
+ * reminders_off (`off: true`) before anything is read or sent. When on, it is
+ * refused with 409 past_date once the day has passed on the clinic's clock,
+ * and with 409 closed for a closed request. Its subject line leaves out the
+ * clinic's name: a subject shows on a locked phone's screen.
  *
  * ── Where it goes, and how ───────────────────────────────────────────────────
  * To the patient's confirmed account e-mail; only when the account has none
@@ -29,6 +39,7 @@
  * ── Env (server-only) ───────────────────────────────────────────────────────
  *   VITE_SUPABASE_URL (or SUPABASE_URL), VITE_SUPABASE_ANON_KEY, SUPABASE_SERVICE_ROLE_KEY
  *   GHL_PIT_MEDSOCIETY, GHL_LOCATION_MEDSOCIETY, PATIENT_EMAIL_FROM   see api/_ghlMail.ts
+ *   APPOINTMENT_REMINDERS=on   allows kind "reminder" (the admin button is VITE_APPOINTMENT_REMINDERS)
  */
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { ghlMailConfig, ghlSendEmail } from './_ghlMail.js';
@@ -39,6 +50,9 @@ type Res = ServerResponse & { status: (code: number) => Res; json: (body: unknow
 const SITE = 'https://medsociety.one';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+
+/** Reminders are sent only when APPOINTMENT_REMINDERS is exactly "on". Read per request, so the self-test can switch it. */
+export const remindersOn = (): boolean => process.env.APPOINTMENT_REMINDERS === 'on';
 
 export interface Appointment {
     patientName: string;
@@ -164,11 +178,40 @@ export function mapsLink(address: string): string {
     return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(address)}`;
 }
 
+/**
+ * The site's travel guide for the clinic's region (src/pages/GettingHerePage.tsx):
+ * which crossing, what to bring. Null when the region is unknown, so a patient
+ * is never sent to the wrong city's guide. `lng` opens the page in the
+ * e-mail's language (src/i18n/index.ts reads it before the phone's own), so a
+ * Spanish e-mail never lands on an English guide; the toggle still works.
+ */
+export function gettingHereLink(region: string | null | undefined, language: 'es' | 'en', site = SITE): string | null {
+    return region && Object.hasOwn(TIME_CITY, region) ? `${site}/getting-here?region=${region}&lng=${language}` : null;
+}
+
+/**
+ * Today's date (YYYY-MM-DD) on the clinic's clock, so "is this visit still
+ * ahead?" is asked in the clinic's time zone. Tijuana's when the region is
+ * unknown: the pilot is there.
+ */
+export function clinicToday(region: string | null | undefined, now = new Date()): string {
+    const zone = region && Object.hasOwn(TIME_ZONE, region) ? TIME_ZONE[region] : TIME_ZONE['sandiego-tijuana'];
+    // en-CA formats as YYYY-MM-DD.
+    return new Intl.DateTimeFormat('en-CA', { timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(now);
+}
+
+/** `confirm`: the clinic gave a date (sent after saving it). `reminder`: the same details again, sent by the team before the visit. */
+export type MailKind = 'confirm' | 'reminder';
+
 /** The e-mail, in the patient's language only. Pure, so the self-test can read it. */
-export function renderAppointmentEmail(a: Appointment, site = SITE): { subject: string; html: string; text: string } {
+export function renderAppointmentEmail(a: Appointment, site = SITE, kind: MailKind = 'confirm'): { subject: string; html: string; text: string } {
     const es = a.language === 'es';
+    const reminder = kind === 'reminder';
     const when = formatDay(a.day, a.language) + (a.time ? (es ? `, ${formatTime(a.time, 'es')} h` : ` at ${formatTime(a.time, 'en')}`) : '');
-    const subject = es ? `Tu cita en ${a.clinic}: ${formatDay(a.day, 'es')}` : `Your appointment at ${a.clinic}: ${formatDay(a.day, 'en')}`;
+    // The reminder's subject names no clinic: a subject shows on a locked phone, and a clinic's name says what care someone is getting.
+    const subject = reminder
+        ? (es ? `Recordatorio: tu cita, ${when}` : `Reminder: your appointment, ${when}`)
+        : (es ? `Tu cita en ${a.clinic}: ${formatDay(a.day, 'es')}` : `Your appointment at ${a.clinic}: ${formatDay(a.day, 'en')}`);
     const profile = a.providerId ? `${site}/providers/${a.providerId}` : null;
     const phone = a.phone?.trim() || '';
     const lines: [string, string, string | null][] = [
@@ -182,13 +225,19 @@ export function renderAppointmentEmail(a: Appointment, site = SITE): { subject: 
     const calLabel = es ? 'Agregar a Google Calendar' : 'Add to Google Calendar';
     const shown = lines.filter(([, v]) => v);
     const hi = es ? `Hola ${a.patientName}:` : `Hi ${a.patientName},`;
-    const intro = es
-        ? `La clínica confirmó tu cita. Estos son los datos:`
-        : `The clinic confirmed your appointment. Here are the details:`;
+    const intro = reminder
+        ? (es ? 'Te recordamos tu cita. Estos son los datos:' : 'A reminder of your appointment. Here are the details:')
+        : (es ? `La clínica confirmó tu cita. Estos son los datos:` : `The clinic confirmed your appointment. Here are the details:`);
     const tz = timeZoneLine(a.region, a.language);
-    const outro = es
-        ? 'Si algo no está bien o necesitas cambiar la cita, responde a este correo y lo arreglamos con la clínica.'
-        : "If anything looks wrong or you need to change it, reply to this e-mail and we'll sort it out with the clinic.";
+    const guide = gettingHereLink(a.region, a.language, site);
+    const guideLine = es ? 'Cómo llegar, por dónde cruzar y qué llevar:' : 'How to get there, where to cross and what to bring:';
+    const outro = reminder
+        ? (es
+            ? 'Si ya no puedes ir o necesitas cambiar la cita, responde a este correo y avisamos a la clínica.'
+            : "If you can no longer go or need to change it, reply to this e-mail and we'll let the clinic know.")
+        : (es
+            ? 'Si algo no está bien o necesitas cambiar la cita, responde a este correo y lo arreglamos con la clínica.'
+            : "If anything looks wrong or you need to change it, reply to this e-mail and we'll sort it out with the clinic.");
     const p = (s: string) => `<p style="margin:0 0 12px;font:15px/1.5 system-ui,sans-serif">${s}</p>`;
     const html =
         p(esc(hi)) + p(esc(intro)) +
@@ -199,8 +248,9 @@ export function renderAppointmentEmail(a: Appointment, site = SITE): { subject: 
         '</table>' +
         (a.time ? p(esc(tz)) : '') +
         (cal ? p(`<a href="${esc(cal)}">${esc(calLabel)}</a>`) : '') +
+        (guide ? p(`${esc(guideLine)} <a href="${esc(guide)}">${esc(guide)}</a>`) : '') +
         p(esc(outro)) + p('MedSociety');
-    const text = [hi, '', intro, '', ...shown.map(([l, v, href]) => `${l}: ${v}${href ? `\n  ${href}` : ''}`), '', ...(a.time ? [tz] : []), ...(cal ? [`${calLabel}: ${cal}`] : []), outro, '', 'MedSociety'].join('\n');
+    const text = [hi, '', intro, '', ...shown.map(([l, v, href]) => `${l}: ${v}${href ? `\n  ${href}` : ''}`), '', ...(a.time ? [tz] : []), ...(cal ? [`${calLabel}: ${cal}`] : []), ...(guide ? [`${guideLine} ${guide}`] : []), outro, '', 'MedSociety'].join('\n');
     return { subject, html, text };
 }
 
@@ -248,6 +298,7 @@ interface InquiryRecord {
     patient_name: string; contact: string | null; contact_kind: string | null; language: string | null;
     user_id: string | null; provider_id: string | null; provider_name: string | null;
     appointment_on: string | null; appointment_time: string | null; appointment_note: string | null;
+    status?: string | null;
 }
 
 async function serviceGet<T>(c: Cfg, path: string): Promise<T | null> {
@@ -283,10 +334,14 @@ export default async function handler(req: Req, res: Res) {
     }
     if (!(await isAdmin(c, m[1]))) return res.status(403).json({ ok: false, error: 'admins_only' });
 
-    const id = String((await readBody(req)).inquiryId ?? '');
+    const body = await readBody(req);
+    const id = String(body.inquiryId ?? '');
     if (!UUID.test(id)) return res.status(400).json({ ok: false, error: 'bad_id' });
+    const kind: MailKind = body.kind === 'reminder' ? 'reminder' : 'confirm';
+    // Switched off: refused before the request is read, so nothing is read, written or sent.
+    if (kind === 'reminder' && !remindersOn()) return res.status(403).json({ ok: false, error: 'reminders_off', off: true });
 
-    const cols = 'patient_name,contact,contact_kind,language,user_id,provider_id,provider_name,appointment_on,appointment_time,appointment_note';
+    const cols = 'patient_name,contact,contact_kind,language,user_id,provider_id,provider_name,appointment_on,appointment_time,appointment_note,status';
     const rows = await serviceGet<InquiryRecord[]>(c, `/rest/v1/patient_inquiries?select=${cols}&id=eq.${id}&limit=1`);
     const row = rows?.[0];
     if (!row) return res.status(404).json({ ok: false, error: 'not_found' });
@@ -311,6 +366,11 @@ export default async function handler(req: Req, res: Res) {
         phone = p?.[0]?.phone?.trim() || null;
     }
 
+    // A reminder of a visit that has already happened would only confuse the patient.
+    if (kind === 'reminder' && row.appointment_on < clinicToday(region)) return res.status(409).json({ ok: false, error: 'past_date' });
+    // Nor of a request the team has closed (the button is hidden there too).
+    if (kind === 'reminder' && row.status === 'closed') return res.status(409).json({ ok: false, error: 'closed' });
+
     const mail = renderAppointmentEmail({
         patientName: row.patient_name,
         clinic: row.provider_name ?? 'MedSociety',
@@ -322,9 +382,9 @@ export default async function handler(req: Req, res: Res) {
         language: row.language === 'en' ? 'en' : 'es',
         region,
         phone,
-    });
+    }, SITE, kind);
     try {
-        await ghlSendEmail(ghl, { to, name: row.patient_name, subject: mail.subject, html: mail.html, source: 'MedSociety appointment' });
+        await ghlSendEmail(ghl, { to, name: row.patient_name, subject: mail.subject, html: mail.html, source: kind === 'reminder' ? 'MedSociety appointment reminder' : 'MedSociety appointment' });
     } catch (e) {
         console.error('[appointment-notify] GHL send failed:', String(e).slice(0, 300));
         return res.status(502).json({ ok: false, error: 'send_failed' });

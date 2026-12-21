@@ -5,7 +5,7 @@
 //   npx tsx scripts/analytics-privacy-selftest.ts
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { MESSAGING_URLS, guardMessagingEvent, isMessagingPath } from '../src/lib/analyticsPrivacy';
+import { MESSAGING_URLS, NO_AUTOCAPTURE_URLS, NO_CAPTURE, guardMessagingEvent, isMessagingPath } from '../src/lib/analyticsPrivacy';
 
 let passed = 0;
 function check(label: string, fn: () => void): void {
@@ -61,6 +61,61 @@ check('an ordinary event is passed through unchanged; a dropped one stays droppe
     assert.equal(guardMessagingEvent(null, '/'), null);
 });
 
+// "How did your visit go?" links: /providers/<id>?visit=<question id>. The question id ties a
+// patient to a clinic, so it never reaches analytics.
+const Q = '3f2b6c1e-8a4d-4c2b-9e1f-0a1b2c3d4e5f';
+check('a feedback link ?visit=<id> is taken out of every address an event carries', () => {
+    const out = guardMessagingEvent({ event: '$pageview', properties: {
+        $current_url: `https://medsociety.one/providers/p1?visit=${Q}`,
+        first: `https://medsociety.one/providers/p1?visit=${Q}&lang=es#top`,
+        middle: `https://medsociety.one/providers/p1?lang=es&visit=${Q}&utm_source=x`,
+        last: `https://medsociety.one/providers/p1?lang=es&visit=${Q}`,
+        hash: `/providers/p1?visit=${Q}#reviews`,
+        nested: { list: [`opened https://medsociety.one/providers/p1?visit=${Q} today`] },
+    }, $set_once: { $initial_current_url: `https://medsociety.one/providers/p1?visit=${Q}` } }, '/providers/p1');
+    assert.ok(!JSON.stringify(out).includes(Q), JSON.stringify(out));
+    assert.deepEqual(out?.properties, {
+        $current_url: 'https://medsociety.one/providers/p1',
+        first: 'https://medsociety.one/providers/p1?lang=es#top',
+        middle: 'https://medsociety.one/providers/p1?lang=es&utm_source=x',
+        last: 'https://medsociety.one/providers/p1?lang=es',
+        hash: '/providers/p1#reviews',
+        nested: { list: ['opened https://medsociety.one/providers/p1 today'] },
+    });
+    assert.deepEqual(out?.$set_once, { $initial_current_url: 'https://medsociety.one/providers/p1' });
+});
+check('an encoded feedback link inside a sign-in address loses its ?visit= too', () => {
+    const next = encodeURIComponent(`/providers/p1?visit=${Q}`);
+    const out = guardMessagingEvent({ event: '$pageview', properties: {
+        $current_url: `https://medsociety.one/login?next=${next}&lang=es`,
+        withMore: `/login?next=${encodeURIComponent(`/providers/p1?visit=${Q}&x=1`)}`,
+        twice: `https://medsociety.one/x?r=${encodeURIComponent(`https://medsociety.one/login?next=${next}`)}`,
+        lower: `/login?next=${next.toLowerCase()}`,
+    } }, '/login');
+    assert.ok(!JSON.stringify(out).toLowerCase().includes(Q), JSON.stringify(out));
+    assert.deepEqual(out?.properties, {
+        $current_url: 'https://medsociety.one/login?next=%2Fproviders%2Fp1&lang=es',
+        withMore: '/login?next=%2Fproviders%2Fp1%3Fx%3D1',
+        twice: 'https://medsociety.one/x?r=https%3A%2F%2Fmedsociety.one%2Flogin%3Fnext%3D%252Fproviders%252Fp1',
+        lower: '/login?next=%2fproviders%2fp1',
+    });
+});
+check('other parameters that merely contain "visit" are left alone', () => {
+    const event = { event: '$pageview', properties: { $current_url: 'https://medsociety.one/providers/p1?revisit=1&visits=2&lastvisit=3' } };
+    assert.deepEqual(guardMessagingEvent(event, '/providers/p1'), event);
+});
+check('click capture is off on a page opened from a feedback link, and on messaging pages', () => {
+    const hit = (url: string) => NO_AUTOCAPTURE_URLS.some((r) => r.test(url));
+    assert.ok(hit(`https://medsociety.one/providers/p1?visit=${Q}`) && hit(`https://medsociety.one/providers/p1?lang=es&visit=${Q}`) && hit('https://medsociety.one/messages/x'));
+    assert.ok(!hit('https://medsociety.one/providers/p1') && !hit('https://medsociety.one/providers/p1?revisit=1'));
+});
+check('the feedback form is never in click capture', () => {
+    const view = readFileSync('src/components/provider/VisitFeedbackView.tsx', 'utf8');
+    assert.ok(view.includes('<form className={NO_CAPTURE}') && view.includes('const VF = `vf ${NO_CAPTURE}`'), 'form or its section lost ph-no-capture');
+    assert.ok(!/className="vf"/.test(view), 'a section of the form is missing ph-no-capture');
+    assert.equal(NO_CAPTURE, 'ph-no-capture');
+});
+
 // The page and the security policy: no screen recorder loads, and none is allowed to.
 const RECORDERS = /clarity|contentsquare|hotjar|fullstory|logrocket|mouseflow|smartlook/i;
 check('index.html loads no screen-recording script', () => {
@@ -73,7 +128,7 @@ check('PostHog session recording stays off and the guard is wired in', () => {
     const src = readFileSync('src/lib/posthog.ts', 'utf8');
     assert.ok(src.includes('disable_session_recording: true'));
     assert.ok(src.includes('before_send: (event) => guardMessagingEvent(event, window.location.pathname)'));
-    assert.ok(src.includes('autocapture: { url_ignorelist: MESSAGING_URLS }'));
+    assert.ok(src.includes('autocapture: { url_ignorelist: NO_AUTOCAPTURE_URLS }'));
 });
 
 check('no Feedback button on messaging pages: a report goes to the team and to an AI model', () => {
