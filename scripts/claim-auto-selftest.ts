@@ -202,17 +202,18 @@ async function apiChecks() {
         provider_id: 'p-1', provider_name: 'Consultorio Dra. Ejemplo', provider_city: 'Tijuana', provider_country: 'MX',
     };
     const mx = api.renderEmail(base, 'https://medsociety.one');
-    check('subject says it is theirs, Spanish first', mx.subject.includes('ya es tuyo') && mx.subject.indexOf('ya es tuyo') < mx.subject.indexOf('is now yours'), mx.subject);
-    check('Spanish block before English', mx.html.indexOf('Para empezar') < mx.html.indexOf('To get started') && mx.html.indexOf('Para empezar') > 0);
+    const us = api.renderEmail({ ...base, provider_country: 'US' }, 'https://medsociety.one');
+    check('subject welcomes them, in Spanish only', mx.subject.includes('bienvenida a MedSociety') && !mx.subject.includes('Welcome'), mx.subject);
+    check('MX listing: a Spanish body and no English one', mx.html.indexOf('Para empezar') > 0 && !mx.html.includes('To get started'));
     check('links to the listing and the dashboard', mx.html.includes('https://medsociety.one/providers/p-1') && mx.html.includes('href="https://medsociety.one/dashboard"'));
     check('promises nothing the dashboard cannot edit yet (hours, services)', !/horarios|hours|servicios|services/i.test(mx.html));
     check('never says we verified the doctor', !/verificamos|verified/i.test(mx.html));
-    check('both languages name all three steps', ['Agrega fotos', 'idiomas que hablas', 'Confirma tu teléfono', 'Add photos', 'languages you speak', 'Confirm your phone'].every((t) => mx.html.includes(t)));
-    check('says what to do if not requested', mx.html.includes('No hiciste esta solicitud') && mx.html.includes('Did not request this'));
-    check('greets by name', /Hola,? María( Ejemplo)?/.test(mx.html) && /Hi,? María( Ejemplo)?/.test(mx.html));
+    check('all three steps, in each language', ['Agrega fotos', 'idiomas que hablas', 'Confirma tu teléfono'].every((t) => mx.html.includes(t) && us.html.includes(t))
+        && ['Add photos', 'languages you speak', 'Confirm your phone'].every((t) => us.html.includes(t)));
+    check('says what to do if not requested', mx.html.includes('No hiciste esta solicitud') && us.html.includes('Did not request this'));
+    check('greets by name', /Hola,? María( Ejemplo)?/.test(mx.html) && /Hi,? María( Ejemplo)?/.test(us.html));
     check('no e-mail address, cédula or document in the body', !/contacto@|1234567|government_id|INE|claim-documents/.test(mx.html));
-    const us = api.renderEmail({ ...base, provider_country: 'US' }, 'https://medsociety.one');
-    check('US listing: English first', us.subject.indexOf('is now yours') < us.subject.indexOf('ya es tuyo') && us.html.indexOf('To get started') < us.html.indexOf('Para empezar'));
+    check('US listing: English first', us.subject.startsWith('Welcome to MedSociety') && us.subject.includes('bienvenida a MedSociety') && us.html.indexOf('To get started') < us.html.indexOf('Para empezar'));
     const hostile = api.renderEmail({ ...base, provider_name: '<script>x</script>', legal_name: '<img src=x>' }, 'https://medsociety.one');
     check('listing and claimant names are escaped', !hostile.html.includes('<script>') && !hostile.html.includes('<img src=x') && hostile.html.includes('&lt;script&gt;'));
     const team = api.renderEmail({ ...base, kind: 'team_auto_approved' }, 'https://medsociety.one');
