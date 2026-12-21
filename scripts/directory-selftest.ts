@@ -8,7 +8,7 @@ import { readAllByKeyset, sliceBounds, type KeysetPage } from '../src/utils/keys
 import { insurerSections, isUsPlan } from '../src/utils/insurers';
 import { loadProvider, loadRegion, rowsAfterLoadFailure } from '../src/utils/directoryFallback';
 import { profileLoadFailedCopy } from '../src/utils/profileLoadCopy';
-import { retryFocusTracker } from '../src/utils/retryFocus';
+import { focusIsFree, retryFocusTracker } from '../src/utils/retryFocus';
 import { providerFetch, providerLoadState, type ProviderFetch, type SettledProvider } from '../src/utils/providerLoadState';
 import type { Provider } from '../src/types/provider';
 
@@ -259,43 +259,70 @@ await (async () => {
     const failedNow = { loading: false, failed: true };
     const loadedNow = { loading: false, failed: false };
 
+    // `mounted` is told whether focus is free (document.activeElement is null
+    // or <body>). After Try again is pressed, the button is removed and focus
+    // falls to <body>, so `true` is what the page passes unless the person has
+    // clicked somewhere else since.
     const f = retryFocusTracker();
     f.settled(loadingNow);
-    check('directory retry focus, first load fails: focus left alone', !f.mounted(home));
+    check('directory retry focus, first load fails: focus left alone', !f.mounted(home, true));
     f.settled(failedNow);
     f.press(home);
     f.settled(loadingNow);
-    check('directory retry focus, Try again fails again: focus moves to the new Try again', f.mounted(home));
+    check('directory retry focus, Try again fails again: focus moves to the new Try again', f.mounted(home, true));
     f.settled(failedNow);
     // The reviewer's steps: after that, a search (or a specialty tile) mounts the results panel.
-    check('directory retry focus, searched after a failed retry: focus left alone', !f.mounted(results));
-    check('directory retry focus, back home after that: focus left alone', !f.mounted(home));
+    check('directory retry focus, searched after a failed retry: focus left alone', !f.mounted(results, true));
+    check('directory retry focus, back home after that: focus left alone', !f.mounted(home, true));
 
     // A retry that loads, then another city that fails with nothing cached.
     const g = retryFocusTracker();
-    g.mounted(results);
+    g.mounted(results, true);
     g.press(results);
     g.settled(loadingNow);
     g.settled(loadedNow);
     g.settled(loadingNow);
-    check('directory retry focus, retry loaded, later city fails: focus left alone', !g.mounted(other));
+    check('directory retry focus, retry loaded, later city fails: focus left alone', !g.mounted(other, true));
 
     // Pressed on the home page, then searched before the retry answered.
     const h = retryFocusTracker();
     h.press(home);
     h.settled(loadingNow);
-    check('directory retry focus, searched while the retry loaded: focus left alone', !h.mounted(results));
+    check('directory retry focus, searched while the retry loaded: focus left alone', !h.mounted(results, true));
 
     // Pressed in one city, switched city before the retry answered.
     const k = retryFocusTracker();
     k.press(results);
     k.settled(loadingNow);
-    check('directory retry focus, changed city while the retry loaded: focus left alone', !k.mounted(other));
+    check('directory retry focus, changed city while the retry loaded: focus left alone', !k.mounted(other, true));
+
+    // Pressed on the results, then clicked into the search box (or a filter)
+    // and changed the search while it loaded, still in the results view. The
+    // retry fails: the results panel answers the press, but focus is in the
+    // search box, so it stays there.
+    const m = retryFocusTracker();
+    m.press(results);
+    m.settled(loadingNow);
+    check('directory retry focus, changed the search on the results while the retry loaded: focus left alone', !m.mounted(results, false));
+    m.settled(failedNow);
+    check('directory retry focus, and the press is used up after that', !m.mounted(results, true));
+
+    // Pressed on the home page, clicked into the search box without typing.
+    const n = retryFocusTracker();
+    n.press(home);
+    n.settled(loadingNow);
+    check('directory retry focus, clicked into the search box on home while the retry loaded: focus left alone', !n.mounted(home, false));
 
     // A second press after the first one was used still moves focus.
     f.press(results);
     f.settled(loadingNow);
-    check('directory retry focus, a second Try again that fails: focus moves again', f.mounted(results));
+    check('directory retry focus, a second Try again that fails: focus moves again', f.mounted(results, true));
+
+    // What the page passes as "focus is free".
+    const body = {};
+    check('directory retry focus, focus free when nothing is active', focusIsFree(null, body));
+    check('directory retry focus, focus free when <body> is active', focusIsFree(body, body));
+    check('directory retry focus, focus not free when the search box is active', !focusIsFree({ tag: 'input' }, body));
 })();
 
 (() => {

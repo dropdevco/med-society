@@ -30,7 +30,7 @@ import { track } from '../lib/posthog';
 import { searchEngine } from '../lib/searchEngine';
 import { distanceKm } from '../utils/geo';
 import { tokenize } from '../utils/search';
-import { retryFocusTracker, type PanelKey } from '../utils/retryFocus';
+import { focusIsFree, retryFocusTracker, type PanelKey } from '../utils/retryFocus';
 import { matchSearchTerms } from '../utils/searchTerms';
 import { CLINIC_FILTER_ON, countActiveFilters, defaultFilters } from '../utils/filters';
 import type { PostalHit } from '../utils/postalGeocode';
@@ -989,14 +989,18 @@ function LoadFailed({ panel, onRetry, takeFocus }: {
     /** Which panel this is (region and view); a Try again press is tied to it. */
     panel: PanelKey;
     onRetry: (panel: PanelKey) => void;
-    /** Asked once on mount: true only for the panel that answers a Try again press that failed again. */
-    takeFocus: (panel: PanelKey) => boolean;
+    /** Asked once on mount: true only for the panel that answers a Try again press that failed again, while nothing else holds focus. */
+    takeFocus: (panel: PanelKey, focusFree: boolean) => boolean;
 }) {
     const { t } = useTranslation();
     const retryRef = useRef<HTMLButtonElement>(null);
     // Mount only: the press is used up by the first panel that mounts after it.
+    // Focus moves only if nothing holds it, so a person who clicked into the
+    // search box or a filter while the retry loaded keeps their place.
+    useEffect(() => {
+        if (takeFocus(panel, focusIsFree(document.activeElement, document.body))) retryRef.current?.focus();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    useEffect(() => { if (takeFocus(panel)) retryRef.current?.focus(); }, []);
+    }, []);
     return (
         <div role="alert" style={{ textAlign: 'center', padding: '4rem 1rem', maxWidth: 480, margin: '0 auto' }}>
             <p style={{ marginBottom: '0.5rem', fontSize: '1.05rem', color: 'var(--white)', fontWeight: 700 }}>
