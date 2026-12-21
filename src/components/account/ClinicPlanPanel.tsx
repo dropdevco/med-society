@@ -73,6 +73,8 @@ export function ClinicPlanPanel({ clinic, email, onRefresh, highlight, returnedF
     const [statusFor, setStatusFor] = useState<string | null>(null);
     // Bumped to re-read the plan status when the tier itself did not change (a cancel, a resume).
     const [statusNonce, setStatusNonce] = useState(0);
+    // The plan could not be read: no buttons until it can, or a paying listing is offered a second plan.
+    const [statusFailed, setStatusFailed] = useState(false);
     const rank = RANK[clinic.tier];
     const statusKey = `${clinic.id}:${clinic.tier}`;
     const statusLoaded = statusFor === statusKey;
@@ -85,6 +87,8 @@ export function ClinicPlanPanel({ clinic, email, onRefresh, highlight, returnedF
         let cancelled = false;
         void fetchPlanStatus(clinic.id).then((rows) => {
             if (cancelled) return;
+            if (rows === null) { setStatusFailed(true); return; }
+            setStatusFailed(false);
             setStatus(rows);
             setStatusFor(statusKey);
         });
@@ -197,6 +201,15 @@ export function ClinicPlanPanel({ clinic, email, onRefresh, highlight, returnedF
                     {!waiting
                         ? t('account.paidDone', { plan: t(`pricing.${clinic.tier}Tier`) })
                         : gaveUp ? t('account.paidSlow') : t('account.paidWaiting')}
+                </p>
+            )}
+
+            {statusFailed && !statusLoaded && (
+                <p role="alert" style={{ color: 'var(--red)', fontSize: '0.9rem' }}>
+                    {t('account.planStatusFailed')}{' '}
+                    <button type="button" className="acct-link" onClick={() => { setStatusFailed(false); setStatusNonce((n) => n + 1); }}>
+                        {t('account.tryAgain')}
+                    </button>
                 </p>
             )}
 
