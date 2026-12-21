@@ -6,6 +6,10 @@
  * is sent from them, and no event sent from anywhere else may carry one of their
  * addresses (ADR 0017: message text stays in the messaging database).
  *
+ * The same goes for a "How did your visit go?" link (`/providers/<id>?visit=<question id>`):
+ * the question id ties a patient to a clinic, so `visit=` is taken out of every address
+ * an event carries, and click capture is off on such a page.
+ *
  * Kept free of the PostHog import so `scripts/analytics-privacy-selftest.ts` can
  * check it without a browser.
  */
@@ -15,6 +19,12 @@ export const isMessagingPath = (path: string): boolean => /^\/messages(\/|$)/.te
 
 /** For PostHog's autocapture `url_ignorelist`: it is matched against the whole address. */
 export const MESSAGING_URLS: RegExp[] = [/^https?:\/\/[^/]+\/messages(\/|$|\?|#)/];
+
+/** A clinic page opened from a "How did your visit go?" link: `?visit=` or `&visit=` in the address. */
+export const VISIT_URLS: RegExp[] = [/[?&]visit=/i];
+
+/** Everything for PostHog's autocapture `url_ignorelist`: messaging pages and feedback links. */
+export const NO_AUTOCAPTURE_URLS: RegExp[] = [...MESSAGING_URLS, ...VISIT_URLS];
 
 /**
  * Put on an element to keep autocapture off it and its children, wherever it is:
@@ -30,8 +40,23 @@ const MESSAGING_IN_TEXT = /\/messages(?=[/?#]|$)[^\s"'<>]*/g;
 /** The same address URL-encoded (once or more), as a value inside another address: "?next=%2Fmessages%2F<id>". */
 const MESSAGING_ENCODED = /%(?:25)*2Fmessages(?=%(?:25)*(?:2F|3F|23)|[&\s"'<>]|$)[^\s"'<>&]*/gi;
 
+/**
+ * The `visit=<question id>` parameter of a feedback link, with the separator before it and
+ * any `&` after it: "?visit=x&a=1" becomes "?a=1", "?visit=x" and "&visit=x" go entirely.
+ */
+const VISIT_IN_TEXT = /([?&])visit=[^&#\s"'<>]*(&)?/gi;
+/** The same parameter URL-encoded (once or more), inside another address: "?next=%2Fproviders%2Fp%3Fvisit%3D<id>". */
+const VISIT_ENCODED = /(%(?:25)*(?:3F|26))visit%(?:25)*3D(?:(?!%(?:25)*(?:26|23))[^\s"'<>&#])*(%(?:25)*26)?/gi;
+const dropVisit = (_m: string, sep: string, amp: string | undefined) => (amp ? sep : '');
+
+/** An address with every messaging path and every `visit=` parameter taken out. */
+export function scrubAddress(text: string): string {
+    return text.replace(MESSAGING_IN_TEXT, '/messages').replace(MESSAGING_ENCODED, '%2Fmessages')
+        .replace(VISIT_IN_TEXT, dropVisit).replace(VISIT_ENCODED, dropVisit);
+}
+
 function scrub(value: unknown, depth = 0): unknown {
-    if (typeof value === 'string') return value.replace(MESSAGING_IN_TEXT, '/messages').replace(MESSAGING_ENCODED, '%2Fmessages');
+    if (typeof value === 'string') return scrubAddress(value);
     if (depth >= 3 || value === null || typeof value !== 'object') return value;
     if (Array.isArray(value)) return value.map((v) => scrub(v, depth + 1));
     return Object.fromEntries(Object.entries(value as Record<string, unknown>).map(([k, v]) => [k, scrub(v, depth + 1)]));
@@ -50,7 +75,8 @@ interface AnalyticsEvent {
  * On a messaging page every event is dropped, except the sign-in bookkeeping.
  * Everywhere, any address of a messaging page inside an event (where the visitor
  * came from, the page they just left) is cut back to "/messages", so thread and
- * patient ids never reach analytics.
+ * patient ids never reach analytics, and the `visit=` question id of a feedback
+ * link is taken out of every address.
  */
 export function guardMessagingEvent<E extends AnalyticsEvent>(event: E | null, pathname: string): E | null {
     if (!event) return null;

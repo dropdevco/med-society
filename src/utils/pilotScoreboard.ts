@@ -14,7 +14,7 @@
  * tab's Y plus its "over 24 h" count. Otherwise a clinic that never answers
  * would make the rate look better.
  */
-import { awaitingReply, clinicAnswered, overdue, replyHours, REPLY_TARGET_HOURS, type QueueRow } from './inquiryQueue';
+import { awaitingReply, clinicAnswered, currentVisit, overdue, replyHours, REPLY_TARGET_HOURS, type QueueRow } from './inquiryQueue';
 
 /** The pilot is Tijuana: days start and end at midnight there. */
 export const PILOT_TZ = 'America/Tijuana';
@@ -36,6 +36,12 @@ export interface ScoreRow {
     waiting: number;
     /** An appointment date is recorded. */
     appointment: number;
+    /** The team marked that the patient went to the appointment now on record (0080, as the queue's "Visit:" line). */
+    went: number;
+    /** The team marked a no-show for the appointment now on record. */
+    noShow: number;
+    /** The patient's "How did your visit go?" answer is saved (visit_feedback, 0074). */
+    feedback: number;
 }
 
 export interface Scoreboard {
@@ -52,7 +58,7 @@ export function pilotDay(iso: string, tz = PILOT_TZ): string {
     return new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(iso));
 }
 
-const empty = (day: string): ScoreRow => ({ day, sent: 0, contacted: 0, answered: 0, within24h: 0, due24h: 0, waiting: 0, appointment: 0 });
+const empty = (day: string): ScoreRow => ({ day, sent: 0, contacted: 0, answered: 0, within24h: 0, due24h: 0, waiting: 0, appointment: 0, went: 0, noShow: 0, feedback: 0 });
 
 /**
  * Whether a question counts in the 24-hour rate. Two kinds of rows count: one
@@ -67,7 +73,7 @@ export function judged24h(r: QueueRow, now: number): boolean {
     return replyHours(r) !== null || overdue(r, now);
 }
 
-function add(into: ScoreRow, r: QueueRow, now: number) {
+function add(into: ScoreRow, r: QueueRow, now: number, feedback: ReadonlySet<string> | null) {
     const answered = clinicAnswered(r);
     const h = replyHours(r);
     into.sent++;
@@ -77,6 +83,11 @@ function add(into: ScoreRow, r: QueueRow, now: number) {
     if (judged24h(r, now)) into.due24h++;
     if (awaitingReply(r)) into.waiting++;
     if (r.appointment_on) into.appointment++;
+    // The mark must be about the date on record now; a mark on an earlier, rescheduled date does not count.
+    const visit = currentVisit(r);
+    if (visit === 'attended') into.went++;
+    if (visit === 'no_show') into.noShow++;
+    if (feedback?.has(r.id)) into.feedback++;
 }
 
 function sum(day: string, rows: ScoreRow[]): ScoreRow {
@@ -90,8 +101,10 @@ function sum(day: string, rows: ScoreRow[]): ScoreRow {
  * included), and the totals for the last 7 days and the 7 before.
  * `loadedAll` is false when the queue returned as many rows as were asked
  * for, so older days may be missing questions.
+ * `feedback` holds the ids of questions with a saved visit_feedback answer, or
+ * null when those answers could not be read (the panel then shows no column).
  */
-export function scoreboard(rows: QueueRow[], now: number, days = 14, loadedAll = true): Scoreboard {
+export function scoreboard(rows: QueueRow[], now: number, days = 14, loadedAll = true, feedback: ReadonlySet<string> | null = null): Scoreboard {
     // Today in Tijuana, then back one calendar day at a time. Stepping back 24 h
     // instead would skip or repeat a day around a daylight-saving change.
     const today = Date.parse(`${pilotDay(new Date(now).toISOString())}T12:00:00Z`);
@@ -103,7 +116,7 @@ export function scoreboard(rows: QueueRow[], now: number, days = 14, loadedAll =
         if (Number.isNaN(t)) continue;
         oldestLoaded = Math.min(oldestLoaded, t);
         const row = byDay.get(pilotDay(r.created_at));
-        if (row) add(row, r, now);
+        if (row) add(row, r, now, feedback);
     }
     const list = keys.map((k) => byDay.get(k) as ScoreRow);
     const firstDay = keys[keys.length - 1];
@@ -122,11 +135,31 @@ export function share(n: number, of: number): string {
 }
 
 /**
- * The lane 1 numbers nothing records yet. Shown on the scoreboard so nobody
- * reads a missing number as zero.
+ * Whether the queue carries the visit marks. Before migration 0080 is applied,
+ * admin_inquiry_queue has no visit_outcome column, so the key is missing from
+ * every row; after it, the key is there (null when unmarked). With no rows at
+ * all there is nothing to miscount.
  */
-export const NOT_MEASURED: { label: string; why: string }[] = [
-    { label: 'Questions started', why: 'Nothing records a question until it is sent, so questions abandoned before sending cannot be counted yet.' },
-    { label: 'Visits', why: 'No one records whether the patient went (attended or no-show). An appointment date is the closest number.' },
-    { label: 'Feedback returned', why: 'There is no visit feedback form yet; its table is proposed in the visit_feedback migration (plan: issue #90).' },
-];
+export function visitsRecorded(rows: QueueRow[]): boolean {
+    return rows.length === 0 || rows.some((r) => 'visit_outcome' in r);
+}
+
+/** Why feedback is not counted, from the error admin_visit_feedback() (0074) gave. */
+export function feedbackProblem(message: string): string {
+    return /admin_visit_feedback/.test(message)
+        ? 'The visit feedback answers cannot be read yet (is migration 0074 applied?).'
+        : `The visit feedback answers could not be loaded: ${message}`;
+}
+
+/**
+ * The lane 1 numbers that are not counted, shown on the scoreboard so nobody
+ * reads a missing number as zero. Visits are counted once the queue carries
+ * migration 0080's marks; feedback once visit_feedback (0074) can be read.
+ * `feedbackWhy` is why feedback is not counted, or null when it is.
+ */
+export function notMeasured(visits: boolean, feedbackWhy: string | null): { label: string; why: string }[] {
+    const out = [{ label: 'Questions started', why: 'Nothing records a question until it is sent, so questions abandoned before sending cannot be counted yet.' }];
+    if (!visits) out.push({ label: 'Visits', why: 'The queue does not carry the went / no-show marks yet (is migration 0080 applied?). An appointment date is the closest number.' });
+    if (feedbackWhy !== null) out.push({ label: 'Feedback returned', why: feedbackWhy });
+    return out;
+}
