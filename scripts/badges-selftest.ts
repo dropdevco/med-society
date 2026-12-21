@@ -206,7 +206,7 @@ check('logos ship with the site', !read('.gitignore').includes('public/logos/org
     // Every migration in `ours` that is not in `unapplied` is in production (schema_migrations, checked 30 Nov 2026: 0067 applied that day, the last).
     // A new badge migration goes in `unapplied` until it is applied: it must be numbered after every other file, or
     // production would run it out of order. Before choosing a number, check production and open PRs (AGENTS.md).
-    const unapplied: string[] = ['0094_one_badge_per_duplicate_page.sql'];
+    const unapplied: string[] = [];
     for (const f of unapplied) {
         check(`unapplied ${f} is in the list above`, ours.includes(f));
         check(`unapplied ${f} comes after every other migration`, files.filter((x) => /^\d{4}/.test(x) && !unapplied.includes(x)).every((x) => x.slice(0, 4) < f.slice(0, 4)));
@@ -234,7 +234,7 @@ check('logos ship with the site', !read('.gitignore').includes('public/logos/org
     check('groups: a cluster and a wellness center read as affiliations', groupOf({ ...cluster, kind: 'cluster' }) === 'affiliation' && groupOf({ ...cluster, kind: 'wellness_center' }) === 'affiliation');
     const api = __test.organizationsOf([{ org: 'starmedica', name: 'Star Médica', kind: 'hospital', label: 'x', url: null, info_url: null, confirmed_at: null, valid_to: null }]);
     check('groups: the API names each organization by slug, the value its filter takes', api[0]?.slug === 'starmedica');
-    check('groups: the filter label exists in both languages', !!(en as any).filters?.orgGroup && !!(es as any).filters?.orgGroup);
+    check('groups: the filter label exists in both languages', !!(en.filters as Record<string, unknown> | undefined)?.orgGroup && !!(es.filters as Record<string, unknown> | undefined)?.orgGroup);
 }
 
 // ── Expired certifications, read again at display time ─────────────────────

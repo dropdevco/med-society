@@ -41,6 +41,13 @@ export interface Directory {
     vocabulary: SuggestVocabulary;
     /** Nothing to show yet. */
     loading: boolean;
+    /**
+     * The directory could not be loaded and nothing is on screen: say so and
+     * offer `retry`, never "no results". Only the search in the browser can
+     * end here; a server that fails hands over to it (see useDirectory).
+     */
+    failed?: boolean;
+    retry?: () => void;
     /** What is shown answers the current filters (not the search before them). */
     settled: boolean;
     postalCentroids: ReadonlyMap<string, { lat: number; lng: number }> | null;
@@ -90,7 +97,7 @@ function useInBrowser(filters: ProviderFilters, enabled: boolean, searching: boo
     return {
         total: results.length, top: results, rowAt, needRows: noop, positionOf, findProvider, fetchRows,
         mapProviders: results, frame: undefined, regionBounds, onCamera: noop, homeRows,
-        facets: d.facets, vocabulary: d.vocabulary, loading: d.loading, settled: !d.loading,
+        facets: d.facets, vocabulary: d.vocabulary, loading: d.loading, settled: !d.loading, failed: d.failed, retry: d.retry,
         postalCentroids: d.postalCentroids, centre: d.centre, postalPending: d.postalPending, postalChoices: d.postalChoices,
         namesFrom: null,
     };
