@@ -22,6 +22,8 @@ export interface FacetCounts {
     org: Map<string, { name: string; count: number }>;
     /** Results that would remain if only this toggle were added. */
     verified: number;
+    /** Clinics (kind 'clinic') that would remain with "Clinics only" added. */
+    clinics: number;
     withPricing: number;
 }
 
@@ -35,6 +37,7 @@ export function buildFacets(
     const language = new Map<string, number>();
     const org = new Map<string, { name: string; count: number }>();
     let verified = 0;
+    let clinics = 0;
     let withPricing = 0;
 
     const bump = <K>(m: Map<K, number>, k: K) => m.set(k, (m.get(k) ?? 0) + 1);
@@ -56,10 +59,11 @@ export function buildFacets(
             }
         }
         if (matchesFilters(p, filters, ctx, 'verifiedOnly') && p.licensed) verified++;
+        if (matchesFilters(p, filters, ctx, 'clinicsOnly') && p.kind === 'clinic') clinics++;
         if (matchesFilters(p, filters, ctx, 'withPricing') && p.priceFromMxn != null) withPricing++;
     }
 
-    return { specialty, insurance, language, org, verified, withPricing };
+    return { specialty, insurance, language, org, verified, clinics, withPricing };
 }
 
 /** Insurers most worth offering first, since there are far too many to list. */

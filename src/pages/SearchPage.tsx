@@ -31,7 +31,7 @@ import { searchEngine } from '../lib/searchEngine';
 import { distanceKm } from '../utils/geo';
 import { tokenize } from '../utils/search';
 import { matchSearchTerms } from '../utils/searchTerms';
-import { countActiveFilters, defaultFilters } from '../utils/filters';
+import { CLINIC_FILTER_ON, countActiveFilters, defaultFilters } from '../utils/filters';
 import type { PostalHit } from '../utils/postalGeocode';
 import { SpecialtyLabels } from '../types/provider';
 import type { MapBox, Provider, ProviderFilters, Specialty } from '../types/provider';
@@ -187,6 +187,8 @@ export function SearchPage() {
                 insurance_filter: filters.insurances.length > 0,
                 language_filter: filters.languages,
                 verified_only: filters.verifiedOnly,
+                // Sent only while the filter exists, so events stay as they were until then.
+                ...(CLINIC_FILTER_ON ? { clinics_only: filters.clinicsOnly } : {}),
                 region,
                 result_count: resultCount.current,
                 // A smart search that broke says nothing about whether anyone offers this.
@@ -197,7 +199,7 @@ export function SearchPage() {
             });
         }, 1500);
         return () => window.clearTimeout(timer);
-    }, [searching, answered, smartFailed, filters.search, filters.smart, filters.specialty, filters.insurances.length, filters.languages, filters.verifiedOnly, activeCount, region, waitMs]);
+    }, [searching, answered, smartFailed, filters.search, filters.smart, filters.specialty, filters.insurances.length, filters.languages, filters.verifiedOnly, filters.clinicsOnly, activeCount, region, waitMs]);
 
     const [view, setView] = useState<'list' | 'map'>('list');
 

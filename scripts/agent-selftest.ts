@@ -15,7 +15,9 @@
  */
 import { getCache } from '@vercel/functions';
 import handler, { __test } from '../api/agent';
-import { applyFilters, defaultFilters, hasSpecialty as siteHasSpecialty, isFocusedOn as siteIsFocusedOn } from '../src/utils/filters';
+import { applyFilters, countActiveFilters, defaultFilters, hasSpecialty as siteHasSpecialty, isFocusedOn as siteIsFocusedOn } from '../src/utils/filters';
+import { buildFacets } from '../src/utils/facets';
+import { parseFilters as siteParseFilters, serializeFilters as siteSerializeFilters } from '../src/utils/filterParams';
 import { badgeMatches as siteBadgeMatches, buildSearchIndex, scoreDoc as siteScoreDoc, tokenize as siteTokenize, expandTerm as siteExpand } from '../src/utils/search';
 import { ratingOf as siteRatingOf, shrunkScore as siteShrunk } from '../src/utils/rating';
 import { BORDER_CROSSINGS as SITE_CROSSINGS } from '../src/utils/borderCrossings';
@@ -49,7 +51,7 @@ const base = {
 };
 const LIST = [
     { ...base, id: U(1), name: 'Dr. Ana Lopez', specialty: ['dentist'], rating: 5, reviewCount: 2, licensed: true, priceFromMxn: 800, service_names: ['Limpieza dental', 'Dental cleaning'], languages: ['en', 'es'], languages_confirmed: true, imageUrl: '//cdn.example.com/a.jpg' },
-    { ...base, id: U(2), name: 'Clinica Sonrisa', specialty: ['dentist', 'orthodontist'], rating: 4.9, reviewCount: 800, insurances: ['GNP Seguros'], service_names: ['Ortodoncia'] },
+    { ...base, id: U(2), name: 'Clinica Sonrisa', kind: 'clinic', specialty: ['dentist', 'orthodontist'], rating: 4.9, reviewCount: 800, insurances: ['GNP Seguros'], service_names: ['Ortodoncia'] },
     { ...base, id: U(3), name: 'Dental Plus', specialty: ['dentist'], rating: 4.2, reviewCount: 40, tier: 'featured', promoted: true, verified: true },
     { ...base, id: U(4), name: 'Dr. Beto Ruiz', specialty: ['pediatrics'], rating: 0, reviewCount: 0 },
     { ...base, id: U(5), name: 'Hospital General', specialty: ['cardiology', 'dentist', 'pediatrics', 'neurology', 'orthopedics', 'urgent_care'], rating: 4.8, reviewCount: 900 },
@@ -228,6 +230,21 @@ check('tokenize / synonym expansion / scoring match src/utils/search.ts', parity
     check('a badge name alone makes a doctor findable ("angeles" finds Dra. Ibarra)', site('angeles').includes(U(41)));
     check('a generic word alone ("hospital") does not lift badged doctors over the hospital', site('hospital')[1] === U(40), site('hospital'));
     check('clinics never take the badge tier, even holding the badge', !siteBadgeMatches(index.get(U(43))!, ['angeles']));
+    // "Clinics only" (clinic=1): kind 'clinic' and nothing else, one active filter, its own facet count.
+    const clinicsOn = { ...defaultFilters, region: 'sandiego-tijuana' as const, clinicsOnly: true };
+    const ctx0 = { index, terms: [], centre: null, prior: 4.5 };
+    const clinicIds = applyFilters(ps, clinicsOn, ctx0).map((p) => p.id).sort();
+    check('site "Clinics only" keeps only kind=clinic listings', JSON.stringify(clinicIds) === JSON.stringify([U(40), U(43)]), clinicIds);
+    check('"Clinics only" counts as one active filter', countActiveFilters(clinicsOn) === 1 && countActiveFilters({ ...clinicsOn, clinicsOnly: false }) === 0);
+    check('clinics facet counts the clinics with the toggle on or off', buildFacets(ps, clinicsOn, ctx0).clinics === 2 && buildFacets(ps, { ...clinicsOn, clinicsOnly: false }, ctx0).clinics === 2);
+    check('clinics facet respects the other filters (cardiology has no clinic)', buildFacets(ps, { ...clinicsOn, specialty: ['cardiology'] }, ctx0).clinics === 0);
+    // Switched off (the default), clinic=1 in a URL is read as nothing, so it cannot filter without a visible control.
+    const url = new URLSearchParams('region=sandiego-tijuana&clinic=1&list=1');
+    const sd = () => 'sandiego-tijuana' as const;
+    check('flag off: parseFilters ignores clinic=1', siteParseFilters(url, sd).clinicsOnly === false && siteParseFilters(url, sd, {}).clinicsOnly === false);
+    check('flag off: a link with clinic=1 lists the same as one without', applyFilters(ps, siteParseFilters(url, sd), ctx0).length === applyFilters(ps, siteParseFilters(new URLSearchParams('region=sandiego-tijuana&list=1'), sd), ctx0).length);
+    check('flag off: clinic=1 is dropped when the URL is written back', !siteSerializeFilters(siteParseFilters(url, sd)).has('clinic'));
+    check('flag on: clinic=1 round-trips', siteParseFilters(url, sd, { clinics: true }).clinicsOnly === true && siteSerializeFilters(siteParseFilters(url, sd, { clinics: true })).get('clinic') === '1');
     const pairs = ['hospital angeles', 'angeles', 'hospital', 'angeles tijuana', 'cardio'].flatMap((q) => ps.map((p) => [siteBadgeMatches(index.get(p.id)!, siteTokenize(q)), __test.badgeMatches(docs.get(p.id)!, __test.tokenize(q)), siteScoreDoc(index.get(p.id)!, siteTokenize(q)), __test.scoreDoc(docs.get(p.id)!, __test.tokenize(q))]));
     check('badge matching and badge-name scoring match src/utils/search.ts', pairs.every(([a, b, c, d]) => a === b && Math.abs((c as number) - (d as number)) < 1e-9));
 }
@@ -306,6 +323,10 @@ check('near_postal must be five digits', !!parse({ near_postal: '2200' }).err);
 check('limit above the cap is rejected, not clamped', !!parse({ limit: 500 }).err);
 check('max_price_mxn implies priced_only', parse({ max_price_mxn: '1500' }).q?.pricedOnly === true);
 check('booleans accept true/1/yes and reject nonsense', parse({ licensed_only: 'yes' }).q?.licensedOnly === true && !!parse({ licensed_only: 'maybe' }).err);
+check('CLINIC_FILTER off: clinics_only is not read, and is reported as unknown', (() => { const q = parse({ clinics_only: 'yes' }).q; return q?.clinicsOnly === false && JSON.stringify(q.ignored) === '["clinics_only"]'; })());
+process.env.CLINIC_FILTER = 'on';
+check('CLINIC_FILTER on: clinics_only is read like any boolean', parse({ clinics_only: 'yes' }).q?.clinicsOnly === true && !!parse({ clinics_only: 'maybe' }).err && parse({ clinics_only: 'yes' }).q?.ignored.length === 0);
+delete process.env.CLINIC_FILTER;
 check('unknown parameters are reported, transport ones are not', (() => { const q = parse({ specialty: 'dentist', foo: 1, route: 'v1', path: 'x' }).q; return JSON.stringify(q?.ignored) === '["foo"]'; })());
 
 // ── 3. the REST API ──────────────────────────────────────────────────────────
@@ -328,6 +349,17 @@ check('language filter only matches languages the clinic stated', (await rest('p
 check('insurance matches as a case-insensitive substring', (await rest('providers&insurance=gnp').then((x) => x.json().pagination.total)) === 1);
 check('priced_only + max_price_mxn', (await rest('providers&max_price_mxn=900').then((x) => x.json().data.map((p: { id: string }) => p.id).join())) === U(1));
 check('licensed_only', (await rest('providers&licensed_only=true').then((x) => x.json().pagination.total)) === 1);
+{
+    const total = await rest('providers').then((x) => x.json().pagination.total);
+    const off = (await rest('providers&clinics_only=true')).json();
+    check('CLINIC_FILTER off: clinics_only filters nothing, is not echoed, and is reported as unknown',
+        off.pagination.total === total && !('clinics_only' in off.query) && /clinics_only/.test((off.warnings ?? []).join()), { total: off.pagination.total, warnings: off.warnings });
+    process.env.CLINIC_FILTER = 'on';
+    const on = (await rest('providers&clinics_only=true')).json();
+    check('CLINIC_FILTER on: clinics_only keeps only kind=clinic (the site\'s clinic=1)', on.data.map((p: { id: string }) => p.id).join() === U(2) && on.query.clinics_only === true, on.data.map((p: { id: string }) => p.id));
+    check('CLINIC_FILTER on: clinics_only=false changes nothing', (await rest('providers&clinics_only=false').then((x) => x.json().pagination.total)) === total);
+    delete process.env.CLINIC_FILTER;
+}
 check('country=US', (await rest('providers&country=US').then((x) => x.json().data[0].id)) === U(6));
 check('paging: offset/next_offset', (await rest('providers&region=sandiego-tijuana&limit=2').then((x) => x.json().pagination.next_offset)) === 2);
 // Offset paging made the last page read ~9,000 rows; nine in parallel passed the 3 s anon limit (18 Nov 2026).
@@ -378,6 +410,16 @@ check('directory loads by id (keyset), never by offset', calls.some((c) => c.inc
     check('find returns the database rows untouched, so the page reads them as today', f.b.rows.every((r: { id: string }) => JSON.stringify(r) === JSON.stringify(LIST.find((l) => l.id === r.id))));
     check('find carries no contact details', !/"(?:email|phone|website|socials)"/.test(f.o.body));
     check('find is cached at the edge for a minute', /s-maxage=60/.test(f.o.headers['cache-control'] ?? ''), f.o.headers);
+    {
+        const all = (await find('results')).b.total;
+        check('CLINIC_FILTER off: a stray clinic=1 filters nothing on /api/find', (await find('results', 'clinic=1')).b.total === all);
+        check('CLINIC_FILTER off: /api/find facets carry no clinics count', !('clinics' in (await find('facets')).b));
+        process.env.CLINIC_FILTER = 'on';
+        const on = (await find('results', 'clinic=1')).b;
+        check('CLINIC_FILTER on: /api/find clinic=1 keeps only kind=clinic', on.total === 1 && on.rows[0]?.id === U(2), on.total);
+        check('CLINIC_FILTER on: /api/find facets count the clinics', (await find('facets')).b.clinics === 1);
+        delete process.env.CLINIC_FILTER;
+    }
     const second = await find('results', `spec=dentist&limit=2&offset=2&v=${t1}`);
     check('find: the next page continues the first, from memory', second.b.rows.length === 2 && !second.b.changed && second.b.pins === undefined && second.read.length === 0 && !second.b.rows.some((r: { id: string }) => f.b.rows.some((x: { id: string }) => x.id === r.id)), second.b);
 
@@ -552,9 +594,25 @@ check('docs state the limits and the use policy', (await get('route=llms')).body
 console.log('discovery');
 const spec = (await get('route=openapi')).json();
 const specParams: string[] = spec.paths['/api/v1/providers'].get.parameters.map((p: { name: string }) => p.name);
-check('OpenAPI is 3.1 and lists every search parameter', spec.openapi === '3.1.0' && __test.SEARCH_PARAMS.every((p) => specParams.includes(p.name)));
-const search = __test.MCP_TOOLS.find((t) => t.name === 'search_providers')!;
-check('MCP search tool schema is generated from the same parameter table', JSON.stringify(Object.keys(search.inputSchema.properties).sort()) === JSON.stringify(__test.SEARCH_PARAMS.map((p) => p.name).sort()));
+check('OpenAPI is 3.1 and lists every search parameter', spec.openapi === '3.1.0' && __test.searchParams().every((p) => specParams.includes(p.name)));
+const searchSchema = () => __test.mcpTools(false).find((t) => t.name === 'search_providers')!.inputSchema as { properties: Record<string, unknown> };
+check('MCP search tool schema is generated from the same parameter table', JSON.stringify(Object.keys(searchSchema().properties).sort()) === JSON.stringify(__test.searchParams().map((p) => p.name).sort()));
+// "Clinics only" is advertised nowhere until CLINIC_FILTER=on, then everywhere.
+{
+    const advertised = async () => ({
+        openapi: (await get('route=openapi')).json().paths['/api/v1/providers'].get.parameters.some((p: { name: string }) => p.name === 'clinics_only'),
+        mcp: 'clinics_only' in searchSchema().properties,
+        listed: (await call('POST', '/api/agent?route=mcp', { body: { jsonrpc: '2.0', id: 90, method: 'tools/list' } })).json().result.tools.find((t: { name: string }) => t.name === 'search_providers').inputSchema.properties.clinics_only !== undefined,
+        llms: (await get('route=llms-full')).body.includes('clinics_only'),
+        site: (await get('route=llms-full')).body.includes('clinic=1'),
+    });
+    const off = await advertised();
+    check('CLINIC_FILTER off: clinics_only is not in OpenAPI, MCP or llms-full.txt', Object.values(off).every((v) => v === false), off);
+    process.env.CLINIC_FILTER = 'on';
+    const on = await advertised();
+    check('CLINIC_FILTER on: clinics_only is in OpenAPI, MCP and llms-full.txt', Object.values(on).every((v) => v === true), on);
+    delete process.env.CLINIC_FILTER;
+}
 const llms = await get('route=llms');
 check('llms.txt: H1, summary, links to API / OpenAPI / MCP, honest about paid placement and ratings', llms.body.startsWith('# MedSociety') && llms.body.includes('/openapi.json') && llms.body.includes('/mcp') && /paid/i.test(llms.body) && /unrated|never been rated/i.test(llms.body));
 check('llms-full.txt documents every parameter', (await get('route=llms-full')).body.includes('`near_postal`'));
@@ -589,6 +647,12 @@ r = await get(`route=page&kind=provider&id=${U(99)}`);
 check('missing provider: real 404 status, noindex, not a soft 404', r.status === 404 && /noindex/.test(r.body));
 r = await get('route=page&kind=home&region=sandiego-tijuana&spec=dentist&list=1');
 check('home with the website\'s own search parameters renders those results', r.status === 200 && r.body.includes('Search results: Dentist · San Diego – Tijuana') && r.body.includes('5 providers match') && /noindex, follow/.test(r.body));
+r = await get('route=page&kind=home&region=sandiego-tijuana&spec=dentist&list=1&clinic=1');
+check('CLINIC_FILTER off: the home page ignores clinic=1', r.status === 200 && r.body.includes('5 providers match'));
+process.env.CLINIC_FILTER = 'on';
+r = await get('route=page&kind=home&region=sandiego-tijuana&spec=dentist&list=1&clinic=1');
+check('CLINIC_FILTER on: the home page applies clinic=1', r.status === 200 && r.body.includes('1 provider matches') && r.body.includes('Clinica Sonrisa'), r.body.slice(0, 400));
+delete process.env.CLINIC_FILTER;
 r = await get('route=page&kind=home&region=sandiego-tijuana&org=hospital-angeles');
 check('home with the website\'s org= filter applies it (only the badged dentist), and links the same search as organization=',
     r.status === 200 && r.body.includes('1 provider matches') && r.body.includes('San Diego Smiles') && r.body.includes('organization=hospital-angeles'), r.body.slice(0, 400));

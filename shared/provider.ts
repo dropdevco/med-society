@@ -17,7 +17,7 @@ export interface ProviderBadge {
   confirmed_at: string | null;
   valid_from: string | null;
   valid_to: string | null;
-  facts?: { consejo?: string; certificate?: string; register?: string };
+  facts?: { consejo?: string; certificate?: string; register?: string; seal?: string };
 }
 
 export type ProviderTier = 'basic' | 'promoted' | 'featured';
@@ -135,17 +135,18 @@ export interface Provider {
   languagesConfirmed: boolean;
   promoted: boolean;
   /**
-   * Paid placement. Derived from `tier`, never set on its own — the gold
-   * Verified badge is what a listing buys, so anything that can turn it on
-   * without a plan behind it devalues every badge on the site.
+   * A person checked this doctor's licence at the official registry (ADR 0005).
+   * The database works it out from `licence_checks` (migration 0086); a payment,
+   * an import or a printed licence number cannot set it.
    */
   verified: boolean;
+  /** The date of that check, 'YYYY-MM-DD'. Only on a single profile, not in the directory list. */
+  licenceCheckedOn?: string;
   /** What the clinic is paying for. 'basic' is everyone who has not. */
   tier: ProviderTier;
   /**
-   * A professional licence (cedula profesional) was published on the source
-   * profile. A credential we checked, not a plan we sold — this is what
-   * `verified` used to mean, for 1,720 rows, which is why it meant nothing.
+   * A professional licence number (cédula profesional) is printed on the source
+   * profile. Nobody has checked it: shown as "Licence published", never as Verified.
    */
   licensed: boolean;
   /**
@@ -241,6 +242,13 @@ export interface ProviderFilters {
   orgs: string[];
   /** Only providers whose credentials we verified. */
   verifiedOnly: boolean;
+  /**
+   * Only clinics: listings with `kind === 'clinic'` (a practice with several
+   * doctors, migration 0049), not one doctor's own listing. URL `clinic=1`.
+   * Switched off until VITE_CLINIC_FILTER / CLINIC_FILTER are 'on'; while off,
+   * parseFilters never sets it, so a stray `clinic=1` filters nothing.
+   */
+  clinicsOnly: boolean;
   /**
    * Only providers that publish prices. Roughly a third of the directory does,
    * so this hides a lot — it is opt-in, and it gates `maxPriceMxn` because a

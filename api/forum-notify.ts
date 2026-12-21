@@ -24,20 +24,20 @@
  * only ever trigger the single email that row was going to get anyway. See
  * supabase/migrations/0017_forum_notifications.sql.
  *
- * Self-contained on purpose, like every other file in api/: no sibling imports
- * to trip the ESM resolution of Vercel's Node runtime.
+ * Sends through GoHighLevel with the shared helper next to it (api/_ghlMail.ts;
+ * the import ends in .js, as every import between functions must).
  *
  * ── Env (server-only, Vercel → Settings → Environment Variables) ─────────────
  *   VITE_SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY   already used by api/inquiry.ts
- *   RESEND_API_KEY                                 already used by api/lead-notify.ts
- *   FORUM_NOTIFY_FROM   e.g. "MedSociety <hello@medsociety.one>". Falls back to
- *                       LEAD_NOTIFY_FROM. Must be on a domain verified in Resend.
+ *   GHL_PIT_MEDSOCIETY  every e-mail goes through GoHighLevel (api/_ghlMail.ts)
+ *   EMAIL_FROM          e.g. "MedSociety <hello@medsociety.one>", an address GHL can send from
  *   CRON_SECRET         random string (openssl rand -hex 32). Vercel Cron sends
  *                       it as a bearer token; the digest refuses to run without.
  *   PUBLIC_SITE_URL     optional, defaults to https://medsociety.one
  */
 import { timingSafeEqual } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { ghlMailConfig, ghlTokenRejected, sendMany } from './_ghlMail.js';
 
 type Req = IncomingMessage & { body?: unknown };
 type Res = ServerResponse & {
@@ -176,32 +176,46 @@ async function notifyReply(id: string, row?: ReplyRow): Promise<number> {
         if (!contact) return 0; // opted out, or no confirmed email
 
         const lang: Lang = thread.lang === 'es' ? 'es' : 'en';
-        const es = lang === 'es';
         const unsub = unsubscribeUrl(contact.token, 'answers');
         const link = `${SITE}${ASK_PATH}/${thread.id}`;
-        const doctor = reply.author_name;
-        const heading = es ? `${doctor} respondió tu pregunta` : `${doctor} answered your question`;
-        const asked = es ? `Preguntaste: “${thread.title}”` : `You asked: “${thread.title}”`;
-        const cta = es ? 'Ver la respuesta completa' : 'Read the full answer';
-        const note = es
-            ? 'Desde la respuesta puedes ver el perfil del doctor y contactarlo.'
-            : 'From the answer you can open the doctor’s profile and contact them.';
-
-        return await sendMail([{
-            to: contact.email,
-            subject: heading,
-            html: layout({
-                lang, kind: 'answers', heading, unsubscribeUrl: unsub,
-                blocksHtml: para(asked, true) + quote(excerpt(reply.body)) + para(note, true),
-                cta: { label: cta, href: link },
-            }),
-            text: `${asked}\n\n${doctor}:\n${excerpt(reply.body)}\n\n${note}\n${cta}: ${link}` + textFooter(lang, 'answers', unsub),
-            unsubscribeUrl: unsub,
-        }]);
+        return await sendMail([{ to: contact.email, ...renderAnswerMail(reply.author_name, lang, link, unsub), unsubscribeUrl: unsub }]);
     } catch (err) {
         await unclaim('forum_replies', id);
         throw err;
     }
+}
+
+/**
+ * "A doctor answered your question", in the language the patient asked in.
+ *
+ * It names the doctor and links to the answer, and quotes neither the question
+ * nor the answer: both are usually about symptoms or a procedure, and the team
+ * decided on 2026-12-14 that those stay out of e-mail (the same rule the
+ * inquiry alert follows, api/inquiry.ts). The patient reads both on the site.
+ * Exported for scripts/forum-notify-selftest.ts.
+ */
+export function renderAnswerMail(doctor: string, lang: Lang, link: string, unsub: string): { subject: string; html: string; text: string } {
+    const es = lang === 'es';
+    const heading = es ? `${doctor} respondió tu pregunta` : `${doctor} answered your question`;
+    const body = es
+        ? `${doctor} respondió la pregunta que hiciste en Pregunta al Doctor.`
+        : `${doctor} answered the question you asked in Ask a Doctor.`;
+    const note = es
+        ? 'Desde la respuesta puedes ver el perfil del doctor y contactarlo.'
+        : 'From the answer you can open the doctor’s profile and contact them.';
+    const privacy = es
+        ? 'Por tu privacidad, no copiamos preguntas ni respuestas en el correo.'
+        : 'For your privacy, we don’t copy questions or answers into e-mail.';
+    const cta = es ? 'Leer la respuesta' : 'Read the answer';
+    return {
+        subject: heading,
+        html: layout({
+            lang, kind: 'answers', heading, unsubscribeUrl: unsub,
+            blocksHtml: para(body) + para(note, true) + para(privacy, true),
+            cta: { label: cta, href: link },
+        }),
+        text: `${body}\n\n${note}\n${cta}: ${link}\n\n${privacy}` + textFooter(lang, 'answers', unsub),
+    };
 }
 
 // ── 2. Daily digest of unanswered patient questions → clinicians ───────────
@@ -440,44 +454,22 @@ function unsubscribeUrl(token: string, kind: Kind): string {
 }
 
 /**
- * Sends through Resend's batch endpoint, 100 at a time. Returns how many were
- * accepted. Resend rejects a whole batch on one bad address, so a failed
- * batch is retried one by one rather than losing the other 99.
+ * Sends through GoHighLevel, a few at a time. Returns how many were accepted.
+ * Throws when nothing could be sent (GHL not set up, the token rejected, or
+ * every e-mail failed), so the callers un-stamp what they claimed and the next
+ * sweep tries again. A partly failed batch is logged and counts what went out.
  */
 async function sendMail(mails: Mail[]): Promise<number> {
-    const apiKey = process.env.RESEND_API_KEY;
-    const from = process.env.FORUM_NOTIFY_FROM || process.env.LEAD_NOTIFY_FROM;
-    if (!apiKey || !from) throw new Error('Email is not configured (RESEND_API_KEY, FORUM_NOTIFY_FROM)');
+    if (mails.length === 0) return 0;
+    const cfg = ghlMailConfig();
+    if (!cfg) throw new Error('Email is not configured (GHL_PIT_MEDSOCIETY)');
+    if (await ghlTokenRejected(cfg)) throw new Error('GHL rejected the token (401)');
 
-    const toPayload = (m: Mail) => ({
-        from,
-        to: [m.to],
-        subject: m.subject,
-        html: m.html,
-        text: m.text,
-        headers: {
-            'List-Unsubscribe': `<${m.unsubscribeUrl}>`,
-            'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
-        },
-    });
-    const post = (path: string, body: unknown) => fetch(`https://api.resend.com/${path}`, {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
-    });
-
-    let sent = 0;
-    for (let i = 0; i < mails.length; i += 100) {
-        const chunk = mails.slice(i, i + 100);
-        const res = await post('emails/batch', chunk.map(toPayload));
-        if (res.ok) { sent += chunk.length; continue; }
-        console.error('[forum-mail] batch failed:', res.status, (await res.text()).slice(0, 300));
-        for (const m of chunk) {
-            const one = await post('emails', toPayload(m));
-            if (one.ok) sent += 1;
-            else console.error('[forum-mail] send failed:', one.status, (await one.text()).slice(0, 200));
-        }
-    }
+    const results = await sendMany(cfg, mails.map((m) => ({ to: m.to, name: null, subject: m.subject, html: m.html, source: 'MedSociety forum' })));
+    const sent = results.filter((r) => r.ok).length;
+    const firstError = (results.find((r) => !r.ok) as { error?: string } | undefined)?.error;
+    if (sent < mails.length) console.error('[forum-mail]', mails.length - sent, 'of', mails.length, 'failed:', firstError);
+    if (sent === 0) throw new Error(`No e-mail could be sent: ${firstError ?? 'unknown'}`);
     return sent;
 }
 
@@ -500,13 +492,13 @@ function excerpt(text: string, max = 280): string {
 
 const FOOTER: Record<Lang, Record<Kind, string>> = {
     en: {
-        prompts: 'You get this because you’re a verified clinician on MedSociety.',
-        digest: 'You get this daily summary because you’re a verified clinician on MedSociety.',
+        prompts: 'You get this because you manage a listing on MedSociety.',
+        digest: 'You get this daily summary because you manage a listing on MedSociety.',
         answers: 'You get this because you asked a question on MedSociety.',
     },
     es: {
-        prompts: 'Recibes esto porque eres un profesional verificado en MedSociety.',
-        digest: 'Recibes este resumen diario porque eres un profesional verificado en MedSociety.',
+        prompts: 'Recibes esto porque administras un perfil en MedSociety.',
+        digest: 'Recibes este resumen diario porque administras un perfil en MedSociety.',
         answers: 'Recibes esto porque hiciste una pregunta en MedSociety.',
     },
 };

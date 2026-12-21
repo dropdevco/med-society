@@ -75,6 +75,11 @@ export function casesFor(region: RegionId, prep: Prepared): Case[] {
         { name: 'org=conacem q=pediatra', filters: { orgs: ['conacem'], search: 'pediatra' } },
         { name: 'spec=orthodontist', filters: { specialty: ['orthodontist'] } },
         { name: 'verified', filters: { verifiedOnly: true } },
+        // "Clinics only" is switched off until CLINIC_FILTER=on; only then can the server be asked for it.
+        ...(process.env.CLINIC_FILTER === 'on' ? [
+            { name: 'clinics', filters: { clinicsOnly: true } },
+            { name: 'clinics spec=dentist', filters: { clinicsOnly: true, specialty: ['dentist'] } },
+        ] satisfies Case[] : []),
         { name: 'priced', filters: { withPricing: true } },
         { name: 'priced max=800', filters: { withPricing: true, maxPriceMxn: 800 } },
 

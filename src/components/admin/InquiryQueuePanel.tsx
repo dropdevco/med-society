@@ -3,7 +3,9 @@ import { fetchInquiryQueue, markInquiry, markVisit, type QueueStep, type VisitSt
 import { clinicToday, inView, overdue, queueCounts, stageLine, stepArgs, undoSteps, visitChoices, visitCounts, visitHint, visitLine, type QueueRow, type QueueView } from '../../utils/inquiryQueue';
 import { Card } from './charts';
 import { Select } from '../form/Select';
+import { emailClinicAnswer } from '../../lib/inquiryAnswer';
 import { confirmDialog } from '../form/confirm';
+import { VISIT_FEEDBACK_ON, feedbackLink } from '../../utils/visitFeedback';
 
 /**
  * Patient questions and what happened next (migration 0072). The team records
@@ -52,6 +54,23 @@ export function InquiryQueuePanel({ onChanged }: { onChanged?: () => void }) {
     );
 }
 
+/**
+ * The patient's "How did your visit go?" link for this question, to paste into
+ * a message to the patient. It opens only for the account that sent the question.
+ */
+function FeedbackLink({ providerId, inquiryId }: { providerId: string; inquiryId: string }) {
+    const [note, setNote] = useState('');
+    const link = feedbackLink(window.location.origin, providerId, inquiryId);
+    const copy = () => Promise.resolve().then(() => navigator.clipboard.writeText(link)).then(
+        () => setNote('Copied. It opens only for the patient’s own account.'),
+        () => setNote(link), // No clipboard (http, or permission refused): show it to copy by hand.
+    );
+    return <>
+        <button type="button" className="adm-link" title={link} onClick={() => void copy()}>Copy feedback link</button>
+        {note && <span role="status" style={{ overflowWrap: 'anywhere' }}>{note}</span>}
+    </>;
+}
+
 function QueueItem({ r, late, now, onSaved }: { r: QueueRow; late: boolean; now: number; onSaved: () => void }) {
     const [when, setWhen] = useState('');
     const [reply, setReply] = useState(r.clinic_reply ?? '');
@@ -67,6 +86,12 @@ function QueueItem({ r, late, now, onSaved }: { r: QueueRow; late: boolean; now:
             setWhen('');
             onSaved();
         } catch (e) { setProblem((e as Error).message); } finally { setBusy(false); }
+    };
+    const [sentTo, setSentTo] = useState('');
+    const sendAnswer = async () => {
+        if (!await confirmDialog('E-mail the patient the clinic’s answer?', { confirm: 'Send' })) return;
+        setBusy(true); setProblem('');
+        try { setSentTo(await emailClinicAnswer(r.id)); } catch (e) { setProblem((e as Error).message); } finally { setBusy(false); }
     };
     const visit = async (step: VisitStep, confirm?: string) => {
         if (confirm && !await confirmDialog(confirm, { confirm: 'Clear', danger: true })) return;
@@ -114,12 +139,15 @@ function QueueItem({ r, late, now, onSaved }: { r: QueueRow; late: boolean; now:
                     </label>
                     <button type="button" className="adm-btn ghost" disabled={busy} onClick={() => void run('contacted')}>{r.contacted_at ? 'Update contact time' : 'Clinic contacted'}</button>
                     <button type="button" className="adm-btn" disabled={busy || !reply.trim()} onClick={() => void run('replied')}>{r.replied_at ? 'Update reply' : 'Clinic replied'}</button>
+                    {r.replied_at && r.clinic_reply && <button type="button" className="adm-btn ghost" disabled={busy} onClick={() => void sendAnswer()}>E-mail the patient the answer</button>}
+                    {sentTo && <span>Sent to {sentTo}.</span>}
                     {undoSteps(r).map((u) => (
                         <button key={u.step} type="button" className="adm-link" disabled={busy}
                             onClick={() => void confirmDialog(u.confirm, { confirm: u.label, danger: true }).then((ok) => { if (ok) void run(u.step); })}>{u.label}</button>
                     ))}
                 </>}
                 <button type="button" className="adm-link" disabled={busy} onClick={() => void run(closed ? 'reopen' : 'closed')}>{closed ? 'Reopen' : 'Close'}</button>
+                {VISIT_FEEDBACK_ON && r.provider_id && <FeedbackLink providerId={r.provider_id} inquiryId={r.id} />}
             </span>
             {problem && <p className="adm-err" role="alert">{problem}</p>}
         </div>

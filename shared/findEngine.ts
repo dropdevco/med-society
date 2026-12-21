@@ -67,6 +67,8 @@ export interface FindFacets {
     language: [string, number][];
     org: [string, { name: string; count: number }][];
     verified: number;
+    /** Clinics that would remain with "Clinics only" added. Left out of the answer while CLINIC_FILTER is off (api/agent.ts). */
+    clinics?: number;
     withPricing: number;
 }
 
@@ -175,7 +177,7 @@ export function createFindEngine(
             const f = buildFacets(providers, { ...q.filters, mapArea: null }, { ...contextOf(q), terms: [] });
             return {
                 specialty: [...f.specialty], insurance: [...f.insurance], language: [...f.language], org: [...f.org],
-                verified: f.verified, withPricing: f.withPricing,
+                verified: f.verified, clinics: f.clinics, withPricing: f.withPricing,
             };
         },
         names: (query) => suggestNames(vocabularyOf('en').providers, query, NAME_LIMIT),

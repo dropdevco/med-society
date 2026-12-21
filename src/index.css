@@ -107,6 +107,7 @@
   /* ── Fills & lines ── */
   --surface: #f6f6f5;
   --surface-hover: #eeeeec;
+  --gmaps-mark: #5e5e5e;    /* Google's colour for the "Google Maps" text mark, about 6:1 on --surface */
   --border: #d6d6d3;        /* HAIRLINE — stacked content only     */
   --border-strong: #8b8f96; /* CONTROLS — 3.25:1, meets 1.4.11     */
 
@@ -198,6 +199,7 @@
 
   --surface: #1a1c20;
   --surface-hover: #212429;
+  --gmaps-mark: #ffffff;    /* Google allows white on dark */
   --border: #26272b;        /* HAIRLINE */
   --border-strong: #62666f; /* CONTROLS — 3.23:1 on --navy */
 
@@ -1795,6 +1797,22 @@ select option {
   color: var(--white);
 }
 .ms-nav-burger:hover { border-color: var(--gold); }
+/* Unread conversations: a count on the menu button, and beside the Messages link inside. */
+.ms-nav-burger { position: relative; }
+.ms-nav-unread, .ms-menu-unread {
+  min-width: 1.25rem;
+  padding: 0 0.35rem;
+  border-radius: var(--radius-pill);
+  background: var(--brand);
+  color: var(--on-brand);
+  font-size: 0.7rem;
+  font-weight: 800;
+  line-height: 1.25rem;
+  text-align: center;
+}
+.ms-nav-unread { position: absolute; top: -5px; right: -6px; box-shadow: 0 0 0 2px var(--navy); }
+.ms-menu-unread { margin-left: auto; }
+.ms-menu-link[aria-current="page"] .ms-menu-unread { background: var(--on-brand); color: var(--brand); }
 @media (max-width: 700px) {
   /* Too narrow for the CTA beside the switches: it moves into the menu. */
   .ms-nav-cta { display: none !important; }
@@ -2098,6 +2116,11 @@ a.ms-hotel:focus-visible { outline: 3px solid var(--brand); outline-offset: 2px;
 .inq-doctor { display: flex; flex-direction: column; gap: 0.3rem; margin-bottom: 0.6rem; font-size: 0.84rem; }
 .inq-doctor label { font-weight: 650; color: var(--gray-300); }
 .inq-doctor select { width: 100%; }
+/* Messaging (VITE_MESSAGING=on): the doctor picker's note, and "you already write to this clinic". */
+.inq-doctor-hint { color: var(--gray-500); line-height: 1.45; }
+.inq-existing { display: flex; align-items: center; gap: 0.6rem; margin: 0; padding: 0.6rem 0.85rem; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); font-size: 0.86rem; }
+.inq-existing span { flex: 1; }
+.inq-existing a { font-weight: 800; color: var(--accent); }
 
 /* ── Provider modal ── */
 .ms-pm {
@@ -2325,6 +2348,8 @@ a.ms-hotel:focus-visible { outline: 3px solid var(--brand); outline-offset: 2px;
 .inq-submit:disabled { cursor: progress; opacity: 0.75; }
 .inq-spinner { width: 1rem; height: 1rem; border-radius: 50%; border: 2px solid currentColor; border-right-color: transparent; animation: inq-spin 0.7s linear infinite; }
 .inq-privacy { margin: -0.3rem 0 0; font-size: 0.75rem; line-height: 1.45; color: var(--gray-500); }
+/* Messaging: said wherever a patient writes to a clinic (the listing page has no messages.css). */
+.inq-emergency { margin: -0.3rem 0 0; font-size: 0.78rem; font-weight: 700; color: var(--red); }
 .inq-link { white-space: nowrap; flex-shrink: 0; align-self: flex-start; font: inherit; font-size: 0.88rem; font-weight: 700; color: var(--accent); background: none; border: 0; padding: 0.4rem 0.25rem; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
 /* Signed out: the account prompt in place of Send */
 .inq-gate { display: flex; flex-direction: column; gap: 0.55rem; }
@@ -3232,7 +3257,9 @@ label > .ms-select, .ms-book-fields .ms-select, .inq-doctor .ms-select, .bh-sele
 .ms-notice span { display: grid; place-items: center; flex: none; width: 1.2rem; height: 1.2rem; border-radius: 50%; background: var(--red); color: var(--navy); font-weight: 900; }
 input[aria-invalid='true'], textarea[aria-invalid='true'], .ms-select-btn[aria-invalid='true'] { border-color: var(--red) !important; }
 
-.ms-confirm { margin: auto; width: min(26rem, calc(100vw - 2rem)); padding: 1.4rem; background: var(--navy-800); color: var(--white); border: 1px solid var(--border-strong); border-radius: calc(var(--radius) + 6px); box-shadow: var(--shadow); animation: fadeIn 0.18s var(--ease-out) both; }
+.ms-confirm { margin: auto; width: min(26rem, calc(100vw - 2rem)); padding: 1.4rem; background: var(--navy-800); color: var(--white); border: 1px solid var(--border-strong); border-radius: calc(var(--radius) + 6px); box-shadow: var(--shadow); animation: fadeIn 0.18s var(--ease-out) backwards; }
+/* "backwards", not "both": a transform left on the dialog after the animation would make it the
+   frame for a dropdown list inside it (position: fixed), which then opens in the wrong place. */
 .ms-confirm::backdrop { background: rgba(0, 0, 0, 0.55); backdrop-filter: blur(3px); }
 .ms-confirm p { margin: 0 0 1.2rem; font-size: 1rem; font-weight: 600; line-height: 1.5; }
 .ms-confirm div { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 0.6rem; }
@@ -3240,6 +3267,25 @@ input[aria-invalid='true'], textarea[aria-invalid='true'], .ms-select-btn[aria-i
 .ms-confirm-no { background: transparent; color: var(--white); border: 1px solid var(--border-strong); }
 .ms-confirm-yes { background: var(--brand); color: var(--on-brand); border: 1px solid transparent; }
 .ms-confirm-yes.is-danger { background: var(--red); color: var(--navy); }
+.ms-prompt p { margin-bottom: 0.9rem; }
+.ms-prompt label { display: block; margin-bottom: 0.35rem; font-size: 0.84rem; font-weight: 700; }
+.ms-prompt textarea { display: block; width: 100%; box-sizing: border-box; margin-bottom: 1.1rem; padding: 0.6rem 0.75rem; font: inherit; font-size: 0.95rem; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--navy); color: var(--white); resize: vertical; }
+.ms-prompt textarea:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-dim); }
+/* A dropdown inside a dialog keeps its own look, not the dialog's pill buttons. */
+.ms-confirm .ms-select-btn { padding: 0.65rem 0.85rem; border-radius: var(--radius-sm); font-size: inherit; font-weight: 400; }
+/* The privacy agreement before a patient's first message (components/messages/consent.ts). */
+.ms-consent { width: min(32rem, calc(100vw - 2rem)); max-height: calc(100dvh - 2rem); overflow-y: auto; }
+.ms-consent h2 { margin: 0 0 0.6rem; font-size: 1.15rem; }
+.ms-consent h2:focus { outline: none; }
+.ms-consent p { margin: 0 0 0.8rem; font-size: 0.92rem; font-weight: 400; color: var(--gray-400); }
+.ms-consent ul { margin: 0 0 0.9rem; padding-left: 1.1rem; display: grid; gap: 0.45rem; font-size: 0.92rem; line-height: 1.5; }
+.ms-consent a { display: inline-block; margin-bottom: 1rem; font-size: 0.9rem; font-weight: 700; color: var(--accent); text-underline-offset: 3px; }
+.ms-consent-agree { display: flex; align-items: flex-start; gap: 0.65rem; margin-bottom: 1.1rem; padding: 0.85rem; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); font-size: 0.9rem; font-weight: 600; line-height: 1.5; cursor: pointer; }
+.ms-consent-agree input { flex: none; width: 1.25rem; height: 1.25rem; margin: 0.12rem 0 0; accent-color: var(--accent); }
+.ms-consent .ms-consent-error { color: var(--red); font-weight: 600; }
+.ms-consent .ms-confirm-yes:disabled { opacity: 0.45; cursor: not-allowed; }
+/* The dialog's button-row rule (.ms-confirm div) must not reach a dropdown's options. */
+.ms-confirm .ms-select-opt { flex-wrap: nowrap; justify-content: space-between; gap: 0.8rem; }
 
 /* Boxes, radios and file buttons in our colors, wherever a page has not styled its own. */
 :where(input[type='checkbox']:not([role='switch']), input[type='radio']) {

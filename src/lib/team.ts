@@ -91,6 +91,7 @@ const KNOWN = [
     'already_member', 'too_many_invites', 'invite_not_found', 'invite_invalid', 'invite_used',
     'invite_expired', 'email_mismatch', 'last_owner', 'same_listing', 'listing_not_found',
     'too_many_practitioners', 'clinic_not_live', 'bad_name', 'owner_only', 'bad_kind', 'kind_locked',
+    'not_doctor_listing', 'clinic_not_published',
     'bad_request', 'not_configured',
 ];
 

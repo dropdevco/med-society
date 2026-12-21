@@ -34,6 +34,8 @@ export interface Answer {
         language: [string, number][];
         org: [string, { name: string; count: number }][];
         verified: number;
+        /** "Clinics only"; the server leaves it out while CLINIC_FILTER is off. */
+        clinics?: number;
         withPricing: number;
     };
 }
