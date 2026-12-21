@@ -63,11 +63,13 @@ export function npiValid(npi: string): boolean {
 
 export async function fetchMyClaim(providerId: string): Promise<MyClaim | null> {
     if (!supabase) return null;
-    const { data } = await supabase
+    const { data, error } = await supabase
         .from('provider_claims')
         .select('id, provider_id, status, claimant_role, created_at, submitted_at, reviewed_at, review_note')
         .eq('provider_id', providerId)
         .maybeSingle();
+    // A failed read is not "no claim yet": the claim page says "try again" instead of showing an empty form.
+    if (error) throw error;
     return (data as MyClaim | null) ?? null;
 }
 
