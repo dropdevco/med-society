@@ -64,7 +64,7 @@ export function serverEngine(name: string, get: GetJson): Engine {
                 facets: {
                     specialty: sortedCounts(new Map(facets.specialty)), insurance: sortedCounts(new Map(facets.insurance)),
                     language: sortedCounts(new Map(facets.language)), org: sortedCounts(new Map(facets.org)),
-                    verified: facets.verified, withPricing: facets.withPricing,
+                    verified: facets.verified, clinics: facets.clinics, withPricing: facets.withPricing,
                 },
             };
         },

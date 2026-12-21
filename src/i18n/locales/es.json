@@ -256,6 +256,7 @@
     "orgGroup": "Hospitales y organizaciones",
     "availabilityGroup": "Disponibilidad",
     "verified": "Cédula publicada",
+    "clinicsOnly": "Solo clínicas",
     "priceGroup": "Precio",
     "withPricing": "Publica precios",
     "priceAny": "Cualquiera",
@@ -1378,7 +1379,8 @@
     "filter": {
       "insurance": "Seguro",
       "language": "Idioma",
-      "verified": "Cédula publicada"
+      "verified": "Cédula publicada",
+      "clinic": "Solo clínicas"
     },
     "insights": "Sugerencias para tu perfil",
     "insightGo": "Arreglarlo",

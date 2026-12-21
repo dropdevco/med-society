@@ -7,6 +7,7 @@ import { formatPrice } from '../../utils/currency';
 import type { PostalHit } from '../../utils/postalGeocode';
 import { REGIONS, sideOf } from '../../utils/region';
 import { languageName } from '../../utils/languages';
+import { CLINIC_FILTER_ON } from '../../utils/filters';
 import { Select } from '../form/Select';
 
 const SORTS: SortMode[] = ['relevance', 'rating', 'reviews', 'distance', 'price'];
@@ -206,6 +207,13 @@ export function FilterSummary({
                         <FilterChip
                             label={t('filters.verified', { defaultValue: 'Licence published' })}
                             onRemove={drop('verifiedOnly', false)}
+                        />
+                    )}
+
+                    {CLINIC_FILTER_ON && filters.clinicsOnly && (
+                        <FilterChip
+                            label={t('filters.clinicsOnly')}
+                            onRemove={drop('clinicsOnly', false)}
                         />
                     )}
 
