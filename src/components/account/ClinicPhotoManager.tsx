@@ -44,6 +44,8 @@ export function ClinicPhotoManager({ clinic, onCountChange, onGoToProfile }: {
     const toast = useToast();
     const [photos, setPhotos] = useState<PhotoRow[]>([]);
     const [loaded, setLoaded] = useState(false);
+    // The photos could not be read: say so, rather than "no photos yet" over photos that exist.
+    const [loadFailed, setLoadFailed] = useState(false);
     const [queue, setQueue] = useState<QueueItem[]>([]);
     const [error, setError] = useState<string | null>(null);
     const [dragOver, setDragOver] = useState(false);
@@ -57,11 +59,13 @@ export function ClinicPhotoManager({ clinic, onCountChange, onGoToProfile }: {
 
     const load = useCallback(async () => {
         if (!supabase) return;
-        const { data } = await supabase
+        const { data, error: readError } = await supabase
             .from('provider_photos')
             .select('id, storage_path, sort')
             .eq('provider_id', clinic.id)
             .order('sort');
+        if (readError) { setLoadFailed(true); return; }
+        setLoadFailed(false);
         const rows = (data ?? []) as PhotoRow[];
         setPhotos(rows);
         setLoaded(true);
@@ -263,6 +267,13 @@ export function ClinicPhotoManager({ clinic, onCountChange, onGoToProfile }: {
                         </li>
                     ))}
                 </ul>
+            )}
+
+            {loadFailed && (
+                <p className="acct-msg acct-msg--error acct-msg--block" role="alert">
+                    {t('account.photosLoadFailed')}{' '}
+                    <button type="button" className="acct-link" onClick={() => void load()}>{t('account.tryAgain')}</button>
+                </p>
             )}
 
             {loaded && photos.length === 0 && !uploading ? (

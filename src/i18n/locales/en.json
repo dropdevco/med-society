@@ -569,6 +569,11 @@
     "pageDescription": "List your clinic free on MedSociety, or get promoted or featured to reach patients across the US–Mexico border. No setup fee, no contract."
   },
   "account": {
+    "loadFailedTitle": "We couldn’t load your dashboard",
+    "loadFailedBody": "Check your connection and try again. Your listing and its details are safe.",
+    "tryAgain": "Try again",
+    "photosLoadFailed": "We couldn’t load your photos just now.",
+    "planStatusFailed": "We couldn’t check your plan just now, so buying and managing it are paused.",
     "kindTitle": "This listing is",
     "kindClinic": "A clinic",
     "kindClinicHint": "Several doctors. Your page shows your doctors and what you treat.",
@@ -1438,6 +1443,7 @@
     }
   },
   "team": {
+    "searchFailed": "We couldn’t search the directory just now. Try again before creating a new profile, so the doctor isn’t listed twice.",
     "membersTitle": "People who manage this profile",
     "membersBody": "Everyone here can edit {{name}}, its photos and its specialists, and invite others.",
     "you": "(you)",
