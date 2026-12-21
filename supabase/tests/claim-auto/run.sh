@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runs 0048_claim_emails and 0081_claim_auto_approval in a throwaway local Postgres 17
+# Runs 0048_claim_emails, 0081_claim_auto_approval and 0092_undo_person_approval in a throwaway local Postgres 17
 # (never production) with made-up claims. ADR 0024.
 #   bash supabase/tests/claim-auto/run.sh
 set -euo pipefail
@@ -18,8 +18,10 @@ psql -f /sql/claim-auto/stubs.sql
 psql -f /migrations/0048_claim_emails.sql
 psql -f /migrations/0081_claim_auto_approval.sql
 psql -f /migrations/0081_claim_auto_approval.sql
-echo "0081 applied (twice, to prove it re-runs)"
-out="$(psql -f /sql/claim-auto/exercise.sql 2>&1)" || { echo "$out"; echo "FAILED: exercise stopped on an error"; exit 1; }
+psql -f /migrations/0092_undo_person_approval.sql
+psql -f /migrations/0092_undo_person_approval.sql
+echo "0081 and 0092 applied (twice, to prove they re-run)"
+out="$(psql -f /sql/claim-auto/exercise.sql -f /sql/claim-auto/undo-person.sql 2>&1)" || { echo "$out"; echo "FAILED: exercise stopped on an error"; exit 1; }
 echo "$out"
 if echo "$out" | grep -qE ' \| f$'; then echo "FAILED: a check returned false"; exit 1; fi
 echo "all checks passed: $(echo "$out" | grep -cE ' \| t$') true, $(echo "$out" | grep -c 'NOTICE:  ok') refused"

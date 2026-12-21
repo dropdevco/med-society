@@ -344,6 +344,15 @@ export async function undoAutoClaim(id: string, reason: string) {
     void pingClaimEmails();
     return out;
 }
+/**
+ * Undo an approval a person made (migration 0092): the claimant and anyone they
+ * added since leave the listing's team, and the claim goes back to To review.
+ */
+export async function undoClaim(id: string, reason: string) {
+    const out = await rpc<{ status: ClaimStatus }>('admin_claim_undo', { p_claim: id, p_reason: reason });
+    void pingClaimEmails();
+    return out;
+}
 /** Keep a claim's documents for a year as evidence (reason required), or stop keeping them. */
 export const keepClaimDocuments = (id: string, keep: boolean, reason?: string) =>
     rpc<{ documents_keep_until: string | null }>('admin_claim_keep_documents', { p_claim: id, p_keep: keep, p_reason: reason ?? null });

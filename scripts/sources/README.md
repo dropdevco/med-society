@@ -20,7 +20,7 @@ docker compose build sources
 docker compose run --rm sources --source=hospital-angeles
 ```
 
-Exit codes: `0` green, `2` red (the run is still written), `1` could not run. `--all` runs every source and returns the worst code.
+Exit codes: `0` green, `2` red (the run is still written), `1` could not run. `--all` runs every source and returns the worst code; a source that fails, on the site or in the database, is reported and the run goes on to the next.
 
 ### Into the database
 
