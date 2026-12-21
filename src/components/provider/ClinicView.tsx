@@ -17,11 +17,13 @@ import { IconStar, SpecialtyIcon } from '../icons/Icons';
  * with a "which doctor" choice, what its doctors offer, and the photos,
  * insurance and reviews every profile has.
  */
-export function ClinicMain({ provider, doctors, focus, loading, children }: {
+export function ClinicMain({ provider, doctors, focus, loading, claimable, children }: {
     provider: Provider;
     doctors: TeamDoctor[];
     focus: FocusArea[];
     loading: boolean;
+    /** Whether the page invites a claim: nobody runs this listing yet (claimLink.ts). */
+    claimable: boolean;
     children: { photos: ReactNode; insurance: ReactNode; inquiry: ReactNode; reviews: ReactNode };
 }) {
     const { t, i18n } = useTranslation();
@@ -95,7 +97,7 @@ export function ClinicMain({ provider, doctors, focus, loading, children }: {
                 ) : doctors.length === 0 ? (
                     <div className="ms-clinic-empty">
                         <p>{t('clinicPage.noDoctors')}</p>
-                        {provider.tier === 'basic' && (
+                        {claimable && (
                             <Link to={`/claim/${provider.id}`}>{t('clinicPage.claimToAdd')}</Link>
                         )}
                     </div>

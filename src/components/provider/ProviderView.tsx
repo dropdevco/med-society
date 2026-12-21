@@ -24,6 +24,8 @@ import { StayNearby } from '../hotels/StayNearby';
 import { DoctorAnswers } from '../forum/ForumPromos';
 import { FORUMS_LISTED } from '../../lib/forumRoutes';
 import { useOwnerPhotos } from '../../hooks/useOwnerPhotos';
+import { useListingHasTeam } from '../../hooks/useListingHasTeam';
+import { showClaimLink } from '../../utils/claimLink';
 import {
     IconLanguage,
     IconPromoted, IconVerified, IconLicence,
@@ -65,6 +67,8 @@ export function ProviderView({ provider, titleId, focusTitle = false }: {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     useEffect(() => { if (focusTitle) titleRef.current?.focus(); }, []);
     const ownerPhotos = useOwnerPhotos(provider.id);
+    // Claim links follow who runs the listing, not its plan (migration 0091).
+    const claimable = showClaimLink(useListingHasTeam(provider.id), provider.tier);
     const { reviews, rating: liveRating, ratingPending, loading: reviewsLoading } = useGoogleReviews(provider.googlePlaceId);
     // The reviews we hold ourselves. Always asked for: the server links them to
     // the listing itself, and gating on `doctoraliaId` hid them on listings
@@ -226,7 +230,7 @@ export function ProviderView({ provider, titleId, focusTitle = false }: {
                 <ProfileBadges badges={provider.badges} />
 
                 {isClinic ? (
-                    <ClinicMain provider={provider} doctors={team.practitioners} focus={focus} loading={teamLoading}>
+                    <ClinicMain provider={provider} doctors={team.practitioners} focus={focus} loading={teamLoading} claimable={claimable}>
                         {{ photos, insurance, inquiry, reviews: reviewBlock }}
                     </ClinicMain>
                 ) : (
@@ -242,7 +246,7 @@ export function ProviderView({ provider, titleId, focusTitle = false }: {
 
                 {FORUMS_LISTED && <DoctorAnswers providerId={provider.id} />}
 
-                {provider.tier === 'basic' && (
+                {claimable && (
                     <Link
                         to={`/claim/${provider.id}`}
                         style={{
