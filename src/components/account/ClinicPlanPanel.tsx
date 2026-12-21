@@ -4,17 +4,19 @@ import { useTranslation } from 'react-i18next';
 import type { Provider } from '../../types/provider';
 import { track } from '../../lib/posthog';
 import { BillingError, fetchPlanStatus, openPortal, readSavedMarket, saveChosenMarket, marketForLanguage, startCheckout, type Market, type PlanKey, type PlanStatusRow } from '../../lib/billing';
-import { IconCheck, IconVerified, IconPromoted, IconChart, IconLock } from '../icons/Icons';
+import { IconCheck, IconPromoted, IconChart, IconLock } from '../icons/Icons';
 import { CurrencyPicker } from './CurrencyPicker';
 
 /**
  * What this listing's plan includes, what it does not, and how to change that.
  *
  * The locked rows are shown rather than hidden. A free tier that cannot see
- * what the paid one buys has to upgrade on faith, and the three things in that
- * list — the Verified badge, the promoted pin, real analytics — are exactly
- * the things the last review decided should be worth paying for. Hiding them
- * would undo that.
+ * what the paid one buys has to upgrade on faith, and the things in that list,
+ * such as the promoted pin and real analytics, are exactly what a plan is worth
+ * paying for. Hiding them would undo that.
+ *
+ * The Verified badge is not on the list and must not come back: it means a
+ * person checked a doctor's licence, and it is never sold (ADR 0005).
  *
  * Subscribing opens Stripe Checkout for the clinic being viewed. Nothing here
  * unlocks anything: the plan switches on when Stripe reports the invoice paid
@@ -27,7 +29,6 @@ const FEATURES = [
     { key: 'listing', tier: 'basic', icon: <IconCheck size={15} weight={2.2} /> },
     { key: 'manage', tier: 'basic', icon: <IconCheck size={15} weight={2.2} /> },
     { key: 'whatsapp', tier: 'basic', icon: <IconCheck size={15} weight={2.2} /> },
-    { key: 'badge', tier: 'promoted', icon: <IconVerified size={15} weight={2} /> },
     { key: 'pin', tier: 'promoted', icon: <IconPromoted size={15} weight={2} /> },
     { key: 'newsletter', tier: 'promoted', icon: <IconPromoted size={15} weight={2} /> },
     { key: 'analytics', tier: 'featured', icon: <IconChart size={15} weight={2} /> },
@@ -72,6 +73,8 @@ export function ClinicPlanPanel({ clinic, email, onRefresh, highlight, returnedF
     const [statusFor, setStatusFor] = useState<string | null>(null);
     // Bumped to re-read the plan status when the tier itself did not change (a cancel, a resume).
     const [statusNonce, setStatusNonce] = useState(0);
+    // The plan could not be read: no buttons until it can, or a paying listing is offered a second plan.
+    const [statusFailed, setStatusFailed] = useState(false);
     const rank = RANK[clinic.tier];
     const statusKey = `${clinic.id}:${clinic.tier}`;
     const statusLoaded = statusFor === statusKey;
@@ -84,6 +87,8 @@ export function ClinicPlanPanel({ clinic, email, onRefresh, highlight, returnedF
         let cancelled = false;
         void fetchPlanStatus(clinic.id).then((rows) => {
             if (cancelled) return;
+            if (rows === null) { setStatusFailed(true); return; }
+            setStatusFailed(false);
             setStatus(rows);
             setStatusFor(statusKey);
         });
@@ -196,6 +201,15 @@ export function ClinicPlanPanel({ clinic, email, onRefresh, highlight, returnedF
                     {!waiting
                         ? t('account.paidDone', { plan: t(`pricing.${clinic.tier}Tier`) })
                         : gaveUp ? t('account.paidSlow') : t('account.paidWaiting')}
+                </p>
+            )}
+
+            {statusFailed && !statusLoaded && (
+                <p role="alert" style={{ color: 'var(--red)', fontSize: '0.9rem' }}>
+                    {t('account.planStatusFailed')}{' '}
+                    <button type="button" className="acct-link" onClick={() => { setStatusFailed(false); setStatusNonce((n) => n + 1); }}>
+                        {t('account.tryAgain')}
+                    </button>
                 </p>
             )}
 

@@ -10,6 +10,7 @@ import {
 } from '../lib/forum';
 import { FORUM_PATH } from '../lib/forumRoutes';
 import { useNoIndex } from '../hooks/useNoIndex';
+import { loadReplies as loadForumReplies, loadThread } from '../utils/forumLoad';
 import { AuthorLine, SpecialtyTag } from '../components/forum/ForumParts';
 import { ReplyComposer } from '../components/forum/Composers';
 import { ClinicianGate } from '../components/forum/ClinicianGate';
@@ -39,8 +40,14 @@ export function ForumThreadPage({ forum }: { forum: ForumKind }) {
     // about answers rather than "waiting for a doctor" on an answered thread.
     const [repliesFor, setRepliesFor] = useState<string | null>(null);
     const [helpful, setHelpfulSet] = useState<Set<string>>(new Set());
+    // The replies could not be read: say so, never "Waiting for a doctor's answer" in their place.
+    const [repliesFailed, setRepliesFailed] = useState(false);
     const [loadedId, setLoadedId] = useState<string | null>(null);
     const loading = loadedId !== threadId;
+    // The question itself could not be read (not "not available": it may well exist).
+    const [threadFailed, setThreadFailed] = useState(false);
+    // Bumped by Try again, to read the question again.
+    const [attempt, setAttempt] = useState(0);
 
     const base = FORUM_PATH[forum];
     useNoIndex();
@@ -48,21 +55,21 @@ export function ForumThreadPage({ forum }: { forum: ForumKind }) {
     const userId = user?.id ?? null;
 
     const loadReplies = useCallback(async (th: ForumThread) => {
-        const rows = await listReplies(th);
-        setReplies(rows);
+        const rows = await loadForumReplies(th, listReplies);
+        setRepliesFailed(!rows);
+        if (rows) setReplies(rows);
         setRepliesFor(th.id);
-        if (userId) setHelpfulSet(await myHelpful(rows.map((r) => r.id)));
+        if (rows && userId) setHelpfulSet(await myHelpful(rows.map((r) => r.id)));
     }, [userId]);
 
     useEffect(() => {
         if (!threadId || gated) return;
         let cancelled = false;
-        void getThread(threadId).then(async (th) => {
+        void loadThread(threadId, forum, getThread).then(async (res) => {
             if (cancelled) return;
-            // A thread from the other forum under this URL is a wrong link,
-            // not a page to render with the wrong rules.
-            const ok = th && th.forum === forum ? th : null;
+            const ok = res.state === 'found' ? res.thread : null;
             setThread(ok);
+            setThreadFailed(res.state === 'failed');
             // The question renders now; its replies fill in when they land.
             setLoadedId(threadId);
             if (ok) {
@@ -71,7 +78,10 @@ export function ForumThreadPage({ forum }: { forum: ForumKind }) {
             }
         });
         return () => { cancelled = true; };
-    }, [threadId, forum, gated, loadReplies]);
+    }, [threadId, forum, gated, loadReplies, attempt]);
+
+    const retryThread = () => { setLoadedId(null); setAttempt((n) => n + 1); };
+    const retryReplies = (th: ForumThread) => { setRepliesFor(null); void loadReplies(th); };
 
     if (forum === 'society' && (sessionLoading || clinicianLoading)) {
         return <Shell><div className="skeleton" style={{ height: 200, borderRadius: 'var(--radius)' }} /></Shell>;
@@ -80,6 +90,19 @@ export function ForumThreadPage({ forum }: { forum: ForumKind }) {
 
     if (loading) {
         return <Shell><div className="skeleton" style={{ height: 200, borderRadius: 'var(--radius)' }} /></Shell>;
+    }
+
+    if (!thread && threadFailed) {
+        return (
+            <Shell>
+                <div className="forum-empty" role="alert">
+                    <p><strong>{t('forum.loadFailed')}</strong></p>
+                    <button type="button" className="forum-btn press" onClick={retryThread}>{t('inquiry.retry')}</button>
+                    {' '}
+                    <Link to={base} className="forum-btn-ghost press">{t('forum.backToList')}</Link>
+                </div>
+            </Shell>
+        );
     }
 
     if (!thread) {
@@ -140,6 +163,11 @@ export function ForumThreadPage({ forum }: { forum: ForumKind }) {
 
             {repliesFor !== thread.id ? (
                 <div className="skeleton" style={{ height: 120, borderRadius: 'var(--radius)' }} />
+            ) : repliesFailed ? (
+                <div className="forum-empty" role="alert">
+                    <p><strong>{t('forum.loadFailed')}</strong></p>
+                    <button type="button" className="forum-btn press" onClick={() => retryReplies(thread)}>{t('inquiry.retry')}</button>
+                </div>
             ) : (<>
             <h2 className="forum-replies-head">
                 {forum === 'patients'

@@ -2,13 +2,15 @@ import { ProfileBadges } from './OrgBadges';
 import { useEffect, useMemo, useRef } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
+import { licenceCheckedText } from '../../utils/orgBadges';
 import type { Provider } from '../../types/provider';
 import { useGoogleReviews } from '../../hooks/useGoogleReviews';
 import { useStoredReviews } from '../../hooks/useStoredReviews';
+import { usePatientReviews } from '../../hooks/usePatientReviews';
 import { mergeReviews } from '../../utils/mergeReviews';
 import { usePortraitPhoto } from '../../hooks/usePortraitPhoto';
 import { useProviderTeam } from '../../hooks/useProviderTeam';
-import { ratingOf, ratingSource } from '../../utils/rating';
+import { ProfileStats } from './ProfileStats';
 import { ReviewCarousel } from './ReviewCarousel';
 import { ClinicPhotos } from './ClinicPhotos';
 import { InsuranceList } from './InsuranceList';
@@ -22,9 +24,11 @@ import { StayNearby } from '../hotels/StayNearby';
 import { DoctorAnswers } from '../forum/ForumPromos';
 import { FORUMS_LISTED } from '../../lib/forumRoutes';
 import { useOwnerPhotos } from '../../hooks/useOwnerPhotos';
+import { useListingHasTeam } from '../../hooks/useListingHasTeam';
+import { showClaimLink } from '../../utils/claimLink';
 import {
-    IconStar, IconLanguage,
-    IconPromoted, IconVerified, IconReviews,
+    IconLanguage,
+    IconPromoted, IconVerified, IconLicence,
     SpecialtyIcon, CountryIcon,
 } from '../icons/Icons';
 import { placeLabel } from '../../utils/place';
@@ -63,11 +67,15 @@ export function ProviderView({ provider, titleId, focusTitle = false }: {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     useEffect(() => { if (focusTitle) titleRef.current?.focus(); }, []);
     const ownerPhotos = useOwnerPhotos(provider.id);
-    const { reviews, loading: reviewsLoading } = useGoogleReviews(provider.googlePlaceId);
+    // Claim links follow who runs the listing, not its plan (migration 0091).
+    const claimable = showClaimLink(useListingHasTeam(provider.id), provider.tier);
+    const { reviews, rating: liveRating, ratingPending, loading: reviewsLoading } = useGoogleReviews(provider.googlePlaceId);
     // The reviews we hold ourselves. Always asked for: the server links them to
     // the listing itself, and gating on `doctoraliaId` hid them on listings
     // that have reviews but no such id.
     const { reviews: storedReviews, loading: storedLoading } = useStoredReviews(provider.id);
+    // Reviews written on MedSociety. Does nothing (no request) unless VITE_REVIEWS=on.
+    const patient = usePatientReviews(provider.id);
     const { url: portrait } = usePortraitPhoto(provider);
     // Doctors at this clinic, or clinics this doctor practises at.
     const { team, loading: teamLoading } = useProviderTeam(provider.id);
@@ -91,7 +99,6 @@ export function ProviderView({ provider, titleId, focusTitle = false }: {
     // Which parts of the profile were reached; see the data-section marks below.
     useSectionViews(provider);
 
-    const rating = ratingOf(provider);
     const specialtyLabel = (s: string) => t(`specialties.${s}`, { defaultValue: s });
     const accent = provider.country === 'MX' ? 'var(--mx)' : 'var(--us)';
     const accentSoft = provider.country === 'MX' ? 'var(--mx-soft)' : 'var(--us-soft)';
@@ -124,16 +131,26 @@ export function ProviderView({ provider, titleId, focusTitle = false }: {
     const inquiry = (
         <div data-section="inquiry">
             <ReplyTime providerId={provider.id} />
-            <InquiryForm provider={provider} doctors={isClinic ? team.practitioners : undefined} />
+            <InquiryForm
+                provider={provider}
+                doctors={isClinic ? team.practitioners : undefined}
+                clinics={isClinic ? undefined : team.clinics}
+            />
         </div>
     );
+    // The badge with its evidence: who checked, where and when (ADR 0005).
+    const checkedOn = provider.verified ? licenceCheckedText(provider.licenceCheckedOn, i18n.language, t) : null;
     // One list, latest first, whatever the rating and wherever it came from: a
     // sample picked by stars would flatter the clinic, and the visitor wants
     // reviews, not a tour of our sources.
-    const allReviews = useMemo(() => mergeReviews(storedReviews, reviews), [storedReviews, reviews]);
+    const allReviews = useMemo(() => mergeReviews(patient.reviews, storedReviews, reviews), [patient.reviews, storedReviews, reviews]);
     const reviewBlock = (
         <div data-section="reviews">
-            <ReviewCarousel reviews={allReviews} loading={storedLoading || reviewsLoading} />
+            <ReviewCarousel
+                reviews={allReviews}
+                loading={storedLoading || reviewsLoading || patient.loading}
+                patient={patient.enabled ? { providerId: provider.id, summary: patient.summary } : undefined}
+            />
         </div>
     );
 
@@ -152,7 +169,7 @@ export function ProviderView({ provider, titleId, focusTitle = false }: {
                     {provider.verified ? (
                         <Badge icon={<IconVerified size={11} weight={2} />} label={t('drawer.verified')} bg="var(--gold-dim)" fg="var(--gold)" />
                     ) : provider.licensed ? (
-                        <Badge icon={<IconVerified size={11} weight={2} />} label={t('drawer.licensed')} bg="var(--surface)" fg="var(--gray-400)" />
+                        <Badge icon={<IconLicence size={11} weight={2} />} label={t('drawer.licensed')} bg="var(--surface)" fg="var(--gray-400)" />
                     ) : null}
                     <Badge
                         icon={<CountryIcon country={provider.country} size={11} weight={2} />}
@@ -186,29 +203,18 @@ export function ProviderView({ provider, titleId, focusTitle = false }: {
                         <p style={{ fontSize: '0.95rem', color: 'var(--gray-400)', marginTop: '0.35rem', lineHeight: 1.5 }}>
                             {subtitle}
                         </p>
+                        {checkedOn && (
+                            <p data-licence-checked style={{ fontSize: '0.85rem', color: 'var(--gold)', marginTop: '0.35rem', lineHeight: 1.5 }}>
+                                {checkedOn}
+                            </p>
+                        )}
                     </div>
                 </div>
 
-                {/* Stats */}
-                <div
-                    style={{
-                        background: 'var(--surface)', border: '1px solid var(--border)',
-                        borderRadius: 'var(--radius)', padding: '1.1rem 0.75rem',
-                        display: 'flex', justifyContent: 'space-around',
-                    }}
-                >
-                    <StatBox
-                        icon={<IconStar size={19} filled style={{ color: 'var(--star)' }} />}
-                        value={rating !== null ? rating.toFixed(1) : '—'}
-                        label={rating !== null ? t('drawer.rating') : t('card.unrated')}
-                    />
-                    <Divider />
-                    <StatBox
-                        icon={<IconReviews size={19} style={{ color: 'var(--gray-500)' }} />}
-                        value={provider.reviewCount.toLocaleString()}
-                        label={t(`drawer.reviewsOn.${ratingSource(provider)}`)}
-                    />
-                </div>
+                {/* Stats: Google's live figure on a Google-only listing, credited
+                    to Google Maps, and no rating when Google gives none; every
+                    other listing its own stored figure (ProfileStats.tsx, #79). */}
+                <ProfileStats provider={provider} liveRating={liveRating} pending={ratingPending} />
 
                 {/* Languages: only a stated fact, never a guess, and never a "not specified" line.
                     Spanish alone is the assumption everywhere here, so it is not worth a row either. */}
@@ -224,7 +230,7 @@ export function ProviderView({ provider, titleId, focusTitle = false }: {
                 <ProfileBadges badges={provider.badges} />
 
                 {isClinic ? (
-                    <ClinicMain provider={provider} doctors={team.practitioners} focus={focus} loading={teamLoading}>
+                    <ClinicMain provider={provider} doctors={team.practitioners} focus={focus} loading={teamLoading} claimable={claimable}>
                         {{ photos, insurance, inquiry, reviews: reviewBlock }}
                     </ClinicMain>
                 ) : (
@@ -240,7 +246,7 @@ export function ProviderView({ provider, titleId, focusTitle = false }: {
 
                 {FORUMS_LISTED && <DoctorAnswers providerId={provider.id} />}
 
-                {provider.tier === 'basic' && (
+                {claimable && (
                     <Link
                         to={`/claim/${provider.id}`}
                         style={{
@@ -276,19 +282,5 @@ function Badge({ icon, label, bg, fg }: { icon?: React.ReactNode; label: string;
         >
             {icon} {label}
         </span>
-    );
-}
-
-function Divider() {
-    return <div style={{ width: 1, background: 'var(--border)' }} />;
-}
-
-function StatBox({ icon, value, label }: { icon: React.ReactNode; value: string; label: string }) {
-    return (
-        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.35rem', minWidth: 0 }}>
-            {icon}
-            <span style={{ fontWeight: 800, fontSize: '1.2rem' }}>{value}</span>
-            <span style={{ fontSize: '0.72rem', color: 'var(--gray-400)', textAlign: 'center' }}>{label}</span>
-        </div>
     );
 }

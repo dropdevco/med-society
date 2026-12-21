@@ -3,6 +3,8 @@ import { setFeedbackStatus, type FeedbackItem, type FeedbackOverview } from '../
 import { Card, Kpi } from './charts';
 import { fmt } from './format';
 import { pretty } from './labels';
+import { VisitFeedbackCard } from './VisitFeedbackCard';
+import { fetchVisitAnswers } from '../../lib/visitFeedbackAdmin';
 
 type Filter = 'attention' | 'queue' | 'closed' | 'all';
 
@@ -36,11 +38,19 @@ export function FeedbackPanel({ data, onChanged }: { data: FeedbackOverview | nu
     const active: Filter = filter ?? (data && data.counts.needs_attention > 0 ? 'attention' : 'queue');
     const items = useMemo(() => (data ? data.items.filter(FILTER_TEST[active]) : []), [data, active]);
 
+    // Patients' visit answers first: they are lane 1's measure, and load on their own,
+    // so they show even when the website reports below cannot be read.
+    // `data` is a new object after each loadFeedback (Admin's Refresh), and that reloads the answers too.
+    const visits = <VisitFeedbackCard fetchAnswers={fetchVisitAnswers} reloadKey={data} />;
+
     if (!data) {
         return (
-            <p className="adm-empty">
-                Feedback isn’t available yet. If this is the first time, run supabase/migrations/0030_site_feedback.sql in the Supabase SQL editor, then refresh.
-            </p>
+            <div className="adm-stack">
+                {visits}
+                <p className="adm-empty">
+                    Feedback isn’t available yet. If this is the first time, run supabase/migrations/0030_site_feedback.sql in the Supabase SQL editor, then refresh.
+                </p>
+            </div>
         );
     }
 
@@ -59,6 +69,8 @@ export function FeedbackPanel({ data, onChanged }: { data: FeedbackOverview | nu
 
     return (
         <div className="adm-stack">
+            {visits}
+            <h3 style={{ margin: '8px 0 0' }}>Website feedback</h3>
             <div className="adm-kpis">
                 <Kpi label="Needs attention" value={fmt(data.counts.needs_attention)} tone={data.counts.needs_attention ? 'warn' : 'good'} sub="bugs backed by evidence" />
                 <Kpi label="To review" value={fmt(data.counts.unreviewed)} sub="not yet looked at" />

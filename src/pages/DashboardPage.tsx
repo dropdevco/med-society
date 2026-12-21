@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next';
 import type { Provider } from '../types/provider';
 import { useSession } from '../hooks/useSession';
 import { RECORDS_ON } from '../utils/trips';
-import { useMyClinic } from '../hooks/useMyClinic';
+import { useMyClinic, type PendingClinicLink } from '../hooks/useMyClinic';
 import { hasPasskey, registerPasskey, signOut, supportsPasskeys } from '../lib/auth';
 import type { PlanKey } from '../lib/billing';
 import { supabase } from '../lib/supabase';
@@ -17,6 +17,7 @@ import { ClinicPlanPanel } from '../components/account/ClinicPlanPanel';
 import { ClinicSitePanel, type SiteRow } from '../components/account/ClinicSitePanel';
 import { ClinicTeamPanel } from '../components/account/ClinicTeamPanel';
 import { updatePractitionerLink } from '../lib/team';
+import { useToast } from '../components/account/toastContext';
 import { StatsPanel, StatsSummary } from '../components/account/StatsPanel';
 import { ClinicAvatar } from '../components/account/ClinicAvatar';
 import { ProfileCompleteness } from '../components/account/ProfileCompleteness';
@@ -27,8 +28,10 @@ import type { CompletenessTarget } from '../utils/profileCompleteness';
 import { IconViews } from '../components/icons/Icons';
 import { Select } from '../components/form/Select';
 import { confirmDialog } from '../components/form/confirm';
+import { REVIEWS_ON } from '../lib/reviews';
+import { OwnerReviewsPanel } from '../components/account/OwnerReviewsPanel';
 
-type Tab = 'overview' | 'insights' | 'profile' | 'photos' | 'website' | 'team' | 'plan';
+type Tab = 'overview' | 'insights' | 'profile' | 'photos' | 'website' | 'team' | 'plan' | 'reviews';
 
 /**
  * What a clinic can actually do once it has claimed a listing — which, until
@@ -41,14 +44,16 @@ type Tab = 'overview' | 'insights' | 'profile' | 'photos' | 'website' | 'team' |
 export function DashboardPage() {
     const { t } = useTranslation();
     const { user, loading: sessionLoading } = useSession();
-    const { owned, access, pendingLinks, claims, loading, reload } = useMyClinic(user?.id ?? null);
+    const { owned, access, canEditContact, pendingLinks, claims, loading, failed, reload } = useMyClinic(user?.id ?? null);
     const location = useLocation();
     const [params] = useSearchParams();
     // The pricing page sends `?tab=plan&buy=<plan>`; the payment page sends the
-    // customer back to `?tab=plan&paid=<plan>`. Read once, at mount.
+    // customer back to `?tab=plan&paid=<plan>`; the claim-approved e-mail links
+    // to `?tab=profile` and `?tab=photos`. Read once, at mount.
     const [tab, setTab] = useState<Tab>(() => {
         const wanted = params.get('tab');
-        return wanted === 'plan' || wanted === 'insights' || wanted === 'website' || wanted === 'team' ? wanted : 'overview';
+        return wanted === 'plan' || wanted === 'insights' || wanted === 'website' || wanted === 'team'
+            || wanted === 'profile' || wanted === 'photos' || (wanted === 'reviews' && REVIEWS_ON) ? wanted : 'overview';
     });
     const planParam = (key: string): PlanKey | null => {
         const v = params.get(key);
@@ -88,7 +93,8 @@ export function DashboardPage() {
             .from('provider_photos')
             .select('id', { count: 'exact', head: true })
             .eq('provider_id', activeClinicId)
-            .then(({ count }) => { if (!cancelled) setGalleryCount(count ?? 0); });
+            // On a failed read keep the last count: 0 would tell the doctor to add photos they have.
+            .then(({ count, error }) => { if (!cancelled && !error) setGalleryCount(count ?? 0); });
         return () => { cancelled = true; };
     }, [activeClinicId]);
 
@@ -135,6 +141,19 @@ export function DashboardPage() {
     // should replace the page, or an unsaved form would be torn down under the user.
     if (sessionLoading || (loading && owned.length === 0 && claims.length === 0)) {
         return <AuthShell title={t('account.loading')} />;
+    }
+
+    // A read failed before anything could be shown: say so. "No clinic" here would
+    // send an approved doctor off to claim their own listing again.
+    if (failed && owned.length === 0) {
+        return (
+            <AuthShell title={t('account.loadFailedTitle')} subtitle={t('account.loadFailedBody')}>
+                <button type="button" className="press" style={{ ...authButton, width: '100%' }} onClick={() => void reload()}>
+                    {t('account.tryAgain')}
+                </button>
+                <SignOutRow />
+            </AuthShell>
+        );
     }
 
     // Claimed but not yet approved, or nothing at all. Both are "there is
@@ -196,8 +215,10 @@ export function DashboardPage() {
     const insightsReady = Boolean(stats?.ready);
     const visibleTabs = (managed
         ? ['overview', 'profile', 'photos'] as Tab[]
-        : (['overview', 'insights', 'profile', 'photos', 'website', 'team', 'plan'] as Tab[])
-            .filter((key) => (key !== 'insights' || insightsReady) && (key !== 'website' || site !== null)));
+        : (['overview', 'insights', 'profile', 'photos', 'website', 'team', 'reviews', 'plan'] as Tab[])
+            .filter((key) => (key !== 'insights' || insightsReady) && (key !== 'website' || site !== null)
+                // Reviews: only with the feature on, and not for a managed listing (already excluded above).
+                && (key !== 'reviews' || REVIEWS_ON)));
     const activeTab: Tab = visibleTabs.includes(tab) ? tab : 'overview';
 
     return (
@@ -245,17 +266,7 @@ export function DashboardPage() {
 
             {/* A clinic asked to list this doctor: answer here, not only in the Team tab. */}
             {myPending.map((l) => (
-                <div key={l.clinic_id} className="acct-banner acct-row" role="status">
-                    <span style={{ flex: '1 1 240px' }}>{t('team.pendingBanner', { clinic: l.clinic_name, city: l.clinic_city ?? '' })}</span>
-                    <button type="button" className="acct-btn acct-btn--sm"
-                        onClick={() => void updatePractitionerLink(l.clinic_id, clinic.id, { accept: true }).then(() => reload())}>
-                        {t('team.accept')}
-                    </button>
-                    <button type="button" className="acct-link"
-                        onClick={() => void updatePractitionerLink(l.clinic_id, clinic.id, { accept: false }).then(() => reload())}>
-                        {t('team.decline')}
-                    </button>
-                </div>
+                <ClinicLinkRequest key={l.clinic_id} link={l} isOwner={access[clinic.id] === 'owner'} onDone={reload} />
             ))}
 
             <div
@@ -281,7 +292,7 @@ export function DashboardPage() {
                             marginBottom: '-1px',
                         }}
                     >
-                        {t(`account.tab.${key}`)}
+                        {key === 'reviews' ? t('patientReviews.owner.tab') : t(`account.tab.${key}`)}
                     </button>
                 ))}
             </div>
@@ -309,7 +320,7 @@ export function DashboardPage() {
                 />
             )}
             {activeTab === 'profile' && (
-                <ClinicProfileForm key={clinic.id} clinic={clinic} onSaved={reload} onDirtyChange={setDirty} />
+                <ClinicProfileForm key={clinic.id} clinic={clinic} onSaved={reload} onDirtyChange={setDirty} canSetKind={access[clinic.id] === 'owner'} canEditContact={canEditContact(clinic.id)} />
             )}
             {activeTab === 'photos' && (
                 <ClinicPhotoManager
@@ -330,6 +341,7 @@ export function DashboardPage() {
                     onEdit={(id) => switchTo(id, 'profile')}
                 />
             )}
+            {activeTab === 'reviews' && <OwnerReviewsPanel key={clinic.id} clinic={clinic} canReply={access[clinic.id] === 'owner'} />}
             {activeTab === 'plan' && (
                 <ClinicPlanPanel
                     key={clinic.id}
@@ -417,5 +429,42 @@ function SignOutRow() {
                 {t('account.signOut')}
             </button>
         </p>
+    );
+}
+
+/**
+ * A clinic asked to list this doctor: answer here, not only in the Team tab.
+ * Only the listing's owner says yes to a clinic (0078); staff may decline. A
+ * failed answer says so, and the buttons wait while one is on its way.
+ */
+function ClinicLinkRequest({ link, isOwner, onDone }: { link: PendingClinicLink; isOwner: boolean; onDone: () => Promise<void> | void }) {
+    const { t } = useTranslation();
+    const toast = useToast();
+    const [busy, setBusy] = useState(false);
+    const answer = async (accept: boolean) => {
+        setBusy(true);
+        const res = await updatePractitionerLink(link.clinic_id, link.practitioner_id, { accept });
+        if (res.error) {
+            toast(t(`team.err.${res.error}`, { defaultValue: t('team.err.unknown') }), 'error');
+            setBusy(false);
+            return;
+        }
+        await onDone();
+        setBusy(false);
+    };
+    return (
+        <div className="acct-banner acct-row" role="status">
+            <span style={{ flex: '1 1 240px' }}>{t('team.pendingBanner', { clinic: link.clinic_name, city: link.clinic_city ?? '' })}</span>
+            {isOwner ? (
+                <button type="button" className="acct-btn acct-btn--sm" disabled={busy} onClick={() => void answer(true)}>
+                    {t('team.accept')}
+                </button>
+            ) : (
+                <span className="acct-hint">{t('team.ownerAccepts')}</span>
+            )}
+            <button type="button" className="acct-link" disabled={busy} onClick={() => void answer(false)}>
+                {t('team.decline')}
+            </button>
+        </div>
     );
 }

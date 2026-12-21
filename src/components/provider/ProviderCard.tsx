@@ -10,7 +10,7 @@ import { noReviewsYet, unratedLabel } from '../../utils/unratedLabel';
 import { formatPrice } from '../../utils/currency';
 import {
     IconStar, IconMapPin, IconChevronRight, IconPromoted,
-    IconVerified, SpecialtyIcon, CountryIcon,
+    IconVerified, IconLicence, SpecialtyIcon, CountryIcon,
 } from '../icons/Icons';
 import { placeLabel } from '../../utils/place';
 import { isPlainClick } from '../../utils/linkClick';
@@ -197,13 +197,11 @@ export function ProviderCard({
                             </Badge>
                         )}
                         {/*
-                          Two different claims, and they used to be one badge.
-                          "Verified" is what a paid listing buys; `licensed` is a
-                          professional licence number we scraped off the source
-                          profile. The second was driving the gold badge for 1,720
-                          of 4,067 providers, which made the badge the directory's
-                          default state and gave away the only visible thing a plan
-                          was selling. Same fact, honest label, quieter styling.
+                          Two different claims, so two labels and two icons.
+                          "Verified" means a person checked the licence at the
+                          official registry (ADR 0005, migration 0086). `licensed`
+                          only means a licence number is printed on the source
+                          profile, and nobody has checked it.
                         */}
                         {provider.verified ? (
                             <Badge bg="var(--gold-dim)" fg="var(--gold)">
@@ -211,7 +209,7 @@ export function ProviderCard({
                             </Badge>
                         ) : provider.licensed ? (
                             <Badge bg="var(--surface)" fg="var(--gray-400)">
-                                <IconVerified size={11} weight={2} /> {t('drawer.licensed')}
+                                <IconLicence size={11} weight={2} /> {t('drawer.licensed')}
                             </Badge>
                         ) : null}
                         <Badge bg={accentSoft} fg={accent}>

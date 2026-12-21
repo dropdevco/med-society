@@ -6,6 +6,8 @@ import { Logo } from '../brand/Logo';
 import { IconSun, IconMoon, IconLanguage, IconMenu, IconClose } from '../icons/Icons';
 import { useSession } from '../../hooks/useSession';
 import { RECORDS_ON, TRIPS_ON } from '../../utils/trips';
+import { REVIEWS_ON } from '../../lib/reviews';
+import { MESSAGING_DEMO, MESSAGING_ON, useUnreadCount } from '../../lib/messaging';
 import { useIsClinician } from '../../hooks/useIsClinician';
 import { FORUMS_LISTED, FORUM_PATH } from '../../lib/forumRoutes';
 import { nextMenuFocus } from '../../utils/menuFocus';
@@ -33,6 +35,13 @@ export function Navbar() {
     }, [theme]);
 
     const isSpanish = i18n.language.startsWith('es');
+
+    // Conversations with something unread, on the menu button (the Messages link is inside
+    // the menu) and beside the link itself. A number only: nothing about who or what.
+    const showMessages = MESSAGING_ON && Boolean(session || MESSAGING_DEMO);
+    const unread = useUnreadCount(showMessages);
+    const unreadLabel = unread > 0 ? t('messaging.unreadMenu', { count: unread }) : '';
+    const unreadText = unread > 99 ? '99+' : String(unread);
 
     // The menu, at every width: the bar keeps the logo, language and (from
     // 700px up) "List your clinic"; everything else lives here, theme included.
@@ -202,10 +211,11 @@ export function Navbar() {
                     onClick={() => setMenuOpen((o) => !o)}
                     aria-expanded={menuOpen}
                     aria-controls="ms-site-menu"
-                    aria-label={menuOpen ? t('nav.closeMenu') : t('nav.openMenu')}
+                    aria-label={menuOpen ? t('nav.closeMenu') : unreadLabel ? `${t('nav.openMenu')} (${unreadLabel})` : t('nav.openMenu')}
                     title={menuOpen ? t('nav.closeMenu') : t('nav.openMenu')}
                 >
                     {menuOpen ? <IconClose size={20} weight={1.9} /> : <IconMenu size={20} weight={1.9} />}
+                    {!menuOpen && unread > 0 && <span className="ms-nav-unread" aria-hidden="true">{unreadText}</span>}
                 </button>
             </div>
 
@@ -225,6 +235,12 @@ export function Navbar() {
                                 {l.label}
                             </Link>
                         ))}
+                        {showMessages && (
+                            <Link to="/messages" className="ms-menu-link press" aria-current={pathname.startsWith('/messages') ? 'page' : undefined}>
+                                {t('messaging.title')}
+                                {unread > 0 && <span className="ms-menu-unread" aria-label={unreadLabel}>{unreadText}</span>}
+                            </Link>
+                        )}
                         {TRIPS_ON && session ? (
                             <Link to="/trips" className="ms-menu-link press" aria-current={pathname.startsWith('/trips') ? 'page' : undefined}>
                                 {t('mytrips.title')}
@@ -232,6 +248,11 @@ export function Navbar() {
                         ) : RECORDS_ON && session && (
                             <Link to="/reservations" className="ms-menu-link press" aria-current={pathname === '/reservations' ? 'page' : undefined}>
                                 {t('ticket.mine')}
+                            </Link>
+                        )}
+                        {REVIEWS_ON && session && (
+                            <Link to="/my-reviews" className="ms-menu-link press" aria-current={pathname === '/my-reviews' ? 'page' : undefined}>
+                                {t('patientReviews.my.menu')}
                             </Link>
                         )}
                         <Link

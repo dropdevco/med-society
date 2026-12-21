@@ -62,6 +62,8 @@ export function compareAnswers(expected: Answer, actual: Answer): Difference[] {
     same('facets.language', expected.facets.language, actual.facets.language, out);
     same('facets.org', expected.facets.org, actual.facets.org, out);
     same('facets.verified', expected.facets.verified, actual.facets.verified, out);
+    // Only a server with CLINIC_FILTER on counts clinics; one with it off leaves the count out.
+    if (actual.facets.clinics !== undefined) same('facets.clinics', expected.facets.clinics, actual.facets.clinics, out);
     same('facets.withPricing', expected.facets.withPricing, actual.facets.withPricing, out);
     return out;
 }

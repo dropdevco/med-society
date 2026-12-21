@@ -392,7 +392,8 @@ function AddSpecialist({ clinic, linkedIds, onDone, onCancel }: {
     const { t } = useTranslation();
     const toast = useToast();
     const [name, setName] = useState('');
-    const [results, setResults] = useState<{ q: string; list: DirectoryMatch[] } | null>(null);
+    const [results, setResults] = useState<{ q: string; list: DirectoryMatch[] | null } | null>(null);
+    const [retry, setRetry] = useState(0);
     const [specialty, setSpecialty] = useState<string>(clinic.specialty[0] ?? 'general');
     const [busy, setBusy] = useState(false);
 
@@ -402,13 +403,14 @@ function AddSpecialist({ clinic, linkedIds, onDone, onCancel }: {
         let cancelled = false;
         const id = window.setTimeout(() => {
             void searchDirectory(q, clinic.city).then((list) => {
-                if (!cancelled) setResults({ q, list: list.filter((m) => m.id !== clinic.id) });
+                if (!cancelled) setResults({ q, list: list && list.filter((m) => m.id !== clinic.id) });
             });
         }, 350);
         return () => { cancelled = true; window.clearTimeout(id); };
-    }, [q, clinic.city, clinic.id]);
+    }, [q, clinic.city, clinic.id, retry]);
 
     const matches = results && results.q === q ? results.list : null;
+    const searchFailed = !!results && results.q === q && results.list === null;
 
     const link = async (m: DirectoryMatch) => {
         setBusy(true);
@@ -468,6 +470,13 @@ function AddSpecialist({ clinic, linkedIds, onDone, onCancel }: {
                         );
                     })}
                 </ul>
+            )}
+
+            {searchFailed && q.length >= 3 && (
+                <p className="acct-msg acct-msg--error acct-msg--block" role="alert">
+                    {t('team.searchFailed')}{' '}
+                    <button type="button" className="acct-link" onClick={() => setRetry((n) => n + 1)}>{t('account.tryAgain')}</button>
+                </p>
             )}
 
             {matches && q.length >= 3 && (
@@ -572,6 +581,9 @@ function ClinicsCard({ listing, data, onChanged }: {
 }) {
     const { t } = useTranslation();
     const toast = useToast();
+    // Saying yes to a clinic, and letting it edit the profile, are the listing owner's (0078):
+    // staff can decline, or untick, but not give a clinic this listing.
+    const isOwner = data.my_role === 'owner';
 
     const act = async (fn: () => Promise<{ error: string | null }>, ok: string) => {
         const { error } = await fn();
@@ -596,10 +608,14 @@ function ClinicsCard({ listing, data, onChanged }: {
                         </div>
                         {c.link_status === 'pending' ? (
                             <>
-                                <button type="button" className="acct-btn acct-btn--sm"
-                                    onClick={() => void act(() => updatePractitionerLink(c.id, listing.id, { accept: true }), t('team.joined'))}>
-                                    {t('team.accept')}
-                                </button>
+                                {isOwner ? (
+                                    <button type="button" className="acct-btn acct-btn--sm"
+                                        onClick={() => void act(() => updatePractitionerLink(c.id, listing.id, { accept: true }), t('team.joined'))}>
+                                        {t('team.accept')}
+                                    </button>
+                                ) : (
+                                    <span className="acct-hint">{t('team.ownerAccepts')}</span>
+                                )}
                                 <button type="button" className="acct-link"
                                     onClick={() => void act(() => updatePractitionerLink(c.id, listing.id, { accept: false }), t('team.declined'))}>
                                     {t('team.decline')}
@@ -607,8 +623,10 @@ function ClinicsCard({ listing, data, onChanged }: {
                             </>
                         ) : (
                             <>
-                                <label className="acct-confirm" style={{ cursor: 'pointer' }}>
+                                <label className="acct-confirm" style={{ cursor: isOwner || c.managed ? 'pointer' : 'default' }}
+                                    title={isOwner || c.managed ? undefined : t('team.ownerLetsEdit')}>
                                     <input type="checkbox" checked={c.managed} style={{ width: 'auto' }}
+                                        disabled={!isOwner && !c.managed}
                                         onChange={(e) => void act(
                                             () => updatePractitionerLink(c.id, listing.id, { managed: e.target.checked }),
                                             t('team.managedSaved'))} />

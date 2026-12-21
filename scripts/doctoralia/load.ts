@@ -577,8 +577,10 @@ async function promote() {
       // the provider stated it on Doctoralia, not to us.
       languages: languageCodes(p.languages),
       promoted: false,
-      verified: p.cedulas.length > 0,
-      licensed: p.cedulas.length > 0, // same rule as migration 0002
+      // Never from a printed number: Verified means a person checked the licence
+      // at the official registry (docs/adr/0005-meaning-of-verified.md).
+      verified: false,
+      licensed: p.cedulas.length > 0, // "Licence published": on the profile, not checked
       postalCode: primaryAddress(p)?.postalCode ?? null,
       insurances: p.insurances,
       services,

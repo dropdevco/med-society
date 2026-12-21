@@ -15,6 +15,9 @@ import { AuthShell, Field } from '../components/account/AuthShell';
 import { authButton } from '../components/account/authStyles';
 import { IconArrowRight, IconCheck } from '../components/icons/Icons';
 
+/** Must match CLAIM_DOC_READ on the server: when an AI reads the documents, the form says so (ADR 0024, docs/claim-verification.md). */
+const DOC_READ_ON = import.meta.env.VITE_CLAIM_DOC_READ === 'on';
+
 const ROLES: ClaimRole[] = ['doctor', 'owner', 'manager'];
 const REJECT_COOLDOWN_DAYS = 30;
 const SECOND_DOC_ERROR: Partial<Record<DocKind, ClaimError>> = {
@@ -310,7 +313,7 @@ export function ClaimPage() {
                                     />
                                 </Field>
                             ))}
-                            <p style={{ fontSize: '0.78rem', color: 'var(--gray-500)', lineHeight: 1.5 }}>{t('account.claimDocsPrivacy')}</p>
+                            <p style={{ fontSize: '0.78rem', color: 'var(--gray-500)', lineHeight: 1.5 }}>{t(DOC_READ_ON ? 'account.claimDocsPrivacyAi' : 'account.claimDocsPrivacy')}</p>
                         </section>
 
                         <section className="ms-claim-section">

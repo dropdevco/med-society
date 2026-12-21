@@ -5,6 +5,8 @@ import type { Provider, Specialty } from '../../types/provider';
 import type { TeamDoctor } from '../../hooks/useProviderTeam';
 import type { FocusArea } from '../../utils/clinicFocus';
 import { hueOf, portraitUrlSized } from '../../utils/images';
+import { clinicTreatments } from '../../utils/clinicTreatments';
+import { useTeamServices } from '../../hooks/useTeamServices';
 import { CardBadges } from './OrgBadges';
 import { IconStar, SpecialtyIcon } from '../icons/Icons';
 
@@ -15,14 +17,16 @@ import { IconStar, SpecialtyIcon } from '../icons/Icons';
  * with a "which doctor" choice, what its doctors offer, and the photos,
  * insurance and reviews every profile has.
  */
-export function ClinicMain({ provider, doctors, focus, loading, children }: {
+export function ClinicMain({ provider, doctors, focus, loading, claimable, children }: {
     provider: Provider;
     doctors: TeamDoctor[];
     focus: FocusArea[];
     loading: boolean;
+    /** Whether the page invites a claim: nobody runs this listing yet (claimLink.ts). */
+    claimable: boolean;
     children: { photos: ReactNode; insurance: ReactNode; inquiry: ReactNode; reviews: ReactNode };
 }) {
-    const { t } = useTranslation();
+    const { t, i18n } = useTranslation();
     const [only, setOnly] = useState<Specialty | null>(null);
     const label = (s: string) => t(`specialties.${s}`, { defaultValue: s });
 
@@ -42,12 +46,16 @@ export function ClinicMain({ provider, doctors, focus, loading, children }: {
         return [...by].sort((a, b) => b[1].length - a[1].length).map(([key, list]) => ({ key, list }));
     }, [only, doctors.length, shown]);
 
-    // What the doctors here offer, most common first; the clinic's own services stay in the sidebar.
-    const treatments = useMemo(() => {
-        const n = new Map<string, number>();
-        for (const d of doctors) for (const s of new Set(d.serviceNames)) n.set(s, (n.get(s) ?? 0) + 1);
-        return [...n].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([s]) => s);
-    }, [doctors]);
+    // What the doctors here offer, most common first, each named once in the visitor's
+    // language; the clinic's own services stay in the sidebar. Hidden while the doctors'
+    // services load and if that fails, rather than falling back to `serviceNames`, which
+    // lists every service in Spanish and English both.
+    const { services: teamServices } = useTeamServices(doctors.map((d) => d.id));
+    const lang = i18n.language;
+    const treatments = useMemo(
+        () => teamServices ? clinicTreatments(doctors.map((d) => ({ services: teamServices.get(d.id) })), lang) : [],
+        [doctors, teamServices, lang],
+    );
     const [allTreatments, setAllTreatments] = useState(false);
 
     return (
@@ -89,7 +97,7 @@ export function ClinicMain({ provider, doctors, focus, loading, children }: {
                 ) : doctors.length === 0 ? (
                     <div className="ms-clinic-empty">
                         <p>{t('clinicPage.noDoctors')}</p>
-                        {provider.tier === 'basic' && (
+                        {claimable && (
                             <Link to={`/claim/${provider.id}`}>{t('clinicPage.claimToAdd')}</Link>
                         )}
                     </div>

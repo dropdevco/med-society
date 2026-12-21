@@ -3,8 +3,8 @@ import { useTranslation } from 'react-i18next';
 import type { Provider } from '../../types/provider';
 import { formatPrice } from '../../utils/currency';
 import { ServiceList } from './ServiceList';
-import { contactLocation, websiteHref } from '../../utils/contactLocation';
-import { IconMapPin, IconPhone, IconGlobe } from '../icons/Icons';
+import { addressLines, contactLocation, websiteHref } from '../../utils/contactLocation';
+import { IconMapPin, IconPhone, IconGlobe, IconMail } from '../icons/Icons';
 import { SOCIAL_ICONS, SOCIAL_ORDER } from '../icons/socialMap';
 
 /** The map is the heaviest thing on a provider profile — never pay for it before it scrolls into view. */
@@ -22,6 +22,7 @@ export function ContactCard({ provider }: { provider: Provider }) {
     // and directions search for the place instead (see utils/contactLocation).
     const { pin, directionsUrl } = contactLocation(provider);
     const website = websiteHref(provider.website);
+    const address = addressLines(provider);
 
     return (
         <div
@@ -40,17 +41,21 @@ export function ContactCard({ provider }: { provider: Provider }) {
                 {t('providerPage.contact')}
             </h2>
 
-            <DetailRow icon={<IconMapPin size={17} />} text={provider.address} />
-            {provider.postalCode && (
+            {/* The street when we hold one, with the city and postal code under it;
+                otherwise the city line takes the pin row (see addressLines). */}
+            {(address.street ?? address.place) && (
+                <DetailRow icon={<IconMapPin size={17} />} text={(address.street ?? address.place)!} />
+            )}
+            {address.street && address.place && (
                 <p style={{ fontSize: '0.82rem', color: 'var(--gray-500)', marginTop: '-0.5rem', marginLeft: '1.55rem' }}>
-                    {provider.city}, {provider.country} · {provider.postalCode}
+                    {address.place}
                 </p>
             )}
             {provider.phone && (
                 <DetailRow icon={<IconPhone size={17} />} text={provider.phone} href={`tel:${provider.phone}`} />
             )}
             {provider.email && (
-                <DetailRow icon={<IconGlobe size={17} />} text={provider.email} href={`mailto:${provider.email}`} />
+                <DetailRow icon={<IconMail size={17} />} text={provider.email} href={`mailto:${provider.email}`} />
             )}
 
             {provider.phone && (

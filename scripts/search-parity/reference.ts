@@ -96,6 +96,7 @@ export function answer(prep: Prepared, c: Case): Answer {
             language: sortedCounts(facets.language),
             org: sortedCounts(facets.org),
             verified: facets.verified,
+            clinics: facets.clinics,
             withPricing: facets.withPricing,
         },
     };

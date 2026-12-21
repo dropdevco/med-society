@@ -1,15 +1,20 @@
 import { useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import type { ReviewItem } from '../../types/review';
-import { IconStar, IconChevronLeft, IconChevronRight } from '../icons/Icons';
+import type { ReviewSummary } from '../../lib/reviews';
+import { IconStar, IconChevronLeft, IconChevronRight, IconCheck } from '../icons/Icons';
 import { GOOGLE_ATTRIBUTION_TEXT, GOOGLE_MAPS_MARK, attributionLang, googleAuthorUrl, hasGoogleReview } from '../../utils/googleAttribution';
+import '../reviews/patientReviews.css';
 
 interface ReviewCarouselProps {
     reviews: ReviewItem[];
     loading: boolean;
+    /** Set only when patient reviews are on: adds our average, the Write a review button and the invitation. */
+    patient?: { providerId: string; summary: ReviewSummary | null };
 }
 
-export function ReviewCarousel({ reviews, loading }: ReviewCarouselProps) {
+export function ReviewCarousel({ reviews, loading, patient }: ReviewCarouselProps) {
     const { t, i18n } = useTranslation();
     const lang = attributionLang(i18n.language);
     const scrollRef = useRef<HTMLDivElement>(null);
@@ -51,7 +56,7 @@ export function ReviewCarousel({ reviews, loading }: ReviewCarouselProps) {
         );
     }
 
-    if (reviews.length === 0) return null;
+    if (reviews.length === 0 && !patient) return null;
 
     return (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
@@ -66,12 +71,15 @@ export function ReviewCarousel({ reviews, loading }: ReviewCarouselProps) {
                 )}
             </div>
 
+            {patient && <PatientBar patient={patient} empty={reviews.length === 0} />}
+
             {hasGoogleReview(reviews) && (
                 <p data-google-note style={{ fontSize: '0.75rem', color: 'var(--gray-500)', margin: '-0.35rem 0 0' }}>
                     {GOOGLE_ATTRIBUTION_TEXT[lang].note}
                 </p>
             )}
 
+            {reviews.length > 0 && (
             <div
                 ref={scrollRef}
                 onScroll={updateScrollButtons}
@@ -91,6 +99,29 @@ export function ReviewCarousel({ reviews, loading }: ReviewCarouselProps) {
                     <ReviewCard key={idx} review={review} lang={lang} />
                 ))}
             </div>
+            )}
+        </div>
+    );
+}
+
+/** Our average and count, the button that opens the write page, and the invitation when there is nothing to read. */
+function PatientBar({ patient, empty }: { patient: NonNullable<ReviewCarouselProps['patient']>; empty: boolean }) {
+    const { t } = useTranslation();
+    const count = patient.summary?.review_count ?? 0;
+    const average = patient.summary?.average;
+    return (
+        <div className="rv-bar">
+            {count > 0 && average != null && (
+                <p className="rv-bar-line">
+                    <IconStar size={16} filled style={{ color: 'var(--star)' }} />
+                    <strong>{average.toFixed(1)}</strong>
+                    <span>{t('patientReviews.profile.fromPatients', { count })}</span>
+                </p>
+            )}
+            {empty && <p className="rv-bar-invite">{t('patientReviews.profile.invite')}</p>}
+            <Link to={`/providers/${patient.providerId}/review`} className="rv-write press">
+                {t('patientReviews.profile.write')}
+            </Link>
         </div>
     );
 }
@@ -116,7 +147,7 @@ function SectionHeading({ children }: { children: React.ReactNode }) {
 function ReviewCard({ review, lang }: { review: ReviewItem; lang: 'en' | 'es' }) {
     const { t } = useTranslation();
     const [expanded, setExpanded] = useState(false);
-    const isLong = review.text.length > 120;
+    const isLong = review.text.length > 120 || (review.reply?.text.length ?? 0) > 90;
     const authorUrl = googleAuthorUrl(review);
 
     return (
@@ -225,6 +256,23 @@ function ReviewCard({ review, lang }: { review: ReviewItem; lang: 'en' | 'es' })
             >
                 {review.text || t('drawer.noWrittenReview')}
             </p>
+
+            {(review.visit_confirmed || review.visit_label) && (
+                <div className="rv-meta">
+                    {review.visit_confirmed && (
+                        <span className="rv-chip"><IconCheck size={12} weight={2.4} />{t('patientReviews.profile.visitConfirmed')}</span>
+                    )}
+                    {review.visit_label && <span>{t('patientReviews.profile.visitedIn', { month: review.visit_label })}</span>}
+                </div>
+            )}
+
+            {review.reply && (
+                <div className="rv-reply">
+                    <span className="rv-reply-h">{t('patientReviews.profile.reply')}{review.reply.relative_time_description ? ` · ${review.reply.relative_time_description}` : ''}</span>
+                    {review.reply.outdated && <span className="rv-reply-note">{t('patientReviews.profile.replyOutdated')}</span>}
+                    <p style={{ WebkitLineClamp: expanded ? 999 : 2 }}>{review.reply.text}</p>
+                </div>
+            )}
 
             {review.translated && (
                 <span style={{ fontSize: '0.72rem', color: 'var(--gray-500)', fontStyle: 'italic' }}>
