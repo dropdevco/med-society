@@ -19,7 +19,7 @@ import { isRecoveryCenter, parseFeed, validationUrl, type RepssabiRecord } from 
 import { lookupsFrom, planLookups, surnameQuery, toEntry, type ConacemRecord } from './adapters/conacem';
 import { parseDirectory } from './adapters/hospital-angeles';
 import { dmyToIso, parseDetail, parseList } from './adapters/padron-salud-bc';
-import { doctorUrl, parseCard } from './adapters/starmedica';
+import { doctorUrl, MAX_PAGES, pageForm, parsePage } from './adapters/starmedica';
 import { entryRow } from './lib/load';
 import { parseDirectory as parseGha, readTerm, sealOf } from './adapters/gha';
 import { appScriptUrl, discoverConfig, isChallenge, jci, searchBody, toEntry as jciToEntry } from './adapters/jci';
@@ -91,17 +91,26 @@ check('merge keeps both hospitals', merged[0].sites.map((s) => s.name).join('|')
 check('merge does not mutate its input', rows[0].sites.length === 1);
 
 // ── Star Médica card parser ─────────────────────────────────────────────────
-const smText = ['Ana Prueba Uno', 'Pediatría/Alergia e Inmunología Clínica', 'Star Médica Ciudad Juárez', 'Consultorio 929', '',
-    'Tel.656 000 0000', '', 'Ubicación', 'Star Médica Ciudad Juárez', 'México', 'Formación', '◼︎ Ced. Prof. 1234567 // 76543210 // 0033203', '◼︎ Pediatría'].join('\n');
-const sm = parseCard({ id: 'a8qXX00000001ABCAY-28', name: ' Ana  Prueba Uno ', specialty: 'Pediatría/Alergia e Inmunología Clínica', text: smText });
-check('Star Médica: Salesforce ID without the render suffix', sm?.externalId === 'a8qXX00000001ABCAY', sm?.externalId);
+// Made-up cards in the markup the site serves since December 2026 (admin-ajax "filtrar_medicos").
+const smCard = (name: string, training: string[], office = 'Consultorio 929', spec = 'Pediatría / Alergia e Inmunología Clínica') => `<div class="card-doctor">
+  <div class="left-content"><img src="medicos.svg" alt="logomedico"><div class="personal-info"><h3> ${name} </h3>
+    <div class="especialidades"><p> ${spec} </p></div><p>Star Médica Ciudad Juárez</p><p>${office}</p></div></div>
+  <div class="center-content"><b>Contacto</b><p>Tel. <a href="tel:+52656 000 0000">656 000 0000</a> Ext.2929</p></div>
+  <div class="right-content"><b>Formación</b>${training.map((t) => `<p><img src="cuadro.svg" alt="cuadro"> ${t} </p>`).join('')}</div></div>`;
+const smPage = parsePage(smCard('Ana  Prueba Uno', ['Ced. Prof. 1234567', 'Pediatría', 'Ced. Esp. 0033203'])
+    + smCard('Sin Cedula', ['Pediatría']) + '<div id="medicos-sentinel"></div>');
+const sm = smPage.entries[0];
+check('Star Médica: a doctor is known by the Ced. Prof. number', sm?.externalId === '1234567', sm?.externalId);
 check('Star Médica: name cleaned, no title printed', sm?.name === 'Ana Prueba Uno' && sm?.title === null, sm?.name);
-check('Star Médica: every cédula on the card, leading zeros kept', JSON.stringify(sm?.cedulas) === '["1234567","76543210","0033203"]', sm?.cedulas);
-check('Star Médica: phone digits are not mistaken for cédulas', !sm?.cedulas.some((c) => c.startsWith('656')));
+check('Star Médica: both cédulas kept, leading zeros kept, the phone is not one', JSON.stringify(sm?.cedulas) === '["1234567","0033203"]', sm?.cedulas);
 check('Star Médica: composite specialty split', JSON.stringify(sm?.specialties) === '["Pediatría","Alergia e Inmunología Clínica"]', sm?.specialties);
 check('Star Médica: office and hospital', sm?.sites[0]?.office === '929' && sm?.sites[0]?.name === 'Star Médica Ciudad Juárez', sm?.sites[0]);
-check('Star Médica: Juárez region, links to the card of that doctor', sm?.region === 'elpaso-juarez' && sm?.url === doctorUrl('a8qXX00000001ABCAY') && sm.url.endsWith('directorio-medico?doctorId=a8qXX00000001ABCAY'), sm?.url);
-check('Star Médica: card without an ID is skipped', parseCard({ id: '', name: 'X', specialty: '', text: '' }) === null);
+check('Star Médica: Juárez region, links to the directory filtered to that doctor', sm?.region === 'elpaso-juarez' && sm?.url === doctorUrl('Ana Prueba Uno')
+    && sm.url === 'https://starmedica.com/directorio-medico/?hospital=ciudad-juarez&nombre=Ana%20Prueba%20Uno', sm?.url);
+check('Star Médica: a card without a Ced. Prof. is skipped', smPage.entries.length === 1, smPage.entries.length);
+check('Star Médica: the sentinel means another page follows', smPage.more && !parsePage(smCard('Ana Prueba Uno', ['Ced. Prof. 1234567'])).more);
+check('Star Médica: the form asks for Ciudad Juárez, one page at a time', JSON.stringify(pageForm(2)) === JSON.stringify({ action: 'filtrar_medicos', hospital: 'ciudad-juarez', especialidad: '', subespecialidad: '', nombre: '', paged: '2' }) && MAX_PAGES >= 10);
+check('Star Médica: an empty page gives no entries', parsePage('').entries.length === 0 && !parsePage('').more);
 
 // ── CONACEM lookups ──────────────────────────────────────────────────────────
 check('CONACEM query: two surnames, accents dropped', surnameQuery('Dr. René Ricardo Prueba Núñez') === 'Prueba Nunez', surnameQuery('Dr. René Ricardo Prueba Núñez'));
