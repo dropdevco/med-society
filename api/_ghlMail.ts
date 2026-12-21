@@ -10,7 +10,10 @@
  * that contact's conversation. A patient's reply lands in the same GHL
  * conversation, which is where the team answers it.
  *
- * This is the ONLY way the site sends e-mail. Resend is not used anywhere.
+ * The site's own e-mail all goes through GoHighLevel; Resend is not used anywhere. Not all
+ * of it through this file: claim-notify.ts, team-invite.ts and booking-record.ts send through
+ * GHL themselves. Sign-up confirmations and password resets are
+ * sent by Supabase Auth, not by us.
  *
  * ── Env (server-only) ───────────────────────────────────────────────────────
  *   GHL_PIT_MEDSOCIETY       required. Scopes: contacts.write, conversations/message.write

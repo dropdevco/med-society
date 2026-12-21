@@ -59,3 +59,6 @@ messaging/api/dev-roles.json
 # Never committed (AGENTS.md): third-party logos and screenshots; private notes, such as security items not yet fixed
 docs/proposals/
 docs/research/
+
+# Vercel CLI link (vercel link)
+.vercel/
