@@ -5,6 +5,7 @@ import { importLibrary } from '@googlemaps/js-api-loader';
 // without it only because the map chunk happened to load first; nothing
 // guarantees that once these hooks are used outside the search page.
 import '../lib/googleMaps';
+import { PLACE_DETAILS_FIELDS, liveGoogleRating, type LiveGoogleRating } from '../utils/profileRating';
 
 export interface GoogleReview {
     author_name: string;
@@ -35,7 +36,25 @@ export interface GoogleReview {
  * placeId alone would have served an English visitor whatever language the
  * first visitor of the session happened to open that clinic in.
  */
-const reviewCache = new Map<string, GoogleReview[]>();
+interface CachedPlace {
+    reviews: GoogleReview[];
+    /** See `rating` in the hook's return: undefined = Google did not answer. */
+    rating: LiveGoogleRating | null | undefined;
+}
+/**
+ * Google's rating answer and the place it is for. A rating for another place,
+ * or none yet for this one, means this place is still waiting (`ratingPending`).
+ */
+interface RatingAnswer {
+    placeId: string | undefined;
+    rating: LiveGoogleRating | null | undefined;
+}
+/** Any cached answer for the place: the rating does not depend on language. */
+function cachedRating(placeId: string, lang: string): RatingAnswer | undefined {
+    const hit = reviewCache.get(cacheKey(placeId, lang)) ?? reviewCache.get(cacheKey(placeId, lang === 'es' ? 'en' : 'es'));
+    return hit ? { placeId, rating: hit.rating } : undefined;
+}
+const reviewCache = new Map<string, CachedPlace>();
 const cacheKey = (placeId: string, lang: string) => `${placeId}:${lang}`;
 
 /**
@@ -44,6 +63,13 @@ const cacheKey = (placeId: string, lang: string) => `${placeId}:${lang}`;
  * Automatically loads the Places library if not yet available.
  * Never invents reviews: with no place id, an API error, or no reviews on
  * Google, it returns an empty list and the page simply shows no review section.
+ *
+ * The same call also brings the place's live `rating` and `user_ratings_total`
+ * (see utils/profileRating.ts): `null` when Google answered with no rating,
+ * `undefined` when it gave no answer (no place id, error, quota). While the
+ * call is still out, `ratingPending` is true, so the profile can wait instead
+ * of showing anything else. Both are Atmosphere fields, like `reviews`, so
+ * asking for them adds no billable call.
  */
 export function useGoogleReviews(placeId?: string) {
     const { i18n } = useTranslation();
@@ -56,7 +82,10 @@ export function useGoogleReviews(placeId?: string) {
     // language it was already viewed in — paints its reviews immediately,
     // with no loading flash.
     const [reviews, setReviews] = useState<GoogleReview[]>(
-        () => (placeId && reviewCache.get(cacheKey(placeId, lang))) || [],
+        () => (placeId && reviewCache.get(cacheKey(placeId, lang))?.reviews) || [],
+    );
+    const [ratingAnswer, setRatingAnswer] = useState<RatingAnswer>(
+        () => (placeId && cachedRating(placeId, lang)) || { placeId: undefined, rating: undefined },
     );
     const [loading, setLoading] = useState(false);
     const [status, setStatus] = useState<string>('');
@@ -64,6 +93,7 @@ export function useGoogleReviews(placeId?: string) {
     useEffect(() => {
         if (!placeId) {
             setReviews([]);
+            setRatingAnswer({ placeId: undefined, rating: undefined });
             setStatus('no-place-id');
             return;
         }
@@ -71,7 +101,8 @@ export function useGoogleReviews(placeId?: string) {
         const key = cacheKey(placeId, lang);
         const cached = reviewCache.get(key);
         if (cached) {
-            setReviews(cached);
+            setReviews(cached.reviews);
+            setRatingAnswer({ placeId, rating: cached.rating });
             setStatus('cache');
             setLoading(false);
             return;
@@ -80,6 +111,11 @@ export function useGoogleReviews(placeId?: string) {
         let cancelled = false;
         setLoading(true);
         setStatus('loading');
+        // The rating does not depend on language, so one fetched in the other
+        // language this session is still good while this one loads. Without
+        // one, the answer held is for another place, so this one is pending.
+        const other = cachedRating(placeId, lang);
+        if (other) setRatingAnswer(other);
 
         async function fetchReviews() {
             try {
@@ -94,7 +130,7 @@ export function useGoogleReviews(placeId?: string) {
                 service.getDetails(
                     {
                         placeId: placeId!,
-                        fields: ['reviews'],
+                        fields: PLACE_DETAILS_FIELDS,
                         // The Details API machine-translates review text (and
                         // localises relative_time_description) to whatever
                         // language is requested here — this is the actual fix
@@ -108,6 +144,13 @@ export function useGoogleReviews(placeId?: string) {
 
                         console.log(`[useGoogleReviews] placeId=${placeId} lang=${lang} status=${apiStatus} reviews=${place?.reviews?.length ?? 0}`);
                         setStatus(apiStatus);
+
+                        const ok = apiStatus === google.maps.places.PlacesServiceStatus.OK;
+                        // Google answered: its rating, or null for none. Any
+                        // other status (quota, denied, not found) is no answer,
+                        // and a Google listing then shows no rating at all.
+                        const live = ok ? liveGoogleRating(place) : undefined;
+                        setRatingAnswer({ placeId, rating: live });
 
                         if (
                             apiStatus === google.maps.places.PlacesServiceStatus.OK &&
@@ -129,7 +172,7 @@ export function useGoogleReviews(placeId?: string) {
                                     source: 'google' as const,
                                     author_url: r.author_url || undefined,
                                 }));
-                            reviewCache.set(key, good);
+                            reviewCache.set(key, { reviews: good, rating: live });
                             setReviews(good);
                         } else {
                             // No reviews (or API limits / billing blocks): show none rather than invent any
@@ -137,7 +180,7 @@ export function useGoogleReviews(placeId?: string) {
                             // Cache the fallback as well: asking again this
                             // session cannot produce reviews that do not exist,
                             // and each attempt is a billable Places call.
-                            reviewCache.set(key, []);
+                            reviewCache.set(key, { reviews: [], rating: live });
                             setReviews([]);
                         }
                         setLoading(false);
@@ -148,6 +191,7 @@ export function useGoogleReviews(placeId?: string) {
                 if (!cancelled) {
                     // SDK could not load or key is invalid: show no reviews
                     setReviews([]);
+                    setRatingAnswer({ placeId, rating: undefined });
                     setStatus('error-fallback');
                     setLoading(false);
                 }
@@ -159,5 +203,8 @@ export function useGoogleReviews(placeId?: string) {
         return () => { cancelled = true; };
     }, [placeId, lang]);
 
-    return { reviews, loading, status };
+    // An answer held for another place is not this place's.
+    const rating = placeId && ratingAnswer.placeId === placeId ? ratingAnswer.rating : undefined;
+    const ratingPending = Boolean(placeId) && ratingAnswer.placeId !== placeId;
+    return { reviews, rating, ratingPending, loading, status };
 }

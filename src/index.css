@@ -107,6 +107,7 @@
   /* ── Fills & lines ── */
   --surface: #f6f6f5;
   --surface-hover: #eeeeec;
+  --gmaps-mark: #5e5e5e;    /* Google's colour for the "Google Maps" text mark, about 6:1 on --surface */
   --border: #d6d6d3;        /* HAIRLINE — stacked content only     */
   --border-strong: #8b8f96; /* CONTROLS — 3.25:1, meets 1.4.11     */
 
@@ -198,6 +199,7 @@
 
   --surface: #1a1c20;
   --surface-hover: #212429;
+  --gmaps-mark: #ffffff;    /* Google allows white on dark */
   --border: #26272b;        /* HAIRLINE */
   --border-strong: #62666f; /* CONTROLS — 3.23:1 on --navy */
 
