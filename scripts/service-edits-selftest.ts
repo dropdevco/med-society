@@ -16,7 +16,7 @@ import { initReactI18next } from 'react-i18next';
 import en from '../src/i18n/locales/en.json';
 import es from '../src/i18n/locales/es.json';
 import {
-    MAX_SERVICES, draftsOf, parsePrice, priceFromOf, sameServices, servicesPatch, tidyServices, type ServiceDraft,
+    MAX_SERVICES, draftsOf, parsePrice, priceFromOf, sameServices, serviceLimit, servicesPatch, tidyServices, type ServiceDraft,
 } from '../src/utils/serviceEdits';
 import { importable, priceFromOf as importPriceFromOf } from './doctoralia/backfill-services';
 
@@ -61,6 +61,13 @@ check('price: empty is no price; decimals and words are not a price', parsePrice
     check('tidy: a free service (0) is kept but never becomes the From price', t.services.length === 1 && t.services[0].priceMxn === 0 && t.priceFromMxn === null, t);
 }
 check(`tidy: more than ${MAX_SERVICES} services is flagged`, tidyServices(Array.from({ length: MAX_SERVICES + 1 }, (_, i) => row(`S${i}`))).tooMany && !tidyServices(Array.from({ length: MAX_SERVICES }, (_, i) => row(`S${i}`))).tooMany);
+{
+    const long = draftsOf(Array.from({ length: 60 }, (_, i) => ({ name: `S${i}`, priceMxn: 500, priceText: '$500', isFrom: false })));
+    const edited = long.map((r, i) => (i === 0 ? { ...r, price: '900' } : r));
+    check('limit: a clinic with 60 imported services can correct one price', !tidyServices(edited, serviceLimit(long)).tooMany && servicesPatch(edited, long)?.services.length === 60);
+    check('limit: it cannot grow past the 60 it has', tidyServices([...edited, row('Nuevo')], serviceLimit(long)).tooMany);
+    check('limit: a short or empty list keeps the usual maximum', serviceLimit(long.slice(0, 3)) === MAX_SERVICES && serviceLimit([]) === MAX_SERVICES);
+}
 check('the import and the clinic use the same From rule', importPriceFromOf === priceFromOf && importPriceFromOf([{ priceMxn: 1 }, { priceMxn: 300 }]) === 300);
 
 // What ClinicProfileForm sends (servicesPatch is the call its submit makes).
@@ -92,10 +99,10 @@ for (const lng of ['en', 'es'] as const) {
     const tr = i18n.getFixedT(lng);
     const drafts = [row('Limpieza', '800'), row('', '20')];
     const errs = tidyServices(drafts).errors;
-    const editor = renderToStaticMarkup(createElement(ServicesEditor, { value: drafts, onChange: () => {}, errors: errs, showErrors: true }));
+    const editor = renderToStaticMarkup(createElement(ServicesEditor, { value: drafts, onChange: () => {}, errors: errs, showErrors: true, limit: 40 }));
     check(`${lng}: editor shows the rows, the add button and the row's error in this language`, editor.includes('value="Limpieza"') && editor.includes(tr('account.services.add'))
         && editor.includes(tr('account.services.err.name').replace(/'/g, '&#x27;')) && editor.includes(tr('account.services.price')), editor.slice(0, 300));
-    const hidden = renderToStaticMarkup(createElement(ServicesEditor, { value: drafts, onChange: () => {}, errors: errs, showErrors: false }));
+    const hidden = renderToStaticMarkup(createElement(ServicesEditor, { value: drafts, onChange: () => {}, errors: errs, showErrors: false, limit: 40 }));
     check(`${lng}: no error before the clinic tries to save`, !hidden.includes('acct-msg--error'));
     const { services } = tidyServices([row('Ortodoncia', '15000', true), row('Consulta', '')]);
     const profile = renderToStaticMarkup(createElement(ServiceList, { services, collapsible: false }));

@@ -10,7 +10,7 @@ import { ListingKindCard } from './ListingKindCard';
 import { SocialLinksEditor, type SocialDraft } from './SocialLinksEditor';
 import { ServicesEditor } from './ServicesEditor';
 import { useToast } from './toastContext';
-import { draftsOf, sameServices, servicesPatch, tidyServices, type ServiceDraft } from '../../utils/serviceEdits';
+import { draftsOf, sameServices, serviceLimit, servicesPatch, tidyServices, type ServiceDraft } from '../../utils/serviceEdits';
 
 /**
  * The listing, as the clinic can edit it.
@@ -114,7 +114,8 @@ export function ClinicProfileForm({ clinic, onSaved, onDirtyChange, canSetKind =
     const show = (key: string) => (touched.has(key) || attempted) && errors[key];
     const socialResults = SOCIAL_NETWORKS.map((n) => ({ n, res: normalizeSocial(n.key, draft.socials[n.key]) }));
     const socialsInvalid = socialResults.some((r) => r.res.error);
-    const tidy = tidyServices(draft.services);
+    const servicesLimit = serviceLimit(saved.services);
+    const tidy = tidyServices(draft.services, servicesLimit);
     // Only an edited list can block a save: an imported one (placeholder "$1" prices, 60 rows)
     // must not stop the clinic saving its phone number.
     const servicesInvalid = servicesChanged && (tidy.errors.some(Boolean) || tidy.tooMany);
@@ -336,6 +337,7 @@ export function ClinicProfileForm({ clinic, onSaved, onDirtyChange, canSetKind =
                     onChange={(v) => set('services', v)}
                     errors={tidy.errors}
                     showErrors={attempted && servicesChanged}
+                    limit={servicesLimit}
                 />
             </section>
 

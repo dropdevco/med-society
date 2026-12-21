@@ -19,6 +19,10 @@ export const MIN_CREDIBLE_PRICE_MXN = 50;
 export const MAX_SERVICES = 40;
 export const MAX_SERVICE_NAME = 120;
 
+/** How many services this listing may have: imported lists run past MAX_SERVICES, and a clinic must be able to
+ *  correct one price without deleting rows first. It may keep the number it has, not add to it. */
+export const serviceLimit = (saved: ServiceDraft[]): number => Math.max(MAX_SERVICES, saved.length);
+
 /** Cheapest credible price (MXN), or null when nothing credible is priced. */
 export function priceFromOf(services: { priceMxn?: number | null }[]): number | null {
     const credible = services
@@ -64,7 +68,7 @@ const priceText = (mxn: number, isFrom: boolean) => `${isFrom ? 'Desde ' : ''}$$
  * of pesos, 0 (free) or at least MIN_CREDIBLE_PRICE_MXN; "from" only with a
  * price. `errors[i]` matches `rows[i]`. `services` keeps the clinic's order.
  */
-export function tidyServices(rows: ServiceDraft[]): {
+export function tidyServices(rows: ServiceDraft[], limit = MAX_SERVICES): {
     services: ProviderService[];
     priceFromMxn: number | null;
     errors: (ServiceRowError | null)[];
@@ -88,7 +92,7 @@ export function tidyServices(rows: ServiceDraft[]): {
             ...(price !== null ? { priceMxn: price, priceText: priceText(price, isFrom), isFrom } : {}),
         });
     }
-    return { services, priceFromMxn: priceFromOf(services), errors, tooMany: services.length > MAX_SERVICES };
+    return { services, priceFromMxn: priceFromOf(services), errors, tooMany: services.length > limit };
 }
 
 /**
