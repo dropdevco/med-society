@@ -80,10 +80,14 @@ export interface PlanStatusRow {
     stripe?: boolean;
 }
 
-/** This listing's subscriptions, owners only (enforced in the database). */
-export async function fetchPlanStatus(providerId: string): Promise<PlanStatusRow[]> {
+/**
+ * This listing's subscriptions, owners only (enforced in the database). Null
+ * when the read failed: "no subscriptions" would offer a paying listing a
+ * second plan instead of "Manage plan".
+ */
+export async function fetchPlanStatus(providerId: string): Promise<PlanStatusRow[] | null> {
     if (!supabase) return [];
     const { data, error } = await supabase.rpc('my_plan_status', { p_provider: providerId });
-    if (error || !Array.isArray(data)) return [];
+    if (error || !Array.isArray(data)) return null;
     return data as PlanStatusRow[];
 }
