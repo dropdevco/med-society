@@ -6,6 +6,8 @@ import { Select } from '../form/Select';
 import { emailClinicAnswer } from '../../lib/inquiryAnswer';
 import { confirmDialog } from '../form/confirm';
 import { VISIT_FEEDBACK_ON, feedbackLink } from '../../utils/visitFeedback';
+import { canAskFeedback } from '../../utils/visitFeedbackAsk';
+import { emailFeedbackLink } from '../../lib/visitFeedbackAsk';
 
 /**
  * Patient questions and what happened next (migration 0072). The team records
@@ -93,6 +95,12 @@ function QueueItem({ r, late, now, onSaved }: { r: QueueRow; late: boolean; now:
         setBusy(true); setProblem('');
         try { setSentTo(await emailClinicAnswer(r.id)); } catch (e) { setProblem((e as Error).message); } finally { setBusy(false); }
     };
+    const [askedTo, setAskedTo] = useState('');
+    const askFeedback = async () => {
+        if (!await confirmDialog(`E-mail ${r.patient_name} the “How did your visit go?” link, in the language they wrote in? An e-mail cannot be taken back.`, { confirm: 'Send' })) return;
+        setBusy(true); setProblem('');
+        try { setAskedTo(await emailFeedbackLink(r.id)); } catch (e) { setProblem((e as Error).message); } finally { setBusy(false); }
+    };
     const visit = async (step: VisitStep, confirm?: string) => {
         if (confirm && !await confirmDialog(confirm, { confirm: 'Clear', danger: true })) return;
         setBusy(true);
@@ -148,6 +156,8 @@ function QueueItem({ r, late, now, onSaved }: { r: QueueRow; late: boolean; now:
                 </>}
                 <button type="button" className="adm-link" disabled={busy} onClick={() => void run(closed ? 'reopen' : 'closed')}>{closed ? 'Reopen' : 'Close'}</button>
                 {VISIT_FEEDBACK_ON && r.provider_id && <FeedbackLink providerId={r.provider_id} inquiryId={r.id} />}
+                {VISIT_FEEDBACK_ON && canAskFeedback(r, now) && <button type="button" className="adm-link" disabled={busy} onClick={() => void askFeedback()}>E-mail the feedback link</button>}
+                {askedTo && <span role="status">Feedback link sent to {askedTo}.</span>}
             </span>
             {problem && <p className="adm-err" role="alert">{problem}</p>}
         </div>
