@@ -17,6 +17,9 @@
  * the marketplace shows one row per provider, not one per consulting room.
  *
  * Only ever updates the two new columns — never inserts or deletes a row.
+ *
+ * Never touches a listing that has an owner (a row in provider_owners): its
+ * clinic edits its own services and prices in the dashboard, and that list wins.
  */
 import * as fs from 'fs';
 import { pathToFileURL } from 'url';
@@ -24,6 +27,7 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { PROFILES_FILE } from './config';
 import { parsePrice } from './load';
 import type { DoctoraliaProfile } from './types';
+import { priceFromOf } from '../../src/utils/serviceEdits';
 
 const commit = process.argv.includes('--commit');
 
@@ -149,15 +153,9 @@ export function servicesOf(profile: DoctoraliaProfile): ServiceRow[] {
  * entries: "Blanqueamiento dental · Desde $3", and one audiologist whose entire
  * menu is "$1".
  *
- * The directory's own distribution picks the number. Twenty providers publish a
- * cheapest price under $50 and exactly one more falls between $50 and $100,
- * against a $300 first decile — so $50 sits in a real gap, and no plausible
- * consultation fee is anywhere near it.
- */
-const MIN_CREDIBLE_PRICE_MXN = 50;
-
-/**
- * Cheapest credible price, or null when the provider publishes none.
+ * The directory's own distribution picks the number ($50 MXN, see
+ * MIN_CREDIBLE_PRICE_MXN in src/utils/serviceEdits.ts, which a clinic's own
+ * list follows too).
  *
  * Placeholder rows still live in `services`: the drawer prints "$1" or
  * "Servicio gratuito" verbatim beside the service that carries it, which is
@@ -165,11 +163,11 @@ const MIN_CREDIBLE_PRICE_MXN = 50;
  * feed the "From $X" badge or head up a lowest-price sort, where they would
  * read as this clinic being the cheapest in Juárez.
  */
-export function priceFromOf(services: ServiceRow[]): number | null {
-  const credible = services
-    .map((s) => s.priceMxn)
-    .filter((p): p is number => p != null && p >= MIN_CREDIBLE_PRICE_MXN);
-  return credible.length ? Math.min(...credible) : null;
+export { priceFromOf };
+
+/** The rows this backfill may write: never a listing someone owns. */
+export function importable<T extends { id: string }>(rows: T[], owned: Set<string>): T[] {
+  return rows.filter((r) => !owned.has(r.id));
 }
 
 interface Row {
@@ -198,6 +196,18 @@ async function run() {
     if (!data || data.length < 1000) break;
   }
 
+  // A listing with an owner keeps the list its clinic wrote (ClinicProfileForm).
+  const owned = new Set<string>();
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await db().from('provider_owners').select('provider_id').range(from, from + 999);
+    if (error) throw new Error(`could not read provider_owners (refusing to run without it): ${error.message}`);
+    for (const o of (data ?? []) as { provider_id: string }[]) owned.add(o.provider_id);
+    if (!data || data.length < 1000) break;
+  }
+  const before = providers.length;
+  providers.splice(0, providers.length, ...importable(providers, owned));
+  const skippedOwned = before - providers.length;
+
   const computed = providers.map((row) => {
     const profile = row.doctoraliaId ? profiles.get(row.doctoraliaId) : undefined;
     const services = profile ? servicesOf(profile) : [];
@@ -212,6 +222,7 @@ async function run() {
 
   console.log(`\n💲 Services & prices backfill${commit ? '' : ' (dry run)'}\n`);
   console.log(`  Doctoralia-sourced providers   ${providers.length}`);
+  console.log(`  skipped, has an owner          ${skippedOwned}`);
   console.log(`  no profile in profiles.jsonl   ${noProfile.length}`);
   console.log(`  with at least one service      ${withServices.length} (${pct(withServices.length)}%)`);
   console.log(`  with at least one price        ${withPrice.length} (${pct(withPrice.length)}%)`);

@@ -8,7 +8,9 @@ import { ClinicAvatarUploader } from './ClinicAvatarUploader';
 import { LanguagePicker } from './LanguagePicker';
 import { ListingKindCard } from './ListingKindCard';
 import { SocialLinksEditor, type SocialDraft } from './SocialLinksEditor';
+import { ServicesEditor } from './ServicesEditor';
 import { useToast } from './toastContext';
+import { draftsOf, sameServices, serviceLimit, servicesPatch, tidyServices, type ServiceDraft } from '../../utils/serviceEdits';
 
 /**
  * The listing, as the clinic can edit it.
@@ -29,6 +31,7 @@ interface Draft {
     description: string;
     languages: string[];
     socials: SocialDraft;
+    services: ServiceDraft[];
 }
 
 const DESCRIPTION_MAX = 1200;
@@ -46,11 +49,12 @@ function makeDraft(c: Provider): Draft {
         description: (c as Provider & { description?: string }).description ?? '',
         languages: [...(c.languages ?? [])],
         socials,
+        services: draftsOf(c.services),
     };
 }
 
-/** Order-insensitive for languages, so re-ticking the same set is not "dirty". */
-const snapshot = (d: Draft) => JSON.stringify({ ...d, languages: [...d.languages].sort() });
+/** Order-insensitive for languages, so re-ticking the same set is not "dirty". Services compare with sameServices. */
+const snapshot = (d: Draft) => JSON.stringify({ ...d, languages: [...d.languages].sort(), services: undefined });
 const sameLanguages = (a: string[], b: string[]) =>
     a.length === b.length && [...a].sort().every((v, i) => v === [...b].sort()[i]);
 
@@ -73,7 +77,8 @@ export function ClinicProfileForm({ clinic, onSaved, onDirtyChange, canSetKind =
     const [error, setError] = useState<string | null>(null);
     const [justSaved, setJustSaved] = useState(false);
 
-    const dirty = useMemo(() => snapshot(draft) !== snapshot(saved), [draft, saved]);
+    const servicesChanged = useMemo(() => !sameServices(draft.services, saved.services), [draft.services, saved.services]);
+    const dirty = useMemo(() => snapshot(draft) !== snapshot(saved) || servicesChanged, [draft, saved, servicesChanged]);
 
     useEffect(() => { onDirtyChange?.(dirty); }, [dirty, onDirtyChange]);
     useEffect(() => () => onDirtyChange?.(false), [onDirtyChange]);
@@ -109,7 +114,12 @@ export function ClinicProfileForm({ clinic, onSaved, onDirtyChange, canSetKind =
     const show = (key: string) => (touched.has(key) || attempted) && errors[key];
     const socialResults = SOCIAL_NETWORKS.map((n) => ({ n, res: normalizeSocial(n.key, draft.socials[n.key]) }));
     const socialsInvalid = socialResults.some((r) => r.res.error);
-    const hasErrors = !!(errors.name || errors.email || errors.website) || socialsInvalid;
+    const servicesLimit = serviceLimit(saved.services);
+    const tidy = tidyServices(draft.services, servicesLimit);
+    // Only an edited list can block a save: an imported one (placeholder "$1" prices, 60 rows)
+    // must not stop the clinic saving its phone number.
+    const servicesInvalid = servicesChanged && (tidy.errors.some(Boolean) || tidy.tooMany);
+    const hasErrors = !!(errors.name || errors.email || errors.website) || socialsInvalid || servicesInvalid;
 
     const submit = async (e: React.FormEvent) => {
         e.preventDefault();
@@ -121,7 +131,7 @@ export function ClinicProfileForm({ clinic, onSaved, onDirtyChange, canSetKind =
             setError(t('account.fixErrors'));
             const firstBad =
                 (errors.name && 'acct-name') || (errors.email && 'acct-email') || (errors.website && 'acct-website') ||
-                (socialsInvalid && 'acct-socials') || undefined;
+                (socialsInvalid && 'acct-socials') || (servicesInvalid && 'acct-services') || undefined;
             document.getElementById(firstBad ?? 'acct-name')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
             return;
         }
@@ -131,7 +141,7 @@ export function ClinicProfileForm({ clinic, onSaved, onDirtyChange, canSetKind =
         // Empty strings go back as null rather than as "", so a cleared field
         // reads as absent everywhere else in the app: `provider.phone && ...`
         // is the idiom throughout, and "" would render an empty contact row.
-        const patch: Record<string, string | null | string[]> = {
+        const patch: Record<string, unknown> = {
             name: draft.name.trim(),
             website: websiteRes.url ?? null,
             address: draft.address.trim() || null,
@@ -147,6 +157,10 @@ export function ClinicProfileForm({ clinic, onSaved, onDirtyChange, canSetKind =
         // rest never trips the owner-only rule, nor records a contact change nobody made (0085).
         if (canEditContact && draft.phone.trim() !== saved.phone.trim()) patch.phone = draft.phone.trim() || null;
         if (canEditContact && draft.email.trim() !== saved.email.trim()) patch.email = draft.email.trim() || null;
+        // Only when edited, so saving anything else never rewrites an imported list. Both columns
+        // together: the "From $X" chip, sorting and the price filter read priceFromMxn.
+        const sPatch = servicesPatch(draft.services, saved.services);
+        if (sPatch) Object.assign(patch, sPatch);
 
         const { error: err } = await supabase.from('providers').update(patch).eq('id', clinic.id);
         if (err) {
@@ -166,6 +180,7 @@ export function ClinicProfileForm({ clinic, onSaved, onDirtyChange, canSetKind =
             name: draft.name.trim(),
             website: websiteRes.url ?? '',
             socials: { ...draft.socials },
+            services: sPatch ? draftsOf(sPatch.services) : draft.services,
         };
         let nextSaved: Draft = { ...nextDraft, socials: { ...saved.socials } };
 
@@ -304,6 +319,25 @@ export function ClinicProfileForm({ clinic, onSaved, onDirtyChange, canSetKind =
                     value={draft.languages}
                     onChange={(v) => set('languages', v)}
                     confirmed={clinic.languagesConfirmed}
+                />
+            </section>
+
+            {/* Until now only imports filled `services`, so a self-listed clinic had no prices,
+                no "From $X" chip and no place under the price filter (issue #163). */}
+            <section id="acct-services" className="acct-card" aria-labelledby="acct-services-title" tabIndex={-1}>
+                <div className="acct-card-head">
+                    <h2 id="acct-services-title" className="acct-card-title">{t('account.services.title')}</h2>
+                    {tidy.priceFromMxn != null && (
+                        <span className="acct-pill">{t('account.services.fromPill', { price: `$${tidy.priceFromMxn.toLocaleString('en-US')} MXN` })}</span>
+                    )}
+                </div>
+                <p className="acct-muted">{t('account.services.intro')}</p>
+                <ServicesEditor
+                    value={draft.services}
+                    onChange={(v) => set('services', v)}
+                    errors={tidy.errors}
+                    showErrors={attempted && servicesChanged}
+                    limit={servicesLimit}
                 />
             </section>
 

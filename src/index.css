@@ -2687,6 +2687,19 @@ a.ms-hotel:focus-visible { outline: 3px solid var(--brand); outline-offset: 2px;
 .acct-check-text span { font-size: 0.78rem; color: var(--gray-500); line-height: 1.4; }
 .acct-check-go { display: inline-flex; align-items: center; gap: 0.15rem; font-size: 0.78rem; font-weight: 700; color: var(--gray-400); flex: none; }
 
+/* Services & prices: one line per service; on a phone the name gets a line of its own. */
+.acct-svc-row { display: grid; grid-template-columns: minmax(0, 1fr) 8.5rem auto auto; gap: 0.5rem; align-items: center; }
+.acct-svc-head { margin-bottom: 0.25rem; }
+/* .ms-auth-card sets checkboxes to width auto, which flattens our drawn box. */
+.acct-svc-row input[type='checkbox'] { width: 1.15rem; margin: 0; }
+@media (max-width: 640px) {
+  .acct-svc-head { display: none; }
+  .acct-svc-row { grid-template-columns: minmax(0, 1fr) auto auto; }
+  .acct-svc-row > input:first-child { grid-column: 1 / -1; }
+  .acct-svc-row .acct-btn { padding-inline: 0.8rem; }
+  li + li > .acct-svc-row { padding-top: 0.75rem; border-top: 1px solid var(--border); }
+}
+
 /* phone-width tightening: the dashboard is a card inside a card, so reclaim the gutters */
 @media (max-width: 480px) {
   .ms-auth-card:has(.acct-header) { padding: 1.25rem 0.9rem !important; margin: 2.25rem 0.5rem 4rem !important; }
