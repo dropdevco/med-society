@@ -206,7 +206,7 @@ check('logos ship with the site', !read('.gitignore').includes('public/logos/org
     // Every migration in `ours` that is not in `unapplied` is in production (schema_migrations, checked 30 Nov 2026: 0067 applied that day, the last).
     // A new badge migration goes in `unapplied` until it is applied: it must be numbered after every other file, or
     // production would run it out of order. Before choosing a number, check production and open PRs (AGENTS.md).
-    const unapplied: string[] = ['0094_one_badge_per_duplicate_page.sql'];
+    const unapplied: string[] = [];
     for (const f of unapplied) {
         check(`unapplied ${f} is in the list above`, ours.includes(f));
         check(`unapplied ${f} comes after every other migration`, files.filter((x) => /^\d{4}/.test(x) && !unapplied.includes(x)).every((x) => x.slice(0, 4) < f.slice(0, 4)));
