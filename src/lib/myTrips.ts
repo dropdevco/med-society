@@ -4,6 +4,7 @@
  * the ones they joined as a companion, and nothing else.
  */
 import { supabase } from './supabase';
+import { ADMIN_REQUESTS_LIMIT } from '../utils/adminRequestView';
 import { RECORDS_ON, myReservations, type Reservation } from '../utils/trips';
 export { TRIPS_ON } from '../utils/trips';
 import { placeBookings, tripName, type ItemKind, type Trip, type TripItem } from '../utils/itinerary';
@@ -165,7 +166,8 @@ export interface AdminRequest {
     appointment_on: string | null; appointment_time: string | null; appointment_note: string | null; in_trip: boolean;
 }
 export async function adminRequests(): Promise<AdminRequest[]> {
-    const r = await db().rpc('admin_trip_requests', { p_limit: 150 });
+    // The RPC's maximum, so "Visits today or tomorrow" also sees older requests (utils/adminRequestView.ts).
+    const r = await db().rpc('admin_trip_requests', { p_limit: ADMIN_REQUESTS_LIMIT });
     if (r.error) throw r.error;
     return (r.data ?? []) as AdminRequest[];
 }

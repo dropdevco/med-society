@@ -1,5 +1,5 @@
 import posthog from 'posthog-js';
-import { PRIVATE_URLS, guardMessagingEvent } from './analyticsPrivacy';
+import { NO_AUTOCAPTURE_URLS, guardMessagingEvent } from './analyticsPrivacy';
 
 /**
  * PostHog product analytics.
@@ -43,8 +43,10 @@ export function initAnalytics(language?: string): void {
             // Patient–clinic messaging and the patient review pages are off limits: no clicks
             // recorded on their pages, and every event passes guardMessagingEvent, which drops
             // what comes from them and removes their addresses (thread and patient ids, which
-            // listing someone reviewed) from everything else.
-            autocapture: { url_ignorelist: PRIVATE_URLS },
+            // listing someone reviewed) from everything else. A "How did your visit go?" link is
+            // treated the same way: no clicks recorded on a page opened from it, and its `?visit=`
+            // question id is taken out of every event.
+            autocapture: { url_ignorelist: NO_AUTOCAPTURE_URLS },
             before_send: (event) => guardMessagingEvent(event, window.location.pathname),
             // Keep what autocapture records from carrying page text.
             mask_all_text: false,

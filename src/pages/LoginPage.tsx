@@ -5,6 +5,7 @@ import { requestPasswordReset, safeNext, signIn, signInWithPasskey, signUp, supp
 import { GoogleButton } from '../components/account/GoogleButton';
 import { useSession } from '../hooks/useSession';
 import { FORUM_PATH } from '../lib/forumRoutes';
+import { COPY, VISIT_FEEDBACK_ON, isFeedbackPath, langOf } from '../utils/visitFeedback';
 import { IconArrowRight, IconCheck } from '../components/icons/Icons';
 import { AuthShell, Field } from '../components/account/AuthShell';
 import { authButton } from '../components/account/authStyles';
@@ -130,6 +131,9 @@ export function LoginPage() {
             title={forgot ? t('account.resetTitle') : mode === 'in' ? t('account.signInTitle') : t('account.signUpTitle')}
             subtitle={forgot ? t('account.resetBody') : next.startsWith(FORUM_PATH.patients)
                 ? t('account.communityBody')
+                // Sent here by a "How did your visit go?" link: not about writing a message.
+                : VISIT_FEEDBACK_ON && isFeedbackPath(next)
+                    ? COPY[langOf(i18n.resolvedLanguage ?? i18n.language)].signInBody
                 // Sent here from a clinic page to message it: say why, and that the draft is safe.
                 : next.startsWith('/providers/')
                     ? t('account.messageBody')

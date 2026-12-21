@@ -1151,7 +1151,19 @@
     "errorGeneric": "Algo falló de nuestro lado. Tu mensaje no se perdió, inténtalo de nuevo.",
     "errorNetwork": "Revisa tu conexión e inténtalo de nuevo.",
     "errorTooMany": "Demasiadas solicitudes por ahora. Espera unos minutos e inténtalo de nuevo.",
-    "retry": "Reintentar"
+    "retry": "Reintentar",
+    "status": {
+      "title": "Tu pregunta a este perfil",
+      "sent": "Enviaste una pregunta a este perfil el {{date}}.",
+      "waiting": "Nuestro equipo la hará llegar. No hace falta enviarla de nuevo.",
+      "contacted": "Nuestro equipo ya la hizo llegar y espera la respuesta. No hace falta enviarla de nuevo.",
+      "answered": "Ya hay respuesta. Nuestro equipo te contactará al correo o teléfono que nos diste.",
+      "appointment": "Tienes una cita el {{date}}.",
+      "appointmentAt": "Tienes una cita el {{date}} a las {{time}}.",
+      "closed": "Esta pregunta está cerrada. Puedes escribir una nueva abajo.",
+      "late": "Ya pasó más de un día. Si no has sabido de nosotros, escríbenos y le daremos seguimiento.",
+      "contactLink": "Contáctanos"
+    }
   },
   "ai": {
     "title": "Según opiniones de pacientes",
