@@ -18,18 +18,27 @@ export type AttributionLang = 'en' | 'es';
 
 export const GOOGLE_MAPS_MARK = 'Google Maps';
 
-export const GOOGLE_ATTRIBUTION_TEXT: Record<AttributionLang, { note: string; authorLink: string; ratingNote: string }> = {
+export const GOOGLE_ATTRIBUTION_TEXT: Record<AttributionLang, {
+    note: string; authorLink: string; ratingNote: string; ratingUnavailable: string; ratingPending: string;
+}> = {
     en: {
         note: 'Reviews marked Google Maps come from Google. Google does not verify them.',
         authorLink: 'Google profile of',
         // Under the profile's stats box when it shows Google's live rating
         // (components/provider/ProfileStats.tsx), after the Google Maps mark.
         ratingNote: 'Rating and review count from Google. Google does not verify reviews.',
+        // A Google listing Google gave no answer for: no rating at all, never
+        // the copy stored at import.
+        ratingUnavailable: 'Rating from Google not available',
+        // A Google listing while Google's answer is on its way.
+        ratingPending: 'Checking Google…',
     },
     es: {
         note: 'Las reseñas marcadas con Google Maps vienen de Google. Google no las verifica.',
         authorLink: 'Perfil de Google de',
         ratingNote: 'Calificación y número de reseñas de Google. Google no verifica las reseñas.',
+        ratingUnavailable: 'Calificación de Google no disponible',
+        ratingPending: 'Consultando Google…',
     },
 };
 

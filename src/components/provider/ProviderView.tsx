@@ -65,7 +65,7 @@ export function ProviderView({ provider, titleId, focusTitle = false }: {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     useEffect(() => { if (focusTitle) titleRef.current?.focus(); }, []);
     const ownerPhotos = useOwnerPhotos(provider.id);
-    const { reviews, rating: liveRating, loading: reviewsLoading } = useGoogleReviews(provider.googlePlaceId);
+    const { reviews, rating: liveRating, ratingPending, loading: reviewsLoading } = useGoogleReviews(provider.googlePlaceId);
     // The reviews we hold ourselves. Always asked for: the server links them to
     // the listing itself, and gating on `doctoraliaId` hid them on listings
     // that have reviews but no such id.
@@ -208,8 +208,9 @@ export function ProviderView({ provider, titleId, focusTitle = false }: {
                 </div>
 
                 {/* Stats: Google's live figure on a Google-only listing, credited
-                    to Google Maps (ProfileStats.tsx, issue #79). */}
-                <ProfileStats provider={provider} liveRating={liveRating} />
+                    to Google Maps, and no rating when Google gives none; every
+                    other listing its own stored figure (ProfileStats.tsx, #79). */}
+                <ProfileStats provider={provider} liveRating={liveRating} pending={ratingPending} />
 
                 {/* Languages: only a stated fact, never a guess, and never a "not specified" line.
                     Spanish alone is the assumption everywhere here, so it is not worth a row either. */}
