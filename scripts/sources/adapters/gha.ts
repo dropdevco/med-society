@@ -17,7 +17,29 @@ const decode = (s: string) => s
     .replace(/&amp;/g, '&').replace(/&#x27;|&#39;/g, "'").replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&nbsp;/g, ' ');
 const text = (html: string) => decode(html.replace(/<[^>]+>/g, ' ')).replace(/\s+/g, ' ').trim();
 
-interface Program { program: string; since: string | null; until: string | null; category: string }
+interface Program { program: string; since: string | null; until: string | null; category: string; seal: string | null }
+
+/**
+ * GHA's seals, by the file name its page uses. Each key is a file we ship,
+ * public/logos/orgs/gha/<key>.png. GHA redraws a seal now and then, so two names can mean one
+ * design. A name not listed here gives no seal, and the badge falls back to GHA's logo.
+ */
+export const GHA_SEALS: [RegExp, string][] = [
+    [/wellhotel for wellbeing/, 'wellhotel-well-being'],
+    [/wellhotel for medical travel/, 'wellhotel-medical-travel'],
+    [/facilitator/, 'facilitator'],
+    [/certificate (of|for) excellence/, 'certification-for-excellence'],
+    [/accreditation for healthcare organizations/, 'healthcare-organizations'],
+    [/new gha seal|hospital accreditation for medical travel/, 'medical-travel'],
+];
+
+/** ".../61a5…_New%20GHA%20Seal.svg" → "medical-travel". */
+export function sealOf(src: string): string | null {
+    let file = src.split('/').pop() ?? '';
+    try { file = decodeURIComponent(file); } catch { /* keep it as published */ }
+    const name = file.toLowerCase().replace(/[_-]+/g, ' ');
+    return GHA_SEALS.find(([re]) => re.test(name))?.[1] ?? null;
+}
 
 const DATE = String.raw`[A-Za-z]+\s+\d{1,2}(?:st|nd|rd|th)?,?\s+\d{4}`;
 /**
@@ -51,9 +73,18 @@ function programsOf(card: string, category: string): Program[] {
     const start = card.indexOf('seals-container-main');
     const end = card.indexOf('journal-card-description', start);
     if (start < 0) return [];
-    const seals = card.slice(start, end > start ? end : undefined);
+    // A seal the organization does not hold is still in the page, hidden: never read it as granted.
+    const seals = card.slice(start, end > start ? end : undefined)
+        .split(/(?=<div class="(?:accreditation-container|hotel-mt-seal-container))/)
+        .filter((block) => !/^<div class="[^"]*\bw-condition-invisible\b/.test(block)).join('');
     const out: Program[] = [];
-    for (const p of seals.matchAll(/class="gha-new-paragraph[^"]*"[^>]*>([\s\S]*?)<\/div>/g)) {
+    let seal: string | null = null;
+    // Each seal's image comes first, then its program and date.
+    for (const p of seals.matchAll(/<img\b[^>]*>|class="gha-new-paragraph[^"]*"[^>]*>([\s\S]*?)<\/div>/g)) {
+        if (p[1] === undefined) {
+            seal = sealOf(/\ssrc="([^"]+)"/.exec(p[0])?.[1] ?? '');
+            continue;
+        }
         const t = text(p[1]);
         if (!t) continue;
         const term = readTerm(t);
@@ -61,9 +92,9 @@ function programsOf(card: string, category: string): Program[] {
             const last = out[out.length - 1];
             if (last && !last.since) Object.assign(last, term);
             // A seal with its name left blank still has its term; the tab names the program.
-            else out.push({ program: category, ...term, category });
+            else out.push({ program: category, ...term, category, seal });
         } else {
-            out.push({ program: t, since: null, until: null, category });
+            out.push({ program: t, since: null, until: null, category, seal });
         }
     }
     return out;
@@ -142,6 +173,7 @@ export function parseDirectory(html: string, pageUrl = GHA_PAGE): SourceEntry[] 
             extra: {
                 ...entry.extra,
                 label: programs[0]?.program ?? 'GHA accredited',
+                seal: programs[0]?.seal ?? null,
                 programs: programs.map((p) => `${p.program}${term(p)}`).join('; ') || null,
                 categories: [...new Set(programs.map((p) => p.category))].join('; ') || null,
                 validFrom: dated[0]?.since ?? null,

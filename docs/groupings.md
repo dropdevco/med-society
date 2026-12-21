@@ -123,7 +123,6 @@ There is no separate groups table: an organization **is** the group.
 ## Not decided yet
 
 - **Hierarchy.** Parent and child organizations (Grupo Ángeles → Hospital Ángeles Tijuana; CONACEM → each specialty board), or a ranking of badge types, or both. Today a hospital's branch is the badge's label and a CONACEM board is in the badge's facts. Needs an ADR first.
-- **What "Verified" means** ([ADR 0005](adr/0005-meaning-of-verified.md)), and whether an AI-linked badge can count toward it.
 
 ## Glossary
 

@@ -3,6 +3,7 @@ import { useLocation } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { useSession } from '../hooks/useSession';
 import { capturePageview, identifyUser, resetIdentity, setContext, track } from '../lib/posthog';
+import { isPrivatePath } from '../lib/analyticsPrivacy';
 import { sessionAttribution } from '../lib/attribution';
 
 /**
@@ -30,6 +31,9 @@ export function AnalyticsBridge() {
     useEffect(() => {
         if (location.pathname === last.current) return;
         last.current = location.pathname;
+        // Messaging pages are not counted (their addresses carry thread and patient ids),
+        // nor the patient review pages (writing a review says who was whose patient).
+        if (isPrivatePath(location.pathname)) return;
         const modal = Boolean((location.state as { backgroundLocation?: unknown } | null)?.backgroundLocation);
         capturePageview({ path: location.pathname, modal });
     }, [location]);
