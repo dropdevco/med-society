@@ -277,6 +277,10 @@
   "map": {
     "loading": "Cargando médicos y clínicas",
     "noResults": "Ningún médico ni clínica coincide con estos filtros",
+    "loadFailedTitle": "No pudimos cargar los médicos y clínicas",
+    "loadFailedBody": "Algo falló entre tu dispositivo y nuestro servidor. Revisa tu conexión e inténtalo de nuevo.",
+    "loadFailedCount": "Sin cargar",
+    "retry": "Intentar de nuevo",
     "otherRegion_one": "1 resultado para esto en {{city}}",
     "otherRegion_other": "{{count}} resultados para esto en {{city}}",
     "searchIn": "Buscar en {{city}}",
