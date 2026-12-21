@@ -1,5 +1,5 @@
 \set ON_ERROR_STOP on
--- 0057 in a throwaway Postgres: the ready-made directory copy. Made-up providers.
+-- 0057 and 0079 in a throwaway Postgres: the ready-made directory copy. Made-up providers.
 
 -- Stand-ins for what production already has: the roles, a providers table with a
 -- contact column anon may not read, and provider_list without it.
@@ -64,6 +64,42 @@ select public.refresh_directory_snapshot();
 select 'a region with no live listings left is removed' as check,
   not exists (select 1 from public.directory_snapshot where region = 'elpaso-juarez') as ok;
 
+-- 0079: rebuild only when a listing changed.
+\i /migrations/0079_lighter_directory_refresh.sql
+select public.refresh_directory_snapshot();
+select 'the first run empties the notes' as check, (select count(*) = 0 from public.directory_changes) as ok;
+-- A mark in the stored copy that only a rebuild would remove.
+update public.directory_snapshot set rows = '["mark"]'::jsonb where region = 'sandiego-tijuana' and part = 7;
+create temp table before_skip as select max(checked_at) as checked_at from public.directory_snapshot;
+select pg_sleep(0.05);
+select 'nothing changed: returns 0' as check, public.refresh_directory_snapshot() = 0 as ok;
+select 'nothing changed: no rebuild, checked_at still moves' as check,
+  (select bool_and(d.checked_at > b.checked_at) and bool_or(d.rows = '["mark"]'::jsonb) from public.directory_snapshot d, before_skip b) as ok;
+select 'asked for in full: rebuilds' as check, public.refresh_directory_snapshot(true) = 1 as ok;
+select 'asked for in full: the mark is gone' as check,
+  not exists (select from public.directory_snapshot where rows = '["mark"]'::jsonb) as ok;
+
+update public.providers set name = 'Dra. Uno Otra Vez' where id = '00000000-0000-4000-8000-000000000001';
+select 'an edit leaves a note' as check, (select count(*) = 1 from public.directory_changes) as ok;
+select 'an edit: its part is rewritten' as check, public.refresh_directory_snapshot() = 1 as ok;
+select 'an edit shows in the copy' as check,
+  (select rows->0->>'name' = 'Dra. Uno Otra Vez' from public.directory_snapshot where region = 'sandiego-tijuana' and part = 0) as ok;
+insert into public.providers (id, name, region) values ('b0000000-0000-4000-8000-00000000000b', 'Dr. Nuevo Ejemplo', 'sandiego-tijuana');
+select 'a new listing: its part is rewritten' as check, public.refresh_directory_snapshot() = 1 as ok;
+delete from public.providers where id = 'b0000000-0000-4000-8000-00000000000b';
+select 'a deleted listing: its part is rewritten' as check, public.refresh_directory_snapshot() = 1 as ok;
+grant update (name) on public.providers to authenticated;
+grant select (id) on public.providers to authenticated;
+set role authenticated;
+update public.providers set name = 'Editado por su dueño' where id = '00000000-0000-4000-8000-000000000001';
+reset role;
+select 'an edit by a signed-in user leaves a note too' as check, (select count(*) = 1 from public.directory_changes) as ok;
+select 'visitors can neither read nor leave notes' as check,
+  not has_table_privilege('anon', 'public.directory_changes', 'select') and not has_table_privilege('anon', 'public.directory_changes', 'insert')
+  and not has_table_privilege('authenticated', 'public.directory_changes', 'insert')
+  and not has_function_privilege('authenticated', 'public.note_directory_change()', 'execute') as ok;
+select public.refresh_directory_snapshot();
+
 set role anon;
 select 'anon reads the copy' as check, (select count(*) = 8 from public.directory_snapshot) as ok;
 do $$ begin
@@ -85,8 +121,12 @@ exception when insufficient_privilege then raise notice 'ok: signed-in users can
 end $$;
 reset role;
 
--- The rollback in the migration header.
-drop function public.refresh_directory_snapshot();
+-- The rollbacks in the migration headers.
+drop trigger directory_changes_note on public.providers;
+drop trigger directory_changes_note_truncate on public.providers;
+drop function public.note_directory_change();
+drop function public.refresh_directory_snapshot(boolean);
+drop table public.directory_changes;
 drop table public.directory_snapshot;
 select 'rollback leaves nothing behind' as check,
-  to_regclass('public.directory_snapshot') is null and to_regprocedure('public.refresh_directory_snapshot()') is null as ok;
+  to_regclass('public.directory_snapshot') is null and to_regprocedure('public.refresh_directory_snapshot(boolean)') is null as ok;

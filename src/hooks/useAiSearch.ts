@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import type { Specialty } from '../types/provider';
 import type { RegionId } from '../utils/region';
 
@@ -38,6 +38,9 @@ const cache = new Map<string, AiSearchResult>();
  * so a superseded query is aborted rather than left to land late and overwrite
  * the answer to the newer one. Only reviews of doctors in `region` are searched
  * (migration 0022), so switching region re-runs the search.
+ *
+ * `failed` means the search broke, which is not the same as finding nobody:
+ * the smart bar has no other results to show and must say so. `retry` asks again.
  */
 export function useAiSearch(query: string | null, lang: 'en' | 'es', region: RegionId) {
     const key = query ? `${region}:${lang}:${query.trim().toLowerCase()}` : '';
@@ -45,6 +48,12 @@ export function useAiSearch(query: string | null, lang: 'en' | 'es', region: Reg
     // "cached" are read off the key during render, so the effect never has to
     // set state synchronously.
     const [settled, setSettled] = useState<{ key: string; result: AiSearchResult | null } | null>(null);
+
+    const [attempt, setAttempt] = useState(0);
+    const retry = useCallback(() => {
+        setSettled(null);
+        setAttempt((n) => n + 1);
+    }, []);
 
     useEffect(() => {
         if (!query || cache.has(key)) return;
@@ -57,8 +66,7 @@ export function useAiSearch(query: string | null, lang: 'en' | 'es', region: Reg
         })
             .then((r) => r.json())
             .then((json) => {
-                // Any failure (not configured, rate limited, upstream down) just
-                // means no AI panel; the ordinary results are unaffected.
+                // Any failure: not configured, rate limited, upstream down.
                 const result: AiSearchResult | null = json?.ok ? json : null;
                 if (result) cache.set(key, result);
                 setSettled({ key, result });
@@ -67,12 +75,12 @@ export function useAiSearch(query: string | null, lang: 'en' | 'es', region: Reg
                 if (err?.name !== 'AbortError') setSettled({ key, result: null });
             });
         return () => ctrl.abort();
-    }, [key, query, lang, region]);
+    }, [key, query, lang, region, attempt]);
 
-    if (!query) return { result: null, loading: false };
+    if (!query) return { result: null, loading: false, failed: false, retry };
     const cached = cache.get(key);
-    if (cached) return { result: cached, loading: false };
+    if (cached) return { result: cached, loading: false, failed: false, retry };
     // Never show the answer to a previous query while the new one loads.
-    if (settled?.key === key) return { result: settled.result, loading: false };
-    return { result: null, loading: true };
+    if (settled?.key === key) return { result: settled.result, loading: false, failed: !settled.result, retry };
+    return { result: null, loading: true, failed: false, retry };
 }

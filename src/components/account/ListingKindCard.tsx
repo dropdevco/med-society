@@ -10,7 +10,7 @@ import { useToast } from './toastContext';
  * one person. Saved on its own (set_listing_kind), not with the form below,
  * because it changes what the rest of the dashboard offers.
  */
-export function ListingKindCard({ clinic, onSaved }: { clinic: Provider; onSaved: () => void }) {
+export function ListingKindCard({ clinic, onSaved, canChange = true }: { clinic: Provider; onSaved: () => void; canChange?: boolean }) {
     const { t } = useTranslation();
     const toast = useToast();
     const [busy, setBusy] = useState(false);
@@ -36,7 +36,7 @@ export function ListingKindCard({ clinic, onSaved }: { clinic: Provider; onSaved
                     const on = (kind === 'clinic') === isClinic;
                     return (
                         <button
-                            key={label} type="button" role="radio" aria-checked={on} disabled={busy}
+                            key={label} type="button" role="radio" aria-checked={on} disabled={busy || !canChange}
                             onClick={() => void choose(kind)}
                             className={`acct-choice${on ? ' is-on' : ''}`}
                         >
@@ -46,6 +46,8 @@ export function ListingKindCard({ clinic, onSaved }: { clinic: Provider; onSaved
                     );
                 })}
             </div>
+            {/* An owner's call (0078): "one doctor" decides who counts as the listing's doctor. */}
+            {!canChange && <p className="acct-hint">{t('team.err.owner_only')}</p>}
         </section>
     );
 }

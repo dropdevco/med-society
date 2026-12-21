@@ -6,9 +6,11 @@ import App from './App.tsx'
 import i18n from './i18n'
 import { initAnalytics } from './lib/posthog'
 import { installErrorCapture } from './lib/clientErrors'
+import { clearOldDrafts } from './lib/inquiryDraft'
 
 initAnalytics(i18n.language)
 installErrorCapture()
+clearOldDrafts()
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

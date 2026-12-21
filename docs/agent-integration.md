@@ -61,7 +61,7 @@ The API says what the site means, instead of leaving an agent to guess:
 
 - **Ratings.** `rating.value` is `null` for never-rated providers (the database stores 0). 94% of Doctoralia ratings are exactly 5.0 from few reviews, so each rating carries `count`, `reliability` (none/low/moderate/high) and `confidence_weighted_score`, the same score the site sorts by.
 - **Paid placement.** Featured, then Promoted, listings rank first by default, exactly as on the site. `listing.sponsored` marks them; `paid_placement=ignore` ranks without payment.
-- **"Verified".** The gold badge is a paid-plan badge (`listing.verified_badge`). The credential fact is `credentials.license_published` (the site's "Verified credentials" filter).
+- **"Verified".** The gold badge is a paid-plan badge (`listing.verified_badge`). The credential fact is `credentials.license_published` (the site's "Licence published" filter). [ADR 0005](adr/0005-meaning-of-verified.md) changes what the badge means: until its billing step ships, a paid plan still sets it.
 - **Languages.** Only reported when a clinic stated them (`languages.status`). Unknown is not "none", and the language filter never matches unstated providers.
 - **Prices.** MXN, usually "from" prices, published by about a third of providers. `null` means none published. USD is approximate (17 MXN/USD, the site's own constant).
 - **Strict inputs.** An invalid value is a 400 naming the parameter and listing the allowed values; unknown parameters come back as `warnings`.
@@ -86,7 +86,7 @@ The full design is in [roadmap/ai-trip-planner.md](roadmap/ai-trip-planner.md).
 
 ## Keeping it in step with the site
 
-`api/agent.ts` is self-contained (like every file in `api/`), so it carries copies of the search scoring, filters, rating math and schema.org builder from `src/`. `npx tsx scripts/agent-selftest.ts` compares them to the real modules (the trip rules are different: `api/_tripRules.ts` is generated from `src/utils/itinerary.ts` and `src/utils/tripPlan.ts` by `npx tsx scripts/trip-rules-sync.ts`, and the self-test fails when it is out of date) and exercises the handler end to end (no network). Run it whenever you touch `src/utils/{search,filters,rating,region}.ts`, `src/utils/structuredData.ts`, the specialty list, or `api/agent.ts`. Adding a specialty means: `src/types/provider.ts`, the locale files, `SPECIALTY_NAMES` and `SYNONYM_GROUPS` in `api/agent.ts`.
+`api/agent.ts` imports the search scoring, specialty matching, rating math, distances and regions from `shared/`, the same files the site uses. It cannot import from `src/`, so it still carries copies of the specialty names, language and badge readers and the schema.org builder, and its own filter loop (insurers match as a substring, only confirmed languages count). `npx tsx scripts/agent-selftest.ts` compares the copies to the real modules (the trip rules are different: `api/_tripRules.ts` is generated from `src/utils/itinerary.ts` and `src/utils/tripPlan.ts` by `npx tsx scripts/trip-rules-sync.ts`, and the self-test fails when it is out of date) and exercises the handler end to end (no network). Run it whenever you touch `shared/`, `src/utils/structuredData.ts`, the specialty list, or `api/agent.ts`. Adding a specialty means: `shared/provider.ts`, the locale files, `SYNONYM_GROUPS` in `shared/search.ts`, and `SPECIALTY_NAMES` in `api/agent.ts`.
 
 ## Operations
 

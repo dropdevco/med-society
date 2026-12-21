@@ -41,7 +41,8 @@ What exists today:
   managed in the Stripe customer portal, turned into a listing tier by `api/billing.ts` (migrations `0029`,
   `0053`). GHL stays the CRM. Setup and go-live steps: `docs/stripe-billing.md`.
 - **Patient messages.** A signed-in patient sends one-way questions to a clinic (`api/inquiry.ts`). There is
-  no conversation, inbox or reply yet. 0 messages sent in production so far.
+  no conversation, inbox or reply in production yet. 0 messages sent in production so far. Two-way messaging
+  is built and not released: see section 14.
 - **Forums.** "Ask a Doctor" (patients) and "Med Society" (clinicians only), deployed but unlisted.
 - **Admin dashboard** at `/admin` (access is decided by the `app_admins` table): Overview, Form traffic,
   Survey responses, Directory, Accounts & leads, Feedback, Billing, Clinic lookup.
@@ -79,11 +80,12 @@ to watch a deploy.
 - Vercel: static app + serverless functions in `api/`. **11 of the 12 functions the Hobby plan allows are
   used**, which is why `api/agent.ts` is one 2.7k-line file. Four crons in `vercel.json`.
 - Google Maps JS API, Places and Geocoding. i18next (EN/ES). `@tanstack/react-virtual` for the list.
-- PostHog (product analytics, proxied through `/ingest`), plus Contentsquare and Microsoft Clarity scripts in
-  `index.html`.
-- GoHighLevel (LeadConnector) for the CRM and billing. Resend is what the code uses to send e-mail today, but
-  the team has decided to move every sender to the **GHL e-mail service** (plan task H7). Do not build new
-  Resend code.
+- PostHog (product analytics, proxied through `/ingest`; session recording off; nothing is sent from the
+  messaging pages, see `src/lib/analyticsPrivacy.ts`). No screen-recording tool: Contentsquare and Microsoft
+  Clarity were removed on 7 Dec 2026.
+- GoHighLevel (LeadConnector) for the CRM, billing and **all e-mail**. Every sender goes through
+  `api/_ghlMail.ts`; Resend is gone and must not come back (`scripts/email-selftest.ts` fails if it does).
+  See `docs/email.md`.
 - OpenRouter / OpenAI embeddings and Claude Haiku for smart search and feedback triage.
 - No test framework. Each area has a runnable self-test instead (section 8).
 
@@ -114,7 +116,9 @@ src/
   components/forum/          forum UI and clinician gate
   components/admin/          admin tabs (Billing, Feedback, Directory, Forms, Clinic lookup)
   components/feedback/       the Feedback widget
-  hooks/useProviders.ts      loads one region, owns filters as URL params, search index and facets
+  hooks/useDirectory.ts      the search results, from the browser's engine or the server's (VITE_SEARCH_ENGINE)
+  hooks/useProviders.ts      filters as URL params; the browser's engine: loads one region, search index and facets
+  hooks/useServerDirectory.ts  the server's engine: pages of results from /api/find
   lib/                       supabase, auth, billing (Stripe checkout/portal), inquiries, forum, providerRead,
                              adminApi, posthog, clientErrors, webmcp
   utils/                     region, search, filters, facets, rating, images, searchTerms (analytics
@@ -128,16 +132,18 @@ docs/                        agent-integration, doctor-analytics, ghl-billing-wo
 
 ### Search and the region model
 
-`useProviders` loads **one region** from the lean view `provider_list` and keeps `?region=` in the URL.
+The server searches by default (`/api/find`, hooks/useServerDirectory.ts; docs/server-search-plan.md). When it fails, or with
+`VITE_SEARCH_ENGINE=client`, `useClientDirectory` (hooks/useProviders.ts) loads **one region** from the lean view `provider_list` and keeps `?region=` in the URL.
 Picking a place in the other region switches immediately. The rows arrive in 8 parts from `/api/directory/:region/:part`
 (Vercel's CDN cache, 5 minutes). On a cache miss the function reads `directory_snapshot`, a ready-made copy of each part
-that pg_cron rebuilds every 5 minutes (migration 0057), and pages `provider_list` only when that copy is missing or has
+that pg_cron refreshes every 5 minutes when a listing changed, and in full every hour (migrations 0057, 0079; after changing
+`provider_list`, run `select refresh_directory_snapshot(true)`), and pages `provider_list` only when that copy is missing or has
 not been confirmed for 20 minutes. Every deploy empties the CDN cache, so the miss path is the one first visitors see. Heavy Doctoralia fields live in `provider_details`
 (migration 0020), reviews come from `provider_reviews()` (0027, names abbreviated in SQL). Filters live in the
 URL (`parseFilters` / `serializeFilters`), which decides discover-versus-results mode and makes searches
 shareable; do not add a parallel filter state.
 
-Smart search is region-scoped: `match_reviews(query_embedding, p_region, match_count)` (0022), so a Tijuana
+Smart search is region-scoped: `match_reviews(query_embedding, p_region, match_count)` (0022, made faster in 0077), so a Tijuana
 review can never rank for a Juárez query. The API requires `region` and answers 400 `bad_region` otherwise.
 New cities need an entry in `REGIONS`, a `regionOf` rule and postal prefixes.
 
@@ -165,9 +171,10 @@ All write into `providers` (`source` = `google | manual | doctoralia`, plus self
 
 ## 6. Serverless functions (`api/`)
 
-Every file is **self-contained**: it cannot import from `src/`, so logic that exists in both places is a copy
-(search, rating and filters in `api/agent.ts`; shared helpers repeated per file). When you change the one, change
-the other and run the self-test.
+Files here cannot import from `src/`. `api/agent.ts` takes the search, rating, filter and region rules from
+`shared/`, which the site uses too. Everything else that exists in both places is a copy (specialty names,
+languages, badges and JSON-LD in `api/agent.ts`; helpers repeated per file): when you change the one, change the
+other and run the self-test.
 
 | File | What it does | Needs |
 |---|---|---|
@@ -179,7 +186,7 @@ the other and run the self-test.
 | `form-event.ts` | Survey form analytics into `form_events` | service role, `FORM_EVENT_SALT` |
 | `forum-notify.ts` | Forum e-mails, daily digest cron, unsubscribe | `CRON_SECRET`, sender |
 | `inquiry.ts` | Patient message to a clinic; account required, 5 per 10 min | service role, sender |
-| `lead-notify.ts` | Supabase webhook on `leads` to an e-mail (the webhook was never created) | sender, `LEAD_NOTIFY_*` |
+| `lead-notify.ts` | E-mails the team about each new row in `leads` (drains the table; no webhook; cron 14:45 + browser ping) | `TEAM_NOTIFY_TO`, `GHL_PIT_MEDSOCIETY`, migration 0083 |
 | `place-photo.ts` | Redirect proxy for a Google Place cover photo | Maps key |
 | `stats.ts` | PostHog to `provider_stats_daily`, then report e-mails (crons 10:00 and 15:00 UTC) | PostHog keys, `CRON_SECRET` |
 
@@ -192,11 +199,10 @@ four refuse to run without `CRON_SECRET`.
 `VITE_` prefix is bundled into the browser on purpose; `SUPABASE_SERVICE_ROLE_KEY` has no prefix and must never
 reach client code (`src/lib/supabase.ts` throws in dev if the anon key decodes to a service role).
 
-**Not set in production as of 19 Oct:** `RESEND_API_KEY`, `LEAD_NOTIFY_FROM`, `LEAD_NOTIFY_TO`,
-`LEAD_NOTIFY_SECRET`, `FORUM_NOTIFY_FROM`, `CRON_SECRET`, `BILLING_WEBHOOK_SECRET`. Consequence: no site e-mail
-sends, no cron runs, and the claim and new-listing triggers write `leads` rows that nobody is told about. This is
-workstream H in the plan. Re-check with `vercel env ls production --scope dropdevs-projects-25301cf7` before
-assuming it changed.
+**E-mail settings:** `GHL_PIT_MEDSOCIETY` (a valid token: GHL answers 401 otherwise), `TEAM_NOTIFY_TO` (where
+every team alert goes) and optionally `EMAIL_FROM`. Nothing else is needed; `RESEND_API_KEY`, `LEAD_NOTIFY_*`,
+`FORUM_NOTIFY_FROM` and `STATS_NOTIFY_FROM` are no longer read. Full list and the checks: `docs/email.md`.
+Re-check what is set in production before assuming anything.
 
 Secrets (GHL tokens, service role) are kept in the team password vault. Never paste them into chat, issues or
 this file.
@@ -213,6 +219,10 @@ npx tsx scripts/feedback-selftest.ts    # escalation rules
 npx tsx scripts/stats-selftest.ts       # roll-up and report e-mails (not the PostHog queries)
 npx tsx scripts/inquiry-selftest.ts
 npx tsx scripts/images-selftest.ts
+npx tsx scripts/analytics-privacy-selftest.ts   # nothing from messaging reaches analytics; no screen recorder
+npx tsx scripts/working-hours-selftest.ts       # messaging: "no answer yet" after 8 working hours
+npx tsx scripts/messaging-consent-selftest.ts   # messaging: the privacy notice's words match its date
+npx tsx scripts/idle-signout-selftest.ts        # messaging: sign-out after 15 minutes without activity
 ```
 
 ## 9. Operations you will actually do
@@ -315,6 +325,42 @@ questions: what depends on the `Provider` type (`src/types/provider.ts`, the hig
 Plan streams E (verification) and J (organization badges), owned by Emilio. Recurring reads of outside directories (hospitals, consejos, colegios, regulators) live in `scripts/sources/`, separate from the Doctoralia importer, and run as one Docker image (`docker compose run --rm sources --source=<slug>`).
 
 - Roadmap and phase status: [`docs/roadmap/verification-and-badges.md`](docs/roadmap/verification-and-badges.md)
-- Decisions: [`docs/adr/`](docs/adr/README.md), including the open "Verified" conflict (0005)
+- Decisions: [`docs/adr/`](docs/adr/README.md), including what "Verified" means (0005, accepted 18 Dec 2026; how checks are made: [`docs/licence-checks.md`](docs/licence-checks.md))
 - Which sources we may read, and on what basis: [`docs/sources/README.md`](docs/sources/README.md)
 - How to run or add a source: [`scripts/sources/README.md`](scripts/sources/README.md)
+
+## 14. Patient–clinic messaging (built, not released)
+
+Two-way conversations between patients and clinics, in `messaging/`. The code is on `main`, switched off; its API is
+not deployed. It is off unless `VITE_MESSAGING=on`. Owned by Isaac.
+
+- What it is, how to run it and how access works: [`messaging/README.md`](messaging/README.md)
+- Every endpoint, with examples and errors: [`messaging/api/README.md`](messaging/api/README.md)
+- Decisions: [ADR 0017](docs/adr/0017-messaging-own-database.md) (its own Postgres and API; nothing else holds
+  message text) [ADR 0018](docs/adr/0018-messaging-threads-and-visibility.md) (front desk first, the append-only
+  summary) and [ADR 0020](docs/adr/0020-messaging-one-conversation.md) (one conversation per patient and
+  clinic with the care team in it; replaces 0018's private doctor threads) and [ADR 0021](docs/adr/0021-messaging-status-and-urgent.md)
+  (status worked out from what happens; urgent flags; the 911 line)
+- Still open: [`docs/open-questions.md`](docs/open-questions.md#patientclinic-messaging)
+
+```bash
+npm run messaging:demo                   # local demo with invented people (Docker running); Ctrl+C stops it
+bash messaging/db/test/run.sh            # access rules, in a throwaway Postgres
+(cd messaging/api && npm run selftest)   # API checks; resets the local demo data
+```
+
+What a newcomer most needs to know:
+
+- **Messages and summaries are not in Supabase.** They live in a separate Postgres that only `messaging/api`
+  talks to. Supabase is used to check who is signed in, with that person's own token.
+- **The database decides who sees what**, not the API: the clinic team and the doctors on a patient's care
+  team read the one conversation, the patient never sees a team note, and a doctor taken off reads only what
+  came before.
+- **With the flag on, the listing page's message box writes to messaging** instead of `api/inquiry.ts`, and
+  `/messages` and `/messages/patients` exist. With it off, nothing changes.
+- **Alerts are recorded, and sent only when switched on.** Who is told and where (a clinic's list, a doctor's own,
+  the listing's phone and e-mail) is built, with a settings screen at `/messages/alerts`. Sending through GHL is
+  built, off by default, and goes to a test recipient while it is tried out (a first real e-mail went out on 7 Dec).
+- **Not built yet:** a WhatsApp template for phone alerts, anywhere to run it in production, attachments, video,
+  and a test with a real sign-in.
+

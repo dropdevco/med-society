@@ -10,7 +10,7 @@
 import type { MapBox, Provider, ProviderFilters, Specialty } from '../../src/types/provider';
 import { normalizeProvider } from '../../src/utils/normalizeProvider';
 import { buildSearchIndex, tokenize } from '../../src/utils/search';
-import { applyFilters, defaultFilters, effectiveSort, type FilterContext } from '../../src/utils/filters';
+import { applyFilters, defaultFilters, effectiveSort, hasSpecialty, type FilterContext } from '../../src/utils/filters';
 import { buildFacets, buildVocabulary, suggest, type SuggestVocabulary } from '../../src/utils/facets';
 import { buildDiscoverRows } from '../../src/utils/discover';
 import { priorMean } from '../../src/utils/rating';
@@ -54,7 +54,7 @@ export function prepare(rows: readonly Record<string, unknown>[], region: Region
     return { region, lang, providers, index, vocabulary, centroids, prior: priorMean(providers) };
 }
 
-const sortedCounts = <K extends string>(m: Map<K, number>): [K, number][] =>
+export const sortedCounts = <K extends string, V>(m: Map<K, V>): [K, V][] =>
     [...m.entries()].sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
 
 /** One search, as the page would show it. */
@@ -78,7 +78,7 @@ export function answer(prep: Prepared, c: Case): Answer {
     const ai = c.aiSpecialties ?? [];
     const shown = !filters.smart
         ? matched
-        : ai.length ? matched.filter((p) => p.specialty.some((s) => ai.includes(s))) : [];
+        : ai.length ? matched.filter((p) => ai.some((s) => hasSpecialty(p, s))) : [];
 
     const facets = buildFacets(prep.providers, { ...filters, mapArea: null }, { ...ctx, terms: [] });
 
@@ -94,7 +94,9 @@ export function answer(prep: Prepared, c: Case): Answer {
             specialty: sortedCounts(facets.specialty),
             insurance: sortedCounts(facets.insurance),
             language: sortedCounts(facets.language),
+            org: sortedCounts(facets.org),
             verified: facets.verified,
+            clinics: facets.clinics,
             withPricing: facets.withPricing,
         },
     };
@@ -127,7 +129,7 @@ export function regionAnswer(prep: Prepared): RegionAnswer {
 }
 
 /** Boxes go over JSON; keep the comparison about position, not float noise. */
-function roundBox(b: MapBox | null): MapBox | null {
+export function roundBox(b: MapBox | null): MapBox | null {
     if (!b) return null;
     const r = (n: number) => Math.round(n * 1e6) / 1e6;
     return { north: r(b.north), south: r(b.south), east: r(b.east), west: r(b.west) };

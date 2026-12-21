@@ -51,6 +51,51 @@
         "--strictPort"
       ],
       "port": 5176
+    },
+    {
+      "name": "messaging-api-demo",
+      "runtimeExecutable": "bash",
+      "runtimeArgs": [
+        "-c",
+        "cd messaging/api && MESSAGING_DEMO=1 npx tsx src/server.ts"
+      ],
+      "port": 5190
+    },
+    {
+      "name": "messaging-api-demo-paused",
+      "runtimeExecutable": "bash",
+      "runtimeArgs": [
+        "-c",
+        "cd messaging/api && MESSAGING_DEMO=1 MESSAGING_PAUSED=on npx tsx src/server.ts"
+      ],
+      "port": 5190
+    },
+    {
+      "name": "messaging-api-dev",
+      "runtimeExecutable": "bash",
+      "runtimeArgs": [
+        "-c",
+        "cd messaging/api && MESSAGING_DEV=1 MESSAGING_DATABASE_URL=postgres://messaging_api:localdev@127.0.0.1:54340/messaging npx tsx src/server.ts"
+      ],
+      "port": 5190
+    },
+    {
+      "name": "messaging-dev",
+      "runtimeExecutable": "bash",
+      "runtimeArgs": [
+        "-c",
+        "VITE_MESSAGING=on VITE_MESSAGING_DEV=on VITE_MESSAGING_DEMO= VITE_MESSAGING_API_URL= npx vite --host localhost --port 5178 --strictPort"
+      ],
+      "port": 5178
+    },
+    {
+      "name": "messaging-demo",
+      "runtimeExecutable": "bash",
+      "runtimeArgs": [
+        "-c",
+        "VITE_MESSAGING=on VITE_MESSAGING_DEMO=on npx vite --host localhost --port 5177 --strictPort"
+      ],
+      "port": 5177
     }
   ]
 }

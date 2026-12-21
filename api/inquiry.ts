@@ -3,8 +3,9 @@
  *
  * A patient asks MedSociety a question about a provider. We store it in
  * `public.patient_inquiries` (supabase/migrations/0009_patient_inquiries.sql)
- * and email the team via Resend, then we contact the clinic on the patient's
- * behalf. This replaces the old "Book on Doctoralia" link.
+ * and email the team through GoHighLevel (who asked, and a link to Admin → Inquiries;
+ * never the question itself, see renderTeamAlert), then we contact the clinic
+ * on the patient's behalf. This replaces the old "Book on Doctoralia" link.
  *
  * The insert happens here with the service role, not from the browser with the
  * anon key (as the `leads` table does): the table has RLS on and no policies,
@@ -23,20 +24,21 @@
  * ── Env (server-only, Vercel → Settings → Environment Variables) ─────────────
  *   VITE_SUPABASE_URL (or SUPABASE_URL)   already set
  *   SUPABASE_SERVICE_ROLE_KEY             must be set in Vercel (was scripts-only)
- *   RESEND_API_KEY, LEAD_NOTIFY_TO, LEAD_NOTIFY_FROM   same as api/lead-notify.ts
+ *   GHL_PIT_MEDSOCIETY, TEAM_NOTIFY_TO, EMAIL_FROM   see api/_ghlMail.ts
  *
  * The email is best-effort: if it fails after the row is saved we log it and
  * still return ok, because the inquiry is safely stored either way.
  *
  * The patient also gets a receipt (renderReceipt) in the language they wrote
  * in, at their verified account e-mail: who the question went to and what
- * happens next. It does not repeat the question. It is sent through GoHighLevel,
- * not Resend (api/_ghlMail.ts), so it needs GHL_PIT_MEDSOCIETY and, for a
- * sender patients see, PATIENT_EMAIL_FROM; the team alert above keeps using
- * Resend. Best-effort, like the alert.
+ * happens next. It does not repeat the question. Both e-mails go through
+ * GoHighLevel (api/_ghlMail.ts), so they need GHL_PIT_MEDSOCIETY and, for the
+ * team alert, TEAM_NOTIFY_TO. Best-effort, like the alert.
  */
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { ghlMailConfig, ghlSendEmail } from './_ghlMail.js';
+import { renderMail } from './_mail.js';
+import { renderNewQuestion } from './_lifecycle.js';
+import { ghlMailConfig, ghlSendEmail, sendToTeam, teamRecipients } from './_ghlMail.js';
 
 type Req = IncomingMessage & { body?: unknown; socket?: { remoteAddress?: string } };
 type Res = ServerResponse & {
@@ -219,24 +221,20 @@ async function insertRow(row: StoredRow, url: string, key: string): Promise<bool
 }
 
 /** Mail is best-effort: a slow call must not hold the patient's "sent" past this. */
-const RESEND_TIMEOUT_MS = 4000;
+const MAIL_TIMEOUT_MS = 4000;
 
-/** The team alert's Resend settings: without all three it is not sent. */
-function mailConfig(): { apiKey: string; from: string; team: string[] } | null {
-    const apiKey = process.env.RESEND_API_KEY;
-    const from = process.env.LEAD_NOTIFY_FROM;
-    const team = (process.env.LEAD_NOTIFY_TO ?? '').split(',').map((a) => a.trim()).filter(Boolean);
-    if (!apiKey || !from || team.length === 0) return null;
-    return { apiKey, from, team };
-}
+/** Where the team reads the question and records each step (migration 0072). */
+export const ADMIN_INQUIRIES = `${SITE}/admin?tab=inquiries`;
+const READ_IN_ADMIN = 'The question is not copied into e-mail. Read it, and record each step, in Admin → Inquiries:';
 
-async function sendEmail(row: InquiryRow, account: AuthUser): Promise<void> {
-    const cfg = mailConfig();
-    if (!cfg) {
-        console.error('[inquiry] email not configured (RESEND_API_KEY / LEAD_NOTIFY_FROM / LEAD_NOTIFY_TO)');
-        return;
-    }
-    const { apiKey, from, team: to } = cfg;
+/**
+ * The team's alert for a new question: who asked, about which clinic, how to
+ * reach them, and a link to Admin → Inquiries. It does not quote the question.
+ * Team decision of 2026-12-14: symptoms, procedures and intake stay out of
+ * e-mail; the question is read in Admin, where it is stored. Exported for the
+ * self-test.
+ */
+export function renderTeamAlert(row: InquiryRow, account: AuthUser): { subject: string; html: string; text: string } {
     const link = row.provider_id ? `${SITE}/providers/${row.provider_id}` : null;
     const clinic = row.provider_name ?? 'unknown provider';
     const subject = `Patient question for ${clinic}`;
@@ -262,27 +260,31 @@ async function sendEmail(row: InquiryRow, account: AuthUser): Promise<void> {
             )
             .join('') +
         '</table>' +
-        `<p style="margin:16px 0 0;font:14px system-ui,sans-serif;white-space:pre-wrap">${esc(row.message)}</p>` +
+        `<p style="margin:16px 0 0;font:14px system-ui,sans-serif">${esc(READ_IN_ADMIN)} <a href="${esc(ADMIN_INQUIRIES)}">${esc(ADMIN_INQUIRIES)}</a></p>` +
         (link
-            ? `<p style="margin:16px 0 0;font:14px system-ui,sans-serif"><a href="${esc(link)}">${esc(link)}</a></p>`
+            ? `<p style="margin:16px 0 0;font:14px system-ui,sans-serif">Profile: <a href="${esc(link)}">${esc(link)}</a></p>`
             : '');
     const text =
-        present.map(([l, v]) => `${l}: ${v}`).join('\n') + `\n\n${row.message}` + (link ? `\n\n${link}` : '');
+        present.map(([l, v]) => `${l}: ${v}`).join('\n') + `\n\n${READ_IN_ADMIN} ${ADMIN_INQUIRIES}` + (link ? `\n\nProfile: ${link}` : '');
+    return { subject, html, text };
+}
 
-    const r = await fetch('https://api.resend.com/emails', {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-            from,
-            to,
-            subject,
-            html,
-            text,
-            reply_to: row.contact_kind === 'email' ? row.contact : account.email,
-        }),
-        signal: AbortSignal.timeout(RESEND_TIMEOUT_MS),
-    });
-    if (!r.ok) console.error('[inquiry] resend failed:', r.status, (await r.text().catch(() => '')).slice(0, 300));
+/**
+ * Alerts the team through GoHighLevel. The patient's addresses are in the body
+ * (GHL cannot set a reply-to), and the question itself is read in Admin. A
+ * failure is logged and the patient still sees "sent": the question is stored,
+ * and the daily unanswered-question reminder (api/stats.ts) catches it.
+ */
+async function sendEmail(row: InquiryRow, account: AuthUser): Promise<void> {
+    const cfg = ghlMailConfig();
+    const team = teamRecipients(process.env);
+    if (!cfg || team.length === 0) {
+        console.error('[inquiry] team alert not sent: GHL_PIT_MEDSOCIETY or TEAM_NOTIFY_TO is not set');
+        return;
+    }
+    const { subject, html } = renderTeamAlert(row, account);
+    const r = await sendToTeam(cfg, team, { subject, html, source: 'MedSociety team alert' }, fetch, MAIL_TIMEOUT_MS);
+    if (r.failed) console.error('[inquiry] team alert failed for', r.failed, 'of', team.length, 'addresses:', r.error);
 }
 
 /**
@@ -309,16 +311,19 @@ export function renderReceipt(row: InquiryRow): { subject: string; html: string;
         : 'Only MedSociety sees your details. We share them with the clinic only to answer your question.';
     const linkLabel = es ? `Ver el perfil de ${clinic}` : `See ${clinic}'s profile`;
 
-    const p = (s: string, extra = '') => `<p style="margin:0 0 14px;font:15px/1.5 system-ui,sans-serif${extra}">${esc(s)}</p>`;
-    const html =
-        `<div lang="${row.language}" style="max-width:560px;margin:0 auto;padding:24px 20px;color:#1a1a1a">` +
-        p(hi) +
-        p(got) +
-        p(next) +
-        (link ? `<p style="margin:0 0 14px;font:15px/1.5 system-ui,sans-serif"><a href="${esc(link)}">${esc(linkLabel)}</a></p>` : '') +
-        p(help) +
-        p(privacy, ';color:#666;font-size:13px') +
-        '</div>';
+    const html = renderMail({
+        lang: row.language,
+        preheader: es ? 'Contactaremos a la clínica por ti.' : 'We will contact the clinic for you.',
+        reason: privacy,
+        sections: [{
+            kicker: es ? 'Tu pregunta' : 'Your question', lang: row.language,
+            heading: es ? 'Recibimos tu pregunta' : 'We received your question',
+            greeting: hi,
+            paragraphs: [got, next],
+            after: [help],
+            button: link ? { label: linkLabel, href: link } : undefined,
+        }],
+    });
     const text = [hi, '', got, '', next, ...(link ? ['', `${linkLabel}: ${link}`] : []), '', help, '', privacy].join('\n');
     return { subject, html, text };
 }
@@ -336,7 +341,27 @@ async function sendReceipt(row: InquiryRow, account: AuthUser): Promise<void> {
         return;
     }
     const { subject, html } = renderReceipt(row);
-    await ghlSendEmail(cfg, { to: account.email, name: row.patient_name, subject, html, source: 'MedSociety patient question' }, fetch, RESEND_TIMEOUT_MS);
+    await ghlSendEmail(cfg, { to: account.email, name: row.patient_name, subject, html, source: 'MedSociety patient question' }, fetch, MAIL_TIMEOUT_MS);
+}
+
+/**
+ * Tells the doctor who manages the listing (an approved claim) that a patient wrote, without the
+ * question: the team calls to pass it on. Nothing for an unclaimed listing. Best-effort.
+ */
+async function notifyDoctor(row: InquiryRow, url: string, key: string): Promise<void> {
+    const cfg = ghlMailConfig();
+    if (!cfg || !row.provider_id) return;
+    const get = async (path: string) => fetch(`${url.replace(/\/$/, '')}${path}`, { headers: { apikey: key, Authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(MAIL_TIMEOUT_MS) });
+    const c = await get(`/rest/v1/provider_claims?select=user_id&provider_id=eq.${encodeURIComponent(row.provider_id)}&status=eq.approved&limit=1`);
+    if (!c.ok) return;
+    const owner = ((await c.json().catch(() => [])) as { user_id?: string }[])[0]?.user_id;
+    if (!owner) return;
+    const u = await get(`/auth/v1/admin/users/${encodeURIComponent(owner)}`);
+    if (!u.ok) return;
+    const acct = (await u.json().catch(() => ({}))) as { email?: string; email_confirmed_at?: string | null; user_metadata?: { full_name?: string; name?: string } };
+    if (!acct.email || !acct.email_confirmed_at) return;
+    const { subject, html } = renderNewQuestion({ name: acct.user_metadata?.full_name ?? acct.user_metadata?.name ?? null, listing: row.provider_name ?? 'tu perfil' });
+    await ghlSendEmail(cfg, { to: acct.email, name: acct.user_metadata?.full_name ?? null, subject, html, source: 'MedSociety new patient question' }, fetch, MAIL_TIMEOUT_MS);
 }
 
 /**
@@ -429,7 +454,8 @@ export default async function handler(req: Req, res: Res) {
     await capture('inquiry_received', user.id, { provider_id: parsed.row.provider_id });
 
     // Side by side, each with its own timeout, so a slow mail service costs one wait, not two.
-    const [alert, receipt] = await Promise.allSettled([sendEmail(parsed.row, user), sendReceipt(parsed.row, user)]);
+    const [alert, receipt, doctor] = await Promise.allSettled([sendEmail(parsed.row, user), sendReceipt(parsed.row, user), notifyDoctor(parsed.row, url, key)]);
+    if (doctor.status === 'rejected') console.error('[inquiry] doctor notice threw:', String(doctor.reason).slice(0, 200));
     if (alert.status === 'rejected') console.error('[inquiry] email threw:', String(alert.reason).slice(0, 200));
     if (receipt.status === 'rejected') console.error('[inquiry] receipt threw:', String(receipt.reason).slice(0, 200));
 

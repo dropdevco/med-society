@@ -12,6 +12,8 @@
  * so the person watching sees what their agent is looking at.
  */
 
+import { CLINIC_FILTER_ON } from '../utils/filters';
+
 interface ToolResult { content: { type: 'text'; text: string }[] }
 
 interface WebMcpTool {
@@ -52,6 +54,7 @@ function searchUrl(input: Record<string, unknown>): string {
     set('rating', input.min_rating);
     set('lang', input.language);
     if (input.licensed_only === true) sp.set('verified', '1');
+    if (CLINIC_FILTER_ON && input.clinics_only === true) sp.set('clinic', '1');
     if (input.max_price_mxn) {
         sp.set('priced', '1');
         set('max', input.max_price_mxn);
@@ -78,6 +81,7 @@ function buildTools(navigate: (to: string) => void, lang: string): WebMcpTool[] 
                     min_rating: { type: 'number', minimum: 0, maximum: 5 },
                     language: { type: 'string', description: 'Language the clinic has stated it speaks, ISO code (en, es).' },
                     licensed_only: { type: 'boolean', description: 'Only providers with a published professional licence.' },
+                    ...(CLINIC_FILTER_ON ? { clinics_only: { type: 'boolean', description: 'Only clinics (a practice with several doctors), not one doctor\'s own listing.' } } : {}),
                     max_price_mxn: { type: 'number', description: 'Price ceiling in Mexican pesos.' },
                     sort: { type: 'string', enum: ['relevance', 'rating', 'reviews', 'price'] },
                     limit: { type: 'integer', minimum: 1, maximum: 50 },

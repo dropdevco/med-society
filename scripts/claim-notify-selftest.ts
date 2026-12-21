@@ -53,10 +53,32 @@ const hostile = renderEmail({ ...base, kind: 'claimant_needs_info', review_note:
 check('review note and listing name are escaped', !hostile.html.includes('<img src=x') && hostile.html.includes('&lt;img') && !hostile.html.includes('<b>X</b>'));
 check('needs_info: shows the reviewer note', renderEmail({ ...base, kind: 'claimant_needs_info', review_note: 'Need a clearer INE' }, 'https://medsociety.one').html.includes('Need a clearer INE'));
 check('rejected: mentions the 30-day wait', renderEmail({ ...base, kind: 'claimant_rejected', review_note: 'x' }, 'https://medsociety.one').html.includes('30'));
+{
+    // "The reason:" / "El motivo:" introduce the reviewer's note: the note must come right after them, then the 30-day line.
+    const html = renderEmail({ ...base, kind: 'claimant_rejected', review_note: 'The ID photo is unreadable' }, 'https://medsociety.one').html;
+    const order = (intro: string, wait: string) => {
+        const a = html.indexOf(intro), q = html.indexOf('<blockquote', a), w = html.indexOf(wait, a);
+        return a >= 0 && q > a && w > q && html.slice(a, q).indexOf('</p>') === html.slice(a, q).lastIndexOf('</p>');
+    };
+    check('rejected (es): "El motivo:" is followed by the note, then the 30-day line', order('El motivo:', '30 días'));
+    check('rejected (en): "The reason:" is followed by the note, then the 30-day line', order('The reason:', '30 days'));
+    const bare = renderEmail({ ...base, kind: 'claimant_rejected', review_note: '  ' }, 'https://medsociety.one').html;
+    check('rejected without a note: no dangling "reason:" and no empty quote', !bare.includes('El motivo:') && !bare.includes('The reason:') && !bare.includes('<blockquote') && bare.includes('30 días') && bare.includes('30 days'));
+}
+delete process.env.WELCOME_EMAIL;
+check('approved, switch off: the plain approval, not the welcome', !renderEmail({ ...base, kind: 'claimant_approved' }, 'https://medsociety.one').subject.includes('Welcome to MedSociety'));
+process.env.WELCOME_EMAIL = 'on';
+const welcomed = renderEmail({ ...base, kind: 'claimant_approved' }, 'https://medsociety.one');
+check('approved, WELCOME_EMAIL=on: the welcome, with dashboard and profile links', welcomed.subject.includes('Welcome to MedSociety') && welcomed.html.includes('/dashboard') && welcomed.html.includes(`/providers/${base.provider_id}`));
+delete process.env.WELCOME_EMAIL;
 check('approved: links to the dashboard', renderEmail({ ...base, kind: 'claimant_approved' }, 'https://medsociety.one').html.includes('/dashboard'));
+const approved = renderEmail({ ...base, kind: 'claimant_approved' }, 'https://medsociety.one').html;
+check('approved: tells them to invite their team from the Team tab, in both languages, instead of more claims',
+    approved.includes('Invite them from the Team tab') && approved.includes('pestaña Equipo')
+    && approved.includes('a claim of their own') && approved.includes('su propia solicitud'));
 const team = renderEmail({ ...base, kind: 'team_new_claim' }, 'https://medsociety.one');
 check('team: links to the admin queue', team.html.includes('/admin?tab=claims'));
-check('no name: neutral greeting', renderEmail({ ...base, legal_name: null }, 'https://medsociety.one').html.includes('Hola:'));
+check('no name: neutral greeting', renderEmail({ ...base, legal_name: null }, 'https://medsociety.one').html.includes('Hola,'));
 
 // ── Scorer alert (job=review) ───────────────────────────────────────────────
 const near = (over: Partial<NearBarItem>): NearBarItem => ({
@@ -158,7 +180,7 @@ console.log('handler');
         { ...base, id: 'e-3', kind: 'claimant_approved', claimant_email: null },
     ];
     r = await call('POST', { authorization: 'Bearer abc.def' });
-    check('drain reports sent / skipped', r.code === 200 && JSON.stringify(r.body) === JSON.stringify({ sent: 2, failed: 0, skipped: 1, doctors: { sent: 0, failed: 0 } }), r);
+    check('drain reports sent / skipped', r.code === 200 && JSON.stringify(r.body) === JSON.stringify({ sent: 2, failed: 0, skipped: 1, doctors: { sent: 0, failed: 0 }, auto: { mode: 'off', evaluated: 0, approved: 0, held: 0, notApplied: 0, errors: 0 } }), r);
     const sends = calls.filter((c) => c.url.endsWith('/conversations/messages'));
     check('one claimant send + two team sends', sends.length === 3, sends.length);
     check('claimant address is lower-cased', calls.some((c) => c.url.endsWith('/contacts/upsert') && c.body?.email === 'doc@example.com'));

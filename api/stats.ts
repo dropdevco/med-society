@@ -13,7 +13,8 @@
  *       and Promoted listings on the 1st, the weekly digest to Featured listings
  *       on Mondays. Listings that have not cleared the "enough data" bar get
  *       nothing — an email saying "0 views" is worse than silence. Also emails the
- *       team any patient inquiry still untouched after a day.
+ *       team any patient inquiry still untouched after a day, and any clinic that
+ *       was contacted but has not answered 12 hours after the patient wrote.
  *       `&dry=1` lists what would go out and sends nothing.
  *
  * Both need `Authorization: Bearer $CRON_SECRET`.
@@ -33,15 +34,15 @@
  *   POSTHOG_PROJECT_ID         the number in the PostHog URL: /project/<id>/…
  *   POSTHOG_API_HOST           optional, default https://us.posthog.com
  *                              (https://eu.posthog.com for an EU project)
- *   VITE_SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, RESEND_API_KEY, CRON_SECRET
+ *   VITE_SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, CRON_SECRET
  *                              already set for the other jobs
- *   STATS_NOTIFY_FROM          optional sender; falls back to FORUM_NOTIFY_FROM,
- *                              then LEAD_NOTIFY_FROM
- *   LEAD_NOTIFY_TO             where the team's "inquiry waiting" alert goes
+ *   GHL_PIT_MEDSOCIETY, EMAIL_FROM   every e-mail goes through GoHighLevel (api/_ghlMail.ts)
+ *   TEAM_NOTIFY_TO             where the team's "inquiry waiting" alert goes
  *   PUBLIC_SITE_URL            optional, default https://medsociety.one
  */
 import { timingSafeEqual } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { ghlMailConfig, ghlTokenRejected, htmlFromLines, sendMany, sendToTeam, teamRecipients } from './_ghlMail.js';
 
 type Req = IncomingMessage & { body?: unknown };
 type Res = ServerResponse & {
@@ -73,8 +74,7 @@ export default async function handler(req: Req, res: Res) {
 
     try {
         if (job === 'sync') {
-            const days = clampInt(url.searchParams.get('days'), 1, 45, 2);
-            return res.status(200).json({ ok: true, ...(await syncStats(days)) });
+            return res.status(200).json({ ok: true, ...(await syncStats(syncDays(url.searchParams.get('days')))) });
         }
         if (job === 'reports') {
             const dry = url.searchParams.get('dry') === '1';
@@ -116,6 +116,8 @@ export interface SearchRow {
     insuranceFilter: string | null;     // 'true' | 'false'
     languageFilter: string | null;      // JSON array
     verifiedOnly: string | null;
+    /** "Clinics only"; absent (null) on events from before the filter was switched on. */
+    clinicsOnly?: string | null;
     noResults: string | null;
 }
 
@@ -277,6 +279,7 @@ export function aggregateDemand(
         if (clean(s.insuranceFilter) === 'true') filters.push('insurance');
         if (parseList(s.languageFilter).length > 0) filters.push('language');
         if (clean(s.verifiedOnly) === 'true') filters.push('verified');
+        if (clean(s.clinicsOnly) === 'true') filters.push('clinic');
 
         for (const spec of targets) {
             add(day, region, spec, 'searches', 'all', none);
@@ -308,7 +311,8 @@ async function syncStats(days: number) {
         hogqlAll(
             `toUnixTimestamp(timestamp), toString(properties.region), toString(properties.demand_specialties),
              toString(properties.terms), toString(properties.insurance_filter),
-             toString(properties.language_filter), toString(properties.verified_only), toString(properties.no_results)`,
+             toString(properties.language_filter), toString(properties.verified_only), toString(properties.no_results),
+             toString(properties.clinics_only)`,
             `event = 'search_performed' and ${window}`,
         ),
     ]);
@@ -325,6 +329,7 @@ async function syncStats(days: number) {
         ts: Number(r[0]), region: r[1] as string | null, demandSpecialties: r[2] as string | null,
         terms: r[3] as string | null, insuranceFilter: r[4] as string | null, languageFilter: r[5] as string | null,
         verifiedOnly: r[6] as string | null, noResults: r[7] as string | null,
+        clinicsOnly: r[8] as string | null,
     }));
 
     // Everything needed to interpret the events: which listings they name, who
@@ -477,6 +482,7 @@ async function sendReports(now: Date, dry: boolean) {
     const slots = new Map<string, boolean>();
     const mails: Mail[] = [];
     const plan: { listing: string; kind: string; to: string }[] = [];
+    const slotOfMail: string[] = [];
     let skipped = 0;
 
     for (const r of recipients) {
@@ -513,46 +519,129 @@ async function sendReports(now: Date, dry: boolean) {
         const mail = reportMail(r, stats, kind);
         plan.push({ listing: r.provider_name, kind, to: r.email });
         mails.push(mail);
+        slotOfMail.push(`${r.provider_id}|${kind}|${period}`);
     }
 
-    const sent = dry ? 0 : await sendMail(mails);
-    return { monthly, weekly, sent, skipped, would: dry ? plan : undefined, team };
+    if (dry) return { monthly, weekly, sent: 0, failed: 0, skipped, would: plan, team };
+
+    const { sent, failedIdx, error } = await sendMail(mails);
+
+    // A slot whose every e-mail failed is given back, so running the job again
+    // the same day sends it. (The slot used to be kept, and that period's report was lost.)
+    const stillTaken = new Set<string>();
+    slotOfMail.forEach((k, i) => { if (!failedIdx.has(i)) stillTaken.add(k); });
+    const released = [...new Set(slotOfMail.filter((k) => !stillTaken.has(k)))];
+    for (const k of released) {
+        const [provider_id, kind, period] = k.split('|');
+        await db(`stats_email_log?provider_id=eq.${encodeURIComponent(provider_id)}&kind=eq.${kind}&period=eq.${encodeURIComponent(period)}`, { method: 'DELETE' })
+            .catch((e) => console.error('[stats] could not release a report slot:', String(e).slice(0, 200)));
+    }
+    if (failedIdx.size > 0) {
+        const cfg = ghlMailConfig();
+        const to = teamRecipients(process.env);
+        if (cfg && to.length) {
+            await sendToTeam(cfg, to, {
+                subject: `MedSociety: ${failedIdx.size} profile report(s) could not be sent`,
+                html: htmlFromLines([`${failedIdx.size} of ${mails.length} reports failed. Last error: ${error ?? 'unknown'}`, 'Failed reports were released: run the stats reports job again to retry them.']),
+                source: 'MedSociety team alert',
+            }).catch(() => undefined);
+        }
+    }
+    return { monthly, weekly, sent, failed: failedIdx.size, skipped, team };
+}
+
+/** An open patient question, as the daily chase reads it (columns from 0009, 0065 and 0072). */
+export interface ChaseRow {
+    id: string; provider_name: string | null; created_at: string; status: string;
+    contacted_at: string | null; replied_at: string | null; appointment_on: string | null;
+}
+
+const HOUR_MS = 36e5;
+/** A clinic that was contacted and has not answered 12 hours after the question gets chased. */
+export const CHASE_CLINIC_AFTER_HOURS = 12;
+/** Questions older than this are no longer chased (they used to be dropped after 7 days, which hid the very ones that waited longest). */
+export const CHASE_WINDOW_DAYS = 30;
+
+/**
+ * Splits open questions into the two lists the team is reminded of:
+ *  - `uncontacted`: still 'new' more than a day after the patient wrote (as before);
+ *  - `clinicSilent`: the team reached the clinic (contacted_at recorded) but no
+ *    answer is on record (no reply, no appointment date) 12 hours or more after
+ *    the patient wrote, so the 24-hour target is at risk. Rows marked
+ *    'contacted' before migration 0072 have no contacted_at; nobody knows when
+ *    the clinic was reached, so they stay out, as in the Admin queue.
+ * Both keep only the last CHASE_WINDOW_DAYS days, oldest first.
+ */
+export function chaseLists(rows: ChaseRow[], now: number): { uncontacted: ChaseRow[]; clinicSilent: ChaseRow[] } {
+    const age = (r: ChaseRow) => now - Date.parse(r.created_at);
+    const recent = rows.filter((r) => age(r) < CHASE_WINDOW_DAYS * DAY_MS).sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at));
+    return {
+        uncontacted: recent.filter((r) => r.status === 'new' && age(r) > DAY_MS),
+        clinicSilent: recent.filter((r) => r.status === 'contacted' && !!r.contacted_at && !r.replied_at && !r.appointment_on
+            && age(r) >= CHASE_CLINIC_AFTER_HOURS * HOUR_MS),
+    };
+}
+
+/** The team's reminder: subject and plain text. Null when there is nothing to chase. */
+export function chaseMail(lists: { uncontacted: ChaseRow[]; clinicSilent: ChaseRow[] }, now: number): { subject: string; text: string } | null {
+    const { uncontacted, clinicSilent } = lists;
+    if (uncontacted.length === 0 && clinicSilent.length === 0) return null;
+    // The new list floors hours so "wrote Xh ago" and "Yh left" never add up past 24.
+    const h = (iso: string) => `${Math.floor((now - Date.parse(iso)) / HOUR_MS)}h`;
+    const clinic = (r: ChaseRow) => r.provider_name ?? 'A clinic';
+    const link = `${SITE}/admin?tab=inquiries`;
+    const parts: string[] = [];
+    if (uncontacted.length) {
+        // Word for word the reminder sent before the second list existed: hours rounded, link closing the sentence.
+        parts.push(`${uncontacted.length} patient ${uncontacted.length === 1 ? 'inquiry has' : 'inquiries have'} been waiting over a day with no one marked as contacted:\n\n`
+            + uncontacted.map((r) => `${clinic(r)} — ${Math.round((now - Date.parse(r.created_at)) / HOUR_MS)}h`).join('\n')
+            + `\n\nPress "Clinic contacted" on each in Admin → Inquiries once the clinic has been reached: ${link}`);
+    }
+    if (clinicSilent.length) {
+        parts.push(`${clinicSilent.length} ${clinicSilent.length === 1 ? 'clinic was' : 'clinics were'} contacted but no answer is recorded, ${CHASE_CLINIC_AFTER_HOURS} hours or more after the patient wrote. Ask the clinic again; the 24-hour mark is counted from the patient's question:\n\n`
+            + clinicSilent.map((r) => {
+                const left = 24 - (now - Date.parse(r.created_at)) / HOUR_MS;
+                return `${clinic(r)} — patient wrote ${h(r.created_at)} ago, clinic contacted ${h(r.contacted_at as string)} ago, ${left > 0 ? `${Math.floor(left)}h left of the 24` : 'past 24h'}`;
+            }).join('\n')
+            + `\n\nWhen the clinic answers, press "Clinic replied" with what they said (or set the appointment date in Trip requests): ${link}`);
+    }
+    const n = uncontacted.length + clinicSilent.length;
+    return {
+        subject: clinicSilent.length && !uncontacted.length
+            ? `${clinicSilent.length} ${clinicSilent.length === 1 ? 'clinic has' : 'clinics have'} not answered a patient yet`
+            : `${n} patient ${n === 1 ? 'inquiry is' : 'inquiries are'} waiting`,
+        text: parts.join('\n\n———\n\n'),
+    };
 }
 
 /**
  * Tell the team about a patient who wrote in and has not been answered. The
- * clinic is contacted on the patient's behalf (api/inquiry.ts), so the thing to
- * chase is the team's own queue, not the doctor.
+ * clinic is contacted on the patient's behalf (api/inquiry.ts), so the reminder
+ * goes to the team, who chase the clinic: once when nobody has contacted it
+ * after a day, and once when the clinic was contacted but has not answered
+ * 12 hours after the patient wrote (the cron runs daily, so "12 hours or more").
  */
 async function chaseInquiries(dry: boolean) {
-    const to = process.env.LEAD_NOTIFY_TO;
+    const to = teamRecipients(process.env);
     const now = Date.now();
-    const rows = await db<{ id: string; provider_name: string | null; created_at: string }[]>(
-        `patient_inquiries?select=id,provider_name,created_at&status=eq.new`
-        + `&created_at=lt.${new Date(now - DAY_MS).toISOString()}&created_at=gt.${new Date(now - 7 * DAY_MS).toISOString()}`
-        + `&order=created_at.asc&limit=50`,
+    const rows = await db<ChaseRow[]>(
+        `patient_inquiries?select=id,provider_name,created_at,status,contacted_at,replied_at,appointment_on&status=in.(new,contacted)`
+        + `&created_at=lt.${new Date(now - CHASE_CLINIC_AFTER_HOURS * HOUR_MS).toISOString()}&created_at=gt.${new Date(now - CHASE_WINDOW_DAYS * DAY_MS).toISOString()}`
+        + `&order=created_at.asc&limit=100`,
     );
-    if (rows.length === 0 || !to || dry) return { waiting: rows.length, emailed: false };
+    const lists = chaseLists(rows, now);
+    const counts = { waiting: lists.uncontacted.length, clinic_silent: lists.clinicSilent.length };
+    const mail = chaseMail(lists, now);
+    if (!mail || dry) return { ...counts, emailed: false };
 
-    const list = rows.map((r) => {
-        const hours = Math.round((now - Date.parse(r.created_at)) / 36e5);
-        return `${r.provider_name ?? 'A clinic'} — ${hours}h`;
-    });
-    const apiKey = process.env.RESEND_API_KEY;
-    const from = process.env.LEAD_NOTIFY_FROM;
-    if (!apiKey || !from) return { waiting: rows.length, emailed: false };
-
-    const body = `${rows.length} patient ${rows.length === 1 ? 'inquiry has' : 'inquiries have'} been waiting over a day with no one marked as contacted:\n\n${list.join('\n')}\n\nPress "Clinic contacted" on each in Admin → Inquiries once the clinic has been reached: ${SITE}/admin?tab=inquiries`;
-    const r = await fetch('https://api.resend.com/emails', {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-            from, to: to.split(',').map((x) => x.trim()),
-            subject: `${rows.length} patient ${rows.length === 1 ? 'inquiry is' : 'inquiries are'} waiting`,
-            text: body,
-        }),
-    });
-    return { waiting: rows.length, emailed: r.ok };
+    const cfg = ghlMailConfig();
+    if (!cfg || to.length === 0) {
+        console.error('[stats] inquiry reminder not sent: GHL_PIT_MEDSOCIETY or TEAM_NOTIFY_TO is not set');
+        return { ...counts, emailed: false };
+    }
+    const r = await sendToTeam(cfg, to, { subject: mail.subject, html: htmlFromLines(mail.text.split('\n').filter(Boolean)), source: 'MedSociety team alert' });
+    if (r.failed) console.error('[stats] inquiry reminder failed for', r.failed, 'of', to.length, 'addresses:', r.error);
+    return { ...counts, emailed: r.sent > 0 };
 }
 
 // ── Email content ───────────────────────────────────────────────────────────
@@ -691,38 +780,28 @@ ${lines.map((l) => `<p style="margin:0 0 12px">${esc(l)}</p>`).join('\n')}
     return { to: r.email, subject, html, text, unsubscribeUrl };
 }
 
-async function sendMail(mails: Mail[]): Promise<number> {
-    if (mails.length === 0) return 0;
-    const apiKey = process.env.RESEND_API_KEY;
-    const from = process.env.STATS_NOTIFY_FROM || process.env.FORUM_NOTIFY_FROM || process.env.LEAD_NOTIFY_FROM;
-    if (!apiKey || !from) throw new Error('Email is not configured (RESEND_API_KEY, STATS_NOTIFY_FROM)');
-
-    const toPayload = (m: Mail) => ({
-        from, to: [m.to], subject: m.subject, html: m.html, text: m.text,
-        headers: {
-            'List-Unsubscribe': `<${m.unsubscribeUrl}>`,
-            'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
-        },
-    });
-    const post = (path: string, body: unknown) => fetch(`https://api.resend.com/${path}`, {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
-    });
-
-    let sent = 0;
-    for (let i = 0; i < mails.length; i += 100) {
-        const chunk = mails.slice(i, i + 100);
-        const res = await post('emails/batch', chunk.map(toPayload));
-        if (res.ok) { sent += chunk.length; continue; }
-        console.error('[stats-mail] batch failed:', res.status, (await res.text()).slice(0, 300));
-        for (const m of chunk) {
-            const one = await post('emails', toPayload(m));
-            if (one.ok) sent += 1;
-            else console.error('[stats-mail] send failed:', one.status, (await one.text()).slice(0, 200));
-        }
+/**
+ * Sends the reports through GoHighLevel. Returns how many went out and which
+ * (by position) did not. Throws only when GHL is not set up at all. If GHL
+ * rejects the token, nothing is attempted: each try would only fail.
+ */
+async function sendMail(mails: Mail[]): Promise<{ sent: number; failedIdx: Set<number>; error: string | null }> {
+    const none = { sent: 0, failedIdx: new Set<number>(), error: null as string | null };
+    if (mails.length === 0) return none;
+    const cfg = ghlMailConfig();
+    if (!cfg) throw new Error('Email is not configured (GHL_PIT_MEDSOCIETY)');
+    if (await ghlTokenRejected(cfg)) {
+        return { sent: 0, failedIdx: new Set(mails.map((_, i) => i)), error: 'GHL rejected the token (401)' };
     }
-    return sent;
+    const results = await sendMany(cfg, mails.map((m) => ({ to: m.to, name: null, subject: m.subject, html: m.html, source: 'MedSociety profile report' })));
+    let sent = 0, error: string | null = null;
+    const failedIdx = new Set<number>();
+    results.forEach((r, i) => {
+        if (r.ok) sent++;
+        else { failedIdx.add(i); error = r.error; }
+    });
+    if (failedIdx.size) console.error('[stats-mail]', failedIdx.size, 'of', mails.length, 'failed:', error);
+    return { sent, failedIdx, error };
 }
 
 // ── Plumbing ────────────────────────────────────────────────────────────────
@@ -731,7 +810,23 @@ function esc(value: unknown): string {
     return String(value ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
 
-function clampInt(raw: string | null, min: number, max: number, fallback: number): number {
+/**
+ * How many days a sync recomputes: `&days=N` (1 to 45), or 2 when it is absent,
+ * which is how the daily cron calls it. Two days, because the cron runs at 10:00
+ * UTC: today so far, and yesterday in full, including its hours after 10:00.
+ */
+export function syncDays(raw: string | null): number {
+    return clampInt(raw, 1, 45, 2);
+}
+
+/**
+ * A whole number from a query parameter, kept within [min, max]; `fallback` when
+ * it is absent, empty or not a whole number. Absent must not count as 0: before
+ * 20 Dec 2026 `Number(null)` (0) was clamped to `min`, so the cron synced one day
+ * instead of two and every day lost its visits after 10:00 UTC.
+ */
+export function clampInt(raw: string | null, min: number, max: number, fallback: number): number {
+    if (raw === null || raw.trim() === '') return fallback;
     const n = Number(raw);
     return Number.isInteger(n) ? Math.min(max, Math.max(min, n)) : fallback;
 }

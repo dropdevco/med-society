@@ -97,6 +97,24 @@ async function main() {
         `select count(), countIf(toString(properties.no_results) = 'true')
          from events where ${since} and ${live} and event = 'search_performed'`));
 
+    // Half of visitors waited less than the first number, 19 in 20 less than the second.
+    table('waiting for doctors, in ms', ['what', 'engine', 'times', 'median', '95th percentile'], await hogql(
+        `select if(event = 'directory_loaded', concat('opening: ', toString(properties.what)), concat('search: ', toString(properties.mode))),
+                toString(properties.engine), count(),
+                round(quantile(0.5)(toFloat(properties.wait_ms))), round(quantile(0.95)(toFloat(properties.wait_ms)))
+         from events
+         where ${since} and ${live} and event in ('directory_loaded','search_performed') and toFloat(properties.wait_ms) is not null
+           and toString(properties.smart_failed) != 'true'
+         group by 1, 2 order by 1, 2`));
+
+    table('smart searches', ['searches', 'failed', 'no results'], await hogql(
+        `select count(), countIf(toString(properties.smart_failed) = 'true'), countIf(toString(properties.no_results) = 'true')
+         from events where ${since} and ${live} and event = 'search_performed' and toString(properties.mode) = 'smart'`));
+
+    table('server search gave up (the page searched by itself)', ['reason', 'times', 'visitors'], await hogql(
+        `select toString(properties.reason), count(), count(distinct distinct_id)
+         from events where ${since} and ${live} and event = 'search_server_fallback' group by 1 order by 2 desc limit 10`));
+
     const top = await hogql(
         `select toString(properties.provider_id), countIf(event = 'provider_viewed'), count(distinct distinct_id),
                 countIf(event = 'provider_contact_click')

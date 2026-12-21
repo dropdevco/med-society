@@ -21,6 +21,10 @@
       "destination": "/api/agent?route=directory&region=:region&part=:part"
     },
     {
+      "source": "/api/find/:region/:what",
+      "destination": "/api/agent?route=find&region=:region&what=:what"
+    },
+    {
       "source": "/mcp",
       "destination": "/api/agent?route=mcp"
     },
@@ -159,7 +163,7 @@
         },
         {
           "key": "Content-Security-Policy",
-          "value": "default-src 'self'; base-uri 'self'; form-action 'self' https://links.mylayerone.com; object-src 'none'; frame-ancestors 'none'; script-src 'self' 'sha256-iZRFlaxR43W5C7qRmILBdW6uMb3CaZiHN1k4Q6Z+x0w=' 'sha256-daIaCUubuL4Y9KTQBV3rDuttWbKvicXZMLC0iR0GtBk=' https://maps.googleapis.com https://maps.gstatic.com https://t.contentsquare.net https://*.contentsquare.net https://www.clarity.ms https://*.clarity.ms https://links.mylayerone.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https://*.googleapis.com https://*.gstatic.com https://*.google.com https://lh3.googleusercontent.com https://s3.us-east-1.amazonaws.com https://pixel-p3.s3.us-east-1.amazonaws.com https://gbfbsecjgjmqoznebwwb.supabase.co https://*.clarity.ms https://*.contentsquare.net; connect-src 'self' https://gbfbsecjgjmqoznebwwb.supabase.co wss://gbfbsecjgjmqoznebwwb.supabase.co https://maps.googleapis.com https://*.clarity.ms https://*.contentsquare.net; frame-src 'self' https://links.mylayerone.com https://www.youtube.com https://www.google.com; worker-src 'self' blob:; manifest-src 'self'; upgrade-insecure-requests"
+          "value": "default-src 'self'; base-uri 'self'; form-action 'self' https://links.mylayerone.com; object-src 'none'; frame-ancestors 'none'; script-src 'self' 'sha256-iZRFlaxR43W5C7qRmILBdW6uMb3CaZiHN1k4Q6Z+x0w=' https://maps.googleapis.com https://maps.gstatic.com https://links.mylayerone.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https://*.googleapis.com https://*.gstatic.com https://*.google.com https://lh3.googleusercontent.com https://s3.us-east-1.amazonaws.com https://pixel-p3.s3.us-east-1.amazonaws.com https://gbfbsecjgjmqoznebwwb.supabase.co; connect-src 'self' https://gbfbsecjgjmqoznebwwb.supabase.co wss://gbfbsecjgjmqoznebwwb.supabase.co https://maps.googleapis.com https://messaging-api.medsociety.one; frame-src 'self' https://links.mylayerone.com https://www.youtube.com https://www.google.com; worker-src 'self' blob:; manifest-src 'self'; upgrade-insecure-requests"
         }
       ]
     },
@@ -207,6 +211,18 @@
     {
       "path": "/api/claim-notify?job=drain",
       "schedule": "30 14 * * *"
+    },
+    {
+      "path": "/api/claim-notify?job=cleanup",
+      "schedule": "0 8 * * *"
+    },
+    {
+      "path": "/api/lead-notify",
+      "schedule": "45 14 * * *"
+    },
+    {
+      "path": "/api/claim-notify?job=waiting",
+      "schedule": "15 16 * * *"
     },
     {
       "path": "/api/claim-notify?job=review",

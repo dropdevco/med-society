@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useState } from 'react';
-import { fetchInquiryQueue, markInquiry, type QueueStep } from '../../lib/inquiryQueue';
-import { inView, overdue, queueCounts, stageLine, stepArgs, undoSteps, type QueueRow, type QueueView } from '../../utils/inquiryQueue';
+import { fetchInquiryQueue, markInquiry, markVisit, type QueueStep, type VisitStep } from '../../lib/inquiryQueue';
+import { clinicToday, inView, overdue, queueCounts, stageLine, stepArgs, undoSteps, visitChoices, visitCounts, visitHint, visitLine, type QueueRow, type QueueView } from '../../utils/inquiryQueue';
 import { Card } from './charts';
 import { Select } from '../form/Select';
+import { emailClinicAnswer } from '../../lib/inquiryAnswer';
 import { confirmDialog } from '../form/confirm';
 
 /**
@@ -22,6 +23,7 @@ export function InquiryQueuePanel({ onChanged }: { onChanged?: () => void }) {
     const now = data?.now ?? 0;
     const shown = (rows ?? []).filter((r) => inView(r, view, now));
     const c = queueCounts(rows ?? [], now);
+    const v = visitCounts(rows ?? [], now);
     return (
         <div className="adm-stack">
             <div className="adm-tools">
@@ -29,13 +31,14 @@ export function InquiryQueuePanel({ onChanged }: { onChanged?: () => void }) {
                     <Select value={view} onChange={(v) => setView(v as QueueView)}>
                         <option value="waiting">Waiting for the clinic</option>
                         <option value="late">Waiting over 24 hours</option>
+                        <option value="visit">Appointment passed, visit not marked</option>
                         <option value="open">Not closed</option>
                         <option value="older">Older, marked contacted with no time</option>
                         <option value="all">All recent questions</option>
                     </Select>
                 </label>
                 <span className="adm-empty">
-                    {rows ? `${c.waiting} waiting for the clinic, ${c.late} of them over 24 h. ${c.replied ? `${c.within24h} of ${c.replied} recorded replies came within 24 h.` : 'No clinic replies recorded yet.'} An appointment date from Trip requests counts as the reply.${c.older ? ` ${c.older} older question(s) were marked contacted before this queue, with no time recorded: they are not counted as waiting; close them or press Clinic contacted to track them.` : ''} Counts cover the newest ${rows.length} questions.` : ''}
+                    {rows ? `${c.waiting} waiting for the clinic, ${c.late} of them over 24 h. ${c.replied ? `${c.within24h} of ${c.replied} recorded replies came within 24 h.` : 'No clinic replies recorded yet.'} An appointment date from Trip requests counts as the reply.${c.older ? ` ${c.older} older question(s) were marked contacted before this queue, with no time recorded: they are not counted as waiting; close them or press Clinic contacted to track them.` : ''} Visits: ${v.attended} went, ${v.noShow} no-show, ${v.unmarked} appointment(s) passed and not marked. ${v.rescheduled} question(s) had the appointment rescheduled at least once, with or without a new date yet (also counted in went or no-show once the new date is marked). Counts cover the newest ${rows.length} questions.` : ''}
                 </span>
             </div>
             <p className="adm-empty">Record each step when it happens, or give the real time if you record it later. This does not message the patient or the clinic.</p>
@@ -66,6 +69,29 @@ function QueueItem({ r, late, now, onSaved }: { r: QueueRow; late: boolean; now:
             onSaved();
         } catch (e) { setProblem((e as Error).message); } finally { setBusy(false); }
     };
+    const [sentTo, setSentTo] = useState('');
+    const sendAnswer = async () => {
+        if (!await confirmDialog('E-mail the patient the clinic’s answer?', { confirm: 'Send' })) return;
+        setBusy(true); setProblem('');
+        try { setSentTo(await emailClinicAnswer(r.id)); } catch (e) { setProblem((e as Error).message); } finally { setBusy(false); }
+    };
+    const visit = async (step: VisitStep, confirm?: string) => {
+        if (confirm && !await confirmDialog(confirm, { confirm: 'Clear', danger: true })) return;
+        setBusy(true);
+        setProblem('');
+        try {
+            await markVisit(r.id, step);
+            onSaved();
+        } catch (e) {
+            const m = (e as Error).message;
+            setProblem(/admin_visit_mark/.test(m) ? `${m} (is migration 0080 applied?)` : m);
+        } finally { setBusy(false); }
+    };
+    const today = clinicToday(now);
+    const vLine = visitLine(r, today);
+    const choices = visitChoices(r, today);
+    const hint = visitHint(r, today);
+    const hintId = `visit-hint-${r.id}`;
     const closed = r.status === 'closed';
     return (
         <div className="adm-line">
@@ -74,6 +100,19 @@ function QueueItem({ r, late, now, onSaved }: { r: QueueRow; late: boolean; now:
             <p style={{ whiteSpace: 'pre-wrap', margin: '6px 0' }}>{r.message}</p>
             <span>{stageLine(r, now)}</span>
             {r.clinic_reply && <p style={{ whiteSpace: 'pre-wrap', margin: '6px 0' }}><b>Clinic said:</b> {r.clinic_reply}</p>}
+            {(vLine || choices.length > 0) && (
+                // Did the patient go? Recorded on closed questions too: a question is often closed before the visit.
+                <span className="adm-tools" style={{ margin: '8px 0 0', flexWrap: 'wrap', alignItems: 'center' }}>
+                    {vLine && <span>Visit: {vLine}</span>}
+                    {choices.map((ch) => (
+                        <button key={ch.step} type="button" className={ch.step === 'clear' ? 'adm-link' : 'adm-btn ghost'}
+                            disabled={busy || ch.disabled !== null} title={ch.disabled ?? undefined}
+                            aria-describedby={hint && (ch.step === 'attended' || ch.step === 'no_show') ? hintId : undefined}
+                            onClick={() => void visit(ch.step, ch.confirm)}>{ch.label}</button>
+                    ))}
+                    {hint && <span id={hintId}>{hint}</span>}
+                </span>
+            )}
             <span className="adm-tools" style={{ margin: '8px 0 0', flexWrap: 'wrap', alignItems: 'flex-end' }}>
                 {!closed && <>
                     <label className="adm-sel">{r.replied_at ? 'When (empty = now; Update reply keeps the saved reply time)' : 'When (empty = now)'}<input className="adm-input" type="datetime-local" value={when} onChange={(e) => setWhen(e.target.value)} /></label>
@@ -82,6 +121,8 @@ function QueueItem({ r, late, now, onSaved }: { r: QueueRow; late: boolean; now:
                     </label>
                     <button type="button" className="adm-btn ghost" disabled={busy} onClick={() => void run('contacted')}>{r.contacted_at ? 'Update contact time' : 'Clinic contacted'}</button>
                     <button type="button" className="adm-btn" disabled={busy || !reply.trim()} onClick={() => void run('replied')}>{r.replied_at ? 'Update reply' : 'Clinic replied'}</button>
+                    {r.replied_at && r.clinic_reply && <button type="button" className="adm-btn ghost" disabled={busy} onClick={() => void sendAnswer()}>E-mail the patient the answer</button>}
+                    {sentTo && <span>Sent to {sentTo}.</span>}
                     {undoSteps(r).map((u) => (
                         <button key={u.step} type="button" className="adm-link" disabled={busy}
                             onClick={() => void confirmDialog(u.confirm, { confirm: u.label, danger: true }).then((ok) => { if (ok) void run(u.step); })}>{u.label}</button>

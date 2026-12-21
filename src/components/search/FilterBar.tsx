@@ -5,7 +5,7 @@ import { SpecialtyLabels } from '../../types/provider';
 import type { FacetCounts } from '../../utils/facets';
 import { topInsurers } from '../../utils/facets';
 import { insurerSections } from '../../utils/insurers';
-import { regionPatch } from '../../utils/filters';
+import { CLINIC_FILTER_ON, regionPatch } from '../../utils/filters';
 import { PlacePicker } from './PlacePicker';
 import { languageName } from '../../utils/languages';
 import { formatPrice, isEnglish, MXN_PER_USD } from '../../utils/currency';
@@ -228,14 +228,15 @@ export function FilterBar({ filters, updateFilter, patchFilters, facets }: Filte
             <Section title={t('filters.availabilityGroup', { defaultValue: 'Availability' })}>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '0.1rem' }}>
                     <CheckRow
-                        label={t('filters.verified', { defaultValue: 'Verified credentials' })}
+                        label={t('filters.verified', { defaultValue: 'Licence published' })}
                         count={facets.verified}
                         checked={filters.verifiedOnly}
                         onChange={() => updateFilter('verifiedOnly', !filters.verifiedOnly)}
                     />
-                    {/* Hidden while no clinic would match, unless it is on: a
-                        filter that is on must stay visible to switch off. */}
-                    {(facets.clinics > 0 || filters.clinicsOnly) && (
+                    {/* Switched off until VITE_CLINIC_FILTER=on. Hidden while no
+                        clinic would match, unless it is on: a filter that is on
+                        must stay visible to switch off. */}
+                    {CLINIC_FILTER_ON && (facets.clinics > 0 || filters.clinicsOnly) && (
                         <CheckRow
                             label={t('filters.clinicsOnly')}
                             count={facets.clinics}

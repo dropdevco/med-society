@@ -1,6 +1,6 @@
 import { supabase } from './supabase';
 import { track } from './posthog';
-import { clearUnclaimedDrafts } from './inquiryDraft';
+import { clearAllDrafts } from './inquiryDraft';
 
 /**
  * Sign-in, sign-up and sign-out, as functions that never throw.
@@ -21,6 +21,33 @@ export async function signIn(email: string, password: string): Promise<AuthResul
     if (!supabase) return { error: NOT_CONFIGURED };
     const { error } = await supabase.auth.signInWithPassword({ email, password });
     track('sign_in', { ok: !error });
+    return { error: error?.message ?? null };
+}
+
+/**
+ * Asks the server to e-mail a link for choosing a new password (api/password-reset.ts).
+ * The answer is the same whether or not the address has an account, so the form
+ * says "if it has one, a link is on its way" and nothing more.
+ */
+export async function requestPasswordReset(email: string, lang: 'es' | 'en'): Promise<AuthResult> {
+    try {
+        const r = await fetch('/api/password-reset', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ email, lang }),
+        });
+        track('password_reset_requested', { ok: r.ok });
+        return { error: r.ok ? null : (r.status === 400 ? 'bad_email' : 'failed') };
+    } catch {
+        return { error: 'failed' };
+    }
+}
+
+/** Sets the password of the signed-in (recovery) session. */
+export async function setNewPassword(password: string): Promise<AuthResult> {
+    if (!supabase) return { error: NOT_CONFIGURED };
+    const { error } = await supabase.auth.updateUser({ password });
+    track('password_changed', { ok: !error });
     return { error: error?.message ?? null };
 }
 
@@ -92,6 +119,16 @@ export async function signInWithGoogle(redirectTo: string): Promise<AuthResult> 
     return { error: error?.message ?? null };
 }
 
+/**
+ * Signed in, but the email isn't confirmed yet. The message box (api/inquiry.ts) and messaging
+ * refuse such an account with the same 401 as a missing session, so screens use this to say
+ * "confirm your email" instead of sending someone already signed in back to sign in.
+ * Anonymous accounts don't count: they have no email to confirm.
+ */
+export function emailUnconfirmed(user: { email_confirmed_at?: string | null; is_anonymous?: boolean } | null | undefined): boolean {
+    return !!user && user.is_anonymous !== true && !user.email_confirmed_at;
+}
+
 /** Whether this browser can do a passkey ceremony at all. */
 export function supportsPasskeys(): boolean {
     return typeof window !== 'undefined' && 'PublicKeyCredential' in window && !isEmbeddedBrowser();
@@ -130,9 +167,14 @@ export async function hasPasskey(): Promise<boolean> {
 
 export async function signOut(): Promise<void> {
     track('sign_out');
-    // A half-written clinic message must not wait for whoever signs in next.
-    clearUnclaimedDrafts();
-    await supabase?.auth.signOut();
+    // A half-written message to a clinic must not wait for whoever signs in next, even under
+    // this account's own name: every kept draft goes.
+    clearAllDrafts();
+    if (!supabase) return;
+    // Signing out everywhere needs Supabase to answer; if it doesn't, the session would stay on
+    // this computer while the person thinks they left. Then sign out here at least.
+    const { error } = await supabase.auth.signOut();
+    if (error) await supabase.auth.signOut({ scope: 'local' });
 }
 
 // Claiming a listing lives in ./claims.ts (claim_submit, migration 0047).

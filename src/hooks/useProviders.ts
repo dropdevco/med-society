@@ -1,18 +1,17 @@
 import { useState, useMemo, useEffect, useCallback } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import type { MapBox, Provider, ProviderFilters, Specialty, SortMode } from '../types/provider';
-import { SpecialtyLabels } from '../types/provider';
+import type { Provider, ProviderFilters, Specialty } from '../types/provider';
+import { parseFilters as parseUrlFilters, serializeFilters } from '../utils/filterParams';
 import { supabase } from '../lib/supabase';
 import { mockProviders } from '../data/providers';
 import { normalizeProvider } from '../utils/normalizeProvider';
 import { readProviderCache, writeProviderCache } from '../utils/providerCache';
 import { loadRegion } from '../utils/directoryFallback';
 import { readAllByKeyset } from '../utils/keysetPages';
-import { DEFAULT_RADIUS_KM } from '../utils/geo';
 import { buildSearchIndex, tokenize } from '../utils/search';
 import { buildVocabulary, buildFacets } from '../utils/facets';
-import { applyFilters, defaultFilters, type FilterContext } from '../utils/filters';
+import { applyFilters, CLINIC_FILTER_ON, defaultFilters, type FilterContext } from '../utils/filters';
 import { priorMean } from '../utils/rating';
 import { resolvePostal, type PostalHit } from '../utils/postalGeocode';
 import { postalCentroidsOf } from '../utils/postalCentroids';
@@ -20,8 +19,6 @@ import {
     isRegionId, readLastRegion, regionOf, writeLastRegion, type RegionId,
 } from '../utils/region';
 
-const SPECIALTY_KEYS = new Set(Object.keys(SpecialtyLabels));
-const SORT_MODES = new Set<SortMode>(['relevance', 'rating', 'reviews', 'distance', 'price']);
 const EMPTY: Provider[] = [];
 const EMPTY_INDEX: ReturnType<typeof buildSearchIndex> = new Map();
 
@@ -174,110 +171,11 @@ const mockFor = (region: RegionId) =>
 // rather than in a useState means every search is shareable and bookmarkable,
 // and the back button works, without a second copy to keep in sync.
 
-function parseFilters(params: URLSearchParams): ProviderFilters {
-    const num = (key: string, fallback: number) => {
-        const v = Number(params.get(key));
-        return Number.isFinite(v) && params.get(key) !== null ? v : fallback;
-    };
-    const sort = params.get('sort') as SortMode | null;
+// `clinic=1` means something only while the "Clinics only" filter is switched on.
+const parseFilters = (params: URLSearchParams) => parseUrlFilters(params, readLastRegion, { clinics: CLINIC_FILTER_ON });
 
-    const region = params.get('region');
-
-    return {
-        // No region in the URL means "wherever this visitor was last" — but
-        // only for the first paint: useProviders immediately rewrites such a
-        // URL to carry the region it resolved to, so no history entry is ever
-        // left meaning "whatever localStorage says by the time you come back".
-        region: isRegionId(region) ? region : readLastRegion(),
-        browse: params.get('list') === '1',
-        search: params.get('q') ?? '',
-        smart: params.get('smart') === '1',
-        specialty: params.getAll('spec').filter((s) => SPECIALTY_KEYS.has(s)) as Specialty[],
-        country: params.get('country') === 'MX' || params.get('country') === 'US'
-            ? (params.get('country') as 'MX' | 'US')
-            : '',
-        minRating: num('rating', 0),
-        insurances: params.getAll('ins'),
-        languages: params.getAll('lang'),
-        orgs: params.getAll('org').filter((o) => /^[a-z0-9-]+$/.test(o)),
-        verifiedOnly: params.get('verified') === '1',
-        clinicsOnly: params.get('clinic') === '1',
-        withPricing: params.get('priced') === '1',
-        maxPriceMxn: params.has('max') ? num('max', 0) : null,
-        sort: sort && SORT_MODES.has(sort) ? sort : 'relevance',
-        postalCode: params.get('near') ?? '',
-        radiusKm: num('r', DEFAULT_RADIUS_KM),
-        mapArea: parseArea(params.get('area')),
-    };
-}
-
-/** How many decimals survive into the URL. 4dp ≈ 11 m, finer than any pixel. */
-const AREA_DP = 4;
-
-/**
- * `area=south,west,north,east` — one param, four decimal degrees, in the same
- * order Google hands back a LatLngBounds (sw, ne).
- *
- * Parsed strictly: anything that is not exactly four finite numbers forming a
- * non-degenerate box is treated as absent. A hand-edited or truncated param
- * must never throw, and must never survive as a box that filters the whole
- * directory away — an empty result page with no visible cause is worse than
- * silently ignoring the param.
- */
-function parseArea(raw: string | null): MapBox | null {
-    if (!raw) return null;
-    const parts = raw.split(',');
-    if (parts.length !== 4) return null;
-
-    const [south, west, north, east] = parts.map(Number);
-    if (![south, west, north, east].every(Number.isFinite)) return null;
-    if (south < -90 || north > 90 || west < -180 || east > 180) return null;
-    // Strict: a zero-height or zero-width box, and any inverted box (which is
-    // what a wrapped or scrambled param looks like), matches nothing.
-    if (south >= north || west >= east) return null;
-
-    return { north, south, east, west };
-}
-
-function serializeArea(b: MapBox): string {
-    const r = (n: number) => Number(n.toFixed(AREA_DP));
-    // Rounded on the way out, not on the way in: un-rounded floats churn the
-    // URL on every sub-pixel camera settle, which defeats any identity check
-    // built on the serialised string and floods the history stack.
-    return [r(b.south), r(b.west), r(b.north), r(b.east)].join(',');
-}
-
-function serializeFilters(f: ProviderFilters): URLSearchParams {
-    // The region always leads, even when it is the visitor's last one. A URL
-    // that omits it means "whatever localStorage says", which changes under a
-    // history entry (Back to `/` opened the region you left, not the one that
-    // entry showed) and differs per person (a shared `/?spec=dentist` opened
-    // El Paso for whoever received it).
-    const p = new URLSearchParams({ region: f.region });
-    if (f.browse) p.set('list', '1');
-    if (f.search) p.set('q', f.search);
-    if (f.search && f.smart) p.set('smart', '1');
-    for (const s of f.specialty) p.append('spec', s);
-    for (const i of f.insurances) p.append('ins', i);
-    for (const l of f.languages) p.append('lang', l);
-    for (const o of f.orgs) p.append('org', o);
-    if (f.country) p.set('country', f.country);
-    if (f.minRating > 0) p.set('rating', String(f.minRating));
-    if (f.verifiedOnly) p.set('verified', '1');
-    if (f.clinicsOnly) p.set('clinic', '1');
-    if (f.withPricing) p.set('priced', '1');
-    if (f.withPricing && f.maxPriceMxn != null) p.set('max', String(f.maxPriceMxn));
-    if (f.sort !== 'relevance') p.set('sort', f.sort);
-    if (f.postalCode) {
-        p.set('near', f.postalCode);
-        if (f.radiusKm !== DEFAULT_RADIUS_KM) p.set('r', String(f.radiusKm));
-    }
-    if (f.mapArea) p.set('area', serializeArea(f.mapArea));
-    return p;
-}
-
-export function useProviders() {
-    const { t } = useTranslation();
+/** The filters, read from and written to the URL. */
+export function useSearchFilters() {
     const [searchParams, setSearchParams] = useSearchParams();
     const filters = useMemo(() => parseFilters(searchParams), [searchParams]);
     const region = filters.region;
@@ -295,63 +193,9 @@ export function useProviders() {
         setSearchParams(serializeFilters(filters), { replace: true });
     }, [urlHasRegion, filters, setSearchParams]);
 
-    /**
-     * Rows for one region, tagged with it, so a region switch never shows the
-     * previous region's rows (or their settled state) as the new one's.
-     */
-    const [loaded, setLoaded] = useState<{ region: RegionId; providers: Provider[] } | null>(null);
-
     useEffect(() => {
         writeLastRegion(region);
     }, [region]);
-
-    useEffect(() => {
-        // Already fetched this session: painted synchronously below.
-        if (loadedRegions.has(region)) return;
-
-        let mounted = true;
-
-        // Stale-while-revalidate: an IndexedDB cache read races the network;
-        // the network answer always wins. On a failure the cache read is
-        // awaited, so a returning visitor keeps their real rows, and the
-        // made-up sample clinics appear only under `vite dev`. The order is
-        // in loadRegion so scripts/directory-selftest.ts can check it.
-        void loadRegion({
-            readCache: () => readProviderCache(region),
-            fetchRows: () => fetchRegionOnce(region),
-            normalize: normalizeProvider,
-            sample: () => mockFor(region),
-            dev: import.meta.env.DEV,
-            isMounted: () => mounted,
-            paint: (providers) => setLoaded({ region, providers }),
-            onFetched: (data, providers) => {
-                // An empty region is a real answer (a region with no sweep yet).
-                loadedRegions.set(region, providers);
-                // Cache the raw rows (pre-normalize), never sample data.
-                if (data.length > 0) void writeProviderCache(region, data);
-            },
-            onError: (err) => {
-                if (err instanceof NoSupabaseClientError) {
-                    console.warn('[Supabase] client not initialized. Sample providers in dev only.');
-                } else {
-                    console.error('[Supabase] Error fetching providers:', err);
-                }
-            },
-        });
-
-        return () => {
-            mounted = false;
-        };
-    }, [region]);
-
-    const allProviders = useMemo(
-        () => loadedRegions.get(region)
-            ?? (loaded?.region === region ? loaded.providers : EMPTY),
-        // `loaded` is the trigger: loadedRegions is filled in the same tick
-        // that sets it.
-        [region, loaded],
-    );
-    const loading = !loadedRegions.has(region) && loaded?.region !== region;
 
     const setFilters = useCallback(
         (next: ProviderFilters, replace: boolean) => {
@@ -384,55 +228,16 @@ export function useProviders() {
         [filters.region, setFilters],
     );
 
-    /**
-     * The folded haystack. Rebuilt only when the directory or the UI language
-     * changes — not per keystroke, which is what makes scoring a region's
-     * 4–7k rows on every character viable.
-     */
-    const labelOf = useCallback(
-        (s: Specialty) => t(`specialties.${s}`, { defaultValue: s }),
-        [t],
-    );
+    return { filters, region, updateFilter, patchFilters, resetFilters };
+}
 
-    /**
-     * The index is only read when there are search terms, and building it is
-     * the single most expensive step after a region lands (~180 ms for 8.5k
-     * rows in a dev build). So the first paint goes without it: it is built
-     * in the next idle moment, or at once if the page opened on a search.
-     */
-    const needsIndex = !filters.smart && tokenize(filters.search).length > 0;
-    const [idleFor, setIdleFor] = useState<readonly Provider[] | null>(null);
-    useEffect(() => {
-        if (allProviders.length === 0) return;
-        const done = () => setIdleFor(allProviders);
-        if (typeof requestIdleCallback === 'function') {
-            const id = requestIdleCallback(done, { timeout: 1500 });
-            return () => cancelIdleCallback(id);
-        }
-        const id = setTimeout(done, 200);
-        return () => clearTimeout(id);
-    }, [allProviders]);
-    const indexWanted = needsIndex || idleFor === allProviders;
-
-    const searchIndex = useMemo(
-        () => (indexWanted ? buildSearchIndex(allProviders, labelOf) : EMPTY_INDEX),
-        [allProviders, labelOf, indexWanted],
-    );
-
-    const rawVocabulary = useMemo(
-        () => buildVocabulary(allProviders, labelOf, region),
-        [allProviders, labelOf, region],
-    );
-
-    /**
-     * Centre point of each postal code, averaged from the providers that sit in
-     * it. Derived from data we already hold, so "near this ZIP" costs no
-     * geocoding call and stays correct as the directory grows.
-     */
-    const postalCentroids = useMemo(
-        () => postalCentroidsOf(allProviders, region),
-        [allProviders, region],
-    );
+/**
+ * Where a postal search is centred, shared by both search engines.
+ *
+ * @param centres the codes we hold with a trusted centre, or null while unknown
+ */
+export function usePostalCentre(filters: ProviderFilters, centres: ReadonlyMap<string, { lat: number; lng: number }> | null) {
+    const region = filters.region;
 
     /**
      * A code we hold resolves instantly from our own rows; anything else goes
@@ -456,26 +261,12 @@ export function useProviders() {
         hits: PostalHit[];
     } | null>(null);
 
-    /**
-     * The suggester offers only postal codes with a trusted in-region centre:
-     * suggesting a code the region does not contain (a mislabelled row's
-     * 22000 while browsing El Paso) invites a search that cannot mean
-     * anything here.
-     */
-    const vocabulary = useMemo(
-        () => ({
-            ...rawVocabulary,
-            postals: rawVocabulary.postals.filter((p) => postalCentroids.has(p.label)),
-        }),
-        [rawVocabulary, postalCentroids],
-    );
-
     const localCentre = useMemo(
-        () => (filters.postalCode ? postalCentroids.get(filters.postalCode) ?? null : null),
-        [filters.postalCode, postalCentroids],
+        () => (filters.postalCode ? centres?.get(filters.postalCode) ?? null : null),
+        [filters.postalCode, centres],
     );
 
-    const needsRemote = Boolean(filters.postalCode) && !localCentre;
+    const needsRemote = centres !== null && Boolean(filters.postalCode) && !localCentre;
 
     useEffect(() => {
         if (!needsRemote) return;
@@ -528,6 +319,144 @@ export function useProviders() {
         if (remote.hits.length !== 1) return null;
         return { lat: remote.hits[0].lat, lng: remote.hits[0].lng };
     }, [filters.postalCode, localCentre, remote]);
+
+    return {
+        /** Distance from the searched postal centre, for the result cards. */
+        centre,
+        /** True while a typed code is being geocoded. */
+        postalPending,
+        /** Two countries claim this code; the user has to say which. */
+        postalChoices,
+    };
+}
+
+/**
+ * The search in the browser: downloads the whole region and answers from it.
+ * With `enabled` false it loads nothing and stays empty (the server is searching).
+ */
+export function useClientDirectory(filters: ProviderFilters, enabled: boolean) {
+    const { t } = useTranslation();
+    const region = filters.region;
+
+    /**
+     * Rows for one region, tagged with it, so a region switch never shows the
+     * previous region's rows (or their settled state) as the new one's.
+     */
+    const [loaded, setLoaded] = useState<{ region: RegionId; providers: Provider[] } | null>(null);
+
+    useEffect(() => {
+        // Already fetched this session: painted synchronously below.
+        if (!enabled || loadedRegions.has(region)) return;
+
+        let mounted = true;
+
+        // Stale-while-revalidate: an IndexedDB cache read races the network;
+        // the network answer always wins. On a failure the cache read is
+        // awaited, so a returning visitor keeps their real rows, and the
+        // made-up sample clinics appear only under `vite dev`. The order is
+        // in loadRegion so scripts/directory-selftest.ts can check it.
+        void loadRegion({
+            readCache: () => readProviderCache(region),
+            fetchRows: () => fetchRegionOnce(region),
+            normalize: normalizeProvider,
+            sample: () => mockFor(region),
+            dev: import.meta.env.DEV,
+            isMounted: () => mounted,
+            paint: (providers) => setLoaded({ region, providers }),
+            onFetched: (data, providers) => {
+                // An empty region is a real answer (a region with no sweep yet).
+                loadedRegions.set(region, providers);
+                // Cache the raw rows (pre-normalize), never sample data.
+                if (data.length > 0) void writeProviderCache(region, data);
+            },
+            onError: (err) => {
+                if (err instanceof NoSupabaseClientError) {
+                    console.warn('[Supabase] client not initialized. Sample providers in dev only.');
+                } else {
+                    console.error('[Supabase] Error fetching providers:', err);
+                }
+            },
+        });
+
+        return () => {
+            mounted = false;
+        };
+    }, [region, enabled]);
+
+    const allProviders = useMemo(
+        () => !enabled ? EMPTY : loadedRegions.get(region)
+            ?? (loaded?.region === region ? loaded.providers : EMPTY),
+        // `loaded` is the trigger: loadedRegions is filled in the same tick
+        // that sets it.
+        [region, loaded, enabled],
+    );
+    const loading = !loadedRegions.has(region) && loaded?.region !== region;
+
+    /**
+     * The folded haystack. Rebuilt only when the directory or the UI language
+     * changes — not per keystroke, which is what makes scoring a region's
+     * 4–7k rows on every character viable.
+     */
+    const labelOf = useCallback(
+        (s: Specialty) => t(`specialties.${s}`, { defaultValue: s }),
+        [t],
+    );
+
+    /**
+     * The index is only read when there are search terms, and building it is
+     * the single most expensive step after a region lands (~180 ms for 8.5k
+     * rows in a dev build). So the first paint goes without it: it is built
+     * in the next idle moment, or at once if the page opened on a search.
+     */
+    const needsIndex = !filters.smart && tokenize(filters.search).length > 0;
+    const [idleFor, setIdleFor] = useState<readonly Provider[] | null>(null);
+    useEffect(() => {
+        if (allProviders.length === 0) return;
+        const done = () => setIdleFor(allProviders);
+        if (typeof requestIdleCallback === 'function') {
+            const id = requestIdleCallback(done, { timeout: 1500 });
+            return () => cancelIdleCallback(id);
+        }
+        const id = setTimeout(done, 200);
+        return () => clearTimeout(id);
+    }, [allProviders]);
+    const indexWanted = needsIndex || idleFor === allProviders;
+
+    const searchIndex = useMemo(
+        () => (indexWanted ? buildSearchIndex(allProviders, labelOf) : EMPTY_INDEX),
+        [allProviders, labelOf, indexWanted],
+    );
+
+    const rawVocabulary = useMemo(
+        () => buildVocabulary(allProviders, labelOf, region),
+        [allProviders, labelOf, region],
+    );
+
+    /**
+     * Centre point of each postal code, averaged from the providers that sit in
+     * it. Derived from data we already hold, so "near this ZIP" costs no
+     * geocoding call and stays correct as the directory grows.
+     */
+    const postalCentroids = useMemo(
+        () => postalCentroidsOf(allProviders, region),
+        [allProviders, region],
+    );
+
+    /**
+     * The suggester offers only postal codes with a trusted in-region centre:
+     * suggesting a code the region does not contain (a mislabelled row's
+     * 22000 while browsing El Paso) invites a search that cannot mean
+     * anything here.
+     */
+    const vocabulary = useMemo(
+        () => ({
+            ...rawVocabulary,
+            postals: rawVocabulary.postals.filter((p) => postalCentroids.has(p.label)),
+        }),
+        [rawVocabulary, postalCentroids],
+    );
+
+    const { centre, postalPending, postalChoices } = usePostalCentre(filters, enabled ? postalCentroids : null);
 
     /**
      * The directory's own mean rating, computed once per load. It is the prior
@@ -584,21 +513,13 @@ export function useProviders() {
         providers: filtered,
         /** The selected region's providers: everything the directory holds right now. */
         allProviders,
-        filters,
-        region,
-        updateFilter,
-        patchFilters,
-        resetFilters,
         facets,
         vocabulary,
         loading,
         /** Lets the UI tell "no providers near 32300" apart from "no such code". */
-        knownPostalCodes: postalCentroids,
-        /** True while a typed code is being geocoded. */
+        postalCentroids,
         postalPending,
-        /** Two countries claim this code; the user has to say which. */
         postalChoices,
-        /** Distance from the searched postal centre, for the result cards. */
         centre,
     };
 }
