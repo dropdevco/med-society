@@ -1039,6 +1039,26 @@
     "socialCount_one": "{{count}} conectada",
     "socialCount_other": "{{count}} conectadas",
     "socialClear": "Borrar {{network}}",
+    "services": {
+      "title": "Servicios y precios",
+      "intro": "Indica qué ofreces y cuánto cuesta, en pesos mexicanos (MXN). A quienes leen en inglés les mostramos un precio aproximado en dólares. Marca \"desde\" cuando sea un precio inicial. Deja el precio vacío si prefieres no publicarlo.",
+      "name": "Servicio",
+      "price": "Precio (MXN)",
+      "namePlaceholder": "p. ej. Limpieza dental",
+      "nameN": "Servicio {{n}}",
+      "priceN": "Precio del servicio {{n}}, en pesos",
+      "from": "desde",
+      "remove": "Quitar",
+      "removeN": "Quitar el servicio {{n}} {{name}}",
+      "add": "+ Agregar un servicio",
+      "max": "Puedes publicar hasta {{max}} servicios.",
+      "fromPill": "Desde {{price}}",
+      "err": {
+        "name": "Escribe el nombre del servicio o borra su precio.",
+        "price": "Escribe el precio en pesos, sin decimales, p. ej. 1500.",
+        "tooLow": "Los precios empiezan en ${{min}} MXN. Escribe 0 si es gratis, o revisa que esté en pesos y no en dólares."
+      }
+    },
     "socialErr": {
       "invalid": "Eso no parece un usuario o enlace válido de {{label}}.",
       "wrong_network": "Ese enlace es de {{network}}. Pega aquí tu enlace de {{label}}.",

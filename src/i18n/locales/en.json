@@ -1039,6 +1039,26 @@
     "socialCount_one": "{{count}} connected",
     "socialCount_other": "{{count}} connected",
     "socialClear": "Clear {{network}}",
+    "services": {
+      "title": "Services & prices",
+      "intro": "List what you offer and what it costs, in Mexican pesos (MXN). We show English readers an approximate price in dollars. Tick \"from\" when the price is a starting price. Leave the price empty if you'd rather not publish it.",
+      "name": "Service",
+      "price": "Price (MXN)",
+      "namePlaceholder": "e.g. Dental cleaning",
+      "nameN": "Service {{n}}",
+      "priceN": "Price of service {{n}}, in pesos",
+      "from": "from",
+      "remove": "Remove",
+      "removeN": "Remove service {{n}} {{name}}",
+      "add": "+ Add a service",
+      "max": "You can list up to {{max}} services.",
+      "fromPill": "From {{price}}",
+      "err": {
+        "name": "Add the service's name, or clear its price.",
+        "price": "Enter the price as a whole number of pesos, e.g. 1500.",
+        "tooLow": "Prices start at ${{min}} MXN. Enter 0 if it is free, or check it is in pesos, not dollars."
+      }
+    },
     "socialErr": {
       "invalid": "That does not look like a valid {{label}} handle or link.",
       "wrong_network": "That link is from {{network}}. Paste your {{label}} link here instead.",
