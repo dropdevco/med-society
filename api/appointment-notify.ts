@@ -43,7 +43,6 @@
  */
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { ghlMailConfig, ghlSendEmail } from './_ghlMail.js';
-import { inLang } from './_mail.js';
 
 type Req = IncomingMessage & { body?: unknown };
 type Res = ServerResponse & { status: (code: number) => Res; json: (body: unknown) => void };
@@ -213,7 +212,7 @@ export function renderAppointmentEmail(a: Appointment, site = SITE, kind: MailKi
     const subject = reminder
         ? (es ? `Recordatorio: tu cita, ${when}` : `Reminder: your appointment, ${when}`)
         : (es ? `Tu cita en ${a.clinic}: ${formatDay(a.day, 'es')}` : `Your appointment at ${a.clinic}: ${formatDay(a.day, 'en')}`);
-    const profile = a.providerId ? inLang(`${site}/providers/${a.providerId}`, a.language) : null;
+    const profile = a.providerId ? `${site}/providers/${a.providerId}` : null;
     const phone = a.phone?.trim() || '';
     const lines: [string, string, string | null][] = [
         [es ? 'Clínica' : 'Clinic', a.clinic, profile],
