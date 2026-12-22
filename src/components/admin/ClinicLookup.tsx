@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { fetchProvider, searchProviders, type ProviderDetail, type ProviderHit } from '../../lib/adminApi';
 import { Card } from './charts';
+import { ListingCorrection, RecentCorrections } from './ListingCorrection';
 import { pretty, regionName } from './labels';
 
 type Val = unknown;
@@ -35,7 +36,7 @@ const CHECKS: [string, string][] = [
     ['description', 'Description'], ['imageUrl', 'Photo'], ['languages', 'Languages'], ['insurances', 'Insurances'], ['services', 'Services'], ['socials', 'Socials'],
 ];
 
-function Detail({ d }: { d: ProviderDetail }) {
+function Detail({ d, onSaved }: { d: ProviderDetail; onSaved: () => void }) {
     const p = d.provider;
     const have = CHECKS.filter(([k]) => !empty(p[k]));
     const shown = new Set(GROUPS.flatMap((g) => g.keys.map(([k]) => k)));
@@ -63,6 +64,8 @@ function Detail({ d }: { d: ProviderDetail }) {
                     </div>
                 </div>
             </Card>
+
+            <ListingCorrection d={d} onSaved={onSaved} />
 
             <div className="adm-grid2">
                 <Card title="Ownership and activity">
@@ -109,7 +112,7 @@ function Detail({ d }: { d: ProviderDetail }) {
     );
 }
 
-/** Search any clinic and see everything we hold on it. */
+/** Search any clinic or doctor, see everything we hold on it, and correct what is wrong (docs/listing-corrections.md). */
 export function ClinicLookup() {
     const [q, setQ] = useState('');
     const [result, setResult] = useState<{ q: string; hits: ProviderHit[]; error?: string } | null>(null);
@@ -127,11 +130,12 @@ export function ClinicLookup() {
         return () => { cancelled = true; window.clearTimeout(t); };
     }, [q]);
 
-    const pick = (id: string) => {
-        setPicked({ id, d: null });
+    /** After a correction the listing is read again, but stays on screen meanwhile. */
+    const pick = (id: string, keep = false) => {
+        if (!keep) setPicked({ id, d: null });
         fetchProvider(id)
             .then((d) => setPicked((cur) => (cur?.id === id ? { id, d } : cur)))
-            .catch((e: Error) => setPicked((cur) => (cur?.id === id ? { id, d: null, error: e.message } : cur)));
+            .catch((e: Error) => setPicked((cur) => (cur?.id === id ? { id, d: keep ? cur.d : null, error: e.message } : cur)));
     };
 
     const term = q.trim();
@@ -160,7 +164,8 @@ export function ClinicLookup() {
             </Card>
             {picked?.error && <p className="adm-err">{picked.error}</p>}
             {picked && !picked.d && !picked.error && <p className="adm-empty">Loading…</p>}
-            {picked?.d && <Detail d={picked.d} />}
+            {picked?.d && <Detail key={picked.id} d={picked.d} onSaved={() => pick(picked.id, true)} />}
+            {!picked && <RecentCorrections pick={pick} />}
         </div>
     );
 }
