@@ -70,6 +70,14 @@ export async function signUp(email: string, password: string, redirectTo?: strin
     return { error: error?.message ?? null };
 }
 
+/** Sends the sign-up confirmation again (the first one can be lost, expire, or be used up). */
+export async function resendConfirmation(email: string, redirectTo: string): Promise<AuthResult> {
+    if (!supabase) return { error: NOT_CONFIGURED };
+    const { error } = await supabase.auth.resend({ type: 'signup', email, options: { emailRedirectTo: redirectTo } });
+    track('confirmation_resent', { ok: !error });
+    return { error: error?.message ?? null };
+}
+
 /**
  * A same-site path from user-controlled input (`?next=`), or the fallback.
  *

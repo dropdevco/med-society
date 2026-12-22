@@ -362,6 +362,14 @@ Built, off: with `CLAIM_DOC_READ=on`, Claude (Anthropic API) reads the photo ID 
 
 **Answer:** 
 
+### E12 · Sign-in: the hourly e-mail limit and the forgotten password
+1. How many confirmation e-mails will Supabase send in an hour? Read it, and raise it if low, in the Supabase dashboard under Authentication → Rate Limits. The site now says "wait a few minutes" when the limit is hit.
+2. A forgotten password still has no way out: "Forgot password" is built and switched off, because our own reset link stays readable in GoHighLevel. Send the reset through Supabase instead (as the confirmation e-mail already is)?
+
+*Why it matters:* a pilot doctor who signs up in a busy hour, or forgets a password, is stuck. *Since 21 Dec.*
+
+**Answer:** 
+
 ## Settled
 
 | # | Question | Answer | Date |

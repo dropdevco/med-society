@@ -5,6 +5,8 @@ import { requestPasswordReset, safeNext, signIn, signInWithPasskey, signUp, supp
 import { GoogleButton } from '../components/account/GoogleButton';
 import { useSession } from '../hooks/useSession';
 import { FORUM_PATH } from '../lib/forumRoutes';
+import { authProblem, type AuthProblem } from '../lib/authRules';
+import { ResendLink } from '../components/account/ResendLink';
 import { COPY, VISIT_FEEDBACK_ON, isFeedbackPath, langOf } from '../utils/visitFeedback';
 import { IconArrowRight, IconCheck } from '../components/icons/Icons';
 import { AuthShell, Field } from '../components/account/AuthShell';
@@ -12,6 +14,19 @@ import { authButton } from '../components/account/authStyles';
 
 /** "Forgot your password?" shows only once reset e-mails are switched on (api/password-reset.ts). */
 const RESET_ON = import.meta.env.VITE_PASSWORD_RESET === 'on';
+
+/** The words for each way signing in or up can fail. */
+const PROBLEM_KEY: Record<AuthProblem, string> = {
+    invalid_credentials: 'account.errCredentials',
+    email_not_confirmed: 'account.errNotConfirmed',
+    rate_limited: 'account.errRateLimited',
+    user_exists: 'account.errUserExists',
+    weak_password: 'account.errWeakPassword',
+    bad_email: 'account.emailInvalid',
+    network: 'account.errNetwork',
+    not_configured: 'account.errUnknown',
+    unknown: 'account.errUnknown',
+};
 
 /**
  * One page for both signing in and signing up.
@@ -40,6 +55,10 @@ export function LoginPage() {
             ? t('account.googleDenied')
             : null);
     const [checkInbox, setCheckInbox] = useState(false);
+    // Signing in to an account nobody confirmed yet: offer the link again.
+    const [unconfirmed, setUnconfirmed] = useState(false);
+    // Arrived on a used-up or expired e-mail link (see lib/authLanding.ts).
+    const linkExpired = params.get('link') === 'expired';
     // "Forgot your password?": ask for an e-mail link instead of signing in.
     const [forgot, setForgot] = useState(RESET_ON && params.get('forgot') === '1');
     const [resetSent, setResetSent] = useState(false);
@@ -72,6 +91,7 @@ export function LoginPage() {
         e.preventDefault();
         setBusy(true);
         setError(null);
+        setUnconfirmed(false);
 
         if (forgot) {
             const r = await requestPasswordReset(email, i18n.language?.startsWith('en') ? 'en' : 'es');
@@ -91,7 +111,9 @@ export function LoginPage() {
         setBusy(false);
 
         if (result.error) {
-            setError(result.error);
+            const problem = authProblem(result.error);
+            setError(t(PROBLEM_KEY[problem]));
+            setUnconfirmed(problem === 'email_not_confirmed');
             return;
         }
 
@@ -106,6 +128,15 @@ export function LoginPage() {
         navigate(next, { replace: true });
     };
 
+    const resendLabels = {
+        again: t('account.resend'),
+        waiting: (seconds: number) => t('account.resendWait', { seconds }),
+        sent: t('account.resendSent'),
+        rateLimited: t('account.errRateLimited'),
+        failed: t('account.errUnknown'),
+    };
+    const confirmTo = `${window.location.origin}${next}`;
+
     if (resetSent) {
         return (
             <AuthShell title={t('account.resetSentTitle')} subtitle={t('account.resetSentBody', { email })}>
@@ -119,8 +150,14 @@ export function LoginPage() {
     if (checkInbox) {
         return (
             <AuthShell title={t('account.checkInboxTitle')} subtitle={t('account.checkInboxBody', { email })}>
-                <div style={{ display: 'flex', justifyContent: 'center', color: 'var(--accent)' }}>
-                    <IconCheck size={40} weight={2} />
+                <div style={{ display: 'grid', gap: '1rem', justifyItems: 'center' }}>
+                    <span style={{ display: 'flex', color: 'var(--accent)' }}><IconCheck size={40} weight={2} /></span>
+                    <p style={{ fontSize: '0.85rem', lineHeight: 1.6, color: 'var(--gray-500)', textAlign: 'center' }}>{t('account.inboxHint')}</p>
+                    <ResendLink email={email} redirectTo={confirmTo} labels={resendLabels} justSent />
+                    <button type="button" onClick={() => { setCheckInbox(false); setMode('in'); setPassword(''); setError(null); }}
+                        style={{ background: 'none', color: 'var(--accent)', fontWeight: 700, textDecoration: 'underline' }}>
+                        {t('account.backToSignIn')}
+                    </button>
                 </div>
             </AuthShell>
         );
@@ -139,6 +176,14 @@ export function LoginPage() {
                     ? t('account.messageBody')
                     : mode === 'in' ? t('account.signInBody') : t('account.signUpBody')}
         >
+            {linkExpired && !forgot && (
+                <div role="status" style={{ marginBottom: '1.2rem', padding: '0.9rem 1rem', border: '1px solid var(--border-strong)', borderRadius: 'var(--radius)', fontSize: '0.85rem', lineHeight: 1.6 }}>
+                    <strong>{t('account.confirmExpiredTitle')}</strong>
+                    <p style={{ margin: '0.3rem 0 0.6rem', color: 'var(--gray-500)' }}>{t('account.confirmExpiredBody')}</p>
+                    <ResendLink email={email} redirectTo={confirmTo} labels={resendLabels} />
+                </div>
+            )}
+
             {/* Back to /login (not straight to `next`) so a failed Google sign-in has
                 somewhere to report to; a successful one is forwarded by the
                 signed-in redirect above. */}
@@ -146,7 +191,7 @@ export function LoginPage() {
                 redirectTo={`${window.location.origin}/login?next=${encodeURIComponent(next)}`}
                 label={t('account.googleContinue')}
                 embeddedHint={t('account.googleEmbedded')}
-                onError={setError}
+                onError={(message) => setError(t(PROBLEM_KEY[authProblem(message)]))}
             />}
             {!forgot && mode === 'in' && supportsPasskeys() && (
                 <button
@@ -204,6 +249,7 @@ export function LoginPage() {
                         {error}
                     </p>
                 )}
+                {unconfirmed && <ResendLink email={email} redirectTo={confirmTo} labels={resendLabels} />}
 
                 <button type="submit" disabled={busy} className="press" style={authButton}>
                     {busy ? t('account.working') : forgot ? t('account.resetSend') : mode === 'in' ? t('account.signIn') : t('account.signUp')}
@@ -222,7 +268,7 @@ export function LoginPage() {
             {!forgot && <p style={{ marginTop: '1.4rem', fontSize: '0.86rem', color: 'var(--gray-400)', textAlign: 'center' }}>
                 {mode === 'in' ? t('account.noAccount') : t('account.haveAccount')}{' '}
                 <button
-                    onClick={() => { setMode(mode === 'in' ? 'up' : 'in'); setError(null); }}
+                    onClick={() => { setMode(mode === 'in' ? 'up' : 'in'); setError(null); setUnconfirmed(false); }}
                     style={{ background: 'none', color: 'var(--accent)', fontWeight: 700, textDecoration: 'underline' }}
                 >
                     {mode === 'in' ? t('account.signUp') : t('account.signIn')}
