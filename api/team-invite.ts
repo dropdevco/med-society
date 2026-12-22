@@ -229,7 +229,7 @@ async function ownerEmails(c: Cfg, providerId: string): Promise<string[]> {
 
 const statusFor = (message: string) =>
     /not_signed_in|JWT|status_401/.test(message) ? 401
-        : /not_on_team|owner_only|not_linked/.test(message) ? 403
+        : /not_on_team|owner_only|not_linked|clinic_not_live/.test(message) ? 403
             : /not_configured/.test(message) ? 500 : 400;
 
 export default async function handler(req: Req, res: Res) {
@@ -261,7 +261,9 @@ export default async function handler(req: Req, res: Res) {
             const info = await fetch(`${c.url}/rest/v1/provider_list?select=name,city,country&id=eq.${clinicId}`, {
                 headers: { apikey: c.anon, Authorization: `Bearer ${c.anon}` },
             }).then((r) => (r.ok ? r.json() : [])) as { name: string; city: string | null; country: string }[];
-            const cl = info[0] ?? { name: '', city: null, country: 'MX' };
+            const cl = info[0];
+            // The public list holds live listings only: a clinic we hid writes to nobody.
+            if (!cl) return res.status(200).json({ ok: true, emailed: false });
             const mailLang: Lang = body.lang ? lang : (cl.country === 'US' ? 'en' : 'es');
             let emailed = false;
             for (const to of await ownerEmails(c, providerId)) {

@@ -573,6 +573,8 @@
     "pageDescription": "Publica tu clínica gratis en MedSociety, o destácala para llegar a pacientes de toda la frontera entre México y Estados Unidos. Sin costo de alta ni contrato."
   },
   "account": {
+    "notPublicTitle": "Este perfil no es público en este momento",
+    "notPublicBody": "Nuestro equipo revisa cada perfil nuevo antes de publicarlo. Mientras tanto, puedes seguir completándolo aquí. Podrás invitar a personas y agregar médicos cuando esté publicado.",
     "loadFailedTitle": "No pudimos cargar tu panel",
     "loadFailedBody": "Revisa tu conexión e inténtalo de nuevo. Tu perfil y sus datos están a salvo.",
     "tryAgain": "Intentar de nuevo",
@@ -1508,6 +1510,8 @@
     }
   },
   "team": {
+    "notPublishedInvite": "Podrás invitar a personas cuando este perfil esté publicado.",
+    "notPublishedDoctors": "Podrás agregar médicos cuando este perfil esté publicado.",
     "searchFailed": "No pudimos buscar en el directorio en este momento. Inténtalo de nuevo antes de crear un perfil nuevo, para que el médico no aparezca dos veces.",
     "membersTitle": "Quiénes administran este perfil",
     "membersBody": "Todas estas personas pueden editar {{name}}, sus fotos y sus especialistas, e invitar a otras.",
@@ -1606,7 +1610,7 @@
       "same_listing": "Una clínica no puede agregarse a sí misma como médico.",
       "listing_not_found": "Ese perfil no está disponible.",
       "too_many_practitioners": "Esta clínica llegó al límite de médicos.",
-      "clinic_not_live": "Podrás agregar perfiles nuevos cuando el perfil de tu clínica esté publicado.",
+      "clinic_not_live": "Podrás hacerlo cuando el perfil de tu clínica esté publicado.",
       "clinic_not_published": "Esta clínica no está publicada en este momento, así que no puede editar tu perfil.",
       "bad_name": "Escribe el nombre completo (al menos 3 letras).",
       "owner_only": "Solo un propietario puede hacer eso.",
