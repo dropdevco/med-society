@@ -55,6 +55,22 @@ export interface MailPage {
 
 const SITE = (process.env.PUBLIC_SITE_URL || 'https://medsociety.one').replace(/\/$/, '');
 
+/**
+ * A link to our site that opens in the e-mail's language: adds `lng=<lang>`,
+ * which src/i18n/index.ts reads before the phone's own language and then
+ * removes from the address. Without it a Spanish e-mail opened on a phone set
+ * to English lands on an English page. Other parameters and the hash are kept;
+ * a link that already names `lng` is left alone, and so is anything that is
+ * not an absolute http(s) address. Team alerts do not use it: Admin is English.
+ */
+export function inLang(href: string, lang: 'es' | 'en'): string {
+    let u: URL;
+    try { u = new URL(href); } catch { return href; }
+    if (!/^https?:$/.test(u.protocol) || u.searchParams.has('lng')) return href;
+    u.searchParams.set('lng', lang);
+    return u.toString();
+}
+
 const p = (text: string, extra = '') => `<p style="margin:0 0 14px;font:15px/1.65 -apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:${INK};white-space:pre-line${extra}">${esc(text)}</p>`;
 
 function section(s: MailSection): string {
@@ -89,7 +105,7 @@ export function renderMail(page: MailPage): string {
         `<p style="margin:0 0 14px 6px;font:600 17px Georgia,'Times New Roman',serif;letter-spacing:.01em;color:${INK}">Med<span style="color:${GREEN}">Society</span></p>` +
         `<div style="background:#ffffff;border:1px solid ${LINE};border-radius:16px;padding:32px 30px">${body}</div>` +
         `<p style="margin:16px 6px 0;font:12px/1.6 -apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:${MUTED};text-align:left">${reason}${unsub}` +
-        `<a href="${SITE}" style="color:${MUTED}">medsociety.one</a> · ${page.lang === 'en' ? 'Care across the border' : 'Atención médica sin fronteras'}</p>` +
+        `<a href="${esc(inLang(SITE, lang))}" style="color:${MUTED}">medsociety.one</a> · ${page.lang === 'en' ? 'Care across the border' : 'Atención médica sin fronteras'}</p>` +
         `</div></body></html>`;
 }
 

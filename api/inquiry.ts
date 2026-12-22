@@ -36,7 +36,7 @@
  * team alert, TEAM_NOTIFY_TO. Best-effort, like the alert.
  */
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { renderMail } from './_mail.js';
+import { inLang, renderMail } from './_mail.js';
 import { renderNewQuestion } from './_lifecycle.js';
 import { ghlMailConfig, ghlSendEmail, sendToTeam, teamRecipients } from './_ghlMail.js';
 
@@ -296,7 +296,7 @@ async function sendEmail(row: InquiryRow, account: AuthUser): Promise<void> {
 export function renderReceipt(row: InquiryRow): { subject: string; html: string; text: string } {
     const es = row.language === 'es';
     const clinic = row.provider_name ?? (es ? 'la clínica' : 'the clinic');
-    const link = row.provider_id ? `${SITE}/providers/${row.provider_id}` : null;
+    const link = row.provider_id ? inLang(`${SITE}/providers/${row.provider_id}`, row.language) : null;
     const subject = es ? `Recibimos tu pregunta para ${clinic}` : `We received your question for ${clinic}`;
     const hi = es ? `Hola, ${row.patient_name}:` : `Hi ${row.patient_name},`;
     const got = es ? `Recibimos tu pregunta para ${clinic}.` : `We received your question for ${clinic}.`;

@@ -59,6 +59,7 @@ Every e-mail is made by `api/_mail.ts` (wordmark, a greeting with the person's n
 - **No address, no loss.** With no team address set, queued team e-mails are not marked as failed; they wait.
 - **Reports are not lost.** A profile report whose e-mails all failed gives its period back, so running the job again the same day sends it, and the team is told.
 - **No reply-to.** GHL cannot set one, so the address to answer is written in the body of team alerts.
+- **Links open in the e-mail's language.** Every link to the site in a patient or doctor e-mail carries `?lng=es` or `?lng=en` (`inLang` in `api/_mail.ts`); in a two-language e-mail, each half links in its own language. The site reads it before the phone's language and then takes it out of the address. Team alerts and Admin links have none. `npx tsx scripts/email-lang-links-selftest.ts` checks it.
 - **No medical content in e-mail.** The patient's question is read in Admin → Inquiries, never copied into an e-mail (team decision of 14 December).
 
 ## Checks
