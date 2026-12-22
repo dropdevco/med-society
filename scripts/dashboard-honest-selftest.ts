@@ -39,7 +39,7 @@ check('Photos: a failed read says so instead of "no photos yet"', /if \(readErro
 const forumHook = read('src/hooks/useIsClinician.ts');
 check('Forum: the page asks the same function the database does who is a doctor', /\.rpc\('is_clinician'\)/.test(forumHook));
 check('Forum: nobody signs a post as a listing that is not published', /access\[p\.id\] === 'owner' && !unpublished\.has\(p\.id\)/.test(hook));
-check('Dashboard: a profile that is not public says so', /\{!published && \([\s\S]{0,250}account\.notPublicTitle/.test(page));
+check('Dashboard: a profile that is not public says so', /\{!published && \([\s\S]{0,250}<NotPublic/.test(page) && /function NotPublic[\s\S]{0,900}account\.notPublicTitle/.test(page));
 check('Team: no invitation or doctor form before the profile is published', /\{published\s*\? <InviteForm/.test(teamPanel) && /\{!published \? <p[\s\S]{0,120}: adding/.test(teamPanel));
 for (const [k, path] of [['loadFailedTitle', 'account'], ['loadFailedBody', 'account'], ['tryAgain', 'account'], ['planStatusFailed', 'account'], ['photosLoadFailed', 'account'], ['notPublicTitle', 'account'], ['notPublicBody', 'account'], ['notPublishedInvite', 'team'], ['notPublishedDoctors', 'team'], ['searchFailed', 'team']] as const) {
     check(`texts: ${path}.${k} in English and Spanish`, typeof en[path][k] === 'string' && typeof es[path][k] === 'string' && en[path][k] !== es[path][k]);

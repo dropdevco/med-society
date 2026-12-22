@@ -20,6 +20,8 @@ import { ReviewsPanel } from '../components/admin/ReviewsPanel';
 import { REVIEWS_ON, fetchAdminReviews } from '../lib/reviews';
 import { InquiryQueuePanel } from '../components/admin/InquiryQueuePanel';
 import { HospitalListPanel } from '../components/admin/HospitalListPanel';
+import { NewListings } from '../components/admin/NewListings';
+import { fetchListingQueue } from '../lib/listingReview';
 import { LicencePanel } from '../components/admin/LicencePanel';
 import { PilotScoreboard } from '../components/admin/PilotScoreboard';
 import { fetchInquiryQueue } from '../lib/inquiryQueue';
@@ -36,6 +38,7 @@ const TABS = [
     ['directory', 'Directory'],
     ['accounts', 'Accounts & leads'],
     ['claims', 'Claims'],
+    ['listings', 'New listings'],
     ['reviews', 'Reviews'],
     ['licences', 'Licence checks'],
     ['doctors', 'Added doctors'],
@@ -102,14 +105,17 @@ export function AdminPage() {
     const fetchAll = () => Promise.all([fetchForms(), fetchSite()]);
     const loadFeedback = useCallback(() => { fetchFeedback().then(setFeedback).catch(() => setFeedback(null)); }, []);
     const loadClaims = useCallback(() => { fetchClaimQueue().then((q) => setClaimsPending(q.counts.pending)).catch(() => setClaimsPending(null)); }, []);
+    // null until loaded, or when migration 0099 is not applied.
+    const [listingsWaiting, setListingsWaiting] = useState<number | null>(null);
+    const loadListings = useCallback(() => { fetchListingQueue().then((q) => setListingsWaiting(q.waiting)).catch(() => setListingsWaiting(null)); }, []);
     const loadDoctors = useCallback(() => { fetchDoctorRequests().then((d) => setDoctorsToCheck(d.counts.to_check + d.counts.queued)).catch(() => setDoctorsToCheck(null)); }, []);
     const loadInquiries = useCallback(() => { fetchInquiryQueue().then((q) => setInquiries(queueCounts(q))).catch(() => setInquiries(null)); }, []);
     const loadReviews = useCallback(() => { if (REVIEWS_ON) fetchAdminReviews('waiting', 1).then((r) => setReviewCounts(r.counts)).catch(() => setReviewCounts(null)); }, []);
-    const refresh = () => { setLoading(true); apply(fetchAll()); loadFeedback(); loadClaims(); loadDoctors(); loadInquiries(); loadReviews(); };
+    const refresh = () => { setLoading(true); apply(fetchAll()); loadFeedback(); loadClaims(); loadDoctors(); loadInquiries(); loadReviews(); loadListings(); };
 
     useEffect(() => {
-        if (allowed) { apply(Promise.all([fetchForms(), fetchSite()])); loadFeedback(); loadClaims(); loadDoctors(); loadInquiries(); loadReviews(); }
-    }, [allowed, apply, loadFeedback, loadClaims, loadDoctors, loadInquiries, loadReviews]);
+        if (allowed) { apply(Promise.all([fetchForms(), fetchSite()])); loadFeedback(); loadClaims(); loadDoctors(); loadInquiries(); loadReviews(); loadListings(); }
+    }, [allowed, apply, loadFeedback, loadClaims, loadDoctors, loadInquiries, loadReviews, loadListings]);
 
     if (sessionLoading) return <main className="adm-gate" id="main-content"><p>Loading…</p></main>;
     if (!user) return <Navigate to="/login?next=/admin" replace />;
@@ -136,6 +142,7 @@ export function AdminPage() {
                         onClick={() => setParams(k === 'overview' ? {} : { tab: k }, { replace: true })}>
                         {l}{k === 'feedback' && feedback && feedback.counts.needs_attention > 0 ? ` (${feedback.counts.needs_attention})` : ''}
                         {k === 'claims' && claimsPending ? ` (${claimsPending})` : ''}
+                        {k === 'listings' && listingsWaiting ? ` (${listingsWaiting})` : ''}
                         {k === 'reviews' && reviewsWaiting ? ` (${reviewsWaiting})` : ''}
                         {k === 'doctors' && doctorsToCheck ? ` (${doctorsToCheck})` : ''}
                         {k === 'inquiries' && inquiries?.waiting ? ` (${inquiries.waiting})` : ''}
@@ -144,7 +151,7 @@ export function AdminPage() {
             </nav>
 
             {error && <p className="adm-err" role="alert">Could not load data: {error}</p>}
-            {!error && tab !== 'clinic' && tab !== 'billing' && tab !== 'feedback' && tab !== 'verification' && tab !== 'claims' && tab !== 'licences' && tab !== 'doctors' && tab !== 'hospitals' && tab !== 'hotels' && tab !== 'inquiries' && tab !== 'reviews' && (!forms || !site) && <p className="adm-empty">Loading data…</p>}
+            {!error && tab !== 'clinic' && tab !== 'billing' && tab !== 'feedback' && tab !== 'verification' && tab !== 'claims' && tab !== 'listings' && tab !== 'licences' && tab !== 'doctors' && tab !== 'hospitals' && tab !== 'hotels' && tab !== 'inquiries' && tab !== 'reviews' && (!forms || !site) && <p className="adm-empty">Loading data…</p>}
 
             {forms && site && tab === 'overview' && <Overview forms={forms} site={site} feedback={feedback} claimsPending={claimsPending} doctorsToCheck={doctorsToCheck} inquiries={inquiries} reviewCounts={reviewCounts} go={(t) => setParams({ tab: t }, { replace: true })} />}
             {forms && tab === 'traffic' && <TrafficPanel data={forms} />}
@@ -153,6 +160,7 @@ export function AdminPage() {
             {site && tab === 'accounts' && <AccountsPanel site={site} />}
             {tab === 'feedback' && <FeedbackPanel data={feedback} onChanged={loadFeedback} />}
             {tab === 'claims' && <ClaimsPanel onChanged={loadClaims} />}
+            {tab === 'listings' && <NewListings onChanged={loadListings} />}
             {tab === 'reviews' && <ReviewsPanel onChanged={loadReviews} />}
             {tab === 'licences' && <LicencePanel />}
             {tab === 'doctors' && <DoctorRequestsPanel onChanged={loadDoctors} />}
@@ -194,7 +202,7 @@ function Overview({ forms, site, feedback, claimsPending, doctorsToCheck, inquir
     }
     if (claimsPending) attention.push(`${claimsPending} listing claim(s) waiting for verification (Claims tab)`);
     if (doctorsToCheck) attention.push(`${doctorsToCheck} added doctor(s) have not been sent their profile link (Added doctors tab)`);
-    if (site.providers.flags.pending_review > 0) attention.push(`${site.providers.flags.pending_review} listing(s) waiting for review`);
+    if (site.providers.flags.pending_review > 0) attention.push(`${site.providers.flags.pending_review} listing(s) waiting to be published (New listings tab)`);
     const sendErrors = forms.summary.reduce((s, r) => s + r.visits_with_send_error, 0);
     if (sendErrors > 0) attention.push(`${sendErrors} form visit(s) hit a send error`);
     if (feedback && feedback.counts.needs_attention > 0) attention.push(`${feedback.counts.needs_attention} site bug report(s) confirmed by evidence`);

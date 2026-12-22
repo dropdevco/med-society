@@ -17,6 +17,9 @@
  * (migration 0068): the link to their profile, to a doctor, queued only when an
  * admin has checked the listing and pressed send in /add-doctor or /admin.
  *
+ * And from public.listing_reviews (migration 0099): when an admin publishes or
+ * declines a new listing in /admin → New listings, the person who sent it is told.
+ *
  * Every claimant e-mail is in both languages, Spanish first for a Mexican
  * listing. No e-mail ever carries the claimant's documents or ID numbers.
  *
@@ -736,6 +739,85 @@ export async function drainDoctorRequests(cfg: Cfg): Promise<{ sent: number; fai
     return { sent, failed };
 }
 
+/** One row of listing_review_emails_take (0099). */
+export interface QueuedListingEmail {
+    id: string;
+    attempts: number;
+    to_email: string;
+    decision: 'published' | 'declined';
+    reason: string | null;
+    provider_id: string;
+    provider_name: string;
+    country: string | null;
+}
+
+/**
+ * What the sender of a new listing gets once an admin decides. Spanish only for a
+ * Mexican listing, as the approval e-mail is (Carlos, 21 Dec 2026); a US one keeps
+ * both. Declining quotes the admin's reason. Exported for the self-test.
+ */
+export function renderListingReview(e: QueuedListingEmail, site: string): { subject: string; html: string } {
+    const listing = e.provider_name.trim();
+    const mx = (e.country || 'MX') !== 'US';
+    const published = e.decision === 'published';
+    const es: Block = published
+        ? { kicker: 'Tu perfil', heading: '¡Tu perfil ya está publicado!', greeting: 'Hola,', lang: 'es',
+            paragraphs: [
+                `Revisamos ${listing} y ya aparece en MedSociety, donde los pacientes que buscan atención al otro lado de la frontera pueden encontrarlo.`,
+                'Para completarlo, desde tu panel:',
+                '1. Agrega fotos de tu consultorio y tu equipo.\n2. Indica los idiomas que hablas.\n3. Confirma tu teléfono y tu WhatsApp.',
+            ],
+            button: { label: 'Ir a mi panel', href: `${site}/dashboard` }, link: { label: 'Ver cómo se ve mi perfil', href: `${site}/providers/${e.provider_id}` } }
+        : { kicker: 'Tu perfil', heading: 'No publicamos tu perfil', greeting: 'Hola,', lang: 'es',
+            paragraphs: [`Revisamos ${listing} y por ahora no lo publicamos. El motivo:`], quote: e.reason || undefined,
+            after: ['Si puedes corregirlo, o crees que es un error, responde a este correo y lo revisamos contigo.'] };
+    const en: Block = published
+        ? { kicker: 'Your profile', heading: 'Your profile is now public', greeting: 'Hi,', lang: 'en',
+            paragraphs: [
+                `We reviewed ${listing} and it now shows on MedSociety, where patients looking for care across the border can find it.`,
+                'To complete it, from your dashboard:',
+                '1. Add photos of your office and team.\n2. Say which languages you speak.\n3. Confirm your phone and WhatsApp.',
+            ],
+            button: { label: 'Go to my dashboard', href: `${site}/dashboard` }, link: { label: 'See my profile', href: `${site}/providers/${e.provider_id}` } }
+        : { kicker: 'Your profile', heading: 'We did not publish your profile', greeting: 'Hi,', lang: 'en',
+            paragraphs: [`We reviewed ${listing} and have not published it for now. The reason:`], quote: e.reason || undefined,
+            after: ['If you can fix it, or think this is a mistake, reply to this e-mail and we will look at it with you.'] };
+    const subjectEs = published ? `${listing} ya está en MedSociety` : `No publicamos ${listing}`;
+    const subjectEn = published ? `${listing} is now on MedSociety` : `We did not publish ${listing}`;
+    const whyEs = 'Recibes esto porque registraste un perfil en MedSociety.';
+    return {
+        subject: mx ? subjectEs : `${subjectEn} · ${subjectEs}`,
+        html: page(mx ? [es] : [en, es], { reason: mx ? whyEs : `You get this because you added a listing on MedSociety. · ${whyEs}`, ...(mx ? { lang: 'es' as const } : {}) }),
+    };
+}
+
+/** Sends queued decisions on new listings, up to one batch. Failures stay queued for the next run. */
+export async function drainListingReviews(cfg: Cfg): Promise<{ sent: number; failed: number }> {
+    const rows = await rpc<QueuedListingEmail[]>(cfg, 'listing_review_emails_take', { p_limit: BATCH });
+    let sent = 0, failed = 0, limited = false;
+    for (const e of rows ?? []) {
+        if (limited) {
+            await rpc(cfg, 'listing_review_emails_release', { p_id: e.id }).catch(() => undefined);
+            continue;
+        }
+        const { subject, html } = renderListingReview(e, cfg.site);
+        try {
+            const id = await sendEmail(cfg, e.to_email.toLowerCase(), null, subject, html, 'MedSociety new listing');
+            await rpc(cfg, 'listing_review_emails_done', { p_id: e.id, p_ok: true, p_message_id: id || null });
+            sent++;
+        } catch (err) {
+            if (rateLimited(err)) {
+                limited = true;
+                await rpc(cfg, 'listing_review_emails_release', { p_id: e.id }).catch(() => undefined);
+                continue;
+            }
+            failed++;
+            await rpc(cfg, 'listing_review_emails_done', { p_id: e.id, p_ok: false, p_error: (err as Error).message }).catch(() => undefined);
+        }
+    }
+    return { sent, failed };
+}
+
 export default async function handler(req: Req, res: Res) {
     const cfg = claimConfig();
     const job = Array.isArray(req.query?.job) ? req.query?.job[0] : req.query?.job;
@@ -816,7 +898,16 @@ export default async function handler(req: Req, res: Res) {
             console.error('claim-notify doctors:', (err as Error).message);
             doctors = { error: 'doctor_drain_failed' };
         }
-        return res.status(200).json({ ...out, doctors, auto });
+        // The same for decisions on new listings (0099).
+        let listings: { sent: number; failed: number } | { error: string };
+        try {
+            listings = await drainListingReviews(cfg);
+            if (listings.failed) console.error(`claim-notify: ${listings.failed} listing e-mail(s) failed; they stay queued`);
+        } catch (err) {
+            console.error('claim-notify listings:', (err as Error).message);
+            listings = { error: 'listing_drain_failed' };
+        }
+        return res.status(200).json({ ...out, doctors, listings, auto });
     } catch (err) {
         console.error('claim-notify:', (err as Error).message);
         return res.status(500).json({ error: 'drain_failed' });

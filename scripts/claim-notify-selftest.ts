@@ -3,15 +3,15 @@
  * languages, escaping, auth, and the whole drain with `fetch` stubbed, so
  * nothing reaches Supabase or GHL.
  *
- * Also the profile-link e-mail to a doctor from /add-doctor (0068), which shares
- * the drain.
+ * Also the profile-link e-mail to a doctor from /add-doctor (0068) and the
+ * publish/decline e-mail for a new listing (0099), which share the drain.
  *
  * The queueing itself lives in Postgres (0048_claim_emails.sql,
- * 0068_admin_add_doctor.sql) and is not covered here.
+ * 0068_admin_add_doctor.sql, 0099_listing_reviews.sql) and is not covered here.
  *
  *   npx tsx scripts/claim-notify-selftest.ts
  */
-import handler, { parseBand, renderDoctorEmail, renderEmail, renderReviewDigest, welcomeEs, type NearBarItem, type QueuedDoctorEmail, type QueuedEmail } from '../api/claim-notify';
+import handler, { parseBand, renderDoctorEmail, renderEmail, renderListingReview, renderReviewDigest, welcomeEs, type NearBarItem, type QueuedDoctorEmail, type QueuedEmail, type QueuedListingEmail } from '../api/claim-notify';
 
 process.env.VITE_SUPABASE_URL = 'https://example.supabase.co';
 process.env.SUPABASE_SERVICE_ROLE_KEY = 'service-key';
@@ -139,6 +139,7 @@ let failSendTo: string | null = null;
 let nearBar: NearBarItem[] = [];
 let dqueue: QueuedDoctorEmail[] = [];
 let doctorTableMissing = false;
+let lqueue: QueuedListingEmail[] = [];
 
 globalThis.fetch = (async (input: string | URL, init?: RequestInit) => {
     const url = String(input);
@@ -150,6 +151,8 @@ globalThis.fetch = (async (input: string | URL, init?: RequestInit) => {
     if (url.endsWith('/rpc/claim_emails_done')) return new Response(null, { status: 204 });
     if (url.endsWith('/rpc/doctor_request_emails_take')) { if (doctorTableMissing) return reply(404, { message: 'function not found' }); const q = dqueue; dqueue = []; return reply(200, q); }
     if (url.endsWith('/rpc/doctor_request_emails_done')) return new Response(null, { status: 204 });
+    if (url.endsWith('/rpc/listing_review_emails_take')) { const q = lqueue; lqueue = []; return reply(200, q); }
+    if (url.endsWith('/rpc/listing_review_emails_done')) return new Response(null, { status: 204 });
     if (url.endsWith('/rpc/review_near_bar')) return reply(200, nearBar);
     if (url.endsWith('/contacts/upsert')) return reply(200, { contact: { id: `ct-${String(body?.email)}` } });
     if (url.endsWith('/conversations/messages')) {
@@ -194,7 +197,7 @@ console.log('handler');
         { ...base, id: 'e-3', kind: 'claimant_approved', claimant_email: null },
     ];
     r = await call('POST', { authorization: 'Bearer abc.def' });
-    check('drain reports sent / skipped', r.code === 200 && JSON.stringify(r.body) === JSON.stringify({ sent: 2, failed: 0, skipped: 1, doctors: { sent: 0, failed: 0 }, auto: { mode: 'off', evaluated: 0, approved: 0, held: 0, notApplied: 0, errors: 0 } }), r);
+    check('drain reports sent / skipped', r.code === 200 && JSON.stringify(r.body) === JSON.stringify({ sent: 2, failed: 0, skipped: 1, doctors: { sent: 0, failed: 0 }, listings: { sent: 0, failed: 0 }, auto: { mode: 'off', evaluated: 0, approved: 0, held: 0, notApplied: 0, errors: 0 } }), r);
     const sends = calls.filter((c) => c.url.endsWith('/conversations/messages'));
     check('one claimant send + two team sends', sends.length === 3, sends.length);
     check('claimant address is lower-cased', calls.some((c) => c.url.endsWith('/contacts/upsert') && c.body?.email === 'doc@example.com'));
@@ -229,6 +232,29 @@ console.log('handler');
     r = await call('POST', { authorization: 'Bearer abc.def' });
     check('doctor drain failing does not fail the claim drain', r.code === 200 && (r.body as { sent: number }).sent === 1 && JSON.stringify((r.body as { doctors: unknown }).doctors) === '{"error":"doctor_drain_failed"}', r);
     doctorTableMissing = false;
+
+    // A decision on a new listing (0099).
+    const listing: QueuedListingEmail = { id: 'l-1', attempts: 1, to_email: 'Nueva@Clinic.test', decision: 'published', reason: null, provider_id: 'p-9', provider_name: 'Clínica Nueva', country: 'MX' };
+    const site = 'https://medsociety.one';
+    const yes = renderListingReview(listing, site);
+    check('listing published: Spanish only for a Mexican listing', yes.subject === 'Clínica Nueva ya está en MedSociety' && yes.html.includes('ya está publicado') && !yes.html.includes('is now public'), yes.subject);
+    check('listing published: links to the dashboard and the profile', yes.html.includes(`${site}/dashboard`) && yes.html.includes(`${site}/providers/p-9`));
+    const no = renderListingReview({ ...listing, decision: 'declined', reason: 'Ya tenemos <b>este</b> perfil' }, site);
+    check('listing declined: says why, escaped, with no link to the hidden profile', no.html.includes('Ya tenemos &lt;b&gt;este&lt;/b&gt; perfil') && !no.html.includes('<b>este</b>') && !no.html.includes('/providers/p-9'), no.subject);
+    const abroad = renderListingReview({ ...listing, country: 'US' }, site);
+    check('listing published: a US listing gets both, English first', abroad.subject.startsWith('Clínica Nueva is now on MedSociety') && abroad.html.indexOf('is now public') < abroad.html.indexOf('ya está publicado'), abroad.subject);
+    calls = [];
+    lqueue = [listing];
+    r = await call('POST', { authorization: 'Bearer abc.def' });
+    check('listing drain: counts', r.code === 200 && JSON.stringify((r.body as { listings: unknown }).listings) === '{"sent":1,"failed":0}', r);
+    check('listing drain: goes to the sender only, lower-cased', calls.filter((c) => c.url.endsWith('/contacts/upsert')).map((c) => c.body?.email).join() === 'nueva@clinic.test');
+    check('listing drain: marked done', calls.some((c) => c.url.endsWith('/rpc/listing_review_emails_done') && c.body?.p_ok === true));
+    calls = [];
+    failSendTo = 'nueva@clinic.test';
+    lqueue = [listing];
+    r = await call('POST', { authorization: 'Bearer abc.def' });
+    check('listing drain: a failure is recorded to be tried again', calls.some((c) => c.url.endsWith('/rpc/listing_review_emails_done') && c.body?.p_ok === false), r);
+    failSendTo = null;
 
     calls = [];
     failSendTo = 'doc@example.com';

@@ -184,3 +184,12 @@
 .adm-pin-map { height: 340px; max-width: 760px; border: 1px solid var(--border); border-radius: var(--radius-sm); overflow: hidden; }
 .adm-pin-at { margin: 8px 0 0; font-size: 13px; color: var(--gray-300); }
 .adm-pin-at a { color: var(--accent); }
+
+/* New listings (/admin?tab=listings) */
+.adm-new-name { color: var(--white); font-size: 14px; }
+.adm-new-by { margin: 6px 0; font-size: 13px; opacity: .8; }
+.adm-new-warn { margin: 8px 0; padding: 8px 12px 8px 28px; border: 1px solid #b7791f; border-radius: 8px; font-size: 13px; }
+.adm-new-like { margin: 6px 0; padding-left: 18px; font-size: 13px; }
+.adm-new-decline { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; margin-top: 10px; }
+.adm-new-decline label { display: grid; gap: 4px; flex: 1 1 280px; font-size: 13px; }
+.adm-new-decline textarea { width: 100%; font: inherit; color: inherit; background: transparent; border: 1px solid currentColor; border-radius: 8px; padding: 8px; }

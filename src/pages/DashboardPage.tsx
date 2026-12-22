@@ -17,6 +17,7 @@ import { ClinicPlanPanel } from '../components/account/ClinicPlanPanel';
 import { ClinicSitePanel, type SiteRow } from '../components/account/ClinicSitePanel';
 import { ClinicTeamPanel } from '../components/account/ClinicTeamPanel';
 import { updatePractitionerLink } from '../lib/team';
+import { fetchMyListingReview } from '../lib/listingReview';
 import { useToast } from '../components/account/toastContext';
 import { StatsPanel, StatsSummary } from '../components/account/StatsPanel';
 import { ClinicAvatar } from '../components/account/ClinicAvatar';
@@ -268,8 +269,7 @@ export function DashboardPage() {
 
             {!published && (
                 <div className="acct-banner" role="status">
-                    <strong>{t('account.notPublicTitle')}</strong>
-                    <p className="acct-muted">{t('account.notPublicBody')}</p>
+                    <NotPublic key={clinic.id} id={clinic.id} />
                 </div>
             )}
 
@@ -368,6 +368,30 @@ export function DashboardPage() {
             <SignOutRow />
         </AuthShell>
         </ToastProvider>
+    );
+}
+
+/** Why a profile is not public: still waiting for our team, or declined with their reason (0099). */
+function NotPublic({ id }: { id: string }) {
+    const { t } = useTranslation();
+    const [declined, setDeclined] = useState<string | null>(null);
+    useEffect(() => {
+        let on = true;
+        // Without the answer (0099 not applied, or offline) it reads as waiting.
+        fetchMyListingReview(id).then((r) => { if (on && r?.decision === 'declined') setDeclined(r.reason ?? ''); }).catch(() => undefined);
+        return () => { on = false; };
+    }, [id]);
+    return declined === null ? (
+        <>
+            <strong>{t('account.notPublicTitle')}</strong>
+            <p className="acct-muted">{t('account.notPublicBody')}</p>
+        </>
+    ) : (
+        <>
+            <strong>{t('account.declinedTitle')}</strong>
+            {declined && <p>“{declined}”</p>}
+            <p className="acct-muted">{t('account.declinedBody')}</p>
+        </>
     );
 }
 

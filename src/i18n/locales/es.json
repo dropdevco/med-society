@@ -575,6 +575,8 @@
   "account": {
     "notPublicTitle": "Este perfil no es público en este momento",
     "notPublicBody": "Nuestro equipo revisa cada perfil nuevo antes de publicarlo. Mientras tanto, puedes seguir completándolo aquí. Podrás invitar a personas y agregar médicos cuando esté publicado.",
+    "declinedTitle": "No publicamos este perfil",
+    "declinedBody": "Los visitantes no pueden verlo. Si puedes corregir lo que encontramos, o crees que es un error, responde al correo que te enviamos o escribe a nuestro equipo.",
     "loadFailedTitle": "No pudimos cargar tu panel",
     "loadFailedBody": "Revisa tu conexión e inténtalo de nuevo. Tu perfil y sus datos están a salvo.",
     "tryAgain": "Intentar de nuevo",

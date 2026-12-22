@@ -575,6 +575,8 @@
   "account": {
     "notPublicTitle": "This profile isn’t public right now",
     "notPublicBody": "Our team reviews a new profile before publishing it. You can keep filling it in here. Inviting people and adding doctors open once it’s published.",
+    "declinedTitle": "We didn’t publish this profile",
+    "declinedBody": "Visitors can’t see it. If you can fix what we found, or think this is a mistake, reply to the e-mail we sent you or write to our team.",
     "loadFailedTitle": "We couldn’t load your dashboard",
     "loadFailedBody": "Check your connection and try again. Your listing and its details are safe.",
     "tryAgain": "Try again",
