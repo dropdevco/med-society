@@ -5,12 +5,16 @@ import { supabase } from '../../lib/supabase';
 import { normalizeSocial, normalizeWebsite, SOCIAL_NETWORKS, type SocialNetwork } from '../../utils/socials';
 import { IconCheck } from '../icons/Icons';
 import { ClinicAvatarUploader } from './ClinicAvatarUploader';
+import { HoursEditor } from './HoursEditor';
+import { InsurancePicker } from './InsurancePicker';
 import { LanguagePicker } from './LanguagePicker';
 import { ListingKindCard } from './ListingKindCard';
 import { SocialLinksEditor, type SocialDraft } from './SocialLinksEditor';
 import { ServicesEditor } from './ServicesEditor';
 import { useToast } from './toastContext';
 import { draftsOf, sameServices, serviceLimit, servicesPatch, tidyServices, type ServiceDraft } from '../../utils/serviceEdits';
+import { insurerLimit, sameInsurers } from '../../utils/insurerNames';
+import { DAYS, dayError, hoursColumn, hoursDraftOf, sameHours, type HoursDraft } from '../../utils/openingHours';
 
 /**
  * The listing, as the clinic can edit it.
@@ -32,6 +36,8 @@ interface Draft {
     languages: string[];
     socials: SocialDraft;
     services: ServiceDraft[];
+    insurances: string[];
+    hours: HoursDraft;
 }
 
 const DESCRIPTION_MAX = 1200;
@@ -50,11 +56,13 @@ function makeDraft(c: Provider): Draft {
         languages: [...(c.languages ?? [])],
         socials,
         services: draftsOf(c.services),
+        insurances: [...(c.insurances ?? [])],
+        hours: hoursDraftOf(c.hours),
     };
 }
 
-/** Order-insensitive for languages, so re-ticking the same set is not "dirty". Services compare with sameServices. */
-const snapshot = (d: Draft) => JSON.stringify({ ...d, languages: [...d.languages].sort(), services: undefined });
+/** Order-insensitive for languages, so re-ticking the same set is not "dirty". Services, insurers and hours have their own comparisons. */
+const snapshot = (d: Draft) => JSON.stringify({ ...d, languages: [...d.languages].sort(), services: undefined, insurances: undefined, hours: undefined });
 const sameLanguages = (a: string[], b: string[]) =>
     a.length === b.length && [...a].sort().every((v, i) => v === [...b].sort()[i]);
 
@@ -78,7 +86,9 @@ export function ClinicProfileForm({ clinic, onSaved, onDirtyChange, canSetKind =
     const [justSaved, setJustSaved] = useState(false);
 
     const servicesChanged = useMemo(() => !sameServices(draft.services, saved.services), [draft.services, saved.services]);
-    const dirty = useMemo(() => snapshot(draft) !== snapshot(saved) || servicesChanged, [draft, saved, servicesChanged]);
+    const insurancesChanged = !sameInsurers(draft.insurances, saved.insurances);
+    const hoursChanged = !sameHours(draft.hours, saved.hours);
+    const dirty = useMemo(() => snapshot(draft) !== snapshot(saved), [draft, saved]) || servicesChanged || insurancesChanged || hoursChanged;
 
     useEffect(() => { onDirtyChange?.(dirty); }, [dirty, onDirtyChange]);
     useEffect(() => () => onDirtyChange?.(false), [onDirtyChange]);
@@ -119,7 +129,8 @@ export function ClinicProfileForm({ clinic, onSaved, onDirtyChange, canSetKind =
     // Only an edited list can block a save: an imported one (placeholder "$1" prices, 60 rows)
     // must not stop the clinic saving its phone number.
     const servicesInvalid = servicesChanged && (tidy.errors.some(Boolean) || tidy.tooMany);
-    const hasErrors = !!(errors.name || errors.email || errors.website) || socialsInvalid || servicesInvalid;
+    const hoursInvalid = hoursChanged && DAYS.some((d) => dayError(draft.hours[d]));
+    const hasErrors = !!(errors.name || errors.email || errors.website) || hoursInvalid || socialsInvalid || servicesInvalid;
 
     const submit = async (e: React.FormEvent) => {
         e.preventDefault();
@@ -131,7 +142,7 @@ export function ClinicProfileForm({ clinic, onSaved, onDirtyChange, canSetKind =
             setError(t('account.fixErrors'));
             const firstBad =
                 (errors.name && 'acct-name') || (errors.email && 'acct-email') || (errors.website && 'acct-website') ||
-                (socialsInvalid && 'acct-socials') || (servicesInvalid && 'acct-services') || undefined;
+                (hoursInvalid && 'acct-hours') || (servicesInvalid && 'acct-services') || (socialsInvalid && 'acct-socials') || undefined;
             document.getElementById(firstBad ?? 'acct-name')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
             return;
         }
@@ -161,6 +172,9 @@ export function ClinicProfileForm({ clinic, onSaved, onDirtyChange, canSetKind =
         // together: the "From $X" chip, sorting and the price filter read priceFromMxn.
         const sPatch = servicesPatch(draft.services, saved.services);
         if (sPatch) Object.assign(patch, sPatch);
+        // The same for these two: an untouched list, or hours in an older format, stays as it is.
+        if (insurancesChanged) patch.insurances = draft.insurances;
+        if (hoursChanged) patch.hours = hoursColumn(draft.hours);
 
         const { error: err } = await supabase.from('providers').update(patch).eq('id', clinic.id);
         if (err) {
@@ -306,6 +320,12 @@ export function ClinicProfileForm({ clinic, onSaved, onDirtyChange, canSetKind =
                 </div>
             </section>
 
+            <section id="acct-hours" className="acct-card" aria-labelledby="acct-hours-title" tabIndex={-1}>
+                <h2 id="acct-hours-title" className="acct-card-title">{t('account.hours.title')}</h2>
+                <p className="acct-muted">{t('account.hours.intro')}</p>
+                <HoursEditor value={draft.hours} onChange={(v) => set('hours', v)} showErrors={attempted} />
+            </section>
+
             {/*
               The only real source of language data in the directory: every
               listing that has not claimed itself shows "not specified" rather
@@ -339,6 +359,12 @@ export function ClinicProfileForm({ clinic, onSaved, onDirtyChange, canSetKind =
                     showErrors={attempted && servicesChanged}
                     limit={servicesLimit}
                 />
+            </section>
+
+            <section id="acct-insurance" className="acct-card" aria-labelledby="acct-insurance-title" tabIndex={-1}>
+                <h2 id="acct-insurance-title" className="acct-card-title">{t('account.insurance.title')}</h2>
+                <p className="acct-muted">{t('account.insurance.intro')}</p>
+                <InsurancePicker value={draft.insurances} onChange={(v) => set('insurances', v)} limit={insurerLimit(saved.insurances)} />
             </section>
 
             <section id="acct-socials" className="acct-card" aria-labelledby="acct-social-title" tabIndex={-1}>

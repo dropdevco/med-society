@@ -15,6 +15,7 @@
 import * as fs from 'fs';
 import { createClient } from '@supabase/supabase-js';
 import { PROFILES_FILE } from './config';
+import { importable } from './backfill-services';
 import type { DoctoraliaProfile } from './types';
 
 const commit = process.argv.includes('--commit');
@@ -64,6 +65,18 @@ async function run() {
     providers.push(...(data ?? []));
     if (!data || data.length < 1000) break;
   }
+
+  // A listing with an owner keeps the insurers its clinic chose (InsurancePicker).
+  const owned = new Set<string>();
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await supabase.from('provider_owners').select('provider_id').range(from, from + 999);
+    if (error) throw new Error(`could not read provider_owners (refusing to run without it): ${error.message}`);
+    for (const o of (data ?? []) as { provider_id: string }[]) owned.add(o.provider_id);
+    if (!data || data.length < 1000) break;
+  }
+  const before = providers.length;
+  providers.splice(0, providers.length, ...importable(providers, owned));
+  console.log(`  skipped, has an owner: ${before - providers.length}`);
 
   console.log(`\n📋 Backfilling extras for ${providers.length} Doctoralia-sourced providers${commit ? '' : ' (dry run)'}\n`);
 

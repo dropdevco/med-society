@@ -161,6 +161,8 @@ export interface Provider {
   doctoraliaId?: string;
   /** Insurers accepted, verbatim as published (e.g. 'GNP Seguros'). */
   insurances?: string[];
+  /** Opening hours as stored; read them with hoursOf() in src/utils/openingHours.ts. Only on a single profile. */
+  hours?: unknown;
   /** MX postal code or US ZIP, extracted from `address` by backfill-postal.ts. */
   postalCode?: string;
   imageUrl?: string;
