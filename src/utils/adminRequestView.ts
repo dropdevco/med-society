@@ -1,7 +1,8 @@
 /**
  * Which patient requests Admin → Trips → Patient requests shows
  * (components/admin/TripsAdminPanel.tsx). Pure, so
- * scripts/appointment-notify-selftest.ts can check it.
+ * scripts/appointment-notify-selftest.ts can check it (and
+ * scripts/trips-selftest.ts the note above the list).
  */
 
 /**
@@ -24,6 +25,20 @@ export function requestFilters(remindersOn: boolean): { value: RequestFilter; la
         ...(remindersOn ? [{ value: 'soon' as const, label: 'Visits today or tomorrow' }] : []),
         { value: 'all', label: 'All recent requests' },
     ];
+}
+
+/**
+ * The note above the list. It names My trips only in builds where My trips is
+ * on (VITE_TRIPS, src/utils/trips.ts): with it off the patient has no page
+ * that shows the date, so the e-mail is the only way they learn it.
+ */
+export function requestsNote(tripsOn: boolean, remindersOn: boolean): string {
+    return 'Set the date only once the clinic has given it. ' +
+        (tripsOn
+            ? 'The patient sees it in My trips as confirmed; after saving you are asked whether to e-mail it to them too.'
+            : 'The patient sees it nowhere on the site: after saving you are asked whether to e-mail it to them, and that e-mail is how they learn it.') +
+        (remindersOn ? ' The day before a visit, open "Visits today or tomorrow" and send each patient a reminder.' : '') +
+        ' The clinic is not told by this.';
 }
 
 /**

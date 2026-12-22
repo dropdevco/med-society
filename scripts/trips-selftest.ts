@@ -6,6 +6,7 @@
 import { readFileSync } from 'node:fs';
 import { draftForTrip, draftPlan, planWindow, previewTrip, proposalChecks, toRaw, tripForModel, validateProposal, type PlanFacts } from '../src/utils/tripPlan';
 import { REQUEST_WORD, looseRequests, requestStage } from '../src/utils/tripRequests';
+import { requestsNote } from '../src/utils/adminRequestView';
 import { bookingRegion, bookingSpan, checkKey, entriesOf, nextUp, placeBookings, sortTrips, timeline, tripChecks, tripDays, tripName, type BookingLike, type Trip, type TripItem } from '../src/utils/itinerary';
 
 let failed = 0;
@@ -319,6 +320,18 @@ console.log('requests');
     const page = readFileSync('src/pages/MyTripsPage.tsx', 'utf8');
     check('the My trips request card uses requestStage', /REQUEST_WORD\[requestStage\(q\)\]/.test(page) && !/q\.status === 'new' \?/.test(page));
     check('the My trips page draws its request cards from looseRequests', /const requests = data \? looseRequests\(data\)/.test(page) && /export \{ looseRequests \} from '\.\.\/utils\/tripRequests'/.test(readFileSync('src/lib/myTrips.ts', 'utf8')));
+}
+
+console.log('Admin → Trips → Patient requests: the note names My trips only when it is on (src/utils/adminRequestView.ts)');
+{
+    const off = requestsNote(false, false);
+    const on = requestsNote(true, false);
+    check('My trips off (production): no promise that the patient sees the date in My trips', !/My trips/.test(off) && /sees it nowhere on the site/.test(off) && /e-mail/.test(off), off);
+    check('My trips on: says the patient sees it there, and that you are asked about the e-mail', /The patient sees it in My trips as confirmed/.test(on) && /asked whether to e-mail it/.test(on), on);
+    check('both: start with "set the date only once the clinic has given it" and end with "the clinic is not told"', [off, on].every((n) => n.startsWith('Set the date only once the clinic has given it. ') && n.endsWith(' The clinic is not told by this.')));
+    check('the reminder sentence only while reminders are on', !/Visits today or tomorrow/.test(off) && /open "Visits today or tomorrow" and send each patient a reminder\. The clinic/.test(requestsNote(false, true)), requestsNote(false, true));
+    const panel = readFileSync('src/components/admin/TripsAdminPanel.tsx', 'utf8');
+    check('the panel shows requestsNote with the real switches, and has no other My trips promise', /\{requestsNote\(TRIPS_ON, APPOINTMENT_REMINDERS_ON\)\}/.test(panel) && !/sees it in My trips/.test(panel));
 }
 
 console.log(failed ? `\n${failed} check(s) FAILED` : '\nall checks passed');
