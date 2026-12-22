@@ -1063,6 +1063,36 @@
         "tooLow": "Prices start at ${{min}} MXN. Enter 0 if it is free, or check it is in pesos, not dollars."
       }
     },
+    "hours": {
+      "title": "Opening hours",
+      "intro": "Tick the days you see patients and choose the times. A new day copies the one before it.",
+      "closed": "Closed",
+      "midnight": "Midnight",
+      "none": "Not specified yet, so your profile shows no opening hours.",
+      "shiftN": "{{day}}, shift {{n}}",
+      "fromN": "{{day}}, shift {{n}}: opens at",
+      "toN": "{{day}}, shift {{n}}: closes at",
+      "addShift": "+ Add a second shift",
+      "addShiftTo": "Add a second shift on {{day}}",
+      "removeShift": "Remove shift {{n}} on {{day}}",
+      "err": {
+        "order": "Closing time must be after opening time.",
+        "overlap": "The second shift must start after the first one ends."
+      }
+    },
+    "insurance": {
+      "title": "Insurance you accept",
+      "intro": "Patients can filter the directory by insurer. Add only the ones you accept today.",
+      "yours": "Insurers on your profile",
+      "remove": "Remove {{name}}",
+      "add": "Add an insurer",
+      "addButton": "Add",
+      "placeholder": "e.g. GNP Seguros, Aetna",
+      "suggested": "Common insurers",
+      "pending": "Choose one from the list, or press Add to use what you typed.",
+      "none": "None listed yet, so your profile shows no insurance.",
+      "max": "Your list is full ({{max}}). Remove one to add another."
+    },
     "socialErr": {
       "invalid": "That does not look like a valid {{label}} handle or link.",
       "wrong_network": "That link is from {{network}}. Paste your {{label}} link here instead.",
@@ -1112,6 +1142,9 @@
     "notFoundTitle": "We couldn't find that listing",
     "notFoundBody": "It may have been removed, or the link may be out of date.",
     "contact": "Contact",
+    "hours": "Opening hours",
+    "closed": "Closed",
+    "open24": "Open 24 hours",
     "website": "Visit website",
     "getDirections": "Get directions",
     "pricesFrom": "Prices from",

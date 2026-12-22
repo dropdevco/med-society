@@ -1063,6 +1063,36 @@
         "tooLow": "Los precios empiezan en ${{min}} MXN. Escribe 0 si es gratis, o revisa que esté en pesos y no en dólares."
       }
     },
+    "hours": {
+      "title": "Horario de atención",
+      "intro": "Marca los días en que atiendes y elige las horas. Un día nuevo copia el anterior.",
+      "closed": "Cerrado",
+      "midnight": "Medianoche",
+      "none": "Sin especificar: tu perfil todavía no muestra un horario.",
+      "shiftN": "{{day}}, turno {{n}}",
+      "fromN": "{{day}}, turno {{n}}: abre a las",
+      "toN": "{{day}}, turno {{n}}: cierra a las",
+      "addShift": "+ Agregar un segundo turno",
+      "addShiftTo": "Agregar un segundo turno el {{day}}",
+      "removeShift": "Quitar el turno {{n}} del {{day}}",
+      "err": {
+        "order": "La hora de cierre debe ser después de la de apertura.",
+        "overlap": "El segundo turno debe empezar después de que termine el primero."
+      }
+    },
+    "insurance": {
+      "title": "Seguros que aceptas",
+      "intro": "Los pacientes pueden filtrar el directorio por aseguradora. Agrega solo las que aceptas hoy.",
+      "yours": "Aseguradoras en tu perfil",
+      "remove": "Quitar {{name}}",
+      "add": "Agregar una aseguradora",
+      "addButton": "Agregar",
+      "placeholder": "p. ej. GNP Seguros, Aetna",
+      "suggested": "Aseguradoras comunes",
+      "pending": "Elige una de la lista o presiona Agregar para usar lo que escribiste.",
+      "none": "Ninguna todavía: tu perfil no muestra seguros.",
+      "max": "Tu lista está llena ({{max}}). Quita una para agregar otra."
+    },
     "socialErr": {
       "invalid": "Eso no parece un usuario o enlace válido de {{label}}.",
       "wrong_network": "Ese enlace es de {{network}}. Pega aquí tu enlace de {{label}}.",
@@ -1112,6 +1142,9 @@
     "notFoundTitle": "No encontramos ese perfil",
     "notFoundBody": "Puede que se haya eliminado, o que el enlace esté desactualizado.",
     "contact": "Contacto",
+    "hours": "Horario de atención",
+    "closed": "Cerrado",
+    "open24": "Abierto las 24 horas",
     "website": "Visitar sitio web",
     "getDirections": "Cómo llegar",
     "pricesFrom": "Precios desde",

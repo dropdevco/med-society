@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import type { Provider } from '../../types/provider';
 import { formatPrice } from '../../utils/currency';
 import { ServiceList } from './ServiceList';
+import { OpeningHours } from './OpeningHours';
 import { addressLines, contactLocation, websiteHref } from '../../utils/contactLocation';
 import { IconMapPin, IconPhone, IconGlobe, IconMail } from '../icons/Icons';
 import { SOCIAL_ICONS, SOCIAL_ORDER } from '../icons/socialMap';
@@ -14,7 +15,7 @@ const ProviderMap = lazy(() =>
 
 /**
  * The sidebar card every profile has, clinic or doctor: address, phone,
- * e-mail, call, website, directions, socials, prices and services, the map.
+ * e-mail, opening hours, call, website, directions, socials, prices and services, the map.
  */
 export function ContactCard({ provider }: { provider: Provider }) {
     const { t, i18n } = useTranslation();
@@ -57,6 +58,8 @@ export function ContactCard({ provider }: { provider: Provider }) {
             {provider.email && (
                 <DetailRow icon={<IconMail size={17} />} text={provider.email} href={`mailto:${provider.email}`} />
             )}
+
+            <OpeningHours hours={provider.hours} region={provider.region} />
 
             {provider.phone && (
                 <a

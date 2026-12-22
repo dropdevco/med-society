@@ -2700,6 +2700,49 @@ a.ms-hotel:focus-visible { outline: 3px solid var(--brand); outline-offset: 2px;
   li + li > .acct-svc-row { padding-top: 0.75rem; border-top: 1px solid var(--border); }
 }
 
+/* Opening hours: a tick, the day, then its shifts beside it (under it on a phone). */
+.acct-days { list-style: none; margin: 0; padding: 0; }
+.acct-day { display: grid; grid-template-columns: 8.5rem minmax(0, 1fr); gap: 0.35rem 1rem; align-items: center; min-height: 44px; padding: 0.4rem 0; }
+.acct-day + .acct-day { border-top: 1px solid var(--border); }
+.acct-day-name { display: inline-flex; align-items: center; gap: 0.6rem; align-self: start; min-height: 44px; font-size: 0.92rem; font-weight: 600; cursor: pointer; }
+/* .ms-auth-card sets checkboxes to width auto, which flattens our drawn box. */
+.acct-day input[type='checkbox'] { width: 1.15rem; margin: 0; }
+.acct-day-spans { display: flex; flex-direction: column; align-items: flex-start; gap: 0.4rem; min-width: 0; }
+.acct-span { display: flex; align-items: center; gap: 0.5rem; width: 100%; max-width: 24rem; }
+.acct-span .ms-select { display: flex; flex: 1 1 0; min-width: 0; }
+.acct-span .ms-select-btn { white-space: nowrap; }
+.acct-iconbtn { flex: none; display: inline-grid; place-content: center; width: 44px; height: 44px; margin-right: -0.5rem; border: 0; border-radius: 50%; background: transparent; color: var(--gray-400); cursor: pointer; }
+.acct-iconbtn:hover { background: var(--surface-hover); }
+
+/* Insurance: the clinic's own, a box to add one, and names to tap. */
+.acct-picked { list-style: none; margin: 0 0 1rem; padding: 0; max-height: 17rem; overflow-y: auto; }
+.acct-addrow { display: flex; gap: 0.5rem; }
+.acct-addrow > input { min-width: 0; }
+.acct-addrow > .acct-btn { flex: none; }
+.acct-offered { margin-top: 0.75rem; }
+.acct-offered .acct-chip { padding: 0.45rem 0.85rem; font-size: 0.84rem; }
+.acct-addhint { margin-top: 0.6rem; }
+
+@media (max-width: 480px) {
+  .acct-day { grid-template-columns: minmax(0, 1fr) auto; }
+  .acct-day-spans { grid-column: 1 / -1; padding-bottom: 0.4rem; }
+  .acct-span { gap: 0.35rem; }
+  .acct-span .ms-select-btn { padding-inline: 0.55rem 0.4rem; gap: 0.15rem; font-size: 0.88rem; }
+  .acct-iconbtn { width: 36px; }
+}
+
+/* The same hours on the public profile's contact card. */
+.ms-hours { display: flex; gap: 0.65rem; color: var(--gray-300); font-size: 0.86rem; }
+.ms-hours > svg { flex: none; margin-top: 1px; color: var(--gray-500); }
+.ms-hours > div { flex: 1; min-width: 0; }
+.ms-hours h3 { margin: 0 0 0.3rem; font-size: 0.9rem; font-weight: 700; }
+.ms-hours dl { margin: 0; }
+.ms-hours dl > div { display: flex; justify-content: space-between; gap: 1rem; padding: 0.12rem 0; }
+.ms-hours dt { white-space: nowrap; }
+.ms-hours dd { margin: 0; text-align: right; }
+.ms-hours dd span { display: block; white-space: nowrap; }
+.ms-hours .is-today { font-weight: 700; color: var(--white); }
+
 /* phone-width tightening: the dashboard is a card inside a card, so reclaim the gutters */
 @media (max-width: 480px) {
   .ms-auth-card:has(.acct-header) { padding: 1.25rem 0.9rem !important; margin: 2.25rem 0.5rem 4rem !important; }
