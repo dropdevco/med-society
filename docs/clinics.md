@@ -1,6 +1,6 @@
 # Clinics, their teams and their doctors
 
-How a clinic brings its people and its doctors onto MedSociety, end to end. The decision record is [ADR 0013](adr/0013-clinic-listings.md). The database is `supabase/migrations/0020b_clinic_teams.sql` (production since 10 Oct 2026) plus `0049_clinic_listings.sql`.
+How a clinic brings its people and its doctors onto MedSociety, end to end. The decision record is [ADR 0013](adr/0013-clinic-listings.md). The database is `supabase/migrations/0020b_clinic_teams.sql` (production since 10 Oct 2026) plus `0049_clinic_listings.sql`, `0078_clinic_link_owner_only.sql` and `0095_doctor_takes_back_control.sql`.
 
 ## The pieces
 
@@ -21,6 +21,7 @@ How a clinic brings its people and its doctors onto MedSociety, end to end. The 
   - Linking never gives the clinic editing rights.
   - "Create profile" makes a new listing at the clinic's address. The clinic can edit it (`managed`), and it gets a `doctors` row.
   - "Invite the doctor" sends a claim invite; see below.
+  - When a doctor becomes the first owner of their listing (any approved claim), every clinic stops editing it (`managed` goes off, a trigger in 0095). The clinic still lists them. The doctor can let a clinic edit again. A clinic that still has the form open is told nothing was saved.
 - **Suggestions.** "Doctors we think work here" come from Doctoralia doctor pages that name the clinic exactly. Each one has Add or Not here.
 - **Clinics where you practise** (on a doctor's own listing): accept or decline a clinic, let it edit the profile, or leave. Accepting and letting a clinic edit take an owner of the doctor's listing (0078); staff can decline or untick, and the screens show staff who can. A clinic edits only one doctor's own listing, never another clinic's, and only once it is live. Letting a clinic edit also makes its team answer the listing's patient messages.
 - **Rules that decide who reads patients** (0078; every doctor at a clinic reads every patient there, ADR 0022): adding a listing you run yourself as one of the clinic's doctors takes an owner of the clinic; removing someone from the team also removes, as a doctor, a listing only they own, and cancels the team invitations they sent; only an owner sets whether a listing is a clinic or one doctor. The messaging API counts a clinic link only while both listings are live.
@@ -67,6 +68,6 @@ Crawlers and agents get the same split from `api/agent.ts`:
 ## Tests
 
 ```bash
-bash supabase/tests/clinic-teams/run.sh   # 0020b + 0049 in a throwaway Postgres: roles, links, invites, roster, backfill
+bash supabase/tests/clinic-teams/run.sh   # 0020b, 0049, 0078, 0095 in a throwaway Postgres: roles, links, invites, roster, backfill, who may edit
 npx tsx scripts/agent-selftest.ts         # includes clinic JSON-LD, server and client
 ```

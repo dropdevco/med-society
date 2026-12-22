@@ -29,7 +29,7 @@ check('0093 keeps the live checks (ID, credential, contact or reason)',
 check('0093 says 0085 must come after it', /apply it after this one, never before/.test(sql));
 check('Admin > Claims shows the agreement box whenever the listing has owners',
     /\(contact\?\.has_team \|\| d\.owners\.length > 0\) && \(\s*<label><input type="checkbox" checked=\{checks\.existing_owner_consent/.test(panel));
-check('the database test applies 0093 before 0085', /0081_claim_auto_approval 0093_second_owner_guard \$last/.test(db));
+check('the database test applies 0093 before 0085', /0081_claim_auto_approval 0093_second_owner_guard (?:\d{4}_\w+ )*\$last/.test(db));
 
 if (failures) { console.log(`\n${failures} check(s) failed`); process.exit(1); }
 console.log('\nall second-owner checks passed');
