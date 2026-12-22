@@ -53,6 +53,8 @@ export function useMyClinic(userId: string | null) {
     // Doctor listings this user may change the phone and e-mail of as an owner of a clinic
     // that manages them (0085: only owners change contacts, never front desk).
     const [managedByOwner, setManagedByOwner] = useState<Set<string>>(new Set());
+    // Listings of this user that visitors can't see: waiting for our review, or hidden by us.
+    const [unpublished, setUnpublished] = useState<Set<string>>(new Set());
     const [pendingLinks, setPendingLinks] = useState<PendingClinicLink[]>([]);
     const [claims, setClaims] = useState<ClaimRow[]>([]);
     const [loading, setLoading] = useState(true);
@@ -65,6 +67,7 @@ export function useMyClinic(userId: string | null) {
             setOwned([]);
             setAccess({});
             setManagedByOwner(new Set());
+            setUnpublished(new Set());
             setPendingLinks([]);
             setClaims([]);
             setLoading(false);
@@ -128,12 +131,14 @@ export function useMyClinic(userId: string | null) {
             // my_providers also returns the doctors' listings a clinic manages.
             let rows: Awaited<ReturnType<typeof fetchMyProviderRows>>;
             try { rows = await fetchMyProviderRows(ids); } catch { fail(); return; }
+            setUnpublished(new Set(rows.filter((r) => r.status !== 'live').map((r) => r.id as string)));
             // The user's own listings first, then the doctors they run.
             setOwned(rows.map(normalizeProvider).sort((a, b) =>
                 Number(next[a.id] === 'managed') - Number(next[b.id] === 'managed')
                 || a.name.localeCompare(b.name)));
         } else {
             setOwned([]);
+            setUnpublished(new Set());
         }
 
         setAccess(next);
@@ -146,7 +151,7 @@ export function useMyClinic(userId: string | null) {
     useEffect(() => { void reload(); }, [reload]);
 
     // The listings this user may sign forum posts with (public.speaks_as_provider).
-    const speaksAs = useMemo(() => owned.filter((p) => access[p.id] === 'owner'), [owned, access]);
+    const speaksAs = useMemo(() => owned.filter((p) => access[p.id] === 'owner' && !unpublished.has(p.id)), [owned, access, unpublished]);
 
     /**
      * Whether this user may change a listing's phone and e-mail. Everyone on its team, until
@@ -159,5 +164,5 @@ export function useMyClinic(userId: string | null) {
         [access, managedByOwner],
     );
 
-    return { owned, access, canEditContact, speaksAs, pendingLinks, claims, loading, failed, reload };
+    return { owned, access, unpublished, canEditContact, speaksAs, pendingLinks, claims, loading, failed, reload };
 }

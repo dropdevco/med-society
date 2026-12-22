@@ -23,8 +23,10 @@ import { Select } from '../form/Select';
  * edit their listing, and a doctor invited to their own listing still goes
  * through claim review.
  */
-export function ClinicTeamPanel({ clinic, onChanged, onEdit }: {
+export function ClinicTeamPanel({ clinic, published, onChanged, onEdit }: {
     clinic: Provider;
+    /** Our team has published it. Until then nobody is invited or added in its name (0097). */
+    published: boolean;
     /** Something changed that alters which listings this user manages. */
     onChanged: () => void;
     /** Open a managed specialist's profile in the dashboard. */
@@ -55,9 +57,9 @@ export function ClinicTeamPanel({ clinic, onChanged, onEdit }: {
 
     return (
         <div className="acct-form">
-            <MembersCard clinic={clinic} data={data} onChanged={refresh} />
-            <SpecialistsCard clinic={clinic} data={data} onChanged={refresh} onEdit={onEdit} />
-            {data.suggestions.length > 0 && <SuggestionsCard clinic={clinic} data={data} onChanged={refresh} />}
+            <MembersCard clinic={clinic} published={published} data={data} onChanged={refresh} />
+            <SpecialistsCard clinic={clinic} published={published} data={data} onChanged={refresh} onEdit={onEdit} />
+            {published && data.suggestions.length > 0 && <SuggestionsCard clinic={clinic} data={data} onChanged={refresh} />}
             {data.clinics.length > 0 && <ClinicsCard listing={clinic} data={data} onChanged={refresh} />}
         </div>
     );
@@ -65,8 +67,8 @@ export function ClinicTeamPanel({ clinic, onChanged, onEdit }: {
 
 // ── People who manage this listing ──────────────────────────────────────────
 
-function MembersCard({ clinic, data, onChanged }: {
-    clinic: Provider; data: TeamOverview; onChanged: () => void;
+function MembersCard({ clinic, published, data, onChanged }: {
+    clinic: Provider; published: boolean; data: TeamOverview; onChanged: () => void;
 }) {
     const { t } = useTranslation();
     const toast = useToast();
@@ -139,7 +141,7 @@ function MembersCard({ clinic, data, onChanged }: {
                                 {i.expired ? t('team.inviteExpired') : t('team.invitePending')} · {t(`team.role.${i.role}`)}
                             </span>
                         </div>
-                        <ResendInvite clinicId={clinic.id} email={i.email} role={i.role} onSent={onChanged} />
+                        {published && <ResendInvite clinicId={clinic.id} email={i.email} role={i.role} onSent={onChanged} />}
                         <button type="button" className="acct-link acct-link--danger" disabled={busy !== null}
                             onClick={() => void run(i.id, () => revokeInvite(i.id), t('team.inviteCancelled'))}>
                             {t('team.cancelInvite')}
@@ -148,7 +150,9 @@ function MembersCard({ clinic, data, onChanged }: {
                 ))}
             </ul>
 
-            <InviteForm clinicId={clinic.id} onSent={onChanged} canInviteOwner={isOwner} />
+            {published
+                ? <InviteForm clinicId={clinic.id} onSent={onChanged} canInviteOwner={isOwner} />
+                : <p className="acct-muted">{t('team.notPublishedInvite')}</p>}
             <p className="acct-fine">{t('team.rolesExplained')}</p>
         </section>
     );
@@ -268,8 +272,8 @@ function ResendInvite({ clinicId, providerId, email, role, onSent }: {
 
 // ── Specialists who practise here ───────────────────────────────────────────
 
-function SpecialistsCard({ clinic, data, onChanged, onEdit }: {
-    clinic: Provider; data: TeamOverview; onChanged: () => void; onEdit: (id: string) => void;
+function SpecialistsCard({ clinic, published, data, onChanged, onEdit }: {
+    clinic: Provider; published: boolean; data: TeamOverview; onChanged: () => void; onEdit: (id: string) => void;
 }) {
     const { t } = useTranslation();
     const [adding, setAdding] = useState(false);
@@ -287,7 +291,7 @@ function SpecialistsCard({ clinic, data, onChanged, onEdit }: {
                 <ul style={listStyle}>
                     {data.practitioners.map((p) => (
                         <SpecialistRow
-                            key={p.id} clinic={clinic} p={p}
+                            key={p.id} clinic={clinic} published={published} p={p}
                             invite={data.invites.find((i) => i.provider_id === p.id)}
                             onChanged={onChanged} onEdit={onEdit}
                         />
@@ -295,7 +299,7 @@ function SpecialistsCard({ clinic, data, onChanged, onEdit }: {
                 </ul>
             )}
 
-            {adding
+            {!published ? <p className="acct-muted">{t('team.notPublishedDoctors')}</p> : adding
                 ? <AddSpecialist clinic={clinic} linkedIds={data.practitioners.map((p) => p.id)}
                     onDone={() => { setAdding(false); onChanged(); }} onCancel={() => setAdding(false)} />
                 : (
@@ -309,8 +313,9 @@ function SpecialistsCard({ clinic, data, onChanged, onEdit }: {
     );
 }
 
-function SpecialistRow({ clinic, p, invite, onChanged, onEdit }: {
+function SpecialistRow({ clinic, published, p, invite, onChanged, onEdit }: {
     clinic: Provider;
+    published: boolean;
     p: TeamPractitioner;
     invite?: TeamOverview['invites'][number];
     onChanged: () => void;
@@ -356,7 +361,7 @@ function SpecialistRow({ clinic, p, invite, onChanged, onEdit }: {
                 {p.managed && p.link_status === 'active' && (
                     <button type="button" className="acct-link" onClick={() => onEdit(p.id)}>{t('team.editProfile')}</button>
                 )}
-                {!p.claimed && p.link_status === 'active' && !inviting && (
+                {published && !p.claimed && p.link_status === 'active' && !inviting && (
                     invite
                         ? <ResendInvite clinicId={clinic.id} providerId={p.id} email={invite.email} role="owner" onSent={onChanged} />
                         : <button type="button" className="acct-link" onClick={() => setInviting(true)}>{t('team.inviteDoctor')}</button>

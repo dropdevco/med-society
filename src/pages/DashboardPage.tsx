@@ -44,7 +44,7 @@ type Tab = 'overview' | 'insights' | 'profile' | 'photos' | 'website' | 'team' |
 export function DashboardPage() {
     const { t } = useTranslation();
     const { user, loading: sessionLoading } = useSession();
-    const { owned, access, canEditContact, pendingLinks, claims, loading, failed, reload } = useMyClinic(user?.id ?? null);
+    const { owned, access, unpublished, canEditContact, pendingLinks, claims, loading, failed, reload } = useMyClinic(user?.id ?? null);
     const location = useLocation();
     const [params] = useSearchParams();
     // The pricing page sends `?tab=plan&buy=<plan>`; the payment page sends the
@@ -199,6 +199,8 @@ export function DashboardPage() {
     // A doctor's listing run on a clinic's behalf: the clinic edits the profile
     // and photos; insights, website, team and plan stay the doctor's.
     const managed = access[clinic.id] === 'managed';
+    // Not published by our team: visitors can't see it, and the database lets nobody speak or invite in its name (0097).
+    const published = !unpublished.has(clinic.id);
     const switchTo = async (id: string, nextTab?: Tab) => {
         if (tab === 'profile' && !await confirmLeave()) return;
         dirtyRef.current = false;
@@ -264,6 +266,13 @@ export function DashboardPage() {
 
             {managed && <p className="acct-muted acct-banner">{t('team.managedBanner')}</p>}
 
+            {!published && (
+                <div className="acct-banner" role="status">
+                    <strong>{t('account.notPublicTitle')}</strong>
+                    <p className="acct-muted">{t('account.notPublicBody')}</p>
+                </div>
+            )}
+
             {/* A clinic asked to list this doctor: answer here, not only in the Team tab. */}
             {myPending.map((l) => (
                 <ClinicLinkRequest key={l.clinic_id} link={l} isOwner={access[clinic.id] === 'owner'} onDone={reload} />
@@ -300,6 +309,7 @@ export function DashboardPage() {
             {activeTab === 'overview' && (
                 <Overview
                     clinic={clinic}
+                    published={published}
                     galleryCount={galleryCount}
                     onGo={goTo}
                     stats={stats}
@@ -337,6 +347,7 @@ export function DashboardPage() {
                 <ClinicTeamPanel
                     key={clinic.id}
                     clinic={clinic}
+                    published={published}
                     onChanged={() => { void reload(); }}
                     onEdit={(id) => switchTo(id, 'profile')}
                 />
@@ -360,8 +371,9 @@ export function DashboardPage() {
     );
 }
 
-function Overview({ clinic, galleryCount, onGo, stats, statsLoading, onSeeInsights }: {
+function Overview({ clinic, published, galleryCount, onGo, stats, statsLoading, onSeeInsights }: {
     clinic: Provider;
+    published: boolean;
     galleryCount: number;
     onGo: (target: CompletenessTarget) => void;
     stats: ProviderStats | null;
@@ -371,7 +383,7 @@ function Overview({ clinic, galleryCount, onGo, stats, statsLoading, onSeeInsigh
     return (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
             <ProfileCompleteness clinic={clinic} galleryCount={galleryCount} onGo={onGo} />
-            {FORUMS_LISTED && <ForumDashCard specialties={clinic.specialty ?? []} />}
+            {FORUMS_LISTED && published && <ForumDashCard specialties={clinic.specialty ?? []} />}
             {/*
               Measured traffic only. Until a listing has enough of it the numbers
               read "collecting data" instead of falling back to a modelled

@@ -1,6 +1,6 @@
 # Clinics, their teams and their doctors
 
-How a clinic brings its people and its doctors onto MedSociety, end to end. The decision record is [ADR 0013](adr/0013-clinic-listings.md). The database is `supabase/migrations/0020b_clinic_teams.sql` (production since 10 Oct 2026) plus `0049_clinic_listings.sql`, `0078_clinic_link_owner_only.sql` and `0095_doctor_takes_back_control.sql`.
+How a clinic brings its people and its doctors onto MedSociety, end to end. The decision record is [ADR 0013](adr/0013-clinic-listings.md). The database is `supabase/migrations/0020b_clinic_teams.sql` (production since 10 Oct 2026) plus `0049_clinic_listings.sql`, `0078_clinic_link_owner_only.sql`, `0095_doctor_takes_back_control.sql` and `0097_unreviewed_listings.sql`.
 
 ## The pieces
 
@@ -40,6 +40,14 @@ The same form edits opening hours, insurers and the description, columns owners 
 ## A hospital with many doctors
 
 The Team tab adds doctors one at a time, up to 100. A hospital sends us its list and an admin loads it in **Admin → Hospital lists**, up to 400: see [hospital-lists.md](hospital-lists.md).
+
+## A listing we have not published
+
+Whoever submits a new listing owns it at once, so until our team publishes it (`status` `live`) it gives nobody a voice (0097):
+
+- **No invitations** in its name, and no doctors added to it (`clinic_not_live`). A clinic we hide later: its open invitations read as withdrawn until it is published again.
+- **No forum as a doctor**: `is_clinician()` and `speaks_as_provider()` count live listings only, so its owner neither reads the doctors' forum, nor answers patients, nor gets its e-mails.
+- **Still theirs to fill in.** The dashboard says the profile isn't public and shows no invite or add-doctor form.
 
 ## Invitations
 
