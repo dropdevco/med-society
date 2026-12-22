@@ -60,7 +60,9 @@ export function trackImpressions(
 }
 
 /** The parts of a profile whose reach is reported to the doctor. */
-export type ProfileSection = 'photos' | 'insurance' | 'inquiry' | 'reviews' | 'contact' | 'services' | 'map';
+export type ProfileSection = 
+    | 'about' | 'photos' | 'insurance' | 'inquiry' | 'reviews' | 'contact' | 'hours' | 'services' | 'map'
+    | 'focus' | 'doctors' | 'practises' | 'reply-time';
 
 /** One call per section per profile view; the caller guards against repeats. */
 export function trackSectionView(provider: Provider, section: ProfileSection): void {

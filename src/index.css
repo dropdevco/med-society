@@ -2731,6 +2731,12 @@ a.ms-hotel:focus-visible { outline: 3px solid var(--brand); outline-offset: 2px;
   .acct-iconbtn { width: 36px; }
 }
 
+/* What the clinic wrote about itself. Six lines when folded: utils/aboutText.ts decides which texts fold. */
+.ms-about h2 { margin: 0 0 0.65rem; font-size: 0.78rem; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--gray-500); }
+.ms-about p { margin: 0; max-width: 68ch; font-size: 0.95rem; line-height: 1.6; color: var(--gray-300); white-space: pre-line; overflow-wrap: anywhere; }
+.ms-about.is-folded p { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 6; line-clamp: 6; overflow: hidden; }
+.ms-about button { min-height: 44px; padding: 0; border: 0; background: none; color: var(--white); font-size: 0.86rem; font-weight: 700; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+
 /* The same hours on the public profile's contact card. */
 .ms-hours { display: flex; gap: 0.65rem; color: var(--gray-300); font-size: 0.86rem; }
 .ms-hours > svg { flex: none; margin-top: 1px; color: var(--gray-500); }

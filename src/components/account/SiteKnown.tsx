@@ -15,12 +15,12 @@ export function SiteKnown({ clinic, onEdit, suggesting, found }: { clinic: Provi
     const rows: Row[] = [
         { key: 'phone', label: t('account.site.known.phone'), value: clinic.phone?.trim() || null, field: 'acct-phone' },
         { key: 'whatsapp', label: t('account.site.known.whatsapp'), value: clinic.socials?.whatsapp ? clinic.socials.whatsapp.replace(/^https?:\/\/(wa\.me\/)?/, '+') : null, field: 'acct-socials' },
-        { key: 'services', label: t('account.site.known.services'), value: names.length ? `${names.slice(0, 3).join(', ')}${names.length > 3 ? ` +${names.length - 3}` : ''}` : null, field: 'acct-description' },
+        { key: 'services', label: t('account.site.known.services'), value: names.length ? `${names.slice(0, 3).join(', ')}${names.length > 3 ? ` +${names.length - 3}` : ''}` : null, field: 'acct-services' },
         { key: 'languages', label: t('account.site.known.languages'), value: clinic.languagesConfirmed && clinic.languages.length ? clinic.languages.join(', ').toUpperCase() : null, field: 'acct-languages' },
-        { key: 'insurance', label: t('account.site.known.insurance'), value: clinic.insurances?.length ? `${clinic.insurances.slice(0, 3).join(', ')}${clinic.insurances.length > 3 ? ` +${clinic.insurances.length - 3}` : ''}` : null, field: 'acct-description' },
+        { key: 'insurance', label: t('account.site.known.insurance'), value: clinic.insurances?.length ? `${clinic.insurances.slice(0, 3).join(', ')}${clinic.insurances.length > 3 ? ` +${clinic.insurances.length - 3}` : ''}` : null, field: 'acct-insurance' },
         { key: 'licence', label: t('account.site.known.licence'), value: clinic.licensed ? t('account.site.known.licenceYes') : null, field: 'acct-description' },
         { key: 'rating', label: t('account.site.known.rating'), value: clinic.reviewCount > 0 ? t('account.site.known.ratingValue', { rating: clinic.rating.toFixed(1), count: clinic.reviewCount }) : null, field: 'acct-description' },
-        { key: 'website', label: t('account.site.known.website'), value: clinic.website?.replace(/^https?:\/\/(www\.)?/, '').replace(/\/$/, '') || null, field: 'acct-description' },
+        { key: 'website', label: t('account.site.known.website'), value: clinic.website?.replace(/^https?:\/\/(www\.)?/, '').replace(/\/$/, '') || null, field: 'acct-website' },
     ];
     const have = rows.filter((r) => r.value).length;
 

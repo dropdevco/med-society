@@ -161,6 +161,8 @@ export interface Provider {
   doctoraliaId?: string;
   /** Insurers accepted, verbatim as published (e.g. 'GNP Seguros'). */
   insurances?: string[];
+  /** What the clinic wrote about itself, plain text; shown through aboutTextOf() in src/utils/aboutText.ts. Only on a single profile. */
+  description?: string | null;
   /** Opening hours as stored; read them with hoursOf() in src/utils/openingHours.ts. Only on a single profile. */
   hours?: unknown;
   /** MX postal code or US ZIP, extracted from `address` by backfill-postal.ts. */
