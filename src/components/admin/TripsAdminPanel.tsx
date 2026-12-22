@@ -4,7 +4,8 @@ import { Card } from './charts';
 import { Select } from '../form/Select';
 import { confirmDialog } from '../form/confirm';
 import { APPOINTMENT_REMINDERS_ON, emailAppointment } from '../../lib/appointmentNotify';
-import { ADMIN_REQUESTS_LIMIT, localDay, requestFilters, requestView, type RequestFilter } from '../../utils/adminRequestView';
+import { ADMIN_REQUESTS_LIMIT, localDay, requestFilters, requestsNote, requestView, type RequestFilter } from '../../utils/adminRequestView';
+import { TRIPS_ON } from '../../utils/trips';
 
 /**
  * My trips, T4 (migration 0065). The team records the appointment date a
@@ -27,9 +28,7 @@ export function TripRequestsPanel() {
                         {requestFilters(APPOINTMENT_REMINDERS_ON).map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
                     </Select>
                 </label>
-                <span className="adm-empty">
-                    Set the date only once the clinic has given it. The patient sees it in My trips as confirmed; after saving you are asked whether to e-mail it to them too.{APPOINTMENT_REMINDERS_ON && ' The day before a visit, open "Visits today or tomorrow" and send each patient a reminder.'} The clinic is not told by this.
-                </span>
+                <span className="adm-empty">{requestsNote(TRIPS_ON, APPOINTMENT_REMINDERS_ON)}</span>
             </div>
             {error && <p className="adm-err" role="alert">{error}</p>}
             {notice && <p className="adm-empty" role="status">{notice}</p>}

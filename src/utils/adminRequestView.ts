@@ -27,6 +27,23 @@ export function requestFilters(remindersOn: boolean): { value: RequestFilter; la
 }
 
 /**
+ * The line above the list: what saving a date does for the patient. It names
+ * My trips only while My trips is on (VITE_TRIPS, src/utils/trips.ts); while it
+ * is off the patient sees the date only in the e-mail, so the admin is told that
+ * instead of a promise the site does not keep.
+ */
+export function requestsNote(tripsOn: boolean, remindersOn: boolean): string {
+    return [
+        'Set the date only once the clinic has given it.',
+        tripsOn
+            ? 'The patient sees it in My trips as confirmed; after saving you are asked whether to e-mail it to them too.'
+            : 'The patient does not see it on the site (My trips is off), only in the e-mail you are offered after saving, so send it unless you have told them another way.',
+        ...(remindersOn ? ['The day before a visit, open "Visits today or tomorrow" and send each patient a reminder.'] : []),
+        'The clinic is not told by this.',
+    ].join(' ');
+}
+
+/**
  * A calendar date (YYYY-MM-DD) `days` from `now` on the browser's clock.
  * Counts calendar days, not 24-hour steps, so a daylight-saving change never
  * skips or repeats a day.
