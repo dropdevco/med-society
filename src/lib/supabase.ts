@@ -8,6 +8,8 @@
  *    It lives only in local scripts (scripts/seed-providers.ts) and is read
  *    exclusively from process.env — never from VITE_ env vars.
  */
+// First: an e-mail link may have to move to another page before the client below reads the address.
+import './authLanding';
 import { createClient } from '@supabase/supabase-js';
 
 const supabaseUrl     = import.meta.env.VITE_SUPABASE_URL     ?? '';

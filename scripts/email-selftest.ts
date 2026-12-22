@@ -225,7 +225,6 @@ console.log('\nlifecycle e-mails');
 {
     const { renderWelcome, renderPlanEmail, renderNewQuestion, renderClaimsWaiting, renderListingRequestReceived, renderEmailHealth } = await import('../api/_lifecycle');
     const { renderMail, firstName, hello } = await import('../api/_mail');
-    const { renderReset } = await import('../api/password-reset');
     const { renderAnswer } = await import('../api/inquiry-answer');
     const hrefs = (h: string) => [...h.matchAll(/href="([^"]+)"/g)].map((m) => m[1]);
 
@@ -252,55 +251,8 @@ console.log('\nlifecycle e-mails');
     check('listing request received: language follows the person', renderListingRequestReceived({ listing: 'X', lang: 'en' }).subject.startsWith('We received') && renderListingRequestReceived({ listing: 'X', lang: 'es' }).subject.startsWith('Recibimos'));
     check('e-mail health: says what failed', renderEmailHealth({ problem: 'The token was rejected', detail: 'HTTP 401' }).html.includes('HTTP 401'));
 
-    const rs = renderReset({ link: 'https://x.supabase.co/verify?token=abc', name: 'Ana López', lang: 'es' });
-    check('password reset: Spanish, one button to the link, says it expires', rs.subject.startsWith('Restablece') && hrefs(rs.html).includes('https://x.supabase.co/verify?token=abc') && rs.html.includes('una sola vez'));
-    check('password reset: English', renderReset({ link: 'https://x.y/z', lang: 'en' }).subject === 'Reset your MedSociety password');
-
     const ans = renderAnswer({ patientName: 'Mark', clinic: 'Clínica Semana', providerId: 'p-1', reply: 'Jueves 7 a las 10:00 <b>', language: 'es' });
     check('clinic answer: the saved answer is quoted and escaped, in the patient’s language only', ans.html.includes('Jueves 7 a las 10:00 &lt;b&gt;') && !ans.html.includes('lang="en"') && ans.subject.includes('respondió'));
-
-    // The reset endpoint: same answer whether or not the account exists, and never an e-mail without a link.
-    const reset = (await import('../api/password-reset')).default;
-    const sent: { url: string }[] = [];
-    const saveFetch = globalThis.fetch;
-    process.env.VITE_SUPABASE_URL = 'https://x.supabase.co'; process.env.SUPABASE_SERVICE_ROLE_KEY = 'svc'; process.env.GHL_PIT_MEDSOCIETY = 'pit'; process.env.GHL_LOCATION_MEDSOCIETY = 'loc';
-    let accountExists = true;
-    let isAdmin = false;
-    globalThis.fetch = (async (input: RequestInfo | URL) => {
-        const url = String(input);
-        sent.push({ url });
-        if (url.includes('/rest/v1/app_admins')) return new Response(JSON.stringify(isAdmin ? [{ email: 'admin@example.com' }] : []), { status: 200 });
-        if (url.includes('/auth/v1/admin/generate_link')) return accountExists ? new Response(JSON.stringify({ action_link: 'https://x.supabase.co/verify?token=t', user_metadata: { full_name: 'Ana' } }), { status: 200 }) : new Response('{}', { status: 404 });
-        if (url.endsWith('/contacts/upsert')) return new Response(JSON.stringify({ contact: { id: 'c1' } }), { status: 200 });
-        return new Response('{}', { status: 200 });
-    }) as typeof fetch;
-    const call = async (email: string, ip: string) => {
-        let code = 0; let body: unknown;
-        const res = { setHeader() { /* */ }, status(c: number) { code = c; return res; }, json(b: unknown) { body = b; } } as never;
-        await reset({ method: 'POST', body: { email, lang: 'es' }, headers: { 'x-forwarded-for': ip } } as never, res);
-        return { code, body: body as { ok: boolean } };
-    };
-    delete process.env.PASSWORD_RESET;
-    let r1 = await call('ana@example.com', '1.1.1.1');
-    check('password reset: off unless PASSWORD_RESET=on, and no link is made', r1.code === 404 && sent.length === 0);
-    process.env.PASSWORD_RESET = 'on';
-    isAdmin = true;
-    r1 = await call('admin@example.com', '3.3.3.3');
-    check('password reset: an admin address gets the same 200 and no link', r1.code === 200 && r1.body.ok && !sent.some((c) => c.url.includes('generate_link') || c.url.includes('/conversations/messages')));
-    isAdmin = false;
-    sent.length = 0;
-    r1 = await call('ana@example.com', '1.1.1.1');
-    check('password reset: account exists → 200 and a message goes out', r1.code === 200 && r1.body.ok && sent.some((c) => c.url.includes('/conversations/messages')));
-    sent.length = 0; accountExists = false;
-    r1 = await call('nobody@example.com', '1.1.1.2');
-    check('password reset: no such account → the same 200, and nothing is sent', r1.code === 200 && r1.body.ok && !sent.some((c) => c.url.includes('/conversations/messages')));
-    check('password reset: a bad address is a 400', (await call('nope', '1.1.1.3')).code === 400);
-    accountExists = true;
-    for (let i = 0; i < 3; i++) await call('flood@example.com', `2.2.2.${i}`);
-    sent.length = 0;
-    await call('flood@example.com', '2.2.2.9');
-    check('password reset: the 4th request for one address in an hour sends nothing', !sent.some((c) => c.url.includes('/conversations/messages')));
-    globalThis.fetch = saveFetch;
 }
 
 globalThis.fetch = realFetch;

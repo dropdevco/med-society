@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { AuthShell, Field } from '../components/account/AuthShell';
 import { authButton } from '../components/account/authStyles';
 import { setNewPassword } from '../lib/auth';
+import { authProblem, PROBLEM_KEY } from '../lib/authRules';
 import { useSession } from '../hooks/useSession';
 
 /**
@@ -38,7 +39,10 @@ export function ResetPasswordPage() {
         setBusy(true); setError(null);
         const r = await setNewPassword(password);
         setBusy(false);
-        if (r.error) { setError(r.error); return; }
+        if (r.error) {
+            setError(t(/different from the old/i.test(r.error) ? 'account.errSamePassword' : PROBLEM_KEY[authProblem(r.error)]));
+            return;
+        }
         navigate('/dashboard', { replace: true });
     };
 
