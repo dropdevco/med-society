@@ -34,7 +34,7 @@ export function profileCompleteness(p: Provider, galleryCount: number) {
         { key: 'avatar', done: hasOwnAvatar(p), target: { tab: 'profile', field: 'acct-avatar' } },
         {
             key: 'description',
-            done: ((p as Provider & { description?: string }).description ?? '').trim().length >= MIN_DESCRIPTION,
+            done: (p.description ?? '').trim().length >= MIN_DESCRIPTION,
             target: { tab: 'profile', field: 'acct-description' },
         },
         { key: 'contact', done: !!(p.phone?.trim() && p.email?.trim()), target: { tab: 'profile', field: 'acct-phone' } },

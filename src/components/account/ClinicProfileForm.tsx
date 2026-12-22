@@ -52,7 +52,7 @@ function makeDraft(c: Provider): Draft {
         website: c.website ?? '',
         email: c.email ?? '',
         address: c.address ?? '',
-        description: (c as Provider & { description?: string }).description ?? '',
+        description: c.description ?? '',
         languages: [...(c.languages ?? [])],
         socials,
         services: draftsOf(c.services),

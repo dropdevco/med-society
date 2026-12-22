@@ -13,6 +13,7 @@ import { useProviderTeam } from '../../hooks/useProviderTeam';
 import { ProfileStats } from './ProfileStats';
 import { ReviewCarousel } from './ReviewCarousel';
 import { ClinicPhotos } from './ClinicPhotos';
+import { AboutText } from './AboutText';
 import { InsuranceList } from './InsuranceList';
 import { InquiryForm } from './InquiryForm';
 import { ReplyTime } from './ReplyTime';
@@ -228,6 +229,8 @@ export function ProviderView({ provider, titleId, focusTitle = false }: {
                 )}
 
                 <ProfileBadges badges={provider.badges} />
+
+                <AboutText text={provider.description} />
 
                 {isClinic ? (
                     <ClinicMain provider={provider} doctors={team.practitioners} focus={focus} loading={teamLoading} claimable={claimable}>

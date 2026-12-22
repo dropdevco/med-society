@@ -29,11 +29,12 @@ A doctor with a pending clinic link also sees a banner with Accept / Decline on 
 
 The **Profile** tab starts with "This listing is: a clinic / one doctor" (`set_listing_kind`).
 
-The same form edits opening hours and insurers, both columns owners could already write:
+The same form edits opening hours, insurers and the description, columns owners could already write:
 
 - **Hours** (`HoursEditor`, rules in `src/utils/openingHours.ts`): one or two shifts a day, stored in `providers.hours` as `{"mon": [["09:00","14:00"]], "sun": []}`. An empty list is closed; a missing day was never stated. The contact card shows them (`OpeningHours`). Shifts past midnight are not supported.
 - **Insurers** (`InsurancePicker`, names in `src/utils/insurerNames.ts`): saved in the directory's own spelling ("AXA" becomes "AXA Seguros"), because the insurance filter matches names exactly. Others are kept as typed.
-- Each is sent only when it changed, and `scripts/doctoralia/backfill-extras.ts` skips owned listings, so an import never replaces a clinic's own list.
+- **About the practice** (`providers.description`): shown on the public profile under the badges (`AboutText`, tidied by `src/utils/aboutText.ts`), as plain text in the language it was written in. Past 560 characters or six lines it is folded behind "Read more".
+- Hours and insurers are each sent only when they changed, and `scripts/doctoralia/backfill-extras.ts` skips owned listings, so an import never replaces a clinic's own list.
 
 ## Invitations
 
