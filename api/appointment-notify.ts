@@ -29,6 +29,14 @@
  * and with 409 closed for a closed request. Its subject line leaves out the
  * clinic's name: a subject shows on a locked phone's screen.
  *
+ * ── The "How did your visit go?" link (only when VITE_VISIT_FEEDBACK=on) ───
+ * Both kinds end with the question's feedback link, in the e-mail's language
+ * (the same link as api/visit-feedback-ask.ts `askLink`), so the patient has
+ * it in their inbox after the visit even if the team never sends the separate
+ * feedback e-mail. Left out when the switch is off, and for a question sent
+ * without an account (the form opens only for the account that wrote). The
+ * form itself says "tell us after <day>" when opened before the visit.
+ *
  * ── Where it goes, and how ───────────────────────────────────────────────────
  * To the patient's confirmed account e-mail; only when the account has none
  * (or it is unconfirmed) to the e-mail they typed on the form, which nobody
@@ -40,6 +48,7 @@
  *   VITE_SUPABASE_URL (or SUPABASE_URL), VITE_SUPABASE_ANON_KEY, SUPABASE_SERVICE_ROLE_KEY
  *   GHL_PIT_MEDSOCIETY, GHL_LOCATION_MEDSOCIETY, PATIENT_EMAIL_FROM   see api/_ghlMail.ts
  *   APPOINTMENT_REMINDERS=on   allows kind "reminder" (the admin button is VITE_APPOINTMENT_REMINDERS)
+ *   VITE_VISIT_FEEDBACK=on     adds the feedback link (the same switch as the form and api/visit-feedback-ask.ts)
  */
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { ghlMailConfig, ghlSendEmail } from './_ghlMail.js';
@@ -54,6 +63,20 @@ const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 /** Reminders are sent only when APPOINTMENT_REMINDERS is exactly "on". Read per request, so the self-test can switch it. */
 export const remindersOn = (): boolean => process.env.APPOINTMENT_REMINDERS === 'on';
 
+/** The feedback form's switch, read per request like api/visit-feedback-ask.ts `visitFeedbackOn`. */
+const feedbackOn = (): boolean => process.env.VITE_VISIT_FEEDBACK === 'on';
+
+/**
+ * The question's "How did your visit go?" link, as api/visit-feedback-ask.ts
+ * `askLink` builds it (repeated because that file imports this one; the
+ * self-test checks the two agree). Null without a provider or an account:
+ * the form opens only for the account that sent the question.
+ */
+export function visitFeedbackLink(site: string, providerId: string | null, inquiryId: string, userId: string | null, language: 'en' | 'es'): string | null {
+    if (!providerId || !UUID.test(providerId) || !userId || !UUID.test(userId) || !UUID.test(inquiryId)) return null;
+    return `${site.replace(/\/+$/, '')}/providers/${encodeURIComponent(providerId)}?visit=${encodeURIComponent(inquiryId)}&lng=${language}`;
+}
+
 export interface Appointment {
     patientName: string;
     clinic: string;
@@ -67,6 +90,8 @@ export interface Appointment {
     region?: string | null;
     /** `providers.phone`, as the listing shows it. Null → no phone line. */
     phone?: string | null;
+    /** The question's feedback link (`visitFeedbackLink`). Null or absent → no feedback line. */
+    feedbackLink?: string | null;
 }
 
 /**
@@ -238,6 +263,10 @@ export function renderAppointmentEmail(a: Appointment, site = SITE, kind: MailKi
         : (es
             ? 'Si algo no está bien o necesitas cambiar la cita, responde a este correo y lo arreglamos con la clínica.'
             : "If anything looks wrong or you need to change it, reply to this e-mail and we'll sort it out with the clinic.");
+    const feedback = a.feedbackLink || null;
+    const feedbackLine = es
+        ? 'Después de tu cita, cuéntanos cómo te fue (toma un minuto; entra con la cuenta con la que escribiste a la clínica):'
+        : 'After your visit, tell us how it went (it takes a minute; sign in with the account you used to write to the clinic):';
     const p = (s: string) => `<p style="margin:0 0 12px;font:15px/1.5 system-ui,sans-serif">${s}</p>`;
     const html =
         p(esc(hi)) + p(esc(intro)) +
@@ -249,8 +278,10 @@ export function renderAppointmentEmail(a: Appointment, site = SITE, kind: MailKi
         (a.time ? p(esc(tz)) : '') +
         (cal ? p(`<a href="${esc(cal)}">${esc(calLabel)}</a>`) : '') +
         (guide ? p(`${esc(guideLine)} <a href="${esc(guide)}">${esc(guide)}</a>`) : '') +
-        p(esc(outro)) + p('MedSociety');
-    const text = [hi, '', intro, '', ...shown.map(([l, v, href]) => `${l}: ${v}${href ? `\n  ${href}` : ''}`), '', ...(a.time ? [tz] : []), ...(cal ? [`${calLabel}: ${cal}`] : []), ...(guide ? [`${guideLine} ${guide}`] : []), outro, '', 'MedSociety'].join('\n');
+        p(esc(outro)) +
+        (feedback ? p(`${esc(feedbackLine)} <a href="${esc(feedback)}">${esc(feedback)}</a>`) : '') +
+        p('MedSociety');
+    const text = [hi, '', intro, '', ...shown.map(([l, v, href]) => `${l}: ${v}${href ? `\n  ${href}` : ''}`), '', ...(a.time ? [tz] : []), ...(cal ? [`${calLabel}: ${cal}`] : []), ...(guide ? [`${guideLine} ${guide}`] : []), outro, ...(feedback ? [`${feedbackLine} ${feedback}`] : []), '', 'MedSociety'].join('\n');
     return { subject, html, text };
 }
 
@@ -371,6 +402,7 @@ export default async function handler(req: Req, res: Res) {
     // Nor of a request the team has closed (the button is hidden there too).
     if (kind === 'reminder' && row.status === 'closed') return res.status(409).json({ ok: false, error: 'closed' });
 
+    const language = row.language === 'en' ? 'en' : 'es';
     const mail = renderAppointmentEmail({
         patientName: row.patient_name,
         clinic: row.provider_name ?? 'MedSociety',
@@ -379,9 +411,10 @@ export default async function handler(req: Req, res: Res) {
         day: row.appointment_on,
         time: row.appointment_time,
         note: row.appointment_note,
-        language: row.language === 'en' ? 'en' : 'es',
+        language,
         region,
         phone,
+        feedbackLink: feedbackOn() ? visitFeedbackLink(SITE, row.provider_id, id, row.user_id, language) : null,
     }, SITE, kind);
     try {
         await ghlSendEmail(ghl, { to, name: row.patient_name, subject: mail.subject, html: mail.html, source: kind === 'reminder' ? 'MedSociety appointment reminder' : 'MedSociety appointment' });
