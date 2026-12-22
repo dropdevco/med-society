@@ -11,6 +11,9 @@ export interface ClaimRow {
     created_at: string;
     /** The reviewer's message to the claimant (needs_info / rejected). */
     review_note: string | null;
+    /** The listing's public name and city, for the claims list. Null when it could not be read. */
+    provider_name?: string | null;
+    provider_city?: string | null;
 }
 
 /**
@@ -144,7 +147,19 @@ export function useMyClinic(userId: string | null) {
         setAccess(next);
         setManagedByOwner(byOwner);
         setPendingLinks(pending);
-        setClaims((claimRes.data ?? []) as ClaimRow[]);
+        // Name each claimed listing, so a second claim is recognisable on the dashboard. Public
+        // columns only; a failure here just leaves the names out, it never hides a claim.
+        const claimRows = (claimRes.data ?? []) as ClaimRow[];
+        const claimIds = [...new Set(claimRows.map((c) => c.provider_id))];
+        if (claimIds.length > 0) {
+            const namesRes = await supabase.from('providers').select('id, name, city').in('id', claimIds);
+            const names = new Map((namesRes.data ?? []).map((r) => [r.id as string, r as { name: string | null; city: string | null }]));
+            for (const c of claimRows) {
+                c.provider_name = names.get(c.provider_id)?.name ?? null;
+                c.provider_city = names.get(c.provider_id)?.city ?? null;
+            }
+        }
+        setClaims(claimRows);
         setLoading(false);
     }, [userId]);
 
