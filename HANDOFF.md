@@ -285,7 +285,8 @@ npx tsx scripts/idle-signout-selftest.ts        # messaging: sign-out after 75 m
   tooling on non-enterprise accounts.
 - **Known debt:** `npm run lint` reports errors (mostly `react-hooks/set-state-in-effect` in data hooks);
   `SearchBar.tsx` is unreferenced; `estimatedViews.ts` is modelled, not measured; the directory has duplicate
-  rows; `doctoralia_doctors.google_rating` was never enriched; the main bundle is over 500 kB; no automated UI
+  rows; `doctoralia_doctors.google_rating` was never enriched, and `enrich.ts` no longer writes it (Google's
+  terms allow storing only the place ID); the main bundle is over 500 kB; no automated UI
   tests.
 
 ## 11. Survey links and analytics
