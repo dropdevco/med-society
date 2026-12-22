@@ -12,6 +12,17 @@
  */
 import * as fs from 'fs';
 import { createClient } from '@supabase/supabase-js';
+import type { DoctoraliaAddress } from './types';
+
+/** The `providers` columns this script selects. */
+interface ProviderRow {
+  id: string;
+  name: string;
+  lat: number | null;
+  lng: number | null;
+  address: string | null;
+  doctoraliaId: string | null;
+}
 
 const commit = process.argv.includes('--commit');
 const BOX = { minLat: 31.3, maxLat: 32.2, minLng: -106.9, maxLng: -106.0 };
@@ -37,7 +48,7 @@ const inBox = (lat: number | null, lng: number | null) =>
   lat != null && lng != null && lat >= BOX.minLat && lat <= BOX.maxLat && lng >= BOX.minLng && lng <= BOX.maxLng;
 
 (async () => {
-  const providers: any[] = [];
+  const providers: ProviderRow[] = [];
   for (let from = 0; ; from += 1000) {
     const { data, error } = await supabase
       .from('providers')
@@ -66,7 +77,8 @@ const inBox = (lat: number | null, lng: number | null) =>
       .eq('doctoralia_id', p.doctoraliaId)
       .single();
 
-    const addrs: any[] = (data?.raw as any)?.addresses ?? [];
+    const raw = data?.raw as { addresses?: DoctoraliaAddress[] } | null | undefined;
+    const addrs = raw?.addresses ?? [];
     const good = addrs.find((a) => inBox(a.lat, a.lng));
     if (!good) {
       unfixable++;

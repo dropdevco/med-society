@@ -1,15 +1,6 @@
 {
-  "scripts/doctoralia/enrich.ts": {
-    "@typescript-eslint/no-explicit-any": 3
-  },
   "scripts/doctoralia/parse.ts": {
     "@typescript-eslint/no-explicit-any": 21
-  },
-  "scripts/doctoralia/promote-google.ts": {
-    "@typescript-eslint/no-explicit-any": 2
-  },
-  "scripts/doctoralia/repair-coords.ts": {
-    "@typescript-eslint/no-explicit-any": 3
   },
   "scripts/doctoralia/sweep.ts": {
     "@typescript-eslint/no-explicit-any": 6
@@ -19,9 +10,6 @@
   },
   "scripts/reviews/enrich.ts": {
     "@typescript-eslint/no-explicit-any": 6
-  },
-  "scripts/seed-providers.ts": {
-    "@typescript-eslint/no-explicit-any": 3
   },
   "src/hooks/useGoogleReviews.ts": {
     "@typescript-eslint/no-explicit-any": 2,

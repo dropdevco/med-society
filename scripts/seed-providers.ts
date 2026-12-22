@@ -30,7 +30,7 @@ function getCache(key: string) {
   return null;
 }
 
-function setCache(key: string, data: any) {
+function setCache(key: string, data: unknown) {
   const file = path.join(CACHE_DIR, `${key}.json`);
   fs.writeFileSync(file, JSON.stringify(data, null, 2), 'utf-8');
 }
@@ -168,7 +168,14 @@ async function scrapeEmailFromWebsite(websiteUrl: string): Promise<string | null
   return null;
 }
 
-function extractCityAndCountry(addressComponents: any[]) {
+/** One Place Details `address_components` entry (Google always sends all three). */
+interface AddressComponent {
+  long_name: string;
+  short_name: string;
+  types: string[];
+}
+
+function extractCityAndCountry(addressComponents: AddressComponent[]) {
   let city = '';
   let countryCode = '';
 
@@ -262,8 +269,8 @@ async function runSeeder() {
           totalInserted++;
         }
 
-      } catch (err: any) {
-        console.error(`❌ Error processing ${place.name}:`, err.message);
+      } catch (err) {
+        console.error(`❌ Error processing ${place.name}:`, err instanceof Error ? err.message : err);
       }
     }
   }
