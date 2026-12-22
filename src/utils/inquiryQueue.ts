@@ -271,6 +271,31 @@ export function stepArgs(step: QueueStep, when: string, reply: string):
 }
 
 /**
+ * Right after "Clinic replied" (or "Update reply") is saved: when the saved
+ * answer is new or changed, ask whether to e-mail it to the patient, as Trip
+ * requests does after a date is saved. `ask` is the confirm dialog and `send`
+ * is api/inquiry-answer (it sends what the database now holds and resolves to
+ * the masked address). Saving only the time, or the same words again, asks
+ * nothing, so a patient is not e-mailed the same answer twice by accident.
+ * Resolves to the notice the panel shows, or undefined when there is none.
+ * Never throws: the reply is already saved, so a failed send is told, not lost.
+ */
+export async function offerAnswerEmail(o: {
+    patient: string; before: string | null; saved: string | null;
+    ask: (question: string) => Promise<boolean>; send: () => Promise<string>;
+}): Promise<string | undefined> {
+    const saved = o.saved?.trim() ?? '';
+    if (!saved || saved === (o.before?.trim() ?? '')) return undefined;
+    const lead = o.before?.trim() ? 'Reply updated.' : 'Reply saved.';
+    if (!await o.ask(`${lead} E-mail ${o.patient} the clinic’s answer, in the language they wrote in? An e-mail cannot be taken back.`)) return undefined;
+    try {
+        return `${lead} The answer was e-mailed to ${o.patient} at ${await o.send()}.`;
+    } catch (e) {
+        return `${lead} The answer was not e-mailed to ${o.patient}: ${(e as Error).message} You can send it later with “E-mail the patient the answer”.`;
+    }
+}
+
+/**
  * The steps on a row that can be withdrawn when they were recorded by mistake
  * (wrong question, or before it happened). The database puts the status back
  * to the furthest stage still on record. Not on closed rows (reopen first),
