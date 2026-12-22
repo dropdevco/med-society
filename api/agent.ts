@@ -2139,11 +2139,20 @@ function schemaTypeOf(p: Row): string {
     return /^\s*(dr|dra|doctor|doctora)\b\.?/i.test(p.name) ? 'Physician' : 'MedicalClinic';
 }
 
+/**
+ * The rating and review count a page we publish may show as ours. A Google-only listing's figures
+ * are Google's, copied at import: Google's terms allow storing only the place ID, and they are not
+ * patient reviews collected here. The profile shows Google's live answer instead (PR #139).
+ * Same rule as jsonLdRatingOf in src/utils/structuredData.ts.
+ */
+function ownRating(p: Row): { value: number | null; count: number } {
+    if (p.source === 'google') return { value: null, count: 0 };
+    return { value: ratingOf(p), count: p.reviewCount };
+}
+
 function providerJsonLd(d: Detail): Record<string, unknown> {
     const p = d.row;
-    // A Google-only listing's rating is Google's figure copied at import: not ours to mark up, and
-    // Google's terms allow storing only the place ID. Same rule as jsonLdRatingOf in src/utils/structuredData.ts.
-    const r = p.source === 'google' ? null : ratingOf(p);
+    const r = ownRating(p).value;
     const specialties = p.specialty.map(s => SPECIALTY_SCHEMA[s as SpecialtyId]).filter((s): s is string => Boolean(s));
     const offers = d.services.filter((s) => s.price_mxn !== null).slice(0, 25).map((s) => ({
         '@type': 'Offer',
@@ -3742,7 +3751,8 @@ function renderSite(site: DoctorSite, d: Detail, reviews: ReviewOut[], lang: Lan
     const specFirst = text(c.kicker, 80) ?? (p.specialty[0] ? specialtyLabel(p.specialty[0], lang) : '');
     const specLower = text(c.kicker, 80)?.toLowerCase() ?? p.specialty.slice(0, 2).map((s) => specialtyLabel(s, lang).toLowerCase()).join(lang === 'es' ? ' y ' : ' and ');
     const where = `${p.city}, ${COUNTRY_NAME[p.country]}`;
-    const rating = ratingOf(p);
+    // Stored Google figures never appear here, not even as "N patient reviews" (see ownRating).
+    const { value: rating, count: reviewCount } = ownRating(p);
     const photo = photoUrl(p.imageUrl);
     const whatsapp = d.socials.whatsapp ?? null;
     const listing = providerUrl(p.id);
@@ -3763,20 +3773,20 @@ function renderSite(site: DoctorSite, d: Detail, reviews: ReviewOut[], lang: Lan
     const secondary = whatsapp && phoneHref ? (waFirst ? { href: phoneHref, label: `${t.call} ${d.phone}` } : { href: whatsapp as string, label: t.whatsapp }) : null;
     const btn = (href: string, label: string, cls = '') => `<a class="btn${cls ? ` ${cls}` : ''}" href="${esc(href)}"><span>${esc(label)}</span><i aria-hidden="true">→</i></a>`;
 
-    const headline = text(c.headline, 140) ?? t.headline(specFirst || p.name, p.city, p.reviewCount, rating !== null && rating >= 4.5 && p.reviewCount >= 20);
+    const headline = text(c.headline, 140) ?? t.headline(specFirst || p.name, p.city, reviewCount, rating !== null && rating >= 4.5 && reviewCount >= 20);
     const lead = text(c.lead, 220) ?? t.lead;
     const about = text(c.about, 1500) ?? (d.description ? clean(d.description, 1500) : t.fallbackAbout(p.name, specLower, p.city));
 
     const stats: [string, string][] = [];
     if (rating !== null) stats.push([rating.toFixed(1), t.statRating]);
-    if (p.reviewCount > 0) stats.push([num(p.reviewCount), t.statReviews]);
+    if (reviewCount > 0) stats.push([num(reviewCount), t.statReviews]);
     if (minPrice !== null) stats.push([`$${num(minPrice)}`, t.statPrice]);
     if (p.licensed) stats.push(['✓', t.statLicence]);
 
     const own = c.highlights?.[lang];
     type Highlight = { title: string; body: string };
     const derived: (Highlight | null)[] = [
-            rating !== null && p.reviewCount > 0 ? { title: t.whyReviews, body: t.whyReviewsBody(num(p.reviewCount), rating.toFixed(1)) } : null,
+            rating !== null && reviewCount > 0 ? { title: t.whyReviews, body: t.whyReviewsBody(num(reviewCount), rating.toFixed(1)) } : null,
             p.licensed ? { title: t.whyLicence, body: t.whyLicenceBody } : null,
             minPrice !== null ? { title: t.whyPrice, body: t.whyPriceBody(`$${num(minPrice)}`) } : null,
             langNames ? { title: t.whyLang, body: t.whyLangBody(langNames) } : null,
@@ -3893,7 +3903,7 @@ ${graph.map((g) => `<script type="application/ld+json">${jsonForScript(g)}</scri
 <p class="lead rise" style="--i:2">${esc(lead)}</p>
 <div class="actions rise" style="--i:3">${btn(primary.href, primary.label, heroImg ? 'light' : '')}${secondary ? btn(secondary.href, secondary.label, heroImg ? 'line' : 'ghost') : ''}</div>
 <p class="who rise" style="--i:4"><b>${esc(p.name)}</b>${p.licensed ? ` · ${esc(t.statLicence)}` : ''}</p>
-</div>${heroImg ? '' : !photo && rating !== null ? `<div class="frame rise" style="--i:2"><div class="ph"><b>★ ${rating.toFixed(1)}</b><span>${esc(`${num(p.reviewCount)} ${t.statReviews}`)}</span></div></div>` : ''}${photo && !heroImg ? `<div class="frame rise" style="--i:2"><img src="${esc(photo)}" alt="${esc(p.name)}" fetchpriority="high" referrerpolicy="no-referrer" />${rating !== null ? `<div class="float"><b>★ ${rating.toFixed(1)}</b><span>${esc(`${num(p.reviewCount)} ${t.statReviews}`)}</span></div>` : ''}</div>` : ''}</div></header>
+</div>${heroImg ? '' : !photo && rating !== null ? `<div class="frame rise" style="--i:2"><div class="ph"><b>★ ${rating.toFixed(1)}</b><span>${esc(`${num(reviewCount)} ${t.statReviews}`)}</span></div></div>` : ''}${photo && !heroImg ? `<div class="frame rise" style="--i:2"><img src="${esc(photo)}" alt="${esc(p.name)}" fetchpriority="high" referrerpolicy="no-referrer" />${rating !== null ? `<div class="float"><b>★ ${rating.toFixed(1)}</b><span>${esc(`${num(reviewCount)} ${t.statReviews}`)}</span></div>` : ''}</div>` : ''}</div></header>
 ${stats.length ? `<div class="stats"><div class="wrap"><div class="statrow reveal" style="--n:${stats.length}">${stats.map(([v, l]) => `<div class="stat"><b>${esc(v)}</b><span>${esc(l)}</span></div>`).join('')}</div></div></div>` : ''}
 ${middle}
 <section class="final"><div class="wrap"><span class="eyebrow">${esc(p.name)}</span><h2>${esc(t.finalTitle)}</h2><p>${esc(t.finalBody)}</p><div class="actions">${btn(primary.href, primary.label, 'light')}${secondary ? btn(secondary.href, secondary.label, 'line') : ''}</div>
@@ -4004,6 +4014,7 @@ async function siteCopyRoute(req: Req, res: Res) {
     const brief = content.brief ?? {};
     const a = brief.answers as { patient?: string; worry?: string; different?: string; proud?: string } | undefined;
     const p = detail.row;
+    const own = ownRating(p);
     const extras = (content.blocks ?? []).flatMap((b) => {
         const items = b.items?.es ?? b.items?.en ?? [];
         return items.length ? [`${b.key}: ${items.map((i) => `${clean(i.title, 70)}. ${clean(i.body, 220)}`).join(' | ')}`] : [];
@@ -4018,7 +4029,7 @@ async function siteCopyRoute(req: Req, res: Res) {
         detail.services.length ? `Services: ${detail.services.map((s) => s.name).join('; ')}` : '',
         p.languagesConfirmed && p.languages.length ? `Languages: ${p.languages.join(', ')}` : '',
         p.insurances.length ? `Insurance: ${p.insurances.slice(0, 12).join(', ')}` : '',
-        ratingOf(p) !== null && p.reviewCount > 0 ? `Rating: ${ratingOf(p)!.toFixed(1)} from ${p.reviewCount} patient reviews` : '',
+        own.value !== null && own.count > 0 ? `Rating: ${own.value.toFixed(1)} from ${own.count} patient reviews` : '',
         extras.length ? `Owner's proof points: ${extras.join(' ; ')}` : '',
         a?.patient ? `Ideal patient (owner): ${clean(a.patient, 400)}` : '',
         a?.worry ? `What patients worry about before choosing (owner): ${clean(a.worry, 400)}` : '',

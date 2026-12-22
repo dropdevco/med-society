@@ -129,6 +129,12 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
         const kept = rows.filter((r) => (!gt || r.id > gt) && (!lt || r.id < lt)).sort((a, b) => (a.id < b.id ? -1 : 1)).slice(0, lim);
         return json(kept, rows.length);
     }
+    if (url.includes('/rest/v1/doctor_sites?')) {
+        // Two comped doctor sites: one on a Doctoralia listing, one on a Google-only listing.
+        const sub = /subdomain=eq\.([a-z0-9-]+)/.exec(url)?.[1];
+        const id = sub === 'ana-lopez' ? FULL.id : sub === 'google-uno' ? GOOGLE_ONLY.id : null;
+        return json(id ? [{ provider_id: id, subdomain: sub, status: 'active', comped: true, content: {} }] : []);
+    }
     if (url.includes('/rest/v1/providers?')) {
         // The table grant hides contact columns from the anon key; a regression
         // that goes back to reading them from the table would 401 for real.
@@ -652,6 +658,16 @@ check('provider HTML: a Doctoralia listing\'s JSON-LD carries its rating', r.bod
 {
     const g = await get(`route=page&kind=provider&id=${GOOGLE_ONLY.id}`, { accept: 'text/html,application/xhtml+xml', host: 'localhost:5174' });
     check('provider HTML: a Google-only listing\'s JSON-LD has no aggregateRating', g.status === 200 && g.body.includes('<h1>Clinica Google Uno</h1>') && !g.body.includes('"aggregateRating"'), g.status);
+}
+// Doctor sites (route=site, the handler *.medsociety.one is rewritten to): a Google-only listing's
+// stored Google rating is never shown, and never called "patient reviews".
+for (const lang of ['en', 'es'] as const) {
+    const ana = await get(`route=site&sub=ana-lopez&lang=${lang}`);
+    const goo = await get(`route=site&sub=google-uno&lang=${lang}`);
+    const reviewsWord = lang === 'en' ? '2 patient reviews' : '2 opiniones de pacientes';
+    check(`doctor site (${lang}): a Doctoralia listing still shows its rating and review count`, ana.status === 200 && ana.body.includes('★ 5.0') && ana.body.includes(reviewsWord), ana.status);
+    const leaks = ['★ 4.6', '>4.6<', '212', lang === 'en' ? 'reviews from real patients' : 'opiniones de pacientes reales'].filter((s) => goo.body.includes(s));
+    check(`doctor site (${lang}): a Google-only listing shows none of Google's stored rating or count`, goo.status === 200 && goo.body.includes('Clinica Google Uno') && leaks.length === 0, { status: goo.status, leaks });
 }
 r = await get(`route=page&kind=provider&id=${U(1)}`, { accept: 'text/markdown, text/html;q=0.8' });
 check('Accept: text/markdown returns Markdown', r.headers['content-type'].startsWith('text/markdown'));
