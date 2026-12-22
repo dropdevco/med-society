@@ -11,6 +11,8 @@ alter table public.doctoralia_doctors
   add column if not exists google_phone         text,
   add column if not exists google_website       text,
   add column if not exists google_address       text,
+  -- No longer written by enrich.ts: Google's terms let us store only the place ID.
+  -- Kept so the file stays re-runnable; dropping them is a separate, reviewed migration.
   add column if not exists google_rating        numeric(2,1),
   add column if not exists google_review_count  integer,
 
