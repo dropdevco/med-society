@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { fetchInquiryQueue, markInquiry, markVisit, type QueueStep, type VisitStep } from '../../lib/inquiryQueue';
-import { clinicToday, inView, overdue, queueCounts, stageLine, stepArgs, undoSteps, visitChoices, visitCounts, visitHint, visitLine, type QueueRow, type QueueView } from '../../utils/inquiryQueue';
+import { clinicToday, inView, offerAnswerEmail, overdue, queueCounts, stageLine, stepArgs, undoSteps, visitChoices, visitCounts, visitHint, visitLine, type QueueRow, type QueueView } from '../../utils/inquiryQueue';
 import { Card } from './charts';
 import { Select } from '../form/Select';
 import { emailClinicAnswer } from '../../lib/inquiryAnswer';
@@ -12,16 +12,20 @@ import { emailFeedbackLink } from '../../lib/visitFeedbackAsk';
 /**
  * Patient questions and what happened next (migration 0072). The team records
  * when it reached the clinic, what the clinic answered and when, and closes the
- * question. Nothing here messages the patient or the clinic.
+ * question. Nothing here messages the clinic; the patient gets an e-mail only
+ * when an admin confirms one (the answer, offered right after it is saved, or
+ * the feedback link).
  */
 export function InquiryQueuePanel({ onChanged }: { onChanged?: () => void }) {
     // The waiting times are measured against when the rows were loaded.
     const [data, setData] = useState<{ rows: QueueRow[]; now: number } | null>(null);
     const [error, setError] = useState('');
     const [view, setView] = useState<QueueView>('waiting');
+    // Said at panel level: a saved reply can move the question out of the view shown, and remounts its row.
+    const [notice, setNotice] = useState('');
     const load = useCallback(() => fetchInquiryQueue().then((r) => { setData({ rows: r, now: Date.now() }); setError(''); }, (e: Error) => setError(e.message)), []);
     useEffect(() => { void load(); }, [load]);
-    const saved = () => { void load(); onChanged?.(); };
+    const saved = (n?: string) => { setNotice(n ?? ''); void load(); onChanged?.(); };
     const rows = data?.rows ?? null;
     const now = data?.now ?? 0;
     const shown = (rows ?? []).filter((r) => inView(r, view, now));
@@ -44,12 +48,13 @@ export function InquiryQueuePanel({ onChanged }: { onChanged?: () => void }) {
                     {rows ? `${c.waiting} waiting for the clinic, ${c.late} of them over 24 h. ${c.replied ? `${c.within24h} of ${c.replied} recorded replies came within 24 h.` : 'No clinic replies recorded yet.'} An appointment date from Trip requests counts as the reply.${c.older ? ` ${c.older} older question(s) were marked contacted before this queue, with no time recorded: they are not counted as waiting; close them or press Clinic contacted to track them.` : ''} Visits: ${v.attended} went, ${v.noShow} no-show, ${v.unmarked} appointment(s) passed and not marked. ${v.rescheduled} question(s) had the appointment rescheduled at least once, with or without a new date yet (also counted in went or no-show once the new date is marked). Counts cover the newest ${rows.length} questions.` : ''}
                 </span>
             </div>
-            <p className="adm-empty">Record each step when it happens, or give the real time if you record it later. This does not message the patient or the clinic.</p>
+            <p className="adm-empty">Record each step when it happens, or give the real time if you record it later. This does not message the clinic. After you save the clinic’s answer you are asked whether to e-mail it to the patient.</p>
+            {notice && <p className="adm-empty" role="status">{notice}</p>}
             {error && <p className="adm-err" role="alert">Could not load the queue: {error}{/admin_inquiry_queue/.test(error) ? ' (is migration 0072 applied?)' : ''}</p>}
             <Card title="Patient questions" wide>
                 {rows === null && !error ? <p className="adm-empty">Loading…</p> : shown.length === 0 ? <p className="adm-empty">Nothing here.</p> : shown.map((r) => (
                     // Keyed on the saved answer too, so the answer box shows another admin's correction after a reload.
-                    <QueueItem key={`${r.id}:${r.clinic_reply ?? ''}`} r={r} late={overdue(r, now)} now={now} onSaved={saved} />
+                    <QueueItem key={`${r.id}:${r.clinic_reply ?? ''}`} r={r} late={overdue(r, now)} now={now} onSaved={saved} onStart={() => setNotice('')} />
                 ))}
             </Card>
         </div>
@@ -73,7 +78,7 @@ function FeedbackLink({ providerId, inquiryId }: { providerId: string; inquiryId
     </>;
 }
 
-function QueueItem({ r, late, now, onSaved }: { r: QueueRow; late: boolean; now: number; onSaved: () => void }) {
+function QueueItem({ r, late, now, onSaved, onStart }: { r: QueueRow; late: boolean; now: number; onSaved: (notice?: string) => void; onStart: () => void }) {
     const [when, setWhen] = useState('');
     const [reply, setReply] = useState(r.clinic_reply ?? '');
     const [busy, setBusy] = useState(false);
@@ -81,28 +86,35 @@ function QueueItem({ r, late, now, onSaved }: { r: QueueRow; late: boolean; now:
     const run = async (step: QueueStep) => {
         const args = stepArgs(step, when, reply);
         if ('problem' in args) { setProblem(args.problem); return; }
+        onStart(); // An earlier row's notice must not stay above this row's error.
         setBusy(true);
         setProblem('');
         try {
             await markInquiry(r.id, step, args.at, args.reply);
             setWhen('');
-            onSaved();
+            const notice = step === 'replied' ? await offerAnswerEmail({
+                patient: r.patient_name, before: r.clinic_reply, saved: args.reply,
+                ask: (q) => confirmDialog(q, { confirm: 'Send e-mail', cancel: 'Not now' }),
+                send: () => emailClinicAnswer(r.id),
+            }) : undefined;
+            onSaved(notice);
         } catch (e) { setProblem((e as Error).message); } finally { setBusy(false); }
     };
     const [sentTo, setSentTo] = useState('');
     const sendAnswer = async () => {
         if (!await confirmDialog('E-mail the patient the clinic’s answer?', { confirm: 'Send' })) return;
-        setBusy(true); setProblem('');
+        onStart(); setBusy(true); setProblem('');
         try { setSentTo(await emailClinicAnswer(r.id)); } catch (e) { setProblem((e as Error).message); } finally { setBusy(false); }
     };
     const [askedTo, setAskedTo] = useState('');
     const askFeedback = async () => {
         if (!await confirmDialog(`E-mail ${r.patient_name} the “How did your visit go?” link, in the language they wrote in? An e-mail cannot be taken back.`, { confirm: 'Send' })) return;
-        setBusy(true); setProblem('');
+        onStart(); setBusy(true); setProblem('');
         try { setAskedTo(await emailFeedbackLink(r.id)); } catch (e) { setProblem((e as Error).message); } finally { setBusy(false); }
     };
     const visit = async (step: VisitStep, confirm?: string) => {
         if (confirm && !await confirmDialog(confirm, { confirm: 'Clear', danger: true })) return;
+        onStart();
         setBusy(true);
         setProblem('');
         try {

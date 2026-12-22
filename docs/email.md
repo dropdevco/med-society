@@ -41,7 +41,7 @@ A change in Vercel only reaches new deployments: redeploy after changing one.
 
 | E-mail | To | Trigger | Code |
 |---|---|---|---|
-| The clinic answered | the patient | Admin → Inquiries → "E-mail the patient the answer" (admins only, after "Clinic replied") | `api/inquiry-answer.ts` |
+| The clinic answered | the patient | Admin → Inquiries (admins only): asked right after "Clinic replied" or "Update reply" is saved, only when the answer is new or its words changed ("Send e-mail" / "Not now"); or later with "E-mail the patient the answer" on a row with a saved answer. Never sent without an admin confirming | `api/inquiry-answer.ts`, asked by `offerAnswerEmail` in `src/utils/inquiryQueue.ts` |
 | How did your visit go? (the feedback form's link) | the patient | Admin → Inquiries → "E-mail the feedback link" (admins only; from the appointment day on the clinic's clock, never when the saved date is marked no-show or rescheduled; a mark left from an earlier date does not block it; never for a question with no account on it, since the form opens only for that account). **Off** unless `VITE_VISIT_FEEDBACK=on`, which the function reads too; no clinic in the subject, never the patient's question | `api/visit-feedback-ask.ts` |
 | A patient wrote to you | the doctor who manages the listing (approved claim) | a patient sends a question; no medical content | `notifyDoctor` in `api/inquiry.ts` |
 | Plan activated / cancelled / refunded / failed | the payer | the same events that alert the team | `announce` in `api/billing.ts` |
