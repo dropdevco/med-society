@@ -271,6 +271,42 @@ export function stepArgs(step: QueueStep, when: string, reply: string):
 }
 
 /**
+ * Why api/inquiry-answer did not send, in the panel's words. `retry` is true
+ * only when pressing "E-mail the patient the answer" again could work (offline,
+ * signed out, the mail service refused it, an unexpected answer); never for a
+ * patient with no e-mail, a question that is gone, or a non-admin.
+ */
+export class AnswerEmailError extends Error {
+    readonly code: string;
+    readonly retry: boolean;
+    constructor(code: string, message: string, retry: boolean) {
+        super(message);
+        this.name = 'AnswerEmailError';
+        this.code = code;
+        this.retry = retry;
+    }
+}
+
+const ANSWER_EMAIL_ERRORS: Record<string, [message: string, retry: boolean]> = {
+    no_reply: ['Save the clinic’s answer first, then send.', false],
+    no_email: ['This patient left only a phone number and their account has no confirmed e-mail. Call or message them instead.', false],
+    admins_only: ['Only admins can send this.', false],
+    not_signed_in: ['Sign in again, then retry.', true],
+    not_found: ['This request no longer exists.', false],
+    not_configured: ['E-mail is not set up on the server. Nothing was sent.', false],
+    send_failed: ['The e-mail service refused it. Nothing was sent; try again later.', true],
+    unreachable: ['Could not reach the server. Nothing was sent; try again.', true],
+    no_supabase: ['Supabase is not configured.', false],
+};
+
+/** The error for an api/inquiry-answer error code (or `unreachable`, `no_supabase`). Unknown codes name the HTTP status. */
+export function answerEmailError(code: string | undefined, httpStatus?: number): AnswerEmailError {
+    const known = code ? ANSWER_EMAIL_ERRORS[code] : undefined;
+    if (code && known) return new AnswerEmailError(code, known[0], known[1]);
+    return new AnswerEmailError(code ?? 'http', `Not sent (HTTP ${httpStatus ?? '?'}). Try again.`, true);
+}
+
+/**
  * Right after "Clinic replied" (or "Update reply") is saved: when the saved
  * answer is new or changed, ask whether to e-mail it to the patient, as Trip
  * requests does after a date is saved. `ask` is the confirm dialog and `send`
@@ -279,6 +315,7 @@ export function stepArgs(step: QueueStep, when: string, reply: string):
  * nothing, so a patient is not e-mailed the same answer twice by accident.
  * Resolves to the notice the panel shows, or undefined when there is none.
  * Never throws: the reply is already saved, so a failed send is told, not lost.
+ * The retry button is named only when pressing it again could work.
  */
 export async function offerAnswerEmail(o: {
     patient: string; before: string | null; saved: string | null;
@@ -291,7 +328,8 @@ export async function offerAnswerEmail(o: {
     try {
         return `${lead} The answer was e-mailed to ${o.patient} at ${await o.send()}.`;
     } catch (e) {
-        return `${lead} The answer was not e-mailed to ${o.patient}: ${(e as Error).message} You can send it later with “E-mail the patient the answer”.`;
+        const retry = e instanceof AnswerEmailError ? e.retry : true;
+        return `${lead} The answer was not e-mailed to ${o.patient}: ${(e as Error).message}${retry ? ' You can send it later with “E-mail the patient the answer”.' : ''}`;
     }
 }
 

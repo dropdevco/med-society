@@ -54,7 +54,7 @@ export function InquiryQueuePanel({ onChanged }: { onChanged?: () => void }) {
             <Card title="Patient questions" wide>
                 {rows === null && !error ? <p className="adm-empty">Loading…</p> : shown.length === 0 ? <p className="adm-empty">Nothing here.</p> : shown.map((r) => (
                     // Keyed on the saved answer too, so the answer box shows another admin's correction after a reload.
-                    <QueueItem key={`${r.id}:${r.clinic_reply ?? ''}`} r={r} late={overdue(r, now)} now={now} onSaved={saved} />
+                    <QueueItem key={`${r.id}:${r.clinic_reply ?? ''}`} r={r} late={overdue(r, now)} now={now} onSaved={saved} onStart={() => setNotice('')} />
                 ))}
             </Card>
         </div>
@@ -78,7 +78,7 @@ function FeedbackLink({ providerId, inquiryId }: { providerId: string; inquiryId
     </>;
 }
 
-function QueueItem({ r, late, now, onSaved }: { r: QueueRow; late: boolean; now: number; onSaved: (notice?: string) => void }) {
+function QueueItem({ r, late, now, onSaved, onStart }: { r: QueueRow; late: boolean; now: number; onSaved: (notice?: string) => void; onStart: () => void }) {
     const [when, setWhen] = useState('');
     const [reply, setReply] = useState(r.clinic_reply ?? '');
     const [busy, setBusy] = useState(false);
@@ -86,6 +86,7 @@ function QueueItem({ r, late, now, onSaved }: { r: QueueRow; late: boolean; now:
     const run = async (step: QueueStep) => {
         const args = stepArgs(step, when, reply);
         if ('problem' in args) { setProblem(args.problem); return; }
+        onStart(); // An earlier row's notice must not stay above this row's error.
         setBusy(true);
         setProblem('');
         try {
@@ -102,17 +103,18 @@ function QueueItem({ r, late, now, onSaved }: { r: QueueRow; late: boolean; now:
     const [sentTo, setSentTo] = useState('');
     const sendAnswer = async () => {
         if (!await confirmDialog('E-mail the patient the clinic’s answer?', { confirm: 'Send' })) return;
-        setBusy(true); setProblem('');
+        onStart(); setBusy(true); setProblem('');
         try { setSentTo(await emailClinicAnswer(r.id)); } catch (e) { setProblem((e as Error).message); } finally { setBusy(false); }
     };
     const [askedTo, setAskedTo] = useState('');
     const askFeedback = async () => {
         if (!await confirmDialog(`E-mail ${r.patient_name} the “How did your visit go?” link, in the language they wrote in? An e-mail cannot be taken back.`, { confirm: 'Send' })) return;
-        setBusy(true); setProblem('');
+        onStart(); setBusy(true); setProblem('');
         try { setAskedTo(await emailFeedbackLink(r.id)); } catch (e) { setProblem((e as Error).message); } finally { setBusy(false); }
     };
     const visit = async (step: VisitStep, confirm?: string) => {
         if (confirm && !await confirmDialog(confirm, { confirm: 'Clear', danger: true })) return;
+        onStart();
         setBusy(true);
         setProblem('');
         try {

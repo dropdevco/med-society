@@ -5,7 +5,7 @@
  *
  *   npx tsx scripts/inquiry-queue-selftest.ts
  */
-import { awaitingReply, clinicToday, currentVisit, hoursLabel, inView, localToIso, offerAnswerEmail, overdue, queueCounts, replyHours, stageLine, stepArgs, undoSteps, visitChoices, visitCounts, visitHint, visitLine, visitUnmarked, wasRescheduled, type QueueRow } from '../src/utils/inquiryQueue';
+import { answerEmailError, awaitingReply, clinicToday, currentVisit, hoursLabel, inView, localToIso, offerAnswerEmail, overdue, queueCounts, replyHours, stageLine, stepArgs, undoSteps, visitChoices, visitCounts, visitHint, visitLine, visitUnmarked, wasRescheduled, type QueueRow } from '../src/utils/inquiryQueue';
 
 let failures = 0;
 const check = (label: string, ok: boolean, detail?: unknown) => {
@@ -228,12 +228,28 @@ check('the queue counts are unchanged by visits', JSON.stringify(queueCounts([we
     f = fake(true, 'an•••@example.com');
     n = await offerAnswerEmail({ patient: 'Ana', before: 'Yes, Tuesday at 10', saved: 'Yes, Wednesday at 10', ask: f.ask, send: f.send });
     check('a corrected answer: asked again, says "Reply updated."', f.log.asked.length === 1 && /^Reply updated\./.test(f.log.asked[0]) && n === 'Reply updated. The answer was e-mailed to Ana at an•••@example.com.', { log: f.log, n });
-    f = fake(true, new Error('This patient left only a phone number and their account has no confirmed e-mail. Call or message them instead.'));
+    // Review of #203: the errors are the ones emailClinicAnswer throws (answerEmailError), and the retry
+    // button is named only when pressing it again could work.
+    f = fake(true, answerEmailError('no_email', 400));
     n = await offerAnswerEmail({ patient: 'Ana', before: null, saved: 'Yes', ask: f.ask, send: f.send });
-    check('send fails (no e-mail on file): never throws, the reply stays saved and the reason and the retry button are named', f.log.sent === 1 && n === 'Reply saved. The answer was not e-mailed to Ana: This patient left only a phone number and their account has no confirmed e-mail. Call or message them instead. You can send it later with “E-mail the patient the answer”.', n);
-    f = fake(true, new Error('Could not reach the server. Nothing was sent; try again.'));
+    check('send fails (no e-mail on file): never throws, the reply stays saved, the reason is named and the retry button is not', f.log.sent === 1 && n === 'Reply saved. The answer was not e-mailed to Ana: This patient left only a phone number and their account has no confirmed e-mail. Call or message them instead.', n);
+    for (const code of ['not_found', 'admins_only', 'no_reply', 'not_configured']) {
+        const g = fake(true, answerEmailError(code, 400));
+        n = await offerAnswerEmail({ patient: 'Ana', before: null, saved: 'Yes', ask: g.ask, send: g.send });
+        check(`send fails (${code}): a retry cannot work, so the button is not named`, typeof n === 'string' && n.startsWith('Reply saved. The answer was not e-mailed') && !n.includes('E-mail the patient the answer'), n);
+    }
+    const retryable: [string | undefined, number | undefined, string][] = [
+        ['unreachable', undefined, 'Could not reach the server'], ['not_signed_in', 401, 'Sign in again'],
+        ['send_failed', 502, 'refused it'], [undefined, 500, 'HTTP 500'],
+    ];
+    for (const [code, status, words] of retryable) {
+        const g = fake(true, answerEmailError(code, status));
+        n = await offerAnswerEmail({ patient: 'Ana', before: null, saved: 'Yes', ask: g.ask, send: g.send });
+        check(`send fails (${code ?? 'unknown code'}): told, not thrown, and the retry button is named`, typeof n === 'string' && n.startsWith('Reply saved. The answer was not e-mailed') && n.includes(words) && n.endsWith('You can send it later with “E-mail the patient the answer”.'), n);
+    }
+    f = fake(true, new Error('boom'));
     n = await offerAnswerEmail({ patient: 'Ana', before: null, saved: 'Yes', ask: f.ask, send: f.send });
-    check('send fails (offline): told, not thrown', typeof n === 'string' && n.includes('Could not reach the server') && n.startsWith('Reply saved. The answer was not e-mailed'), n);
+    check('an error not from emailClinicAnswer: the retry button is named', n === 'Reply saved. The answer was not e-mailed to Ana: boom You can send it later with “E-mail the patient the answer”.', n);
     f = fake(true, 'x');
     n = await offerAnswerEmail({ patient: 'Ana', before: null, saved: null, ask: f.ask, send: f.send });
     check('nothing saved as an answer: no question', f.log.asked.length === 0 && n === undefined);
