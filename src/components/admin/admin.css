@@ -164,3 +164,23 @@
 .adm-list-row small { display: block; color: var(--gray-400); font-size: 12px; }
 .adm-list-row .adm-choice { min-width: 230px; max-width: 320px; }
 .adm-list-row .adm-choice > * + * { margin-top: 6px; }
+
+/* Clinic lookup: correcting a listing, its map pin, and who changed what. */
+.adm-fix { outline: none; }
+.adm-fix-said { margin: 0 0 12px; font-size: 14px; color: var(--accent); }
+.adm-fix .adm-input { max-width: 640px; }
+.adm-fix-specs { display: flex; flex-wrap: wrap; gap: 8px; list-style: none; margin: 0; padding: 0; }
+.adm-fix-specs .adm-chip { display: inline-flex; align-items: center; gap: 4px; padding: 2px 4px 2px 12px; font-size: 13px; }
+.adm-fix-specs button { font: inherit; font-size: 12px; color: inherit; background: none; border: 0; border-radius: 100px; min-width: 32px; min-height: 32px; padding: 0 8px; cursor: pointer; text-decoration: underline; }
+.adm-fix-specs button:last-child { text-decoration: none; }
+.adm-fix-specs button:hover, .adm-fix-specs button:focus-visible { background: var(--accent); color: var(--on-brand); }
+.adm-fix-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 16px; margin-top: 16px; }
+.adm-fix-acts .adm-link, .adm-pin-at .adm-link, .adm-fixes .adm-link { margin-top: 0; }
+.adm-fix-h { font-size: 14px; margin: 22px 0 6px; }
+.adm-fixes { list-style: none; margin: 0; padding: 0; }
+.adm-fixes > li { padding: 12px 0; border-top: 1px solid var(--border); font-size: 14px; }
+.adm-fixes p { margin: 0 0 4px; overflow-wrap: anywhere; }
+.adm-fix-lines { margin: 0; padding-left: 18px; font-size: 13px; color: var(--gray-300); overflow-wrap: anywhere; }
+.adm-pin-map { height: 340px; max-width: 760px; border: 1px solid var(--border); border-radius: var(--radius-sm); overflow: hidden; }
+.adm-pin-at { margin: 8px 0 0; font-size: 13px; color: var(--gray-300); }
+.adm-pin-at a { color: var(--accent); }
