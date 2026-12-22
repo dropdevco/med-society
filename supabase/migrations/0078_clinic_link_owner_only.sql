@@ -46,7 +46,7 @@
 --      stay linked. Links that staff ticked, or that someone made to a listing of their own,
 --      can't all be told apart; the queries at the end list them for a person to check.
 --
--- Re-runnable. Apply after 0049 (and 0077). Not applied to production by this change.
+-- Re-runnable. Apply after 0049 (and 0077). Applied to production 21 Dec 2026.
 
 /* ─── 1. practitioner_update_link ──────────────────────────────────────── */
 

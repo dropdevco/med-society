@@ -24,6 +24,7 @@
 -- managed one. Any that appear on an owned listing before this is applied are listed by
 -- the first query at the end of 0078, for a person to check with the doctor.
 --
+-- Applied to production 21 Dec 2026.
 -- ORDER: after 0078. Either order works, but only 0078 stops the doctor's front desk
 -- from ticking "let it edit" again.
 -- Run in: Supabase dashboard -> SQL editor (or apply_migration). Check production's

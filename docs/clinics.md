@@ -37,6 +37,10 @@ The same form edits opening hours, insurers and the description, columns owners 
 - **About the practice** (`providers.description`): shown on the public profile under the badges (`AboutText`, tidied by `src/utils/aboutText.ts`), as plain text in the language it was written in. Past 560 characters or six lines it is folded behind "Read more".
 - Hours and insurers are each sent only when they changed, and `scripts/doctoralia/backfill-extras.ts` skips owned listings, so an import never replaces a clinic's own list.
 
+## A hospital with many doctors
+
+The Team tab adds doctors one at a time, up to 100. A hospital sends us its list and an admin loads it in **Admin → Hospital lists**, up to 400: see [hospital-lists.md](hospital-lists.md).
+
 ## Invitations
 
 `/invite/:token` (`InvitePage`) shows what the invite is for, then asks you to sign up or sign in with the invited address.
@@ -68,6 +72,6 @@ Crawlers and agents get the same split from `api/agent.ts`:
 ## Tests
 
 ```bash
-bash supabase/tests/clinic-teams/run.sh   # 0020b, 0049, 0078, 0095 in a throwaway Postgres: roles, links, invites, roster, backfill, who may edit
+bash supabase/tests/clinic-teams/run.sh   # 0020b, 0049, 0078, 0095, 0096 in a throwaway Postgres: roles, links, invites, roster, backfill, who may edit, hospital lists
 npx tsx scripts/agent-selftest.ts         # includes clinic JSON-LD, server and client
 ```

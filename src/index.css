@@ -2544,6 +2544,8 @@ a.ms-hotel:focus-visible { outline: 3px solid var(--brand); outline-offset: 2px;
 .acct-savebar-state { display: inline-flex; align-items: center; gap: 0.45rem; font-size: 0.84rem; font-weight: 700; color: var(--gray-400); }
 .acct-savebar-actions { display: inline-flex; gap: 0.5rem; }
 .acct-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); display: inline-block; }
+/* Phones: above the round feedback button (44px, .fb-fab), which covered the end of Save. */
+@media (max-width: 640px) { .acct-savebar { bottom: calc(4.4rem + env(safe-area-inset-bottom, 0px)); } }
 @media (max-width: 480px) {
   .acct-savebar { border-radius: var(--radius); }
   .acct-savebar-actions { width: 100%; }
