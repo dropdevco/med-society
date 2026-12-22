@@ -227,8 +227,7 @@ npx tsx scripts/idle-signout-selftest.ts        # messaging: sign-out after 75 m
 
 ## 9. Operations you will actually do
 
-- **Approve a pending listing:** `update providers set status = 'live' where id = '<id>'`. There is no
-  admin queue yet (plan task A2).
+- **Publish or decline a pending listing:** Admin → New listings ([docs/new-listings.md](docs/new-listings.md)). It tells the sender and keeps a record; a hand-typed `update` does neither.
 - **Approve a claim by hand:** read `provider_claims where status = 'pending'`, then
   `insert into provider_owners (provider_id, user_id) values (...)`. A claim is granted instantly only when the
   confirmed account e-mail equals the listing's e-mail; a phone match is only evidence and goes to review. This

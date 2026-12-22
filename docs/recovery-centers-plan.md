@@ -116,7 +116,7 @@ update providers set kind = 'stay', "googlePlaceId" = 'ChIJ19bJrWZJ2YARL4pQm98DB
  where id = '6f1f2c83-ca5c-418e-88f9-0e42ef7fb808' and "googlePlaceId" is null;  -- Better Than Ever (paying client)
 update providers set kind = 'stay' where id = 'de42ad23-4358-4e2e-bf8a-f0a04111bbd2';  -- Exclusive care recovery house
 ```
-5. After review, per listing: `update providers set status = 'live' where id = '...' and kind = 'stay';`.
+5. After review, per listing: publish or decline in Admin → New listings ([new-listings.md](new-listings.md)).
 Rollback: `update providers set status='hidden' where kind='stay' and source='google' and status='pending';` or `delete from providers where "googlePlaceId" in (<allow-list ids>) and source='google' and status='pending';`; the column rollback is at the bottom of the migration.
 
 ## Open questions I could not settle

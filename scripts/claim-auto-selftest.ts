@@ -263,7 +263,7 @@ async function apiChecks() {
         if (url.endsWith('/rpc/claim_auto_record')) return reply(200, { status: body?.p_decision === 'approve' ? recordStatus : 'recorded' });
         if (url.endsWith('/rpc/claim_emails_take')) { const q = queue; queue = []; return reply(200, q); }
         if (url.endsWith('/rpc/claim_emails_done')) return new Response(null, { status: 204 });
-        if (url.endsWith('/rpc/doctor_request_emails_take')) return reply(200, []);
+        if (url.endsWith('/rpc/doctor_request_emails_take') || url.endsWith('/rpc/listing_review_emails_take')) return reply(200, []);
         if (url.endsWith('/contacts/upsert')) return reply(200, { contact: { id: `ct-${String(body?.email)}` } });
         if (url.endsWith('/conversations/messages')) return reply(200, { messageId: 'm-1' });
         return reply(404, {});

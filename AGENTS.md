@@ -29,6 +29,7 @@ MedSociety (medsociety.one): a bilingual (EN/ES) directory and lead marketplace 
 | `docs/clinics.md` | Clinics: teams, adding doctors, invites, the clinic page |
 | `docs/hospital-lists.md` | Admin → Hospital lists: load the doctors of a hospital from the list it sends, with a dry run and an undo |
 | `docs/listing-corrections.md` | Our team corrects a listing's specialties, address or pin from Admin, with a history and undo |
+| `docs/new-listings.md` | Our team publishes or declines a new clinic or doctor from Admin; the sender is told |
 | `docs/add-doctor.md` | /add-doctor (admins): create or find a doctor's profile, check it, send the doctor its link |
 | `docs/add-doctor-claude.md` | The same by telling Claude: per-admin keys, `/mcp/admin`, limits |
 | `docs/licence-checks.md` | The Verified badge: how a licence is checked, when the badge shows, going live |
@@ -79,6 +80,7 @@ bash supabase/tests/claim-flow/run.sh  # a whole claim through the real function
 npx tsx scripts/trips-selftest.ts      # My trips: placing bookings in trips, the timeline, no network
 bash supabase/tests/licence-checks/run.sh  # licence checks and the Verified badge (0086, 0087) in a throwaway Postgres
 bash supabase/tests/listing-corrections/run.sh   # correcting a listing (0098) in a throwaway Postgres
+bash supabase/tests/listing-reviews/run.sh       # publish or decline a new listing (0099) in a throwaway Postgres
 bash supabase/tests/trips/run.sh       # trips migration (0062) in a throwaway Postgres
 npm run reviews:selftest     # patient review e-mails, no network
 bash supabase/tests/patient-reviews/run.sh # patient reviews migration (0090; needs 0080) in a throwaway Postgres
