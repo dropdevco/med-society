@@ -15,7 +15,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { ghlMailConfig, ghlSendEmail } from './_ghlMail.js';
 import { isAdmin, maskEmail, recipientFor } from './appointment-notify.js';
-import { hello, renderMail } from './_mail.js';
+import { hello, inLang, renderMail } from './_mail.js';
 
 type Req = IncomingMessage & { body?: unknown };
 type Res = ServerResponse & { status: (code: number) => Res; json: (body: unknown) => void };
@@ -28,7 +28,7 @@ export interface Answer { patientName: string; clinic: string; providerId: strin
 /** The e-mail, in the patient's language only. Pure, so the self-test can read it. */
 export function renderAnswer(a: Answer, site = SITE): { subject: string; html: string } {
     const es = a.language === 'es';
-    const profile = a.providerId ? `${site}/providers/${a.providerId}` : site;
+    const profile = inLang(a.providerId ? `${site}/providers/${a.providerId}` : site, a.language);
     return {
         subject: es ? `${a.clinic} respondió a tu mensaje` : `${a.clinic} answered your message`,
         html: renderMail({

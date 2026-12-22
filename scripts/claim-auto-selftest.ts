@@ -205,7 +205,7 @@ async function apiChecks() {
     const us = api.renderEmail({ ...base, provider_country: 'US' }, 'https://medsociety.one');
     check('subject welcomes them, in Spanish only', mx.subject.includes('bienvenida a MedSociety') && !mx.subject.includes('Welcome'), mx.subject);
     check('MX listing: a Spanish body and no English one', mx.html.indexOf('Para empezar') > 0 && !mx.html.includes('To get started'));
-    check('links to the listing and the dashboard', mx.html.includes('https://medsociety.one/providers/p-1') && mx.html.includes('href="https://medsociety.one/dashboard"'));
+    check('links to the listing and the dashboard, in Spanish', mx.html.includes('href="https://medsociety.one/providers/p-1?lng=es"') && mx.html.includes('href="https://medsociety.one/dashboard?lng=es"'));
     check('promises nothing the dashboard cannot edit yet (hours, services)', !/horarios|hours|servicios|services/i.test(mx.html));
     check('never says we verified the doctor', !/verificamos|verified/i.test(mx.html));
     check('all three steps, in each language', ['Agrega fotos', 'idiomas que hablas', 'Confirma tu teléfono'].every((t) => mx.html.includes(t) && us.html.includes(t))

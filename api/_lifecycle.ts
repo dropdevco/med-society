@@ -8,7 +8,7 @@
  * Voice rules (the same as _mail.ts): the person's name, what happened in the
  * first line, one button, nothing medical.
  */
-import { hello, renderMail, renderTeamAlert, type MailPage } from './_mail.js';
+import { hello, inLang, renderMail, renderTeamAlert, type MailPage } from './_mail.js';
 
 const SITE = (process.env.PUBLIC_SITE_URL || 'https://medsociety.one').replace(/\/$/, '');
 export type Lang = 'es' | 'en';
@@ -32,8 +32,8 @@ export function renderWelcome(o: { name?: string | null; listing: string; provid
             ],
             facts: [['1 · Fotos', 'Tu consultorio, tu equipo y tu fachada. Los perfiles con fotos reciben más mensajes.'], ['2 · Idiomas', 'Dile al paciente en qué idioma lo atiendes.'], ['3 · Contacto', 'Confirma tu teléfono y WhatsApp para que te lleguen las solicitudes.']],
             after: ['¿Alguien más de tu equipo necesita acceso, como recepción u otro administrador? Invítalo desde la pestaña Equipo de tu panel. No hace falta que envíe su propia solicitud.', '¿Dudas? Responde a este correo; una persona de nuestro equipo te contesta.'],
-            button: { label: 'Completar mi perfil', href: dash },
-            link: { label: 'Ver cómo se ve mi perfil', href: `${site}/providers/${o.providerId}` },
+            button: { label: 'Completar mi perfil', href: inLang(dash, 'es') },
+            link: { label: 'Ver cómo se ve mi perfil', href: inLang(`${site}/providers/${o.providerId}`, 'es') },
         },
         {
             kicker: 'Welcome', heading: 'Welcome to MedSociety', greeting: hello(o.name, 'en'), lang: 'en',
@@ -43,8 +43,8 @@ export function renderWelcome(o: { name?: string | null; listing: string; provid
             ],
             facts: [['1 · Photos', 'Your practice, your team and your front door. Profiles with photos get more messages.'], ['2 · Languages', 'Tell patients which languages you see them in.'], ['3 · Contact', 'Confirm your phone and WhatsApp so requests reach you.']],
             after: ['Does anyone else on your team need access, such as the front desk or another administrator? Invite them from the Team tab of your dashboard. They don\'t need to send a claim of their own.', 'Questions? Reply to this e-mail; a person on our team answers.'],
-            button: { label: 'Complete my profile', href: dash },
-            link: { label: 'See how my profile looks', href: `${site}/providers/${o.providerId}` },
+            button: { label: 'Complete my profile', href: inLang(dash, 'en') },
+            link: { label: 'See how my profile looks', href: inLang(`${site}/providers/${o.providerId}`, 'en') },
         });
     return {
         subject: sf ? `Bienvenido a MedSociety · Welcome to MedSociety` : `Welcome to MedSociety · Bienvenido a MedSociety`,
@@ -80,8 +80,8 @@ export function renderPlanEmail(o: { what: 'activated' | 'cancelled' | 'refunded
         html: renderMail({
             reason: 'Recibes esto porque eres el titular del plan de este perfil. · You get this because you hold the plan on this listing.',
             sections: [
-                { kicker: 'Tu plan', heading: copy.es.h, paragraphs: copy.es.p, button: { label: copy.es.b, href: dash }, lang: 'es' },
-                { kicker: 'Your plan', heading: copy.en.h, paragraphs: copy.en.p, button: { label: copy.en.b, href: dash }, lang: 'en' },
+                { kicker: 'Tu plan', heading: copy.es.h, paragraphs: copy.es.p, button: { label: copy.es.b, href: inLang(dash, 'es') }, lang: 'es' },
+                { kicker: 'Your plan', heading: copy.en.h, paragraphs: copy.en.p, button: { label: copy.en.b, href: inLang(dash, 'en') }, lang: 'en' },
             ],
         }),
     };
@@ -98,10 +98,10 @@ export function renderNewQuestion(o: { name?: string | null; listing: string; la
             sections: [
                 { kicker: 'Nuevo mensaje', heading: 'Un paciente quiere contactarte', greeting: hello(o.name, 'es'), lang: 'es',
                   paragraphs: [`Un paciente envió un mensaje a ${o.listing} desde MedSociety. Por privacidad no incluimos su mensaje aquí: nuestro equipo te llamará para pasártelo y coordinar la cita.`, 'Si tienes recepción, avísales que esperen nuestra llamada.'],
-                  button: { label: 'Ir a mi panel', href: `${site}/dashboard` } },
+                  button: { label: 'Ir a mi panel', href: inLang(`${site}/dashboard`, 'es') } },
                 { kicker: 'New message', heading: 'A patient wants to reach you', greeting: hello(o.name, 'en'), lang: 'en',
                   paragraphs: [`A patient sent a message to ${o.listing} on MedSociety. For privacy we do not include it here: our team will call you to pass it on and arrange the visit.`, 'If you have a front desk, let them know to expect our call.'],
-                  button: { label: 'Go to my dashboard', href: `${site}/dashboard` } },
+                  button: { label: 'Go to my dashboard', href: inLang(`${site}/dashboard`, 'en') } },
             ],
         }),
     };
@@ -140,7 +140,7 @@ export function renderListingRequestReceived(o: { name?: string | null; listing:
                 paragraphs: [es
                     ? `Recibimos tu solicitud para agregar ${o.listing}. Una persona de nuestro equipo verifica los datos y te avisa por este medio si se publica o si necesitamos algo más. Normalmente toma de 1 a 3 días hábiles.`
                     : `We received your request to add ${o.listing}. A person on our team checks the details and tells you here if it goes live or if we need something more. This usually takes 1–3 business days.`],
-                button: { label: es ? 'Ver el directorio' : 'Browse the directory', href: site },
+                button: { label: es ? 'Ver el directorio' : 'Browse the directory', href: inLang(site, o.lang) },
             }],
         }),
     };

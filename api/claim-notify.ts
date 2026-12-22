@@ -80,7 +80,7 @@ import { autoMode, dailyCap, docReadMode, evaluateClaim, readyForDocuments, type
 import { DEFAULT_DOC_MODEL, readClaimDocuments } from './_claimDocs.js';
 import { ghlTokenRejected, rateLimited, senderFor, teamRecipients } from './_ghlMail.js';
 import { renderClaimsWaiting, renderEmailHealth, renderWelcome } from './_lifecycle.js';
-import { hello, renderMail, type MailPage, type MailSection } from './_mail.js';
+import { hello, inLang, renderMail, type MailPage, type MailSection } from './_mail.js';
 
 type Req = IncomingMessage & { body?: unknown; query?: Record<string, string | string[]> };
 type Res = ServerResponse & { status: (code: number) => Res; json: (body: unknown) => void };
@@ -181,7 +181,7 @@ export function welcomeEs(listing: string, role: string | null): string {
 export function renderEmail(e: QueuedEmail, site: string): { subject: string; html: string } {
     const listing = e.provider_name;
     const name = (e.legal_name || '').trim();
-    const claimUrl = `${site}/claim/${e.provider_id}`;
+    const claimUrl = (l: 'es' | 'en') => inLang(`${site}/claim/${e.provider_id}`, l);
     const spanishFirst = (e.provider_country || 'MX') !== 'US';
     const pick = (es: Block, en: Block) => (spanishFirst ? [es, en] : [en, es]);
     const subj = (es: string, en: string) => (spanishFirst ? `${es} · ${en}` : `${en} · ${es}`);
@@ -200,12 +200,12 @@ export function renderEmail(e: QueuedEmail, site: string): { subject: string; ht
                         `Recibimos tu solicitud para administrar ${listing} en MedSociety. Antes de aprobarla, una persona de nuestro equipo revisa tu identificación, verifica tu cédula o licencia en el registro oficial, y llama o manda mensaje a la clínica al teléfono que ya aparece en el perfil. Avísale a tu recepción que esperen nuestra llamada.`,
                     ], facts: [['Perfil', listing], ['Tiempo habitual', '1 a 3 días hábiles']], after: [
                         'Nada cambia en el perfil hasta que se apruebe. ¿No hiciste esta solicitud? Responde a este correo y la detenemos.',
-                    ], button: { label: 'Ver el estado de mi solicitud', href: claimUrl }, lang: 'es' },
+                    ], button: { label: 'Ver el estado de mi solicitud', href: claimUrl('es') }, lang: 'es' },
                     { kicker: 'Your claim', heading: 'We received your claim', greeting: hiEn, paragraphs: [
                         `We received your request to manage ${listing} on MedSociety. Before approving it, a person on our team reviews your ID, checks your cédula or licence at the official registry, and calls or messages the clinic at the phone already on the listing. Please let your front desk know to expect us.`,
                     ], facts: [['Listing', listing], ['Usual time', '1–3 business days']], after: [
                         'Nothing changes on the listing until it is approved. Did not request this? Reply to this e-mail and we will stop it.',
-                    ], button: { label: 'Check my claim', href: claimUrl }, lang: 'en' },
+                    ], button: { label: 'Check my claim', href: claimUrl('en') }, lang: 'en' },
                 ), { preheader: spanishFirst ? 'Una persona de nuestro equipo la revisa; normalmente toma de 1 a 3 días hábiles.' : 'A person on our team reviews it; this usually takes 1–3 business days.', reason: why }),
             };
         case 'claimant_needs_info':
@@ -213,9 +213,9 @@ export function renderEmail(e: QueuedEmail, site: string): { subject: string; ht
                 subject: subj(`Necesitamos algo más para verificar ${listing}`, `We need a little more to verify ${listing}`),
                 html: page(pick(
                     { kicker: 'Tu solicitud', heading: 'Necesitamos algo más', greeting: hiEs, paragraphs: [`Revisamos tu solicitud para ${listing}. Antes de aprobarla, nuestro equipo te pide lo siguiente:`],
-                      quote: e.review_note || undefined, after: ['Cuando lo tengas, respóndelo desde tu solicitud y seguimos con la revisión.'], button: { label: 'Responder y subir documentos', href: claimUrl }, lang: 'es' },
+                      quote: e.review_note || undefined, after: ['Cuando lo tengas, respóndelo desde tu solicitud y seguimos con la revisión.'], button: { label: 'Responder y subir documentos', href: claimUrl('es') }, lang: 'es' },
                     { kicker: 'Your claim', heading: 'We need a little more', greeting: hiEn, paragraphs: [`We reviewed your claim for ${listing}. Before we can approve it, our team asks for the following:`],
-                      quote: e.review_note || undefined, after: ['Once you have it, answer from your claim and we will pick the review back up.'], button: { label: 'Answer and upload documents', href: claimUrl }, lang: 'en' },
+                      quote: e.review_note || undefined, after: ['Once you have it, answer from your claim and we will pick the review back up.'], button: { label: 'Answer and upload documents', href: claimUrl('en') }, lang: 'en' },
                 ), { preheader: spanishFirst ? 'Falta un dato para terminar la verificación.' : 'One thing is missing to finish verifying you.', reason: why }),
             };
         case 'claimant_approved':
@@ -234,7 +234,7 @@ export function renderEmail(e: QueuedEmail, site: string): { subject: string; ht
                     '1. Agrega fotos de tu consultorio y tu equipo.\n2. Indica los idiomas que hablas.\n3. Confirma tu teléfono y tu WhatsApp para que los pacientes te encuentren.',
                     // One claim per listing (docs/claim-verification.md): everyone else joins by invite.
                     '¿Alguien más de tu equipo necesita acceso, como recepción u otro administrador? Invítalo desde la pestaña Equipo de tu panel. No hace falta que envíe su propia solicitud.',
-                ], after: ['¿No hiciste esta solicitud? Responde a este correo y lo revisamos de inmediato.'], button: { label: 'Ir a mi panel', href: `${site}/dashboard` }, link: { label: 'Ver cómo se ve mi perfil', href: `${site}/providers/${e.provider_id}` }, lang: 'es' };
+                ], after: ['¿No hiciste esta solicitud? Responde a este correo y lo revisamos de inmediato.'], button: { label: 'Ir a mi panel', href: inLang(`${site}/dashboard`, 'es') }, link: { label: 'Ver cómo se ve mi perfil', href: inLang(`${site}/providers/${e.provider_id}`, 'es') }, lang: 'es' };
                 const subjectEs = `${welcomeEs(listing, e.claimant_role)}, ${listing}!`;
                 if (spanishFirst) {
                     return { subject: subjectEs, html: page([es], { preheader: 'Aprobamos tu solicitud. Tu perfil ya es tuyo; así empiezas.', reason: 'Recibes esto porque solicitaste administrar un perfil en MedSociety.' }) };
@@ -244,7 +244,7 @@ export function renderEmail(e: QueuedEmail, site: string): { subject: string; ht
                     'To get started, three steps in your dashboard:',
                     '1. Add photos of your practice and team.\n2. Add the languages you speak.\n3. Confirm your phone and WhatsApp so patients can reach you.',
                     'Does anyone else on your team need access, such as the front desk or another administrator? Invite them from the Team tab of your dashboard. They don\'t need to send a claim of their own.',
-                ], after: ['Did not request this? Reply to this e-mail and we will look into it right away.'], button: { label: 'Go to my dashboard', href: `${site}/dashboard` }, link: { label: 'See how my profile looks', href: `${site}/providers/${e.provider_id}` }, lang: 'en' };
+                ], after: ['Did not request this? Reply to this e-mail and we will look into it right away.'], button: { label: 'Go to my dashboard', href: inLang(`${site}/dashboard`, 'en') }, link: { label: 'See how my profile looks', href: inLang(`${site}/providers/${e.provider_id}`, 'en') }, lang: 'en' };
                 return {
                     subject: `Welcome to MedSociety, ${listing}! · ${subjectEs}`,
                     html: page([en, es], { preheader: 'We approved your claim. Your profile is yours; here is how to start.', reason: why }),
@@ -687,24 +687,24 @@ export function renderDoctorEmail(e: QueuedDoctorEmail, site: string): { subject
         paragraphs: [
             'MedSociety es un directorio para pacientes que buscan atención médica en la frontera entre México y Estados Unidos. Ya tiene un perfil con nosotros, sin costo, y así lo ven los pacientes:',
         ],
-        link: { label: listing, href: listing },
+        link: { label: listing, href: inLang(listing, 'es') },
         after: [
             ...(e.claimed ? [] : [`Si quiere administrarlo usted mismo (fotos, horarios, servicios), verifique su identidad una sola vez: ${claim}`]),
             'Si algún dato está mal, o si no desea aparecer, responda a este correo y lo corregimos o lo quitamos.',
         ],
-        button: { label: 'Ver mi perfil', href: listing },
+        button: { label: 'Ver mi perfil', href: inLang(listing, 'es') },
     };
     const en: Block = {
         kicker: 'Your profile', heading: 'Your MedSociety profile', greeting: `Hi ${name},`, lang: 'en',
         paragraphs: [
             'MedSociety is a directory for patients looking for care across the US–Mexico border. You already have a free profile with us, and this is how patients see it:',
         ],
-        link: { label: listing, href: listing },
+        link: { label: listing, href: inLang(listing, 'en') },
         after: [
             ...(e.claimed ? [] : [`To manage it yourself (photos, hours, services), verify your identity once here: ${claim}`]),
             'If anything is wrong, or you would rather not be listed, reply to this e-mail and we will fix it or take it down.',
         ],
-        button: { label: 'See my profile', href: listing },
+        button: { label: 'See my profile', href: inLang(listing, 'en') },
     };
     return {
         subject: spanishFirst ? 'Su perfil en MedSociety · Your MedSociety profile' : 'Your MedSociety profile · Su perfil en MedSociety',
@@ -767,7 +767,7 @@ export function renderListingReview(e: QueuedListingEmail, site: string): { subj
                 'Para completarlo, desde tu panel:',
                 '1. Agrega fotos de tu consultorio y tu equipo.\n2. Indica los idiomas que hablas.\n3. Confirma tu teléfono y tu WhatsApp.',
             ],
-            button: { label: 'Ir a mi panel', href: `${site}/dashboard` }, link: { label: 'Ver cómo se ve mi perfil', href: `${site}/providers/${e.provider_id}` } }
+            button: { label: 'Ir a mi panel', href: inLang(`${site}/dashboard`, 'es') }, link: { label: 'Ver cómo se ve mi perfil', href: inLang(`${site}/providers/${e.provider_id}`, 'es') } }
         : { kicker: 'Tu perfil', heading: 'No publicamos tu perfil', greeting: 'Hola,', lang: 'es',
             paragraphs: [`Revisamos ${listing} y por ahora no lo publicamos. El motivo:`], quote: e.reason || undefined,
             after: ['Si puedes corregirlo, o crees que es un error, responde a este correo y lo revisamos contigo.'] };
@@ -778,7 +778,7 @@ export function renderListingReview(e: QueuedListingEmail, site: string): { subj
                 'To complete it, from your dashboard:',
                 '1. Add photos of your office and team.\n2. Say which languages you speak.\n3. Confirm your phone and WhatsApp.',
             ],
-            button: { label: 'Go to my dashboard', href: `${site}/dashboard` }, link: { label: 'See my profile', href: `${site}/providers/${e.provider_id}` } }
+            button: { label: 'Go to my dashboard', href: inLang(`${site}/dashboard`, 'en') }, link: { label: 'See my profile', href: inLang(`${site}/providers/${e.provider_id}`, 'en') } }
         : { kicker: 'Your profile', heading: 'We did not publish your profile', greeting: 'Hi,', lang: 'en',
             paragraphs: [`We reviewed ${listing} and have not published it for now. The reason:`], quote: e.reason || undefined,
             after: ['If you can fix it, or think this is a mistake, reply to this e-mail and we will look at it with you.'] };
