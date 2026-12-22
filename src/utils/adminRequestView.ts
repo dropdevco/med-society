@@ -28,15 +28,23 @@ export function requestFilters(remindersOn: boolean): { value: RequestFilter; la
 }
 
 /**
- * The note above the list. It names My trips only in builds where My trips is
- * on (VITE_TRIPS, src/utils/trips.ts): with it off the patient has no page
- * that shows the date, so the e-mail is the only way they learn it.
+ * The note above the list. It names only the places that show the patient the
+ * date in this build: My trips (VITE_TRIPS, src/utils/trips.ts) and the
+ * "where your question stands" note on the clinic's profile
+ * (`profileOn`: VITE_INQUIRY_STATUS=on with messaging off, as InquiryForm.tsx
+ * renders it; src/utils/inquiryStatus.ts). With neither, the patient has no
+ * page that shows the date, so the e-mail is the only way they learn it. The
+ * profile note shows only if the patient goes back to that profile, so the
+ * e-mail stays the way they learn it there too.
  */
-export function requestsNote(tripsOn: boolean, remindersOn: boolean): string {
+export function requestsNote(tripsOn: boolean, remindersOn: boolean, profileOn: boolean): string {
+    const profile = "on the clinic's page, above the message box, when signed in";
     return 'Set the date only once the clinic has given it. ' +
         (tripsOn
-            ? 'The patient sees it in My trips as confirmed; after saving you are asked whether to e-mail it to them too.'
-            : 'The patient sees it nowhere on the site: after saving you are asked whether to e-mail it to them, and that e-mail is how they learn it.') +
+            ? `The patient sees it in My trips as confirmed${profileOn ? ` and ${profile}` : ''}; after saving you are asked whether to e-mail it to them too.`
+            : profileOn
+                ? `The patient sees it only ${profile}, and only if they go back there: after saving you are asked whether to e-mail it to them, and that e-mail is how they learn it.`
+                : 'The patient sees it nowhere on the site: after saving you are asked whether to e-mail it to them, and that e-mail is how they learn it.') +
         (remindersOn ? ' The day before a visit, open "Visits today or tomorrow" and send each patient a reminder.' : '') +
         ' The clinic is not told by this.';
 }

@@ -322,16 +322,23 @@ console.log('requests');
     check('the My trips page draws its request cards from looseRequests', /const requests = data \? looseRequests\(data\)/.test(page) && /export \{ looseRequests \} from '\.\.\/utils\/tripRequests'/.test(readFileSync('src/lib/myTrips.ts', 'utf8')));
 }
 
-console.log('Admin → Trips → Patient requests: the note names My trips only when it is on (src/utils/adminRequestView.ts)');
+console.log('Admin → Trips → Patient requests: the note names only the places that show the date in this build (src/utils/adminRequestView.ts)');
 {
-    const off = requestsNote(false, false);
-    const on = requestsNote(true, false);
+    const off = requestsNote(false, false, false);
+    const on = requestsNote(true, false, false);
+    const profile = requestsNote(false, false, true);
+    const both = requestsNote(true, false, true);
     check('My trips off (production): no promise that the patient sees the date in My trips', !/My trips/.test(off) && /sees it nowhere on the site/.test(off) && /e-mail/.test(off), off);
     check('My trips on: says the patient sees it there, and that you are asked about the e-mail', /The patient sees it in My trips as confirmed/.test(on) && /asked whether to e-mail it/.test(on), on);
-    check('both: start with "set the date only once the clinic has given it" and end with "the clinic is not told"', [off, on].every((n) => n.startsWith('Set the date only once the clinic has given it. ') && n.endsWith(' The clinic is not told by this.')));
-    check('the reminder sentence only while reminders are on', !/Visits today or tomorrow/.test(off) && /open "Visits today or tomorrow" and send each patient a reminder\. The clinic/.test(requestsNote(false, true)), requestsNote(false, true));
+    check('profile note on, My trips off: says the clinic\'s page shows it, not "nowhere", and keeps the e-mail as how they learn it', /The patient sees it only on the clinic's page, above the message box, when signed in/.test(profile) && !/nowhere/.test(profile) && !/My trips/.test(profile) && /that e-mail is how they learn it/.test(profile), profile);
+    check('profile note and My trips on: names both places', /sees it in My trips as confirmed and on the clinic's page, above the message box/.test(both) && !/nowhere/.test(both), both);
+    check('all: start with "set the date only once the clinic has given it" and end with "the clinic is not told"', [off, on, profile, both].every((n) => n.startsWith('Set the date only once the clinic has given it. ') && n.endsWith(' The clinic is not told by this.')));
+    check('the reminder sentence only while reminders are on', !/Visits today or tomorrow/.test(off) && /open "Visits today or tomorrow" and send each patient a reminder\. The clinic/.test(requestsNote(false, true, false)), requestsNote(false, true, false));
     const panel = readFileSync('src/components/admin/TripsAdminPanel.tsx', 'utf8');
-    check('the panel shows requestsNote with the real switches, and has no other My trips promise', /\{requestsNote\(TRIPS_ON, APPOINTMENT_REMINDERS_ON\)\}/.test(panel) && !/sees it in My trips/.test(panel));
+    const form = readFileSync('src/components/provider/InquiryForm.tsx', 'utf8');
+    check('the panel shows requestsNote with the real switches (profile note = VITE_INQUIRY_STATUS on and messaging off, as InquiryForm renders it), and has no other My trips promise',
+        /\{requestsNote\(TRIPS_ON, APPOINTMENT_REMINDERS_ON, INQUIRY_STATUS_ON && !MESSAGING_ON\)\}/.test(panel)
+        && /\{INQUIRY_STATUS_ON && !messaging && sessionUser && <InquiryStatusNote/.test(form) && /const messaging = MESSAGING_ON;/.test(form) && !/sees it in My trips/.test(panel));
 }
 
 console.log(failed ? `\n${failed} check(s) FAILED` : '\nall checks passed');

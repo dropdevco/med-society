@@ -4,6 +4,8 @@ import { Card } from './charts';
 import { Select } from '../form/Select';
 import { confirmDialog } from '../form/confirm';
 import { APPOINTMENT_REMINDERS_ON, emailAppointment } from '../../lib/appointmentNotify';
+import { MESSAGING_ON } from '../../lib/messaging';
+import { INQUIRY_STATUS_ON } from '../provider/InquiryStatusNote';
 import { ADMIN_REQUESTS_LIMIT, localDay, requestFilters, requestsNote, requestView, type RequestFilter } from '../../utils/adminRequestView';
 
 /**
@@ -28,7 +30,7 @@ export function TripRequestsPanel() {
                     </Select>
                 </label>
                 <span className="adm-empty">
-                    {requestsNote(TRIPS_ON, APPOINTMENT_REMINDERS_ON)}
+                    {requestsNote(TRIPS_ON, APPOINTMENT_REMINDERS_ON, INQUIRY_STATUS_ON && !MESSAGING_ON)}
                 </span>
             </div>
             {error && <p className="adm-err" role="alert">{error}</p>}
