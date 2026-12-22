@@ -1009,6 +1009,7 @@
     "savedToast": "Profile saved",
     "savedPartial": "Saved, but social links were not",
     "saveFailed": "Could not save your changes",
+    "saveNotYours": "Nothing was saved: you can no longer edit this profile. If its doctor now runs it, they can let your clinic edit it from their own dashboard.",
     "fixErrors": "Please fix the highlighted fields and try again.",
     "unsavedConfirm": "You have unsaved changes. Leave without saving?",
     "socialsSaveFailed": "Your other changes were saved, but the social links could not be: {{detail}}",
@@ -1614,7 +1615,7 @@
       "not_doctor_listing": "Only one doctor's own profile can let a clinic edit it, not a clinic's.",
       "not_configured": "Something went wrong on our side. Please try again later."
     },
-    "inviteDoctorHint": "They will confirm who they are (ID and cédula or NPI) before the profile becomes theirs. Our team checks it by hand.",
+    "inviteDoctorHint": "They will confirm who they are (ID and cédula or NPI) before the profile becomes theirs. From then on only they edit it, unless they let your clinic.",
     "suggestTitle_one": "{{count}} doctor we think works here",
     "suggestTitle_other": "{{count}} doctors we think work here",
     "suggestBody": "Doctoralia lists these doctors at an address with your clinic's name. Add the ones who practise here; nothing shows on your page until you do.",

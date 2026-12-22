@@ -39,7 +39,8 @@ export function ReviewCarousel({ reviews, loading, patient }: ReviewCarouselProp
         return (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
                 <SectionHeading>{t('drawer.topReviews')}</SectionHeading>
-                <div style={{ display: 'flex', gap: '0.75rem' }}>
+                {/* Clipped: two cards are wider than a phone, and the page must not be. */}
+                <div style={{ display: 'flex', gap: '0.75rem', overflow: 'hidden' }}>
                     {[1, 2].map((i) => (
                         <div
                             key={i}

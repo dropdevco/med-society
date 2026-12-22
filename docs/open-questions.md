@@ -251,6 +251,8 @@ Related, from the 15 Dec security review: `supabase/migrations/0078_clinic_link_
 
 What that leaves to this decision (re-test, 15 Dec): who adds a doctor still decides who reads every patient, and 0078 alone doesn't settle it. Suggested as part of this answer: a clinic owner (admin) adds, or confirms, every doctor at the clinic. The details are in the private review notes (ask Isaac).
 
+Answered in code (22 Dec, the "Safer clinic links" item on the pilot map): yes, a clinic stops editing a doctor's listing once the doctor claims it, unless the doctor lets it. `0095_doctor_takes_back_control.sql`, to apply after 0078. Whether the doctor should also confirm each clinic that already lists them, and who may add doctors, are still open.
+
 ### M28 · Patients sharing their data for research
 David (15 Dec) would like patients to be able to share their data for studies, by opting in (or out). Who may use it, is it de-identified first, and what does the notice say? Nothing is built; today nothing is used beyond the patient's care.
 *Why it matters:* health data is sensitive under the LFPDPPP and protected under HIPAA, and using it for research generally needs the person's express consent, so an opt-out is unlikely to be enough. For counsel. *Since 15 Dec.*

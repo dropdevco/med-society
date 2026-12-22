@@ -1009,6 +1009,7 @@
     "savedToast": "Perfil guardado",
     "savedPartial": "Se guardó, pero no las redes sociales",
     "saveFailed": "No se pudieron guardar los cambios",
+    "saveNotYours": "No se guardó nada: ya no puedes editar este perfil. Si ahora lo administra su médico, puede permitir que tu clínica lo edite desde su propio panel.",
     "fixErrors": "Corrige los campos marcados e inténtalo de nuevo.",
     "unsavedConfirm": "Tienes cambios sin guardar. ¿Salir sin guardar?",
     "socialsSaveFailed": "Tus demás cambios se guardaron, pero las redes sociales no: {{detail}}",
@@ -1614,7 +1615,7 @@
       "not_doctor_listing": "Solo el perfil propio de un médico puede dejar que una clínica lo edite, no el de una clínica.",
       "not_configured": "Algo falló de nuestro lado. Intenta más tarde."
     },
-    "inviteDoctorHint": "Confirmará su identidad (identificación y cédula o NPI) antes de que el perfil sea suyo. Nuestro equipo lo revisa a mano.",
+    "inviteDoctorHint": "Confirmará su identidad (identificación y cédula o NPI) antes de que el perfil sea suyo. Desde entonces solo él o ella lo edita, salvo que se lo permita a tu clínica.",
     "suggestTitle_one": "{{count}} médico que creemos que atiende aquí",
     "suggestTitle_other": "{{count}} médicos que creemos que atienden aquí",
     "suggestBody": "Doctoralia muestra a estos médicos en una dirección con el nombre de tu clínica. Agrega a los que atienden aquí; nada aparece en tu página hasta que lo hagas.",

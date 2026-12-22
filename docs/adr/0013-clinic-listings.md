@@ -25,6 +25,7 @@ The team tables (`clinic_practitioners`, `provider_invites`) and their RPCs have
 - **Each doctor stays their own listing** (the decision of 10 Oct). Doctors stay searchable by specialty, keep their own reviews, and their badges keep hanging off `doctors`.
 - **Linking never grants editing.**
   - `managed` is true only for a listing the clinic created (`practitioner_create`), or when the doctor's own owner opts in.
+  - When a doctor becomes the first owner of a listing a clinic created, `managed` goes off (`0095_doctor_takes_back_control`): from then on it is the opt-in above.
   - A doctor who already runs their listing must accept a link before it shows (`'pending'`).
 - **Owning a listing always goes through claim review.** A clinic's "claim your listing" invite opens an incomplete `provider_claims` row, with the clinic noted in its history. The doctor finishes it at `/claim/:id`, and a person approves it in `ClaimsPanel`.
 - **Roles mean something.** Only an owner changes roles, removes an owner or invites one. Staff do everything else.

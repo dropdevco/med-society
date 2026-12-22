@@ -140,3 +140,20 @@ select 'a second claim: approved once the owner agreed, on record' as check,
   :'second' = 'approved'
   and exists (select 1 from public.provider_owners where provider_id = :P2 and user_id = :PAL and role = 'staff')
   and exists (select 1 from public.provider_owners where provider_id = :P2 and user_id = :DOC2 and role = 'owner') as ok;
+
+-- ── A doctor claims a profile a clinic was editing (0095) ───────────────────
+-- Approved by a person, then the same approved by the rules: either way the clinic stops
+-- editing, and the doctor stays on its page.
+select public.admin_claim_decide('00000000-0000-4000-8000-0000000000c3', 'approve', null,
+    'Video call with the doctor holding the ID and the licence', '{"id_matches_name": true, "credential_verified": true, "video_call_verified": true}') ->> 'status' as byperson \gset
+select 'a person approves the doctor: the clinic no longer edits the profile, and still lists it' as check,
+  :'byperson' = 'approved' and (select status = 'active' and not managed from public.clinic_practitioners
+    where clinic_id = :P2 and practitioner_id = '00000000-0000-4000-8000-0000000000b3') as ok;
+insert into public.providers (id, name, country, status) values ('00000000-0000-4000-8000-0000000000b4', 'Dra. Cuatro Creada', 'MX', 'live');
+insert into public.clinic_practitioners (clinic_id, practitioner_id, status, managed) values (:P2, '00000000-0000-4000-8000-0000000000b4', 'active', true);
+insert into public.provider_claims (provider_id, user_id, status, claimant_role, submitted_at, history) values
+  ('00000000-0000-4000-8000-0000000000b4', :DOC, 'pending', 'doctor', now(), '[]');
+select pg_temp.judge('00000000-0000-4000-8000-0000000000b4', 'approve') as byrules \gset
+select 'the rules approve the doctor: the same' as check,
+  :'byrules' = 'approved' and (select status = 'active' and not managed from public.clinic_practitioners
+    where clinic_id = :P2 and practitioner_id = '00000000-0000-4000-8000-0000000000b4') as ok;

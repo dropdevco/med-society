@@ -176,7 +176,15 @@ export function ClinicProfileForm({ clinic, onSaved, onDirtyChange, canSetKind =
         if (insurancesChanged) patch.insurances = draft.insurances;
         if (hoursChanged) patch.hours = hoursColumn(draft.hours);
 
-        const { error: err } = await supabase.from('providers').update(patch).eq('id', clinic.id);
+        const { data: changed, error: err } = await supabase.from('providers').update(patch).eq('id', clinic.id).select('id');
+        // The database skips a listing you may no longer edit without calling it an error: a doctor
+        // who claimed the profile while a clinic had this form open (0095). Never say "Saved" then.
+        if (!err && !changed?.length) {
+            setBusy(false);
+            setError(t('account.saveNotYours'));
+            toast(t('account.saveFailed'), 'error');
+            return;
+        }
         if (err) {
             setBusy(false);
             // Refused although this form let them try: a doctor profile the clinic manages whose doctor
