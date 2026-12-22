@@ -152,3 +152,15 @@
 .adm-compare .adm-table th[scope="row"] .adm-badge { margin-left: 6px; font-size: 10px; padding: 2px 7px; }
 .adm-compare tr.is-differs td { background: rgba(169, 47, 40, 0.08); }
 .adm-compare td { width: 45%; overflow-wrap: anywhere; }
+
+/* Hospital lists: the pasted list, and one row per doctor in it. */
+.adm-paste { display: block; width: 100%; max-width: none; min-height: 180px; resize: vertical; white-space: pre; overflow-x: auto; tab-size: 24; }
+.adm-field { display: grid; gap: 6px; margin: 12px 0; font-size: 13px; color: var(--gray-300); }
+.adm-list-row td { min-width: 150px; overflow-wrap: anywhere; }
+.adm-list-row td.n { min-width: 0; color: var(--gray-400); }
+.adm-list th.n { width: 48px; }
+.adm-list th:nth-child(2) { width: 34%; }
+.adm-refused { margin: 0; padding-left: 18px; font-size: 14px; }
+.adm-list-row small { display: block; color: var(--gray-400); font-size: 12px; }
+.adm-list-row .adm-choice { min-width: 230px; max-width: 320px; }
+.adm-list-row .adm-choice > * + * { margin-top: 6px; }

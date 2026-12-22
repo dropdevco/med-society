@@ -27,6 +27,7 @@ MedSociety (medsociety.one): a bilingual (EN/ES) directory and lead marketplace 
 | `docs/badge-filters.md` | Filtering search by badge type (`badge=`) and organization (`org=`); [UI brief](docs/badge-filters-ui-brief.md) |
 | `docs/groupings.md` | Listings, doctors, clinics, organizations, clusters, sources and badges: what each is and how they connect |
 | `docs/clinics.md` | Clinics: teams, adding doctors, invites, the clinic page |
+| `docs/hospital-lists.md` | Admin → Hospital lists: load the doctors of a hospital from the list it sends, with a dry run and an undo |
 | `docs/add-doctor.md` | /add-doctor (admins): create or find a doctor's profile, check it, send the doctor its link |
 | `docs/add-doctor-claude.md` | The same by telling Claude: per-admin keys, `/mcp/admin`, limits |
 | `docs/licence-checks.md` | The Verified badge: how a licence is checked, when the badge shows, going live |

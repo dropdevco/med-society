@@ -19,6 +19,7 @@ import { TripActivitiesPanel, TripRequestsPanel } from '../components/admin/Trip
 import { ReviewsPanel } from '../components/admin/ReviewsPanel';
 import { REVIEWS_ON, fetchAdminReviews } from '../lib/reviews';
 import { InquiryQueuePanel } from '../components/admin/InquiryQueuePanel';
+import { HospitalListPanel } from '../components/admin/HospitalListPanel';
 import { LicencePanel } from '../components/admin/LicencePanel';
 import { PilotScoreboard } from '../components/admin/PilotScoreboard';
 import { fetchInquiryQueue } from '../lib/inquiryQueue';
@@ -38,6 +39,7 @@ const TABS = [
     ['reviews', 'Reviews'],
     ['licences', 'Licence checks'],
     ['doctors', 'Added doctors'],
+    ['hospitals', 'Hospital lists'],
     ['feedback', 'Feedback'],
     ['verification', 'Verification'],
     ['billing', 'Billing'],
@@ -142,7 +144,7 @@ export function AdminPage() {
             </nav>
 
             {error && <p className="adm-err" role="alert">Could not load data: {error}</p>}
-            {!error && tab !== 'clinic' && tab !== 'billing' && tab !== 'feedback' && tab !== 'verification' && tab !== 'claims' && tab !== 'licences' && tab !== 'doctors' && tab !== 'hotels' && tab !== 'inquiries' && tab !== 'reviews' && (!forms || !site) && <p className="adm-empty">Loading data…</p>}
+            {!error && tab !== 'clinic' && tab !== 'billing' && tab !== 'feedback' && tab !== 'verification' && tab !== 'claims' && tab !== 'licences' && tab !== 'doctors' && tab !== 'hospitals' && tab !== 'hotels' && tab !== 'inquiries' && tab !== 'reviews' && (!forms || !site) && <p className="adm-empty">Loading data…</p>}
 
             {forms && site && tab === 'overview' && <Overview forms={forms} site={site} feedback={feedback} claimsPending={claimsPending} doctorsToCheck={doctorsToCheck} inquiries={inquiries} reviewCounts={reviewCounts} go={(t) => setParams({ tab: t }, { replace: true })} />}
             {forms && tab === 'traffic' && <TrafficPanel data={forms} />}
@@ -154,6 +156,7 @@ export function AdminPage() {
             {tab === 'reviews' && <ReviewsPanel onChanged={loadReviews} />}
             {tab === 'licences' && <LicencePanel />}
             {tab === 'doctors' && <DoctorRequestsPanel onChanged={loadDoctors} />}
+            {tab === 'hospitals' && <HospitalListPanel />}
             {tab === 'verification' && <VerificationPanel />}
             {tab === 'billing' && <BillingPanel />}
             {tab === 'hotels' && <HotelsPanel />}
