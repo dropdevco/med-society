@@ -82,27 +82,6 @@ const supabase = createClient(SUPABASE_URL, SERVICE_KEY);
 const PLACES_CACHE = path.join(CACHE_DIR, 'places');
 const calls = { textSearch: 0, details: 0, cached: 0 };
 
-/** The fields this script reads from a (legacy) Places Text Search / Details
- *  result. Every field is optional: the code below checks each one before use. */
-interface PlaceResult {
-  place_id?: string;
-  name?: string;
-  formatted_address?: string;
-  geometry?: { location?: { lat?: number; lng?: number } };
-  international_phone_number?: string;
-  website?: string;
-  rating?: number;
-  user_ratings_total?: number;
-}
-
-/** A Places JSON response, live or read back from the cache. */
-interface PlacesResponse {
-  status?: string;
-  error_message?: string;
-  results?: PlaceResult[];
-  result?: PlaceResult;
-}
-
 function cacheFile(key: string) {
   const hash = crypto.createHash('sha1').update(key).digest('hex');
   const dir = path.join(PLACES_CACHE, hash.slice(0, 2));
@@ -110,7 +89,7 @@ function cacheFile(key: string) {
   return path.join(dir, `${hash}.json`);
 }
 
-async function places(url: string, kind: 'textSearch' | 'details'): Promise<PlacesResponse> {
+async function places(url: string, kind: 'textSearch' | 'details'): Promise<any> {
   const file = cacheFile(url);
   if (!refetch && fs.existsSync(file)) {
     try {
@@ -161,7 +140,7 @@ interface Candidate {
   score: number;
 }
 
-function bestCandidate(results: PlaceResult[], target: string, lat: number, lng: number): Candidate | null {
+function bestCandidate(results: any[], target: string, lat: number, lng: number): Candidate | null {
   let best: Candidate | null = null;
 
   for (const r of results ?? []) {
@@ -200,7 +179,7 @@ async function searchFor(query: string, lat: number, lng: number) {
   if (json.status !== 'OK' && json.status !== 'ZERO_RESULTS') {
     console.warn(`    Places search ${json.status} for "${query}"`);
   }
-  return json.results ?? [];
+  return (json.results ?? []) as any[];
 }
 
 async function detailsFor(placeId: string) {

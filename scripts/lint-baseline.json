@@ -1,4 +1,7 @@
 {
+  "scripts/doctoralia/enrich.ts": {
+    "@typescript-eslint/no-explicit-any": 3
+  },
   "scripts/doctoralia/parse.ts": {
     "@typescript-eslint/no-explicit-any": 21
   },
