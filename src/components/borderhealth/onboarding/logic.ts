@@ -2,6 +2,7 @@ import { supabase } from '../../../lib/supabase';
 import type { Country, Specialty } from '../../../types/provider';
 import type { BhLang, BhMatch, BhSubmission } from '../types';
 import type { ErrorCode } from './strings';
+import { authProblem } from '../../../lib/authRules';
 
 /**
  * Everything the onboarding step does that is not rendering: the three RPCs,
@@ -147,16 +148,7 @@ export function rpcErrorCode(message: string | null | undefined): ErrorCode {
 
 /** A message from src/lib/auth.ts (Supabase auth's own wording) → a code. */
 export function authErrorCode(message: string): ErrorCode {
-    const m = message.toLowerCase();
-    if (m.includes('not configured')) return 'not_configured';
-    if (m.includes('invalid login credentials')) return 'invalid_credentials';
-    if (m.includes('already registered') || m.includes('already been registered') || m.includes('already exists')) return 'user_exists';
-    if (m.includes('email not confirmed')) return 'email_not_confirmed';
-    if (m.includes('rate limit') || m.includes('security purposes') || m.includes('too many')) return 'rate_limited';
-    if (m.includes('password')) return 'weak_password';
-    if (m.includes('email') && (m.includes('invalid') || m.includes('validate'))) return 'bad_email';
-    if (m.includes('fetch') || m.includes('network')) return 'network';
-    return 'unknown';
+    return authProblem(message);
 }
 
 // ── Actions ──────────────────────────────────────────────────────────────────

@@ -109,6 +109,7 @@ export type AppEvent =
     | 'inquiry_login_prompt'
     | 'sign_in'
     | 'sign_up'
+    | 'confirmation_resent'
     | 'sign_out'
     | 'passkey_registered'
     | 'claim_submitted'

@@ -63,6 +63,8 @@ interface Strings {
     confirmTitle: string;
     confirmBody: (email: string) => string;
     confirmHint: string;
+    inboxHint: string;
+    resend: { again: string; waiting: (seconds: number) => string; sent: string; rateLimited: string; failed: string };
     confirmSignedIn: string;
 
     verifyTitle: string;
@@ -165,6 +167,14 @@ const es: Strings = {
     confirmTitle: 'Revise su correo',
     confirmBody: (email) => `Le enviamos un enlace de confirmación a ${email}. Ábralo y volverá aquí para terminar automáticamente.`,
     confirmHint: '¿Ya lo confirmó en otra pestaña? Inicie sesión aquí y continuamos.',
+    inboxHint: '¿No llega en unos minutos? Revise su carpeta de spam. Si ya tenía una cuenta con este correo, inicie sesión o use Google.',
+    resend: {
+        again: 'Enviar el enlace de nuevo',
+        waiting: (seconds) => `Enviar de nuevo en ${seconds} s`,
+        sent: 'Si este correo está por confirmar, va en camino un enlace nuevo.',
+        rateLimited: 'Demasiados intentos por ahora. Espere unos minutos.',
+        failed: 'No pudimos enviarlo. Inténtelo de nuevo en un minuto.',
+    },
     confirmSignedIn: 'Cuenta confirmada. Terminando…',
 
     verifyTitle: 'Un paso más: verifiquemos que es suyo',
@@ -237,7 +247,7 @@ const es: Strings = {
         email_not_confirmed: 'Aún no confirma su correo. Abra el enlace que le enviamos e intente de nuevo.',
         weak_password: 'La contraseña debe tener al menos 6 caracteres.',
         bad_email: 'Ese correo no parece válido.',
-        rate_limited: 'Demasiados intentos. Espere un minuto e intente de nuevo.',
+        rate_limited: 'Demasiados intentos. Espere unos minutos e intente de nuevo, o use Google.',
         missing_address: 'Escriba la dirección del consultorio.',
         unknown: 'Algo salió mal. Intente de nuevo.',
     },
@@ -310,6 +320,14 @@ const en: Strings = {
     confirmTitle: 'Check your email',
     confirmBody: (email) => `We sent a confirmation link to ${email}. Open it and you will land back here to finish automatically.`,
     confirmHint: 'Already confirmed in another tab? Sign in here and we will continue.',
+    inboxHint: 'Nothing after a few minutes? Check your spam folder. If you already had an account with this e-mail, sign in or use Google.',
+    resend: {
+        again: 'Send the link again',
+        waiting: (seconds) => `Send it again in ${seconds} s`,
+        sent: 'If this e-mail is waiting to be confirmed, a new link is on its way.',
+        rateLimited: 'Too many tries just now. Wait a few minutes.',
+        failed: 'We could not send it. Try again in a minute.',
+    },
     confirmSignedIn: 'Account confirmed. Finishing up…',
 
     verifyTitle: 'One more step: let’s verify it’s yours',
@@ -382,7 +400,7 @@ const en: Strings = {
         email_not_confirmed: 'Your email is not confirmed yet. Open the link we sent you and try again.',
         weak_password: 'The password must be at least 6 characters.',
         bad_email: 'That email does not look valid.',
-        rate_limited: 'Too many attempts. Wait a minute and try again.',
+        rate_limited: 'Too many attempts. Wait a few minutes and try again, or use Google.',
         missing_address: 'Please enter the practice address.',
         unknown: 'Something went wrong. Please try again.',
     },

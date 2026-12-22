@@ -4,6 +4,7 @@ import { Link } from 'react-router-dom';
 import { supabase } from '../../../lib/supabase';
 import { signIn, signOut, signUp } from '../../../lib/auth';
 import { GoogleButton } from '../../account/GoogleButton';
+import { ResendLink } from '../../account/ResendLink';
 import { useSession } from '../../../hooks/useSession';
 import type { Specialty } from '../../../types/provider';
 import type { BhLang, BhMatch, BhSubmission } from '../types';
@@ -752,6 +753,8 @@ function ConfirmEmail({ s, email, onAuthed, onNotNow }: {
             subtitle={s.confirmBody(email)}
             icon={<svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="3.2" y="5.4" width="17.6" height="13.2" rx="2.2" /><path d="M3.8 6.6l8.2 6.2 8.2-6.2" /></svg>}
         >
+            <p className="bho-hint">{s.inboxHint}</p>
+            <ResendLink email={email} redirectTo={resumeUrl()} labels={s.resend} justSent />
             <p className="bho-hint">{s.confirmHint}</p>
             <AuthForm s={s} defaultEmail={email} startMode="signin" signInOnly google={{}} onAuthed={onAuthed} />
             <div className="bho-footer"><NotNow s={s} onClick={onNotNow} /></div>
