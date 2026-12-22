@@ -126,10 +126,10 @@ async function notifyThread(id: string, row?: ThreadRow): Promise<number> {
 
     try {
         const recipients = await rpc<Clinician[]>('forum_clinician_recipients', { p_kind: 'prompts' });
-        const link = `${SITE}${SOCIETY_PATH}/${thread.id}`;
         const mails = recipients.map((r): Mail => {
             const unsub = unsubscribeUrl(r.token, 'prompts');
             const es = r.lang === 'es';
+            const link = inLanguage(`${SITE}${SOCIETY_PATH}/${thread.id}`, r.lang);
             const heading = thread.title;
             const intro = es
                 ? 'El equipo de MedSociety tiene una pregunta para los profesionales de la salud de El Paso – Ciudad Juárez y San Diego – Tijuana:'
@@ -177,7 +177,7 @@ async function notifyReply(id: string, row?: ReplyRow): Promise<number> {
 
         const lang: Lang = thread.lang === 'es' ? 'es' : 'en';
         const unsub = unsubscribeUrl(contact.token, 'answers');
-        const link = `${SITE}${ASK_PATH}/${thread.id}`;
+        const link = inLanguage(`${SITE}${ASK_PATH}/${thread.id}`, lang);
         return await sendMail([{ to: contact.email, ...renderAnswerMail(reply.author_name, lang, link, unsub), unsubscribeUrl: unsub }]);
     } catch (err) {
         await unclaim('forum_replies', id);
@@ -290,7 +290,8 @@ function digestMail(c: Clinician, questions: ThreadRow[]): Mail {
     const n = questions.length;
     const shown = questions.slice(0, 5);
     const unsub = unsubscribeUrl(c.token, 'digest');
-    const link = `${SITE}${ASK_PATH}?sort=unanswered`;
+    const link = inLanguage(`${SITE}${ASK_PATH}?sort=unanswered`, c.lang);
+    const questionLink = (id: string) => inLanguage(`${SITE}${ASK_PATH}/${id}`, c.lang);
     const heading = es
         ? (n === 1 ? 'Un paciente espera tu respuesta' : `${n} pacientes esperan respuesta`)
         : (n === 1 ? 'A patient is waiting for an answer' : `${n} patients are waiting for an answer`);
@@ -307,7 +308,7 @@ function digestMail(c: Clinician, questions: ThreadRow[]): Mail {
 
     const items = shown.map((q) => {
         const tag = q.specialty && SPECIALTY[q.specialty] ? SPECIALTY[q.specialty][c.lang] : '';
-        return `<li style="margin:0 0 12px"><a href="${esc(`${SITE}${ASK_PATH}/${q.id}`)}" style="color:#14161a;font-weight:700;text-decoration:none">${esc(q.title)}</a>` +
+        return `<li style="margin:0 0 12px"><a href="${esc(questionLink(q.id))}" style="color:#14161a;font-weight:700;text-decoration:none">${esc(q.title)}</a>` +
             (tag ? `<br><span style="font-size:13px;color:#0f6b52">${esc(tag)}</span>` : '') + '</li>';
     }).join('');
 
@@ -322,7 +323,7 @@ function digestMail(c: Clinician, questions: ThreadRow[]): Mail {
             cta: { label: cta, href: link },
         }),
         text: `${intro}\n\n` +
-            shown.map((q) => `• ${q.title}\n  ${SITE}${ASK_PATH}/${q.id}`).join('\n') +
+            shown.map((q) => `• ${q.title}\n  ${questionLink(q.id)}`).join('\n') +
             (more ? `\n${more}` : '') + `\n\n${nudge}\n${cta}: ${link}` + textFooter(c.lang, 'digest', unsub),
         unsubscribeUrl: unsub,
     };
@@ -503,6 +504,17 @@ const FOOTER: Record<Lang, Record<Kind, string>> = {
     },
 };
 const UNSUB: Record<Lang, string> = { en: 'Unsubscribe', es: 'Cancelar suscripción' };
+
+/**
+ * A link to the site that opens in the e-mail's language: `lng` is read by
+ * src/i18n/index.ts before the phone's own language, then taken out of the
+ * address. Without it a Spanish e-mail opened on a phone set to English lands
+ * on an English forum. Exported for scripts/forum-notify-selftest.ts.
+ */
+export function inLanguage(url: string, lang: Lang | null | undefined): string {
+    if (lang !== 'es' && lang !== 'en') return url;
+    return `${url}${url.includes('?') ? '&' : '?'}lng=${lang}`;
+}
 
 /**
  * The one email layout: wordmark, heading, body blocks, one button, footer.
