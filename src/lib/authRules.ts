@@ -21,6 +21,19 @@ export function authProblem(message: string): AuthProblem {
     return 'unknown';
 }
 
+/** The i18n key of the words for each of those, on our own sign-in and reset pages. */
+export const PROBLEM_KEY: Record<AuthProblem, string> = {
+    invalid_credentials: 'account.errCredentials',
+    email_not_confirmed: 'account.errNotConfirmed',
+    rate_limited: 'account.errRateLimited',
+    user_exists: 'account.errUserExists',
+    weak_password: 'account.errWeakPassword',
+    bad_email: 'account.emailInvalid',
+    network: 'account.errNetwork',
+    not_configured: 'account.errUnknown',
+    unknown: 'account.errUnknown',
+};
+
 /** Supabase sends someone whose e-mail link is used up or too old back with error_code=otp_expired. */
 export function isExpiredLink(hash: string, search: string): boolean {
     return [hash.replace(/^#/, ''), search].some((part) => new URLSearchParams(part).get('error_code') === 'otp_expired');
@@ -35,10 +48,14 @@ export function withoutLinkError(search: string): string {
 }
 
 /**
- * Where to put someone who arrived on a dead e-mail link: the sign-in page,
- * remembering where the link was taking them. Null for every other address.
+ * Where to move someone arriving from an e-mail link before the app starts: a
+ * dead link goes to the sign-in page, remembering where it was taking them; a
+ * reset link goes to the new-password page. Null for every other address.
  */
-export function expiredLinkLanding(pathname: string, search: string, hash: string): string | null {
+export function linkLanding(pathname: string, search: string, hash: string): string | null {
+    // A reset link that fell back to another page (the address was not on Supabase's
+    // list): carry its one-time session to the page that asks for the new password.
+    if (pathname !== '/reset-password' && new URLSearchParams(hash.replace(/^#/, '')).get('type') === 'recovery') return `/reset-password${search}${hash}`;
     if (!isExpiredLink(hash, search)) return null;
     const rest = withoutLinkError(search);
     // The reset page has its own words for this.

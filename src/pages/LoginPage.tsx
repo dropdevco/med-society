@@ -5,7 +5,7 @@ import { requestPasswordReset, safeNext, signIn, signInWithPasskey, signUp, supp
 import { GoogleButton } from '../components/account/GoogleButton';
 import { useSession } from '../hooks/useSession';
 import { FORUM_PATH } from '../lib/forumRoutes';
-import { authProblem, type AuthProblem } from '../lib/authRules';
+import { authProblem, PROBLEM_KEY } from '../lib/authRules';
 import { ResendLink } from '../components/account/ResendLink';
 import { COPY, VISIT_FEEDBACK_ON, isFeedbackPath, langOf } from '../utils/visitFeedback';
 import { IconArrowRight, IconCheck } from '../components/icons/Icons';
@@ -13,20 +13,6 @@ import { AuthShell, Field } from '../components/account/AuthShell';
 import { authButton } from '../components/account/authStyles';
 
 /** "Forgot your password?" shows only once reset e-mails are switched on (api/password-reset.ts). */
-const RESET_ON = import.meta.env.VITE_PASSWORD_RESET === 'on';
-
-/** The words for each way signing in or up can fail. */
-const PROBLEM_KEY: Record<AuthProblem, string> = {
-    invalid_credentials: 'account.errCredentials',
-    email_not_confirmed: 'account.errNotConfirmed',
-    rate_limited: 'account.errRateLimited',
-    user_exists: 'account.errUserExists',
-    weak_password: 'account.errWeakPassword',
-    bad_email: 'account.emailInvalid',
-    network: 'account.errNetwork',
-    not_configured: 'account.errUnknown',
-    unknown: 'account.errUnknown',
-};
 
 /**
  * One page for both signing in and signing up.
@@ -60,7 +46,7 @@ export function LoginPage() {
     // Arrived on a used-up or expired e-mail link (see lib/authLanding.ts).
     const linkExpired = params.get('link') === 'expired';
     // "Forgot your password?": ask for an e-mail link instead of signing in.
-    const [forgot, setForgot] = useState(RESET_ON && params.get('forgot') === '1');
+    const [forgot, setForgot] = useState(params.get('forgot') === '1');
     const [resetSent, setResetSent] = useState(false);
 
     // Same-site path only: this is spliced into redirect URLs below.
@@ -94,10 +80,9 @@ export function LoginPage() {
         setUnconfirmed(false);
 
         if (forgot) {
-            const r = await requestPasswordReset(email, i18n.language?.startsWith('en') ? 'en' : 'es');
+            const r = await requestPasswordReset(email);
             setBusy(false);
-            if (r.error === 'bad_email') setError(t('account.emailInvalid', { defaultValue: 'Check the e-mail address.' }));
-            else if (r.error) setError(t('account.resetFailed', { defaultValue: 'We could not send the link. Try again in a minute.' }));
+            if (r.error) setError(t(PROBLEM_KEY[authProblem(r.error)]));
             else setResetSent(true);
             return;
         }
@@ -140,8 +125,13 @@ export function LoginPage() {
     if (resetSent) {
         return (
             <AuthShell title={t('account.resetSentTitle')} subtitle={t('account.resetSentBody', { email })}>
-                <div style={{ display: 'flex', justifyContent: 'center', color: 'var(--accent)' }}>
-                    <IconCheck size={40} weight={2} />
+                <div style={{ display: 'grid', gap: '1rem', justifyItems: 'center' }}>
+                    <span style={{ display: 'flex', color: 'var(--accent)' }}><IconCheck size={40} weight={2} /></span>
+                    <p style={{ fontSize: '0.85rem', lineHeight: 1.6, color: 'var(--gray-500)', textAlign: 'center' }}>{t('account.resetSentHint')}</p>
+                    <button type="button" onClick={() => { setResetSent(false); setForgot(false); setMode('in'); setPassword(''); setError(null); }}
+                        style={{ background: 'none', color: 'var(--accent)', fontWeight: 700, textDecoration: 'underline' }}>
+                        {t('account.backToSignIn')}
+                    </button>
                 </div>
             </AuthShell>
         );
@@ -236,7 +226,7 @@ export function LoginPage() {
                         value={password}
                         onChange={(e) => setPassword(e.target.value)}
                     />
-                    {mode === 'in' && RESET_ON && (
+                    {mode === 'in' && (
                         <button type="button" onClick={() => { setForgot(true); setError(null); }}
                             style={{ background: 'none', color: 'var(--accent)', fontSize: '0.82rem', fontWeight: 600, textDecoration: 'underline', alignSelf: 'flex-start', marginTop: '0.35rem' }}>
                             {t('account.forgotPassword')}

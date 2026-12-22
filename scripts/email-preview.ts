@@ -6,7 +6,6 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { renderEmail, type QueuedEmail } from '../api/claim-notify.js';
 import { renderWelcome, renderPlanEmail, renderNewQuestion, renderClaimsWaiting, renderListingRequestReceived, renderEmailHealth } from '../api/_lifecycle.js';
-import { renderReset } from '../api/password-reset.js';
 import { renderAnswer } from '../api/inquiry-answer.js';
 
 const out = process.argv[2] ?? 'email-preview';
@@ -21,8 +20,6 @@ mails['new-question'] = renderNewQuestion({ name: 'Dra. Ana López', listing: 'C
 mails['claims-waiting'] = renderClaimsWaiting({ waiting: [{ listing: 'Clínica Semana', days: 9, claimant: 'Ana López' }, { listing: 'Dental Norte', days: 3, claimant: 'Luis Ortiz' }] });
 mails['listing-request'] = renderListingRequestReceived({ name: 'Ana', listing: 'Clínica Semana', lang: 'es' });
 mails['email-health'] = renderEmailHealth({ problem: 'The GoHighLevel token was rejected', detail: 'HTTP 401' });
-mails['password-reset-es'] = renderReset({ link: 'https://example.com/x', name: 'Ana López', lang: 'es' });
-mails['password-reset-en'] = renderReset({ link: 'https://example.com/x', name: 'Ana López', lang: 'en' });
 mails['clinic-answer'] = renderAnswer({ patientName: 'Mark Reyes', clinic: 'Clínica Semana', providerId: 'p-1', reply: 'Tenemos lugar el jueves 7 a las 10:00. Pueden llegar 15 minutos antes.', language: 'es' });
 for (const [name, m] of Object.entries(mails)) writeFileSync(join(out, `${name}.html`), m.html);
 writeFileSync(join(out, 'index.html'), `<meta charset="utf-8"><body style="font:15px system-ui;margin:2rem"><h1>E-mail preview</h1><ul>${Object.entries(mails).map(([n, m]) => `<li><a href="${n}.html">${n}</a> — ${m.subject.replace(/</g, '&lt;')}</li>`).join('')}</ul>`);

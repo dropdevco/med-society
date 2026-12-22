@@ -25,22 +25,17 @@ export async function signIn(email: string, password: string): Promise<AuthResul
 }
 
 /**
- * Asks the server to e-mail a link for choosing a new password (api/password-reset.ts).
- * The answer is the same whether or not the address has an account, so the form
- * says "if it has one, a link is on its way" and nothing more.
+ * "Forgot my password". Supabase makes the one-time link and sends it itself, so
+ * it never passes through GoHighLevel. The answer is the same whether or not the
+ * address has an account, so the form cannot be used to find out who is registered.
  */
-export async function requestPasswordReset(email: string, lang: 'es' | 'en'): Promise<AuthResult> {
-    try {
-        const r = await fetch('/api/password-reset', {
-            method: 'POST',
-            headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({ email, lang }),
-        });
-        track('password_reset_requested', { ok: r.ok });
-        return { error: r.ok ? null : (r.status === 400 ? 'bad_email' : 'failed') };
-    } catch {
-        return { error: 'failed' };
-    }
+export async function requestPasswordReset(email: string): Promise<AuthResult> {
+    if (!supabase) return { error: NOT_CONFIGURED };
+    const { error } = await supabase.auth.resetPasswordForEmail(email, { redirectTo: `${window.location.origin}/reset-password` });
+    // "You can only request this after N seconds" means one has just left.
+    const failed = error && !/security purposes/i.test(error.message) ? error.message : null;
+    track('password_reset_requested', { ok: !failed });
+    return { error: failed };
 }
 
 /** Sets the password of the signed-in (recovery) session. */

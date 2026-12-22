@@ -1,6 +1,6 @@
 # E-mail
 
-Every e-mail the site sends goes through **GoHighLevel (GHL)**, with one shared helper, `api/_ghlMail.ts`. Resend is not used. Sign-up confirmations are the one exception: Supabase Auth sends those itself.
+Every e-mail the site sends goes through **GoHighLevel (GHL)**, with one shared helper, `api/_ghlMail.ts`. Resend is not used. Two are the exception: Supabase Auth sends the sign-up confirmation and the password reset itself, so their one-time links never pass through GoHighLevel. Their wording lives in the Supabase dashboard (Authentication → Email Templates); the reset one is kept in [`supabase/templates/reset-password.html`](../supabase/templates/reset-password.html), subject "Elige una contraseña nueva · Choose a new password (MedSociety)". "Forgot your password?" is on /login and lands on `/reset-password`, which has to be on Supabase's redirect list (without it the link lands on the home page and the app moves the person on).
 
 ## Settings (Vercel and `.env.local`)
 
@@ -41,7 +41,6 @@ A change in Vercel only reaches new deployments: redeploy after changing one.
 
 | E-mail | To | Trigger | Code |
 |---|---|---|---|
-| Reset your password | anyone with an account | "Forgot your password?" on /login → `POST /api/password-reset` (link made by Supabase, sent by GHL; same answer whether or not the account exists; 3 an hour per address). **Off** until `PASSWORD_RESET=on` and `VITE_PASSWORD_RESET=on`: the link stays readable in GoHighLevel. Never sent to an admin address | `api/password-reset.ts`, page `/reset-password` |
 | The clinic answered | the patient | Admin → Inquiries → "E-mail the patient the answer" (admins only, after "Clinic replied") | `api/inquiry-answer.ts` |
 | How did your visit go? (the feedback form's link) | the patient | Admin → Inquiries → "E-mail the feedback link" (admins only; from the appointment day on the clinic's clock, never when the saved date is marked no-show or rescheduled; a mark left from an earlier date does not block it; never for a question with no account on it, since the form opens only for that account). **Off** unless `VITE_VISIT_FEEDBACK=on`, which the function reads too; no clinic in the subject, never the patient's question | `api/visit-feedback-ask.ts` |
 | A patient wrote to you | the doctor who manages the listing (approved claim) | a patient sends a question; no medical content | `notifyDoctor` in `api/inquiry.ts` |

@@ -728,6 +728,8 @@
     "errWeakPassword": "Choose a stronger password: at least 8 characters, and not a common one.",
     "errNetwork": "We couldn’t reach the server. Check your connection and try again.",
     "errUnknown": "Something went wrong. Try again in a minute.",
+    "errSamePassword": "That is your current password. Choose a different one.",
+    "resetSentHint": "Nothing after a few minutes? Check your spam folder. If you created your account with Google, you can also just use Continue with Google.",
     "requestNewLink": "Get a new link",
     "backToSignIn": "Back to sign in",
     "signInBody": "Manage your clinic’s listing, photos and plan.",

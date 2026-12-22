@@ -728,6 +728,8 @@
     "errWeakPassword": "Elige una contraseña más segura: mínimo 8 caracteres y que no sea común.",
     "errNetwork": "No pudimos conectar con el servidor. Revisa tu conexión e inténtalo de nuevo.",
     "errUnknown": "Algo salió mal. Inténtalo de nuevo en un minuto.",
+    "errSamePassword": "Esa es tu contraseña actual. Elige una distinta.",
+    "resetSentHint": "¿No llega en unos minutos? Revisa tu carpeta de spam. Si creaste tu cuenta con Google, también puedes usar Continuar con Google.",
     "requestNewLink": "Pedir un enlace nuevo",
     "backToSignIn": "Volver a iniciar sesión",
     "signInBody": "Administra el perfil, las fotos y el plan de tu clínica.",

@@ -364,9 +364,9 @@ Built, off: with `CLAIM_DOC_READ=on`, Claude (Anthropic API) reads the photo ID 
 
 ### E12 · Sign-in: the hourly e-mail limit and the forgotten password
 1. How many confirmation e-mails will Supabase send in an hour? Read it, and raise it if low, in the Supabase dashboard under Authentication → Rate Limits. The site now says "wait a few minutes" when the limit is hit.
-2. A forgotten password still has no way out: "Forgot password" is built and switched off, because our own reset link stays readable in GoHighLevel. Send the reset through Supabase instead (as the confirmation e-mail already is)?
+2. **Decided (Carlos, 21 Dec): the password reset goes through Supabase**, so its link never passes through GoHighLevel. Left: paste `supabase/templates/reset-password.html` into Supabase → Authentication → Email Templates → Reset Password (until then the e-mail is Supabase's plain English one), and check that `https://www.medsociety.one/reset-password` is allowed under Authentication → URL Configuration.
 
-*Why it matters:* a pilot doctor who signs up in a busy hour, or forgets a password, is stuck. *Since 21 Dec.*
+*Why it matters:* a pilot doctor who signs up, or resets a password, in a busy hour is stuck. *Since 21 Dec.*
 
 **Answer:** 
 
