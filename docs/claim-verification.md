@@ -13,6 +13,8 @@ Owning a listing means editing what patients read about a doctor and receiving t
 
 Documents live in the private `claim-documents` bucket. Only app admins can open them, through five-minute links in the Claims tab. Never download them to shared drives or forward them by email.
 
+**iPhone photos (HEIC).** The claim form does not ask for HEIC, so an iPhone hands over a JPEG. A HEIC photo that still arrives, and any photo over 4 MB, is turned into a JPEG of at most 2400 px a side in the claimant's browser before upload (`src/lib/claimImage.ts`), so every reviewer can open it and the AI ID check can read it (it reads images up to 5 MB, never HEIC). A browser that cannot open the HEIC (Chrome on Windows or Android) asks for a JPEG, a PDF or a screenshot instead. In the Claims tab, an older HEIC opens as a JPEG made in the reviewer's browser where it can (Safari); elsewhere, use Ask for more for a JPEG.
+
 **A clinic's first claimant becomes its admin, whatever their job** (Isaac, 16 Dec 2026; open question M27). An owner, an administrator or the front desk may claim it: approve when the checks below show the person is really at that clinic. The job title on the claim doesn't change the decision. Approval makes a "Manager / authorised staff" claim front desk, never owner, so if a manager claims a clinic that has no owner yet, choose Ask for more and have them resubmit as "Owner / legal representative" (any document in the clinic's name works). Only that first person claims: everyone else joins by the admin's invite (below).
 
 ## The three checks (the database refuses an approval without them)

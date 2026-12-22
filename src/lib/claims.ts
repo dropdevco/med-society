@@ -39,7 +39,10 @@ export interface ClaimInput {
 }
 
 export const MAX_DOC_BYTES = 10 * 1024 * 1024;
-export const DOC_ACCEPT = 'image/jpeg,image/png,image/webp,image/heic,image/heif,application/pdf';
+// No HEIC here on purpose: when the page does not ask for HEIC, an iPhone hands over a JPEG, which
+// every reviewer and the AI ID check can open. A HEIC that still arrives is converted in the browser
+// before upload (src/lib/claimImage.ts); the bucket still accepts HEIC (0047).
+export const DOC_ACCEPT = 'image/jpeg,image/png,image/webp,application/pdf';
 
 /** Which documents a claim needs, by role and the listing's country. Mirrors claim_submit. */
 export function requiredDocs(role: ClaimRole, country: 'MX' | 'US'): DocKind[] {
@@ -96,7 +99,7 @@ export const CLAIM_ERRORS = [
     'bad_documents', 'listing_not_found', 'recently_rejected', 'too_many_claims', 'cedula_required', 'npi_invalid',
     'license_required', 'bad_cedula', 'bad_rfc', 'bad_document', 'id_document_required', 'cedula_document_required',
     'license_document_required', 'business_document_required', 'authorization_required',
-    'file_too_large', 'file_type', 'upload_failed',
+    'file_too_large', 'file_type', 'upload_failed', 'heic_unsupported',
 ] as const;
 export type ClaimError = (typeof CLAIM_ERRORS)[number] | 'unknown';
 

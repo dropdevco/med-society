@@ -3,6 +3,7 @@ import {
     auditAutoClaim, claimDocumentUrl, keepClaimDocuments, decideClaim, fetchClaimAuto, fetchClaimAutoSummary, fetchClaimContactCheck, fetchClaimDetail, fetchClaimEmails, fetchClaimQueue, undoAutoClaim, undoClaim,
     type ClaimAutoDecision, type ClaimAutoSummary, type ClaimChecks, type ClaimContactCheck, type ClaimEmail, type ClaimDetail, type ClaimQueue, type ClaimQueueItem, type ClaimStatus,
 } from '../../lib/adminApi';
+import { isHeic, prepareClaimFile } from '../../lib/claimImage';
 import { confirmDialog } from '../form/confirm';
 import { Card, Kpi } from './charts';
 import { fmt } from './format';
@@ -189,8 +190,19 @@ function ClaimReview({ id, onDecided }: { id: string; onDecided: () => void }) {
     };
 
     const openDoc = async (path: string) => {
-        try { window.open(await claimDocumentUrl(path), '_blank', 'noopener'); }
-        catch (e) { setError((e as Error).message); }
+        try {
+            const url = await claimDocumentUrl(path);
+            if (!isHeic({ name: path, type: '' })) { window.open(url, '_blank', 'noopener'); return; }
+            // An iPhone photo (HEIC): Chrome on Windows would only download it. Show a JPEG of it
+            // instead, made in this browser; the file in storage is not changed.
+            const blob = await (await fetch(url)).blob();
+            try {
+                const jpeg = await prepareClaimFile(new File([blob], path.split('/').pop() ?? 'photo.heic', { type: 'image/heic' }));
+                window.open(URL.createObjectURL(jpeg), '_blank', 'noopener');
+            } catch {
+                setError('This is an iPhone photo (HEIC) and this browser cannot show it. Open the claim on a Mac or iPhone, or use Ask for more to request a JPEG or PDF.');
+            }
+        } catch (e) { setError((e as Error).message); }
     };
 
     return (
