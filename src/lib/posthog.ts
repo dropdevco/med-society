@@ -113,6 +113,9 @@ export type AppEvent =
     | 'sign_out'
     | 'passkey_registered'
     | 'claim_submitted'
+    // The find-and-claim page (/claim): what kind of search and whether a listing was picked, never what was typed.
+    | 'claim_find_search'
+    | 'claim_find_pick'
     | 'pricing_cta_click'
     | 'checkout_started'
     | 'checkout_failed'

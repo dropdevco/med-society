@@ -16,6 +16,7 @@ import { LoginPage } from './pages/LoginPage';
 import { ResetPasswordPage } from './pages/ResetPasswordPage';
 import { supabase } from './lib/supabase';
 import { ClaimPage } from './pages/ClaimPage';
+import { FindClaimPage } from './pages/FindClaimPage';
 import { DashboardPage } from './pages/DashboardPage';
 import { InvitePage } from './pages/InvitePage';
 import { ProviderPage } from './pages/ProviderPage';
@@ -146,9 +147,9 @@ function AppRoutes() {
           where the user came from instead of bouncing through the redirect.
         */}
         <Route path="/sales" element={<Navigate to="/pricing" replace />} />
-        {/* /claim needs a listing id; without one, the "list or claim your
-            clinic" flow is what the visitor was after. */}
-        <Route path="/claim" element={<Navigate to="/borderhealth?seg=provider&by=listing" replace />} />
+        {/* /claim without a listing: find it by name or cédula, then its claim form.
+            The border health study stays at /borderhealth, linked from there. */}
+        <Route path="/claim" element={<FindClaimPage />} />
         {/* Anything else is a mistyped or stale link. It used to redirect to the
             directory, which hid broken links and showed crawlers the home page
             at every bad URL; now it says so (noindex) and links onward. */}

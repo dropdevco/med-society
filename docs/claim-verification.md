@@ -2,6 +2,10 @@
 
 Owning a listing means editing what patients read about a doctor and receiving their messages. A wrong approval hands that to an impostor, so every claim is reviewed by a person in **/admin → Claims**. Nothing is granted automatically (migration `0047_claim_verification.sql`), unless auto-approval is switched on: see [Auto-approval](#auto-approval-accepted-not-switched-on) below.
 
+## Where a claim starts
+
+A claim starts from the **Claim** link on an unowned listing, or at **/claim** ("Get listed free" on /pricing goes there too): type a name or a cédula profesional, pick the listing, and go to its claim form at `/claim/<listing id>`, signing in on the way. Searching needs no account. Names go through the public matcher (`bh_match_providers`); a cédula goes through `api/claim-find.ts`, which answers only an exact cédula, with the listing's public fields and never its contacts, at most 30 lookups per address in 10 minutes. "Not listed yet" leads to the listing form inside the border health study, which stays at /borderhealth. Checked by `npx tsx scripts/claim-find-selftest.ts`.
+
 ## What the claimant sends
 
 | Role | Always | Plus |
