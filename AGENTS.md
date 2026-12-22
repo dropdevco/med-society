@@ -67,7 +67,7 @@ npm run dev                  # Vite on port 5174
 npm run build                # tsc -b && vite build
 npm run lint                 # has known errors, see HANDOFF.md section 10
 npx tsx scripts/lint-ratchet.ts      # fails if any file gains a lint error vs scripts/lint-baseline.json; `--write` lowers the baseline after a fix or a pure rename
-npx tsx scripts/run-selftests.ts   # every self-test in one go; CI runs this plus `npx tsc -b` on every pull request
+npx tsx scripts/run-selftests.ts   # every self-test in one go; CI runs this plus `npx tsc -b` on every pull request, and every `supabase/tests/<dir>/run.sh` as its own check (.github/workflows/db-tests.yml; a new folder is picked up on its own)
 npx tsx scripts/deps-selftest.ts   # every imported package is declared in its package.json
 npm run sources:selftest     # source pipeline checks, no network
 npm run badges:selftest      # organization badges: links, card layout, API, both languages

@@ -97,7 +97,7 @@ When every rule passes, the claim is approved without a person: a Mexican doctor
 
 For an auto-approved claim the team gets a "New doctor approved" e-mail and the claim appears under **Auto-approved, to audit**. Open it, look at the photo ID, then **Mark audited**, or **Undo approval** with a reason. Undo removes the claimant's access, everyone they added, their open invitations and any clinic links made since, and puts the claim back in *To review*; it is never auto-approved again, and the claimant hears from you only when you decide it.
 
-Tests: `npx tsx scripts/claim-auto-selftest.ts` (no network) and `bash supabase/tests/claim-auto/run.sh` (throwaway Postgres), and `bash supabase/tests/claim-flow/run.sh` for a whole claim through the real functions: submit, approve, invite, undo, hold, reject, send again.
+Tests: `npx tsx scripts/claim-auto-selftest.ts` (no network) and `bash supabase/tests/claim-auto/run.sh` (throwaway Postgres), and `bash supabase/tests/claim-flow/run.sh` for a whole claim through the real functions: submit, approve, invite, undo, hold, reject, send again. CI runs both database tests, and `supabase/tests/licence-checks/run.sh`, on every pull request.
 
 ### Wording for when document reading is on (draft, not live)
 
