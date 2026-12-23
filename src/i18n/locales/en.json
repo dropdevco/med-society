@@ -1,4 +1,35 @@
 {
+  "findClaim": {
+    "title": "Claim your profile",
+    "subtitle": "Find your listing, then tell us who you are. Searching needs no account.",
+    "queryLabel": "Your name, your clinic’s name or your cédula",
+    "queryHint": "As patients see it, for example “Dra. Ana López” or “Clínica Dental Sonrisa”. A cédula profesional has 6 to 9 digits.",
+    "regionLabel": "City",
+    "region": {
+      "any": "Tijuana or Ciudad Juárez",
+      "tijuana": "Tijuana",
+      "juarez": "Ciudad Juárez"
+    },
+    "tooShort": "Type at least three letters of a name, or a whole cédula (6 to 9 digits).",
+    "search": "Search",
+    "searching": "Searching…",
+    "found_one": "We found 1 listing. Is it yours?",
+    "found_other": "We found {{count}} listings. Is one of them yours?",
+    "viewListing": "See the listing",
+    "claim": "This is mine: claim it",
+    "owned": "Someone already manages this listing. If you work there, ask its admin to invite you from their dashboard.",
+    "claimAnyway": "It is mine, but someone else manages it",
+    "noneTitle": "No listing found",
+    "noneName": "Try the name exactly as it appears on your listing, without “Dr.” or “Dra.”, or search by your cédula.",
+    "noneCedula": "This cédula is not linked to a listing yet. Try your name, or add your practice below.",
+    "failed": "The search did not work just now. Please try again in a moment.",
+    "tooMany": "Too many searches in a short time. Please wait a few minutes and try again.",
+    "notListedTitle": "Not listed yet?",
+    "notListedBody": "Add your practice for free. A few short questions, then your listing; our team publishes it after a check.",
+    "notListedCta": "Add my practice",
+    "studyLine": "Here for the border health study?",
+    "studyLink": "Take the study"
+  },
   "patientReviews": {
     "outOf": "{{rating}} out of 5 stars",
     "status": {

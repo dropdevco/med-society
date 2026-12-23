@@ -1,4 +1,35 @@
 {
+  "findClaim": {
+    "title": "Reclama tu perfil",
+    "subtitle": "Encuentra tu perfil y dinos quién eres. Para buscar no necesitas cuenta.",
+    "queryLabel": "Tu nombre, el de tu clínica o tu cédula",
+    "queryHint": "Como lo ven los pacientes, por ejemplo “Dra. Ana López” o “Clínica Dental Sonrisa”. La cédula profesional tiene de 6 a 9 dígitos.",
+    "regionLabel": "Ciudad",
+    "region": {
+      "any": "Tijuana o Ciudad Juárez",
+      "tijuana": "Tijuana",
+      "juarez": "Ciudad Juárez"
+    },
+    "tooShort": "Escribe al menos tres letras de un nombre, o la cédula completa (de 6 a 9 dígitos).",
+    "search": "Buscar",
+    "searching": "Buscando…",
+    "found_one": "Encontramos 1 perfil. ¿Es el tuyo?",
+    "found_other": "Encontramos {{count}} perfiles. ¿Alguno es el tuyo?",
+    "viewListing": "Ver el perfil",
+    "claim": "Es mío: reclamarlo",
+    "owned": "Alguien ya administra este perfil. Si trabajas ahí, pide a su administrador que te invite desde su panel.",
+    "claimAnyway": "Es mío, pero lo administra otra persona",
+    "noneTitle": "No encontramos ningún perfil",
+    "noneName": "Escribe el nombre tal como aparece en tu perfil, sin “Dr.” ni “Dra.”, o busca por tu cédula.",
+    "noneCedula": "Esta cédula todavía no está ligada a un perfil. Prueba con tu nombre, o agrega tu consultorio abajo.",
+    "failed": "La búsqueda no funcionó en este momento. Inténtalo de nuevo en un momento.",
+    "tooMany": "Demasiadas búsquedas en poco tiempo. Espera unos minutos e inténtalo de nuevo.",
+    "notListedTitle": "¿Todavía no apareces?",
+    "notListedBody": "Agrega tu consultorio gratis. Unas preguntas cortas y luego tu perfil; nuestro equipo lo publica después de revisarlo.",
+    "notListedCta": "Agregar mi consultorio",
+    "studyLine": "¿Vienes por el estudio de salud fronteriza?",
+    "studyLink": "Responder el estudio"
+  },
   "patientReviews": {
     "outOf": "{{rating}} de 5 estrellas",
     "status": {

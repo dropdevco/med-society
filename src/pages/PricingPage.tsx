@@ -58,16 +58,16 @@ export function PricingPage() {
 
     const navigate = useNavigate();
 
-    // "Get listed free" is onboarding, not a contact form: it goes to the same
-    // survey-then-claim/publish flow a doctor gets at /borderhealth, so what
-    // they answer builds their listing. Paid plans and add-ons are sales
+    // "Get listed free" is onboarding, not a contact form: it goes to /claim,
+    // where a doctor finds their listing and claims it, or follows "not listed
+    // yet" to the listing form. Paid plans and add-ons are sales
     // inquiries and keep the modal. The two monthly plans are self-serve: a plan
     // belongs to a listing, so the buyer goes to that listing's Plan tab (signing
     // in, or claiming a listing, on the way) where the payment page opens.
     const FREE_ENTRIES = ['hero', 'free', 'closing'];
     const openForm = (plan: string) => {
         track('pricing_cta_click', { plan });
-        if (FREE_ENTRIES.includes(plan)) navigate('/borderhealth?seg=provider&by=listing');
+        if (FREE_ENTRIES.includes(plan)) navigate('/claim');
         else if (plan === 'promoted' || plan === 'featured') navigate(`/dashboard?tab=plan&buy=${plan}`);
         else setModalPlan(plan);
     };

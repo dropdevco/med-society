@@ -8,7 +8,7 @@ When work raises a new question that isn't answered right away, it's added here 
 
 This repository is public: no keys, personal data or security details here.
 
-Last updated 20 December 2026.
+Last updated 22 December 2026.
 
 ## Patient reviews
 
@@ -367,6 +367,18 @@ Built, off: with `CLAIM_DOC_READ=on`, Claude (Anthropic API) reads the photo ID 
 2. **Decided (Carlos, 21 Dec): the password reset goes through Supabase**, so its link never passes through GoHighLevel. Left: paste `supabase/templates/reset-password.html` into Supabase → Authentication → Email Templates → Reset Password (until then the e-mail is Supabase's plain English one), and check that `https://www.medsociety.one/reset-password` is allowed under Authentication → URL Configuration.
 
 *Why it matters:* a pilot doctor who signs up, or resets a password, in a busy hour is stuck. *Since 21 Dec.*
+
+**Answer:**
+
+### E13 · Search by cédula on the find-and-claim page
+/claim lets anyone type a cédula profesional and see which listing belongs to it (exact number only, 30 lookups per address in 10 minutes, public listing fields only; `api/claim-find.ts`). Cédulas are public at SEP and on Doctoralia, and the lookup never gives a cédula for a name. Keep it, or search by name only?
+*Why it matters:* doctors know their cédula better than how their listing is spelled; the lookup is new and public. *Since 22 Dec.*
+
+**Answer:**
+
+### E14 · The welcome e-mail
+The approval e-mail a doctor gets today already welcomes them, with three first steps, in Spanish only for a Mexican listing (PR 186). A separate welcome e-mail is in the code, switched off (`WELCOME_EMAIL`): it is in Spanish and English and says "<listing> ya es tuyo", against both 21 Dec choices. Keep the e-mail we send today and drop the welcome one, or rework the welcome one?
+*Why it matters:* "Welcome and first steps" is the last claim step shown as off. *Since 22 Dec.*
 
 **Answer:** 
 
