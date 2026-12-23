@@ -710,6 +710,7 @@
       "file_too_large": "Cada archivo debe pesar 10 MB o menos.",
       "file_type": "Usa una foto (JPG, PNG, WEBP, HEIC) o un PDF.",
       "upload_failed": "No se pudo subir un archivo. Revisa tu conexión e inténtalo de nuevo.",
+      "heic_unsupported": "Esta foto de iPhone (HEIC) no se puede abrir en este navegador. Envíala como JPG o PDF, toma una captura de pantalla de ella o envíala desde tu iPhone.",
       "unknown": "Algo salió mal. Inténtalo de nuevo, por favor."
     },
     "pendingTitle": "Solicitud en revisión",

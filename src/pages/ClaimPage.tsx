@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { prepareClaimFile } from '../lib/claimImage';
 import { Link, Navigate, useNavigate, useParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import type { Provider } from '../types/provider';
@@ -64,6 +65,8 @@ export function ClaimPage() {
     const [consent, setConsent] = useState(false);
 
     const [busy, setBusy] = useState(false);
+    /** Photos being turned into JPEGs (iPhone HEIC, or over 4 MB) before they can be sent. */
+    const [preparing, setPreparing] = useState(0);
     const [error, setError] = useState<ClaimError | null>(null);
     const [done, setDone] = useState(false);
 
@@ -306,9 +309,23 @@ export function ClaimPage() {
                                     <input
                                         type="file"
                                         accept={DOC_ACCEPT}
-                                        onChange={(e) => {
-                                            const f = e.target.files?.[0];
-                                            setFiles((prev) => ({ ...prev, [kind]: f ?? undefined }));
+                                        onChange={async (e) => {
+                                            const input = e.target;
+                                            const f = input.files?.[0];
+                                            if (!f) { setFiles((prev) => ({ ...prev, [kind]: undefined })); return; }
+                                            setPreparing((n) => n + 1);
+                                            try {
+                                                const ready = await prepareClaimFile(f);
+                                                setFiles((prev) => ({ ...prev, [kind]: ready }));
+                                                setError(null);
+                                            } catch {
+                                                // A HEIC this browser cannot open: ask for a JPEG, PDF or screenshot.
+                                                input.value = '';
+                                                setFiles((prev) => ({ ...prev, [kind]: undefined }));
+                                                setError('heic_unsupported');
+                                            } finally {
+                                                setPreparing((n) => n - 1);
+                                            }
                                         }}
                                     />
                                 </Field>
@@ -334,8 +351,8 @@ export function ClaimPage() {
                     </p>
                 )}
 
-                <button type="submit" disabled={busy || !role} className="press" style={authButton}>
-                    {busy ? t('account.working') : t('account.claimSubmit')}
+                <button type="submit" disabled={busy || preparing > 0 || !role} className="press" style={authButton}>
+                    {busy || preparing > 0 ? t('account.working') : t('account.claimSubmit')}
                     <span className="cta-arrow" style={{ display: 'flex' }}><IconArrowRight size={16} weight={2} /></span>
                 </button>
             </form>

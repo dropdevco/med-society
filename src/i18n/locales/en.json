@@ -710,6 +710,7 @@
       "file_too_large": "Each file must be 10 MB or smaller.",
       "file_type": "Use a photo (JPG, PNG, WEBP, HEIC) or a PDF.",
       "upload_failed": "A file could not be uploaded. Check your connection and try again.",
+      "heic_unsupported": "This iPhone photo (HEIC) can’t be opened in this browser. Send it as a JPEG or PDF, take a screenshot of it, or send it from your iPhone.",
       "unknown": "Something went wrong. Please try again."
     },
     "pendingTitle": "Claim under review",
