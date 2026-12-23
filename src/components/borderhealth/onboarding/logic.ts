@@ -196,11 +196,13 @@ export async function matchProviders(sub: BhSubmission): Promise<BhMatch[]> {
     if (!supabase) return [];
     const c = sub.contact;
     try {
+        // Name, organization and city only: the matcher ignores phone and e-mail
+        // (0100), since matching on them told visitors whose number was whose.
         const { data, error } = await supabase.rpc('bh_match_providers', {
             p_name: c.name || null,
             p_org: c.org || null,
-            p_phone: c.phone || c.whatsapp || null,
-            p_email: c.email || null,
+            p_phone: null,
+            p_email: null,
             p_city: sub.city || null,
         });
         if (error || !Array.isArray(data)) return [];

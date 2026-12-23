@@ -81,6 +81,7 @@ npx tsx scripts/trips-selftest.ts      # My trips: placing bookings in trips, th
 bash supabase/tests/licence-checks/run.sh  # licence checks and the Verified badge (0086, 0087) in a throwaway Postgres
 bash supabase/tests/listing-corrections/run.sh   # correcting a listing (0098) in a throwaway Postgres
 bash supabase/tests/listing-reviews/run.sh       # publish or decline a new listing (0099) in a throwaway Postgres
+bash supabase/tests/listing-match/run.sh         # the listing matcher no longer answers on phone or e-mail (0100) in a throwaway Postgres
 bash supabase/tests/trips/run.sh       # trips migration (0062) in a throwaway Postgres
 npm run reviews:selftest     # patient review e-mails, no network
 bash supabase/tests/patient-reviews/run.sh # patient reviews migration (0090; needs 0080) in a throwaway Postgres
