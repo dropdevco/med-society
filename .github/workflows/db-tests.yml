@@ -1,0 +1,51 @@
+name: Database tests
+
+# Runs each supabase/tests/<dir>/run.sh on every pull request and each push to
+# main. Every script starts its own throwaway Postgres 17 in Docker (never
+# production) with made-up people, so it needs no secrets. Each folder shows as
+# its own check. A new folder with a run.sh is picked up on its own; to leave
+# one out, add its name to SKIP below and say why.
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: db-tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  list:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    outputs:
+      dirs: ${{ steps.find.outputs.dirs }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: find
+        env:
+          SKIP: ""   # space-separated folder names, e.g. "some-test other-test"
+        run: |
+          dirs=$(for f in supabase/tests/*/run.sh; do
+                   d=$(basename "$(dirname "$f")")
+                   case " $SKIP " in *" $d "*) echo "skipped: $d" >&2 ;; *) echo "$d" ;; esac
+                 done | jq -R . | jq -cs .)
+          echo "dirs=$dirs" >> "$GITHUB_OUTPUT"
+          echo "running: $dirs"
+
+  db-test:
+    needs: list
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        dir: ${{ fromJSON(needs.list.outputs.dirs) }}
+    name: db ${{ matrix.dir }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run supabase/tests/${{ matrix.dir }}/run.sh
+        run: bash "supabase/tests/${{ matrix.dir }}/run.sh"
