@@ -186,6 +186,7 @@ other and run the self-test.
 | `form-event.ts` | Survey form analytics into `form_events` | service role, `FORM_EVENT_SALT` |
 | `forum-notify.ts` | Forum e-mails, daily digest cron, unsubscribe | `CRON_SECRET`, sender |
 | `inquiry.ts` | Patient message to a clinic; account required, 5 per 10 min | service role, sender |
+| `health.ts` | Health check (public `GET /api/health`), the 5-minute watcher that e-mails the team once when the site, database, e-mail path or our functions fail and again when they recover, and a log-drain receiver. Docs: `docs/health-alerts.md` | anon Supabase key, `GHL_PIT_MEDSOCIETY`, `TEAM_NOTIFY_TO`, `CRON_SECRET`, `HEALTH_DRAIN_SECRET` optional |
 | `lead-notify.ts` | E-mails the team about each new row in `leads` (drains the table; no webhook; cron 14:45 + browser ping) | `TEAM_NOTIFY_TO`, `GHL_PIT_MEDSOCIETY`, migration 0083 |
 | `place-photo.ts` | Redirect proxy for a Google Place cover photo | Maps key |
 | `stats.ts` | PostHog to `provider_stats_daily`, then report e-mails (crons 10:00 and 15:00 UTC) | PostHog keys, `CRON_SECRET` |

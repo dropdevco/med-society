@@ -239,6 +239,10 @@
     {
       "path": "/api/stats?job=reports",
       "schedule": "0 15 * * *"
+    },
+    {
+      "path": "/api/health?job=watch",
+      "schedule": "*/5 * * * *"
     }
   ]
 }
