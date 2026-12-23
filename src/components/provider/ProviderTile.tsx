@@ -1,7 +1,7 @@
 import { useTranslation } from 'react-i18next';
 import { SaveButton } from './SaveButton';
 import type { Provider } from '../../types/provider';
-import { ratingOf } from '../../utils/rating';
+import { cardRating } from '../../utils/cardRating';
 import { unratedLabel } from '../../utils/unratedLabel';
 import { hueOf } from '../../utils/images';
 import { usePortraitPhoto } from '../../hooks/usePortraitPhoto';
@@ -34,7 +34,8 @@ interface ProviderTileProps {
  * designed cover rather than as a missing image.
  */
 export function ProviderTile({ provider, onClick, priority = false }: ProviderTileProps) {
-    const rating = ratingOf(provider);
+    // Nothing for a Google-only listing: its figure is Google's copy (utils/cardRating.ts).
+    const shown = cardRating(provider);
     const { t, i18n } = useTranslation();
     // Falls back to a live Google Places photo when there is no usable
     // `imageUrl` — see usePortraitPhoto. Without it, a tile in the Discover
@@ -151,15 +152,15 @@ export function ProviderTile({ provider, onClick, priority = false }: ProviderTi
                             but printing 0.0 here was the same lie as on the card.
                             "New" only for self-listed clinics: an unrated import is
                             not new, and the slot stays empty for it. */}
-                        {rating !== null ? (
+                        {shown.kind === 'stars' ? (
                             <span style={{
                                 display: 'flex', alignItems: 'center', gap: '0.22rem',
                                 fontSize: '0.82rem', flexShrink: 0,
                             }}>
                                 <IconStar size={13} filled style={{ color: 'var(--star)' }} />
-                                <strong style={{ fontWeight: 700 }}>{rating.toFixed(1)}</strong>
+                                <strong style={{ fontWeight: 700 }}>{shown.rating.toFixed(1)}</strong>
                             </span>
-                        ) : unratedLabel(provider) === 'new' ? (
+                        ) : shown.kind === 'unrated' && unratedLabel(provider) === 'new' ? (
                             <span style={{
                                 fontSize: '0.74rem', flexShrink: 0, fontWeight: 700,
                                 color: 'var(--gray-500)',
