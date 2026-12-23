@@ -1,5 +1,6 @@
 import { useTranslation } from 'react-i18next';
 import type { Provider } from '../../types/provider';
+import { isGoogleCopy, ownRating } from '../../utils/ownRating';
 
 interface Row { key: string; label: string; value: string | null; field: string }
 
@@ -11,6 +12,7 @@ interface Row { key: string; label: string; value: string | null; field: string 
 export function SiteKnown({ clinic, onEdit, suggesting, found }: { clinic: Provider; onEdit: (field: string) => void; suggesting: boolean; found: boolean }) {
     const { t, i18n } = useTranslation();
     const es = i18n.language?.startsWith('es');
+    const own = ownRating(clinic);
     const names = (clinic.services ?? []).map((s) => (!es && s.nameEn ? s.nameEn : s.name));
     const rows: Row[] = [
         { key: 'phone', label: t('account.site.known.phone'), value: clinic.phone?.trim() || null, field: 'acct-phone' },
@@ -19,9 +21,12 @@ export function SiteKnown({ clinic, onEdit, suggesting, found }: { clinic: Provi
         { key: 'languages', label: t('account.site.known.languages'), value: clinic.languagesConfirmed && clinic.languages.length ? clinic.languages.join(', ').toUpperCase() : null, field: 'acct-languages' },
         { key: 'insurance', label: t('account.site.known.insurance'), value: clinic.insurances?.length ? `${clinic.insurances.slice(0, 3).join(', ')}${clinic.insurances.length > 3 ? ` +${clinic.insurances.length - 3}` : ''}` : null, field: 'acct-insurance' },
         { key: 'licence', label: t('account.site.known.licence'), value: clinic.licensed ? t('account.site.known.licenceYes') : null, field: 'acct-description' },
-        { key: 'rating', label: t('account.site.known.rating'), value: clinic.reviewCount > 0 ? t('account.site.known.ratingValue', { rating: clinic.rating.toFixed(1), count: clinic.reviewCount }) : null, field: 'acct-description' },
+        { key: 'rating', label: t('account.site.known.rating'), value: own ? t('account.site.known.ratingValue', { rating: own.rating.toFixed(1), count: own.count }) : null, field: 'acct-description' },
         { key: 'website', label: t('account.site.known.website'), value: clinic.website?.replace(/^https?:\/\/(www\.)?/, '').replace(/\/$/, '') || null, field: 'acct-website' },
-    ];
+    // A Google-only listing's figure is Google's copy, which the site may not use
+    // (utils/ownRating.ts), and nothing in the dashboard can add one, so the row
+    // would only be a "+ Add" that leads nowhere.
+    ].filter((r) => r.key !== 'rating' || !isGoogleCopy(clinic));
     const have = rows.filter((r) => r.value).length;
 
     return (
