@@ -6,6 +6,7 @@ import type { CompletenessTarget } from '../../utils/profileCompleteness';
 import { buildInsights } from '../../utils/statsInsights';
 import { termLabel } from '../../utils/termLabels';
 import { dailyCsv } from '../../utils/statsCsv';
+import { ownRating } from '../../utils/ownRating';
 import { IconChart, IconClipboard, IconStar, IconViews } from '../icons/Icons';
 
 type Rec = Record<string, number>;
@@ -161,15 +162,17 @@ export function StatsSummary({ clinic, stats, loading, onSeeInsights }: {
     const ready = !!stats?.ready;
     const views = stats?.totals?.views ?? stats?.views_30d;
     const contacts = stats?.totals?.contacts;
+    // Never Google's stored copy on a Google-only listing (utils/ownRating.ts).
+    const own = ownRating(clinic);
 
     // Not enough traffic yet: say nothing about traffic (no "—" tiles, no
     // "collecting" note, no link to a hidden tab). The rating is not traffic, so
     // it stays when there are reviews.
     if (!ready) {
-        if (clinic.reviewCount <= 0) return null;
+        if (!own) return null;
         return (
             <div style={tileGrid}>
-                <Tile icon={<IconStar size={18} filled />} value={clinic.rating.toFixed(1)} label={t('account.statRating')} />
+                <Tile icon={<IconStar size={18} filled />} value={own.rating.toFixed(1)} label={t('account.statRating')} />
             </div>
         );
     }
@@ -190,7 +193,7 @@ export function StatsSummary({ clinic, stats, loading, onSeeInsights }: {
                 />
                 <Tile
                     icon={<IconStar size={18} filled />}
-                    value={clinic.reviewCount > 0 ? clinic.rating.toFixed(1) : '—'}
+                    value={own ? own.rating.toFixed(1) : '—'}
                     label={t('account.statRating')}
                 />
             </div>
