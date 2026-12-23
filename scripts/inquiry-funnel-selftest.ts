@@ -97,6 +97,44 @@ try {
 }
 check('a failing send never throws into the form', !threw);
 
+console.log('\nthe account on an open page changes (InquiryForm empties the box)');
+// Kept apart from `sent`, so the round-trip numbers below stay as they are.
+const swap: Payload[] = [];
+const swapEvents = () => swap.map((p) => `${p.event}${p.step_id ? `:${p.step_id}` : ''}@${p.visit_id}`);
+let m = 0;
+const swapIds = () => `swap-${String(++m).padStart(4, '0')}`;
+const page = createInquiryFunnel(() => 'es', () => '', (p) => swap.push(p), swapIds);
+page.accountIs(null); // the session check: nobody yet
+page.accountIs('user-a'); // A signs in on the page: same person, same visit
+page.shown();
+page.typed('A asks something');
+check('signing in on the page keeps the visit', JSON.stringify(swapEvents()) === JSON.stringify(['page_view@swap-0001', 'first_answer@swap-0001']), swapEvents());
+page.accountIs('user-a');
+check('the same account again changes nothing', swap.length === 2 && page.visit === 'swap-0001');
+page.accountIs(null); // A signs out in another tab; the box is emptied
+page.typed('B asks their own question');
+page.toAccount();
+check('the next person\'s question is a new visit, counted as started',
+    JSON.stringify(swapEvents().slice(2)) === JSON.stringify(['page_view@swap-0002', 'first_answer@swap-0002', 'step_view:account@swap-0002']), swapEvents());
+page.accountIs('user-b');
+page.sent();
+check('and B\'s send never lands on A\'s visit', !swapEvents().includes('submit_success@swap-0001') && swapEvents().at(-1) === 'submit_success@swap-0002', swapEvents());
+const adopted = createInquiryFunnel(() => 'es', () => '', (p) => swap.push(p), swapIds);
+const before = swap.length;
+adopted.accountIs('user-a');
+adopted.adopt('visit-kept-by-a');
+adopted.accountIs(null); // A signs out after their kept draft came back
+check('a kept draft taken over, then sign out: the old visit is let go', adopted.visit !== 'visit-kept-by-a');
+adopted.typed('someone else');
+check('and the next question opens and starts its own visit',
+    JSON.stringify(swapEvents().slice(before)) === JSON.stringify([`page_view@${adopted.visit}`, `first_answer@${adopted.visit}`]), swapEvents().slice(before));
+const other = createInquiryFunnel(() => 'es', () => '', (p) => swap.push(p), swapIds);
+other.accountIs('user-a');
+other.typed('A types');
+const v = other.visit;
+other.accountIs('user-b'); // a different account signs in directly
+check('a different account signing in also starts a new visit', other.visit !== v);
+
 console.log('\nthe visit id kept with the draft');
 saveDraft('provider-b', { message: 'kept', visit: '../../etc' }, 'user-ben');
 check('a malformed visit id in storage is dropped on read', loadDraft('provider-b', 'user-ben')?.visit === undefined && loadDraft('provider-b', 'user-ben')?.message === 'kept');

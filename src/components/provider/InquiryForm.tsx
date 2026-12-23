@@ -208,6 +208,9 @@ export function InquiryForm({ provider, onSent, doctors = [], clinics = [] }: {
     const [seenUser, setSeenUser] = useState<string | null>(null);
     if (userId !== seenUser) {
         setSeenUser(userId);
+        // Before a kept draft is adopted below: a changed account ends the
+        // previous account's visit (the same rule as the branch just below).
+        if (counting) funnel.accountIs(userId);
         if (seenUser) {
             // Signed out, or a different account signed in on this page: what is
             // in the box was the previous account's, so it does not carry over.

@@ -26,8 +26,9 @@
  * One visit is one question. The visit id lives in memory, and in the draft
  * when one is kept (src/lib/inquiryDraft.ts), so a patient who leaves to create
  * an account and comes back through the confirmation e-mail, maybe in a new
- * tab, is still one visit that ends in "sent". After a question is sent, the
- * next one gets a new visit.
+ * tab, is still one visit that ends in "sent". After a question is sent, or
+ * when the account on the page changes (the box is emptied then), the next
+ * question gets a new visit.
  *
  * Fire and forget: nothing here can throw into the form, block it or slow it.
  */
@@ -100,6 +101,16 @@ export function createInquiryFunnel(
     let opened = false;
     let started = false;
     let account = false;
+    // The account the page was last known to be for: undefined until one is
+    // seen, null when signed out.
+    let who: string | null | undefined;
+    /** A new visit: the next question is opened and started on its own. */
+    const reset = () => {
+        visit = newId();
+        opened = false;
+        started = false;
+        account = false;
+    };
     const emit = (event: FunnelEvent, step?: { n: number; id: string }) => {
         try {
             send(funnelPayload(event, visit, lang(), search(), step));
@@ -129,6 +140,18 @@ export function createInquiryFunnel(
             started = true;
             account = false;
         },
+        /**
+         * The account on the page, each time it may have changed. When a known
+         * account signs out or another one signs in, InquiryForm empties the
+         * box: the question in it was that account's, so its visit ends there
+         * (started and never sent, if it was started) and the next question is
+         * a new visit, opened when its first word is typed, as after sent().
+         * Signing in from signed out keeps the visit, as the box keeps its text.
+         */
+        accountIs(id: string | null) {
+            if (who && id !== who) reset();
+            who = id;
+        },
         /** The box's text changed. The first non-empty text is "started". */
         typed(message: string) {
             if (started || !message.trim()) return;
@@ -146,10 +169,7 @@ export function createInquiryFunnel(
             emit('submit_success');
             // The next question, from "send another", is a new visit; it is
             // opened when its first word is typed.
-            visit = newId();
-            opened = false;
-            started = false;
-            account = false;
+            reset();
         },
         failed() {
             emit('submit_error');
