@@ -77,9 +77,21 @@ Crawlers and agents get the same split from `api/agent.ts`:
 - A "Doctors at this clinic" section.
 - `doctors` / `practises_at` in `/api/v1/providers/{id}`.
 
+## Two people editing one profile
+
+A doctor and the front desk, or two receptionists, can have the Profile tab open at once. Every save is a compare-and-set on `providers.updated_at` (`src/utils/staleSave.ts`, used by `ClinicProfileForm`): the update only applies if the listing still has the version the form was read at. Before this, the second save silently undid the first.
+
+- **Someone saved fields this form edits** (name, contact, website, address, description, languages, services and prices, insurers, hours, social links): nothing is saved, and a notice says so, with the time of their save and the fields both people changed. The typed changes stay in the boxes. "Load the latest and keep my changes" takes their version and puts the person's changes back on top (social links merge one network at a time); they then press Save. "Load the latest, drop my changes" asks first (`confirmDialog`).
+- **Someone changed only things this form does not edit** (the profile picture, the listing kind): the form takes the new version and saves, without asking.
+- **The listing is no longer theirs** (a doctor claimed it): the existing "no longer edit this profile" message.
+- **Photo order:** each photo moves only if it is still where this copy showed it (`.eq('sort', from)`); otherwise the gallery is read again and the notice says someone else changed the photos.
+
+Every dashboard write to a listing sets `updated_at` (the form, the social links, the profile picture, `set_listing_kind`), and so does Admin → Correct a listing (0098). No database change. Not covered: the profile picture itself (last one wins; it is one picture) and the Website tab (`update_my_site`).
+
 ## Tests
 
 ```bash
 bash supabase/tests/clinic-teams/run.sh   # 0020b, 0049, 0078, 0095, 0096 in a throwaway Postgres: roles, links, invites, roster, backfill, who may edit, hospital lists
 npx tsx scripts/agent-selftest.ts         # includes clinic JSON-LD, server and client
+npx tsx scripts/stale-save-selftest.ts    # two people editing one profile: the second save from an old copy is refused, merge rules
 ```

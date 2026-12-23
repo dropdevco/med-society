@@ -15,6 +15,10 @@ import { useToast } from './toastContext';
 import { draftsOf, sameServices, serviceLimit, servicesPatch, tidyServices, type ServiceDraft } from '../../utils/serviceEdits';
 import { insurerLimit, sameInsurers } from '../../utils/insurerNames';
 import { DAYS, dayError, hoursColumn, hoursDraftOf, sameHours, type HoursDraft } from '../../utils/openingHours';
+import { fetchMyProviderRows } from '../../lib/providerRead';
+import { normalizeProvider } from '../../utils/normalizeProvider';
+import { classifyMiss, mergeOnReload, onNewerCopy, type Same } from '../../utils/staleSave';
+import { confirmDialog } from '../form/confirm';
 
 /**
  * The listing, as the clinic can edit it.
@@ -66,6 +70,22 @@ const snapshot = (d: Draft) => JSON.stringify({ ...d, languages: [...d.languages
 const sameLanguages = (a: string[], b: string[]) =>
     a.length === b.length && [...a].sort().every((v, i) => v === [...b].sort()[i]);
 
+/** How two copies of a field are compared when someone else saved meanwhile (src/utils/staleSave.ts). */
+const SAME: Same<Draft> = { languages: sameLanguages, services: sameServices, insurances: sameInsurers, hours: sameHours };
+
+/** The heading each field has in this form, to name the fields both people changed. */
+const FIELD_LABEL: Record<keyof Draft, string> = {
+    name: 'account.fieldName', phone: 'account.fieldPhone', website: 'account.fieldWebsite', email: 'account.fieldEmail',
+    address: 'account.fieldAddress', description: 'account.fieldDescription', languages: 'account.fieldLanguages',
+    socials: 'account.socialTitle', services: 'account.services.title', insurances: 'account.insurance.title', hours: 'account.hours.title',
+};
+
+/** Someone else saved this listing after this copy was read: what it is now. */
+interface Conflict { fresh: Draft; version: string | null; clashes: (keyof Draft)[] }
+
+/** Nothing was changed: the listing was saved by someone else since `base`, or is no longer this user's. */
+type CasMiss = { kind: 'not_yours' } | { kind: 'check_failed' } | { kind: 'adopt' | 'conflict'; fresh: Draft; version: string | null };
+
 export function ClinicProfileForm({ clinic, onSaved, onDirtyChange, canSetKind = true, canEditContact = true }: {
     clinic: Provider;
     onSaved: () => void;
@@ -75,7 +95,7 @@ export function ClinicProfileForm({ clinic, onSaved, onDirtyChange, canSetKind =
     /** Whether this user may change the listing's phone and e-mail (useMyClinic: owners only once 0085 is applied). */
     canEditContact?: boolean;
 }) {
-    const { t } = useTranslation();
+    const { t, i18n } = useTranslation();
     const toast = useToast();
     const [draft, setDraft] = useState<Draft>(() => makeDraft(clinic));
     const [saved, setSaved] = useState<Draft>(draft);
@@ -84,11 +104,30 @@ export function ClinicProfileForm({ clinic, onSaved, onDirtyChange, canSetKind =
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState<string | null>(null);
     const [justSaved, setJustSaved] = useState(false);
+    // The version of the listing this form's `saved` copy was read at. Every save is
+    // refused unless the row still has it (compare-and-set on updated_at).
+    const [base, setBase] = useState<string | null>(clinic.updated_at ?? null);
+    const [conflict, setConflict] = useState<Conflict | null>(null);
+    const [seenVersion, setSeenVersion] = useState<string | null>(clinic.updated_at ?? null);
 
     const servicesChanged = useMemo(() => !sameServices(draft.services, saved.services), [draft.services, saved.services]);
     const insurancesChanged = !sameInsurers(draft.insurances, saved.insurances);
     const hoursChanged = !sameHours(draft.hours, saved.hours);
     const dirty = useMemo(() => snapshot(draft) !== snapshot(saved), [draft, saved]) || servicesChanged || insurancesChanged || hoursChanged;
+
+    // The dashboard read the listing again (after a picture change, a kind change, or
+    // someone else's save). Not editing: show it. Editing, and none of these fields
+    // changed: carry on from the new version. Otherwise the next save offers the choice.
+    const incoming = clinic.updated_at ?? null;
+    if (incoming !== seenVersion) {
+        setSeenVersion(incoming);
+        if (incoming !== base && !busy) {
+            const fresh = makeDraft(clinic);
+            const what = onNewerCopy(dirty, fresh, saved, SAME);
+            if (what === 'reset') { setDraft(fresh); setSaved(fresh); setBase(incoming); }
+            else if (what === 'adopt') setBase(incoming);
+        }
+    }
 
     useEffect(() => { onDirtyChange?.(dirty); }, [dirty, onDirtyChange]);
     useEffect(() => () => onDirtyChange?.(false), [onDirtyChange]);
@@ -176,14 +215,38 @@ export function ClinicProfileForm({ clinic, onSaved, onDirtyChange, canSetKind =
         if (insurancesChanged) patch.insurances = draft.insurances;
         if (hoursChanged) patch.hours = hoursColumn(draft.hours);
 
-        const { data: changed, error: err } = await supabase.from('providers').update(patch).eq('id', clinic.id).select('id');
-        // The database skips a listing you may no longer edit without calling it an error: a doctor
-        // who claimed the profile while a clinic had this form open (0095). Never say "Saved" then.
+        // Only if nobody has saved this listing since this copy was read: otherwise the
+        // database changes no row, and the other person's work stays.
+        const write = (version: string | null) => {
+            const q = supabase!.from('providers').update(patch).eq('id', clinic.id);
+            return (version ? q.eq('updated_at', version) : q.is('updated_at', null)).select('id, updated_at');
+        };
+        let { data: changed, error: err } = await write(base);
         if (!err && !changed?.length) {
-            setBusy(false);
-            setError(t('account.saveNotYours'));
-            toast(t('account.saveFailed'), 'error');
-            return;
+            let miss = await whyNothingChanged();
+            // Saved meanwhile, but nothing this form edits (a new picture): save on the new version, once.
+            if (miss.kind === 'adopt') {
+                setBase(miss.version);
+                ({ data: changed, error: err } = await write(miss.version));
+                if (!err && !changed?.length) {
+                    miss = await whyNothingChanged();
+                    if (miss.kind === 'adopt') miss = { kind: 'check_failed' };
+                }
+            }
+            if (!err && !changed?.length) {
+                setBusy(false);
+                toast(t('account.saveFailed'), 'error');
+                if (miss.kind === 'conflict') {
+                    setConflict({ fresh: miss.fresh, version: miss.version, clashes: clashesOf(miss.fresh) });
+                    setError(null);
+                    window.requestAnimationFrame(() => document.getElementById('acct-conflict')?.scrollIntoView({ behavior: 'smooth', block: 'center' }));
+                } else {
+                    // The database skips a listing you may no longer edit without calling it an error: a doctor
+                    // who claimed the profile while a clinic had this form open (0095). Never say "Saved" then.
+                    setError(t(miss.kind === 'check_failed' ? 'account.stale.checkFailed' : 'account.saveNotYours'));
+                }
+                return;
+            }
         }
         if (err) {
             setBusy(false);
@@ -195,6 +258,9 @@ export function ClinicProfileForm({ clinic, onSaved, onDirtyChange, canSetKind =
             toast(t('account.saveFailed'), 'error');
             return;
         }
+
+        let version = (changed?.[0] as { updated_at?: string | null } | undefined)?.updated_at ?? (patch.updated_at as string);
+        setConflict(null);
 
         // Canonicalise what the owner typed, so the boxes now show what was stored.
         const nextDraft: Draft = {
@@ -217,12 +283,19 @@ export function ClinicProfileForm({ clinic, onSaved, onDirtyChange, canSetKind =
                 else delete merged[n.key];
                 nextDraft.socials[n.key] = res.url ?? '';
             }
-            const { error: sErr } = await supabase
+            // On the version the first request just wrote: anyone saving in between wins, and this says so.
+            const { data: sRows, error: sErr } = await supabase
                 .from('providers')
                 .update({ socials: merged, updated_at: new Date().toISOString() })
-                .eq('id', clinic.id);
+                .eq('id', clinic.id)
+                .eq('updated_at', version)
+                .select('updated_at');
             if (sErr) socialsFailed = sErr.message;
-            else nextSaved = { ...nextDraft };
+            else if (!sRows?.length) socialsFailed = t('account.stale.socialsMoved');
+            else {
+                nextSaved = { ...nextDraft };
+                version = (sRows[0] as { updated_at?: string | null }).updated_at ?? version;
+            }
         } else {
             nextSaved = { ...nextDraft, socials: { ...saved.socials } };
         }
@@ -230,6 +303,7 @@ export function ClinicProfileForm({ clinic, onSaved, onDirtyChange, canSetKind =
         setBusy(false);
         setDraft(nextDraft);
         setSaved(nextSaved);
+        setBase(version);
         setAttempted(false);
         onSaved();
 
@@ -241,6 +315,52 @@ export function ClinicProfileForm({ clinic, onSaved, onDirtyChange, canSetKind =
             toast(t('account.savedToast'));
         }
     };
+
+    /** After a save that changed no row: read the listing again and say why. */
+    async function whyNothingChanged(): Promise<CasMiss> {
+        let rows: Record<string, unknown>[];
+        try { rows = await fetchMyProviderRows([clinic.id]); } catch { return { kind: 'check_failed' }; }
+        const row = rows.find((r) => r.id === clinic.id);
+        if (!row) return { kind: 'not_yours' };
+        const now = normalizeProvider(row);
+        const fresh = makeDraft(now);
+        const kind = classifyMiss(fresh, saved, SAME);
+        return kind === 'not_yours' ? { kind } : { kind, fresh, version: now.updated_at ?? null };
+    }
+
+    const clashesOf = (fresh: Draft) => mergeOnReload(draft, saved, fresh, SAME, ['socials']).clashes;
+
+    /** Load the other person's save and put this person's changes back on top: they still have to press Save. */
+    const keepMine = () => {
+        if (!conflict) return;
+        const { draft: merged } = mergeOnReload(draft, saved, conflict.fresh, SAME, ['socials']);
+        setDraft(merged);
+        setSaved(conflict.fresh);
+        setBase(conflict.version);
+        setConflict(null);
+        setError(null);
+        toast(t('account.stale.loadedKept'));
+        onSaved();
+    };
+
+    /** Load the other person's save and drop what this person typed, after asking. */
+    const takeTheirs = async () => {
+        if (!conflict) return;
+        const ok = await confirmDialog(t('account.stale.dropConfirm'), { confirm: t('account.stale.dropYes'), cancel: t('account.stale.dropNo'), danger: true });
+        if (!ok) return;
+        setDraft(conflict.fresh);
+        setSaved(conflict.fresh);
+        setBase(conflict.version);
+        setConflict(null);
+        setError(null);
+        setTouched(new Set());
+        setAttempted(false);
+        onSaved();
+    };
+
+    const conflictTime = conflict?.version
+        ? new Date(conflict.version).toLocaleTimeString(i18n.language, { hour: 'numeric', minute: '2-digit' })
+        : null;
 
     const discard = () => {
         setDraft(saved);
@@ -390,6 +510,26 @@ export function ClinicProfileForm({ clinic, onSaved, onDirtyChange, canSetKind =
                     showAllErrors={attempted}
                 />
             </section>
+
+            {conflict && (
+                <div id="acct-conflict" className="acct-callout acct-callout--warn" role="alert">
+                    <div>
+                        <p className="acct-callout-title">{t('account.stale.title')}</p>
+                        <p className="acct-muted">
+                            {conflictTime ? t('account.stale.bodyAt', { time: conflictTime }) : t('account.stale.body')}
+                        </p>
+                        {conflict.clashes.length > 0 && (
+                            <p className="acct-muted">
+                                {t('account.stale.clashes', { fields: conflict.clashes.map((k) => t(FIELD_LABEL[k])).join(', ') })}
+                            </p>
+                        )}
+                    </div>
+                    <div className="acct-callout-actions">
+                        <button type="button" className="acct-btn acct-btn--sm" onClick={keepMine}>{t('account.stale.keepMine')}</button>
+                        <button type="button" className="acct-btn acct-btn--ghost acct-btn--sm" onClick={() => void takeTheirs()}>{t('account.stale.takeTheirs')}</button>
+                    </div>
+                </div>
+            )}
 
             {error && <p role="alert" className="acct-msg acct-msg--error acct-msg--block">{error}</p>}
 
