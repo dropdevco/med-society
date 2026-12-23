@@ -158,7 +158,7 @@ export function feedbackProblem(message: string): string {
  * `feedbackWhy` is why feedback is not counted, or null when it is.
  */
 export function notMeasured(visits: boolean, feedbackWhy: string | null): { label: string; why: string }[] {
-    const out = [{ label: 'Questions started', why: 'Nothing records a question until it is sent, so questions abandoned before sending cannot be counted yet.' }];
+    const out = [{ label: 'Questions started', why: 'Not counted here: the queue only holds questions that were sent. Admin → Forms, form "Questions to clinics", counts message boxes opened, started and sent; "Abandoned" there is started and never sent.' }];
     if (!visits) out.push({ label: 'Visits', why: 'The queue does not carry the went / no-show marks yet (is migration 0080 applied?). An appointment date is the closest number.' });
     if (feedbackWhy !== null) out.push({ label: 'Feedback returned', why: feedbackWhy });
     return out;

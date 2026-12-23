@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import type { Provider } from '../../types/provider';
 import { sendInquiry } from '../../lib/inquiries';
 import { createDraftAutosave, loadDraft, saveDraft } from '../../lib/inquiryDraft';
+import { createInquiryFunnel } from '../../lib/inquiryFunnel';
 import { useSession } from '../../hooks/useSession';
 import { emailUnconfirmed } from '../../lib/auth';
 import { track } from '../../lib/posthog';
@@ -195,7 +196,11 @@ export function InquiryForm({ provider, onSent, doctors = [], clinics = [] }: {
     // lib/inquiryDraft.ts), so it is looked for once the session says which
     // account that is, not when the page opens.
     const userId = user?.id ?? null;
-    const [autosave] = useState(() => createDraftAutosave(provider.id, ''));
+    // Started vs sent, counted without the message (lib/inquiryFunnel.ts).
+    // Messaging has its own rules for analytics, so only the plain form counts.
+    const counting = !messaging;
+    const [funnel] = useState(() => createInquiryFunnel(() => i18n.language, () => window.location.search));
+    const [autosave] = useState(() => createDraftAutosave(provider.id, '', 500, () => (counting ? funnel.visit : undefined)));
     const [message, setMessage] = useState('');
     // Only a draft kept across the account round trip says "welcome back";
     // one kept by the autosave below just comes back in the box.
@@ -216,8 +221,17 @@ export function InquiryForm({ provider, onSent, doctors = [], clinics = [] }: {
             setMessage(draft.message);
             autosave.restored(draft.message);
             setRestored(draft.fromAuth === true);
+            // The same question, back from the account page: the same visit.
+            if (counting) funnel.adopt(draft.visit);
         }
     }
+
+    useEffect(() => {
+        if (counting && !checkingSession) funnel.shown();
+    }, [counting, checkingSession, funnel]);
+    useEffect(() => {
+        if (counting) funnel.typed(message);
+    }, [counting, funnel, message]);
 
     // null = untouched, so the account's own details fill in until the patient
     // types something else (derived, not copied into state by an effect).
@@ -313,7 +327,8 @@ export function InquiryForm({ provider, onSent, doctors = [], clinics = [] }: {
             textRef.current?.focus();
             return;
         }
-        saveDraft(provider.id, { message, fromAuth: true }, null);
+        saveDraft(provider.id, { message, fromAuth: true, ...(counting ? { visit: funnel.visit } : {}) }, null);
+        if (counting) funnel.toAccount();
         // Local demo: "signing in" is picking an invented person in the demo bar.
         if (MESSAGING_DEMO) return openDemoPicker();
         if (!messaging) track('inquiry_login_prompt', { provider_id: provider.id, mode });
@@ -380,10 +395,12 @@ export function InquiryForm({ provider, onSent, doctors = [], clinics = [] }: {
         if (result.ok) {
             track('inquiry_sent', providerProps(provider, { message_length: message.trim().length }));
             autosave.clear(user.id);
+            funnel.sent();
             setStatus('sent');
             onSent?.();
         } else {
             track('inquiry_failed', { provider_id: provider.id, reason: result.error });
+            funnel.failed();
             setErrorKind(
                 result.error === 'network' ? 'network' : result.error === 'too_many' ? 'too_many' : result.error === 'auth' ? refused : 'server',
             );
