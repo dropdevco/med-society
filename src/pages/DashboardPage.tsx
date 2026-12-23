@@ -5,6 +5,8 @@ import type { Provider } from '../types/provider';
 import { useSession } from '../hooks/useSession';
 import { RECORDS_ON } from '../utils/trips';
 import { useMyClinic, type PendingClinicLink } from '../hooks/useMyClinic';
+import { claimsToList } from '../lib/claimsList';
+import { MyClaims } from '../components/account/MyClaims';
 import { hasPasskey, registerPasskey, signOut, supportsPasskeys } from '../lib/auth';
 import type { PlanKey } from '../lib/billing';
 import { supabase } from '../lib/supabase';
@@ -160,9 +162,11 @@ export function DashboardPage() {
     // Claimed but not yet approved, or nothing at all. Both are "there is
     // nothing to manage here yet", and both need to say what happens next.
     if (owned.length === 0) {
-        // The claim that most needs this person's attention decides the screen.
+        // The claim that most needs this person's attention decides the screen; with more
+        // than one, every one is listed with its status underneath.
+        const listed = claimsToList(claims, []);
         const ORDER = ['needs_info', 'incomplete', 'pending', 'rejected'] as const;
-        const claim = ORDER.map((s) => claims.find((c) => c.status === s)).find(Boolean);
+        const claim = ORDER.map((s) => listed.find((c) => c.status === s)).find(Boolean);
         const copy = {
             needs_info: ['account.needsInfoTitle', 'account.needsInfoBody'],
             incomplete: ['account.incompleteTitle', 'account.incompleteBody'],
@@ -180,6 +184,7 @@ export function DashboardPage() {
                         {t('account.openClaim')}
                     </Link>
                 )}
+                {listed.length > 1 && <MyClaims claims={listed} heading="title" />}
                 <Link
                     to="/"
                     className="press"
@@ -277,6 +282,9 @@ export function DashboardPage() {
             {myPending.map((l) => (
                 <ClinicLinkRequest key={l.clinic_id} link={l} isOwner={access[clinic.id] === 'owner'} onDone={reload} />
             ))}
+
+            {/* Claims on other listings, still in review or answered: running one listing must not hide them. */}
+            <MyClaims claims={claimsToList(claims, owned.map((p) => p.id))} heading="other" />
 
             <div
                 role="tablist"
