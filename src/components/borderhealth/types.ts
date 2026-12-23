@@ -57,6 +57,6 @@ export interface BhMatch {
     /** Listing already has an owner — a claim goes to review. */
     owned: boolean;
     score: number;
-    /** Subset of: phone | email | name | city */
+    /** Subset of: name | city. Phone and email were dropped in 0100: they told visitors whose contact was whose. */
     reasons: string[];
 }
