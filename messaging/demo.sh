@@ -69,7 +69,7 @@ cleanup() {
 trap cleanup EXIT INT TERM
 
 (cd messaging/api && MESSAGING_DEMO=1 MESSAGING_PORT="$API_PORT" exec npx tsx watch src/server.ts) &
-# --host localhost: the demo stays on this computer (the site's own config opens it to the network).
+# --host localhost: the demo stays on this computer, whatever the site's own config says.
 VITE_MESSAGING=on VITE_MESSAGING_DEMO=on npx vite --host localhost --port "$WEB_PORT" --strictPort --clearScreen false &
 
 ready=false

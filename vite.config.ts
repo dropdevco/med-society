@@ -110,8 +110,8 @@ function placePhotoDevMiddleware(mode: string): Plugin {
 
 // https://vite.dev/config/
 // Messaging's local API (the demo's invented people, or development's own database) answers only
-// on this computer: with messaging on, the dev server listens only here and proxies to it; with
-// it off, there is no proxy, so the site on the network never passes requests to that API.
+// on this computer: with messaging on, the dev server proxies to it; with it off, there is no
+// proxy, so a dev server opened to the network never passes requests to that API.
 const messagingOn = (mode: string) => loadEnv(mode, process.cwd(), 'VITE_').VITE_MESSAGING === 'on'
 
 // The messaging demo (invented people, sign-in without Supabase) and development mode run only
@@ -143,7 +143,10 @@ export default defineConfig(({ mode, command }) => (refuseLocalMessagingModes(co
         },
     },
     server: {
-        host: messagingOn(mode) ? 'localhost' : true,
+        // Only this computer. A dev server can read the project's files, .env.local included, and
+        // Vite before 8.1.7 let anyone who could reach it run code (GHSA-p4f5-76q4-ffq7). To open
+        // the site on a phone, on a network you trust: npm run dev -- --host
+        host: 'localhost',
         port: 5174,
         // Patient–clinic messaging (messaging/api) runs as its own server; development only.
         // changeOrigin off: the API sees the address the browser used, and in the demo and

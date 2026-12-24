@@ -65,11 +65,12 @@ MedSociety (medsociety.one): a bilingual (EN/ES) directory and lead marketplace 
 ## Commands
 
 ```bash
-npm run dev                  # Vite on port 5174
+npm run dev                  # Vite on port 5174, on this computer only; `npm run dev -- --host` opens it to the network (to try it on a phone, trusted Wi-Fi only)
 npm run build                # tsc -b && vite build
 npm run lint                 # has known errors, see HANDOFF.md section 10
 npx tsx scripts/lint-ratchet.ts      # fails if any file gains a lint error vs scripts/lint-baseline.json; `--write` lowers the baseline after a fix or a pure rename
 npx tsx scripts/run-selftests.ts   # every self-test in one go; CI runs this plus `npx tsc -b` on every pull request, and every `supabase/tests/<dir>/run.sh` as its own check (.github/workflows/db-tests.yml; a new folder is picked up on its own)
+npx tsx scripts/dev-server-selftest.ts # the dev server stays on this computer, and Vite is not a version with the known remote hole
 npx tsx scripts/deps-selftest.ts   # every imported package is declared in its package.json
 npx tsx scripts/health-selftest.ts # health check and outage alerts: one e-mail per outage, one when back, no network
 npm run sources:selftest     # source pipeline checks, no network
