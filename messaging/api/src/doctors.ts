@@ -4,6 +4,7 @@
 // Only public columns are read (the link and the listing's name), never contact details.
 import { DEMO_LISTINGS } from './demo.js';
 import { unavailable } from './errors.js';
+import { askSupabase, deadline } from './supabase.js';
 
 export interface ClinicDoctor {
     doctorId: string;
@@ -35,28 +36,22 @@ export function supabaseDoctors(opts: { url: string; anonKey: string; fetch?: ty
     const ttlMs = opts.ttlMs ?? 60_000;
     const cache = new Map<string, { doctors: ClinicDoctor[]; expires: number }>();
 
-    async function get(path: string): Promise<Record<string, unknown>[]> {
-        let res: Response;
-        try {
-            res = await doFetch(`${opts.url}${path}`, {
-                headers: { apikey: opts.anonKey, Authorization: `Bearer ${opts.anonKey}`, Accept: 'application/json' },
-                signal: AbortSignal.timeout(5_000),
-            });
-        } catch {
-            throw unavailable('Supabase');
-        }
-        const rows = res.ok ? await res.json().catch(() => null) : null;
-        if (!Array.isArray(rows)) throw unavailable('Supabase');
-        return rows as Record<string, unknown>[];
+    async function get(path: string, until: number): Promise<Record<string, unknown>[]> {
+        const { status, body } = await askSupabase(`${opts.url}${path}`, {
+            fetch: doFetch, until, headers: { apikey: opts.anonKey, Authorization: `Bearer ${opts.anonKey}`, Accept: 'application/json' },
+        });
+        if (!Array.isArray(body)) throw unavailable('Supabase', `${path.split('?')[0]}: answered ${status}`);
+        return body as Record<string, unknown>[];
     }
 
     return {
         async list(clinicId) {
             const hit = cache.get(clinicId);
             if (hit && hit.expires > Date.now()) return hit.doctors;
-            const links = await get(`/rest/v1/clinic_practitioners?select=practitioner_id&clinic_id=eq.${clinicId}&status=eq.active&order=sort`);
+            const until = deadline();
+            const links = await get(`/rest/v1/clinic_practitioners?select=practitioner_id&clinic_id=eq.${clinicId}&status=eq.active&order=sort`, until);
             const ids = links.map((l) => l.practitioner_id).filter((v): v is string => typeof v === 'string');
-            const names = ids.length ? await get(`/rest/v1/providers?select=id,name&id=in.(${ids.join(',')})`) : [];
+            const names = ids.length ? await get(`/rest/v1/providers?select=id,name&id=in.(${ids.join(',')})`, until) : [];
             const nameOf = new Map(names.map((p) => [p.id as string, typeof p.name === 'string' ? p.name : null]));
             const doctors = ids.map((doctorId) => ({ doctorId, name: nameOf.get(doctorId) ?? null }));
             cache.set(clinicId, { doctors, expires: Date.now() + ttlMs });

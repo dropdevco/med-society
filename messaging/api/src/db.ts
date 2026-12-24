@@ -59,6 +59,12 @@ export function isDatabaseDown(err: unknown): boolean {
     return err instanceof Error && /timeout exceeded when trying to connect|Connection terminated/i.test(err.message);
 }
 
+/** The 503 for a database that can't be reached, with the reason for the log: its code, or that it took too long. */
+export const databaseUnavailable = (err: unknown) => {
+    const code = (err as { code?: unknown })?.code;
+    return unavailable('The messaging database', typeof code === 'string' ? code : 'no connection in time, or it was dropped');
+};
+
 /** A row-level security or permission refusal from Postgres. */
 export const isRefusal = (err: unknown) => (err as { code?: unknown })?.code === '42501';
 
@@ -74,7 +80,7 @@ export async function withContext<T>(db: Db, ctx: RequestContext, work: (tx: Tx)
     try {
         tx = await db.connect();
     } catch (err) {
-        throw isDatabaseDown(err) ? unavailable('database') : err;
+        throw isDatabaseDown(err) ? databaseUnavailable(err) : err;
     }
     try {
         await tx.query('begin');
@@ -90,7 +96,7 @@ export async function withContext<T>(db: Db, ctx: RequestContext, work: (tx: Tx)
         return result;
     } catch (err) {
         await tx.query('rollback').catch(() => undefined);
-        throw isDatabaseDown(err) ? unavailable('database') : err;
+        throw isDatabaseDown(err) ? databaseUnavailable(err) : err;
     } finally {
         tx.release();
     }

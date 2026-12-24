@@ -15,7 +15,8 @@ export class HttpError extends Error {
 
 export const unauthorized = () => new HttpError(401, 'unauthorized');
 export const notFound = () => new HttpError(404, 'not_found');
-export const unavailable = (what: string) => new HttpError(503, 'unavailable', `${what} is unreachable`);
+/** `why` is for the log only (which service, how it failed): it is never sent, and holds no id or token. */
+export const unavailable = (what: string, why?: string) => new HttpError(503, 'unavailable', `${what} is unreachable${why ? ` (${why})` : ''}`);
 /** A field in the request is missing or wrong. `field` names it. */
 export const invalid = (field: string) => new HttpError(400, 'invalid_request', `invalid ${field}`, { field });
 export const forbidden = (code: string) => new HttpError(403, code);

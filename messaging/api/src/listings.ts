@@ -6,6 +6,7 @@
 // has nowhere else to go, and kept for 10 minutes. Hotels (kind 'stay') take no messages.
 import { DEMO_LISTINGS, DEMO_LISTING_CONTACTS } from './demo.js';
 import { unavailable } from './errors.js';
+import { askSupabase, deadline } from './supabase.js';
 
 export type ListingCheck = 'ok' | 'missing' | 'not_messageable';
 
@@ -65,18 +66,11 @@ export function supabaseListings(opts: { url: string; anonKey: string; fetch?: t
         async check(id) {
             const hit = cache.get(id);
             if (hit && hit.expires > Date.now()) return hit.result;
-            let res: Response;
-            try {
-                res = await doFetch(`${opts.url}/rest/v1/providers?select=id,kind&id=eq.${id}`, {
-                    headers: { apikey: opts.anonKey, Authorization: `Bearer ${opts.anonKey}`, Accept: 'application/json' },
-                    signal: AbortSignal.timeout(5_000),
-                });
-            } catch {
-                throw unavailable('Supabase');
-            }
-            if (!res.ok) throw unavailable('Supabase');
-            const rows = (await res.json().catch(() => null)) as { kind?: unknown }[] | null;
-            if (!Array.isArray(rows)) throw unavailable('Supabase');
+            const { status, body } = await askSupabase(`${opts.url}/rest/v1/providers?select=id,kind&id=eq.${id}`, {
+                fetch: doFetch, until: deadline(), headers: { apikey: opts.anonKey, Authorization: `Bearer ${opts.anonKey}`, Accept: 'application/json' },
+            });
+            if (!Array.isArray(body)) throw unavailable('Supabase', `/rest/v1/providers: answered ${status}`);
+            const rows = body as { kind?: unknown }[];
             const result: ListingCheck = rows.length === 0 ? 'missing' : rows[0]?.kind === 'stay' ? 'not_messageable' : 'ok';
             cache.set(id, { result, expires: Date.now() + ttlMs });
             if (cache.size > 20_000) cache.clear();

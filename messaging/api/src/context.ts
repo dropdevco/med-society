@@ -22,6 +22,7 @@
 import { createHash } from 'node:crypto';
 import { DEMO_PEOPLE } from './demo.js';
 import { unauthorized, unavailable } from './errors.js';
+import { askSupabase, deadline } from './supabase.js';
 
 export interface RequestContext {
     userId: string;
@@ -70,7 +71,9 @@ export interface SupabaseResolverOptions {
     fetch?: typeof fetch;
     now?: () => number;
     ttlMs?: number;
+    /** One try's limit, and the whole sign-in's (supabase.ts has the defaults). */
     timeoutMs?: number;
+    questionMs?: number;
     maxEntries?: number;
 }
 
@@ -88,28 +91,21 @@ export function supabaseResolver(opts: SupabaseResolverOptions): ContextResolver
     const doFetch = opts.fetch ?? globalThis.fetch;
     const now = opts.now ?? Date.now;
     const ttlMs = opts.ttlMs ?? 60_000;
-    const timeoutMs = opts.timeoutMs ?? 5_000;
     const maxEntries = opts.maxEntries ?? 5_000;
     const cache = new Map<string, { ctx: RequestContext; expires: number }>();
     const inflight = new Map<string, Promise<RequestContext>>();
 
-    async function get(path: string, token: string): Promise<unknown> {
-        let res: Response;
-        try {
-            res = await doFetch(`${opts.url}${path}`, {
-                headers: { apikey: opts.anonKey, Authorization: `Bearer ${token}`, Accept: 'application/json' },
-                signal: AbortSignal.timeout(timeoutMs),
-            });
-        } catch {
-            throw unavailable('Supabase');
-        }
-        if (res.status === 401 || res.status === 403) throw unauthorized();
-        if (!res.ok) throw unavailable('Supabase');
-        try {
-            return await res.json();
-        } catch {
-            throw unavailable('Supabase');
-        }
+    type Get = (path: string) => Promise<unknown>;
+    /** Reads as this person; all of one sign-in's reads share one time limit. */
+    function reader(token: string): Get {
+        const until = deadline(opts.questionMs);
+        const headers = { apikey: opts.anonKey, Authorization: `Bearer ${token}`, Accept: 'application/json' };
+        return async (path) => {
+            const { status, body } = await askSupabase(`${opts.url}${path}`, { fetch: doFetch, headers, until, tryMs: opts.timeoutMs });
+            if (status === 401 || status === 403) throw unauthorized();
+            if (status >= 300) throw unavailable('Supabase', `${path.split('?')[0]}: answered ${status}`);
+            return body;
+        };
     }
 
     const rows = (v: unknown): Record<string, unknown>[] =>
@@ -127,15 +123,15 @@ export function supabaseResolver(opts: SupabaseResolverOptions): ContextResolver
      * The listings' status and kind are read with the person's own token: a pending clinic of
      * theirs is visible to them as pending, and one they can't see counts as not live.
      */
-    async function managedDoctorListings(links: Record<string, unknown>[], token: string): Promise<string[]> {
+    async function managedDoctorListings(links: Record<string, unknown>[], get: Get): Promise<string[]> {
         const pairs = links.filter((r) => isUuid(r.clinic_id) && isUuid(r.practitioner_id))
             .map((r) => ({ clinic: r.clinic_id as string, doctor: r.practitioner_id as string }));
         if (pairs.length === 0) return [];
         const doctors = new Set(pairs.map((p) => p.doctor));
         const ids = new Set([...doctors, ...pairs.map((p) => p.clinic)]);
         const [listings, ownDoctors] = await Promise.all([
-            get(`/rest/v1/providers?select=id,kind,status&id=in.${list(ids)}`, token),
-            get(`/rest/v1/clinic_practitioners?select=clinic_id&clinic_id=in.${list(doctors)}&status=eq.active`, token),
+            get(`/rest/v1/providers?select=id,kind,status&id=in.${list(ids)}`),
+            get(`/rest/v1/clinic_practitioners?select=clinic_id&clinic_id=in.${list(doctors)}&status=eq.active`),
         ]);
         const byId = new Map(rows(listings).filter((r) => isUuid(r.id)).map((r) => [r.id as string, r]));
         const hasDoctors = new Set(rows(ownDoctors).map((r) => r.clinic_id).filter(isUuid));
@@ -149,7 +145,8 @@ export function supabaseResolver(opts: SupabaseResolverOptions): ContextResolver
     }
 
     async function lookUp(token: string): Promise<RequestContext> {
-        const user = (await get('/auth/v1/user', token)) as {
+        const get = reader(token);
+        const user = (await get('/auth/v1/user')) as {
             id?: unknown; email?: unknown; email_confirmed_at?: unknown; is_anonymous?: unknown; user_metadata?: Record<string, unknown>;
         } | null;
         if (!isUuid(user?.id)) throw unauthorized();
@@ -170,7 +167,7 @@ export function supabaseResolver(opts: SupabaseResolverOptions): ContextResolver
         // should that rule ever let people see other rows (a clinic's team seeing each other),
         // nobody picks up another person's listings, and with them their patients.
         const userId = user!.id as string;
-        const owners = rows(await get(`/rest/v1/provider_owners?select=provider_id,role&user_id=eq.${userId}`, token))
+        const owners = rows(await get(`/rest/v1/provider_owners?select=provider_id,role&user_id=eq.${userId}`))
             .filter((r) => isUuid(r.provider_id));
         const providerIds = new Set(owners.map((r) => r.provider_id as string));
         const owned = owners.filter((r) => r.role === 'owner').map((r) => r.provider_id as string);
@@ -179,15 +176,15 @@ export function supabaseResolver(opts: SupabaseResolverOptions): ContextResolver
         if (providerIds.size > 0) {
             const [kinds, managed, links, asClinic] = await Promise.all([
                 owned.length
-                    ? get(`/rest/v1/providers?select=id,kind,status&id=in.${list(owned)}`, token)
+                    ? get(`/rest/v1/providers?select=id,kind,status&id=in.${list(owned)}`)
                     : Promise.resolve([]),
-                get(`/rest/v1/clinic_practitioners?select=clinic_id,practitioner_id&clinic_id=in.${list(providerIds)}&status=eq.active&managed=eq.true`, token),
+                get(`/rest/v1/clinic_practitioners?select=clinic_id,practitioner_id&clinic_id=in.${list(providerIds)}&status=eq.active&managed=eq.true`),
                 owned.length
-                    ? get(`/rest/v1/clinic_practitioners?select=clinic_id,practitioner_id&practitioner_id=in.${list(owned)}&status=eq.active`, token)
+                    ? get(`/rest/v1/clinic_practitioners?select=clinic_id,practitioner_id&practitioner_id=in.${list(owned)}&status=eq.active`)
                     : Promise.resolve([]),
                 // Which of their own listings have doctors: those are clinics.
                 owned.length
-                    ? get(`/rest/v1/clinic_practitioners?select=clinic_id&clinic_id=in.${list(owned)}&status=eq.active`, token)
+                    ? get(`/rest/v1/clinic_practitioners?select=clinic_id&clinic_id=in.${list(owned)}&status=eq.active`)
                     : Promise.resolve([]),
             ]);
             const clinics = new Set(rows(asClinic).map((r) => r.clinic_id).filter(isUuid));
@@ -201,9 +198,9 @@ export function supabaseResolver(opts: SupabaseResolverOptions): ContextResolver
             const clinicLinks = rows(links).filter((r) => isUuid(r.clinic_id) && isUuid(r.practitioner_id)
                 && doctorListings.has(r.practitioner_id as string) && live.has(r.practitioner_id as string));
             const [managedIds, liveClinics] = await Promise.all([
-                managedDoctorListings(rows(managed), token),
+                managedDoctorListings(rows(managed), get),
                 clinicLinks.length
-                    ? get(`/rest/v1/providers?select=id,status&id=in.${list(new Set(clinicLinks.map((r) => r.clinic_id as string)))}`, token)
+                    ? get(`/rest/v1/providers?select=id,status&id=in.${list(new Set(clinicLinks.map((r) => r.clinic_id as string)))}`)
                         .then((v) => new Set(rows(v).filter((r) => isUuid(r.id) && r.status === 'live').map((r) => r.id as string)))
                     : Promise.resolve(new Set<string>()),
             ]);

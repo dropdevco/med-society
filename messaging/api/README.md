@@ -1531,7 +1531,7 @@ Every error is a JSON body with `error`, holding a short code. A few add one mor
 | 500 | `internal` | Something unexpected failed | Report it with the request ID |
 | 500 | `context_mismatch` | The database saw a different person than the API signed in | Should never happen; report it with the request ID |
 | 500 | `thread_not_created`, `summary_not_created`, `connect_failed` | The database gave back nothing where it should have (opening a conversation, a summary, adding a doctor) | Should never happen; report it with the request ID |
-| 503 | `unavailable` | Supabase or the messaging database could not be reached (Supabase within 5 seconds) | Try again shortly; the API never answers without checking |
+| 503 | `unavailable` | Supabase or the messaging database could not be reached (Supabase is asked twice, 5 seconds each, and at most 12 seconds per sign-in; the log line `unavailable:` says which one, and how it failed) | Try again shortly; the API never answers without checking |
 
 **Example: no sign-in.** `-i` prints the status and headers above the body (standard headers such as date and content-length are left out here).
 

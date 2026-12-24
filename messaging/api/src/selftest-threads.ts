@@ -456,6 +456,16 @@ export async function threadChecks(db: Db, check: Check): Promise<void> {
         const me = await fetch(`${downBase}/v1/threads`, { headers: { authorization: `Bearer demo:${P.ana}` } });
         assert.equal(me.status, 503);
     });
+    await check('outage: the log says which service failed, the answer does not', async () => {
+        const lines: string[] = [];
+        const log = console.error;
+        console.error = (...a: unknown[]) => { lines.push(a.join(' ')); };
+        let body = '';
+        try { body = await (await fetch(`${downBase}/v1/threads`, { headers: { authorization: `Bearer demo:${P.ana}` } })).text(); } finally { console.error = log; }
+        assert.ok(lines.some((l) => /unavailable: The messaging database is unreachable \(ECONNREFUSED\)/.test(l)), lines.join('|') || 'nothing logged');
+        assert.ok(!lines.join().includes(P.ana), 'the log names the person');
+        assert.equal(body, '{"error":"unavailable"}');
+    });
     down.close();
     await downDb.end();
 }

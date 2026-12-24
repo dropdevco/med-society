@@ -40,10 +40,10 @@ import { existsSync, readFileSync } from 'node:fs';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { loadConfig, loadLocalEnv } from './config.js';
 import { demoResolver, isUuid, parseDevRoles, supabaseResolver, withDevRoles, type ContextResolver, type DevRoles, type RequestContext } from './context.js';
-import { createDb, doctorClinics, isDatabaseDown, withContext, type Db } from './db.js';
+import { createDb, databaseUnavailable, doctorClinics, isDatabaseDown, withContext, type Db } from './db.js';
 import { DEMO_LISTINGS, DEMO_PEOPLE } from './demo.js';
 import { audit } from './audit.js';
-import { HttpError, invalid, notFound, unavailable } from './errors.js';
+import { HttpError, invalid, notFound } from './errors.js';
 import { choiceParam, intParam, nameField, optionalUuidField, readJson, textField, timeParam, uuidField, uuidParam } from './http.js';
 import { rateLimiter, type RateLimiter } from './limits.js';
 import { demoListings, supabaseListings, type ListingDirectory } from './listings.js';
@@ -206,7 +206,7 @@ const routes: [method: string, pattern: RegExp, handler: Handler][] = [
             try {
                 await app.db.query('select 1');
             } catch (err) {
-                throw isDatabaseDown(err) ? unavailable('database') : err;
+                throw isDatabaseDown(err) ? databaseUnavailable(err) : err;
             }
             healthyUntil.set(app.db, Date.now() + 2_000);
         }
@@ -660,6 +660,8 @@ export function createApp(app: App) {
                 if ((err.status === 403 || err.status === 404) && routes.some(([method, pattern]) => method === req.method && pattern.test(path))) {
                     await recordRefusal(full, req, path, err.status, requestId);
                 }
+                // Which service was slow or down, and for how long: the answer itself never says.
+                if (err.status === 503) console.error(`[messaging] ${requestId} unavailable: ${err.message}`);
                 status = send(res, err.status, { error: err.code, ...err.extra }, err.headers);
             } else {
                 console.error(`[messaging] ${requestId} failed:`, err instanceof Error ? err.message : 'unknown error');
