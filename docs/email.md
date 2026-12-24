@@ -32,6 +32,7 @@ A change in Vercel only reaches new deployments: redeploy after changing one.
 | Profile reports (monthly, weekly for Featured) | Doctor | `api/stats.ts` | Cron: 1st of the month and Mondays |
 | Forum: team prompt, daily digest | Doctors | `api/forum-notify.ts` | Prompt: when posted; digest: daily cron 15:00 UTC |
 | Forum: a doctor answered | Patient | `api/forum-notify.ts` | When the doctor answers |
+| Site, database, e-mail path or our functions failing; recovered | Team | `api/health.ts?job=watch` | Cron every 5 minutes; one e-mail per outage and one when it is back ([health-alerts.md](health-alerts.md)) |
 | Confirmed bug report | Team | `api/feedback.ts` | A report that passes the evidence checks |
 | Plan started, cancelled, lapsed, payment not matched, sync failing | Team | `api/billing.ts` | Webhooks and the billing cron |
 | Booking confirmation | Traveller | `api/booking-record.ts` | Only with `BOOKING_EMAIL=on` (sandbox bookings today) |

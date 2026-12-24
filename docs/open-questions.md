@@ -8,7 +8,7 @@ When work raises a new question that isn't answered right away, it's added here 
 
 This repository is public: no keys, personal data or security details here.
 
-Last updated 22 December 2026.
+Last updated 23 December 2026.
 
 ## Patient reviews
 
@@ -307,6 +307,23 @@ The teammate who asked for this is not an admin, so the connector refuses them. 
 
 ### A2 · Is the team on a shared Claude plan?
 A Claude Team or Enterprise plan gives every member the same connector credential, so every member would add doctors as one admin. If the team is on one, each admin needs a personal Claude account for this, or the connector needs its own sign-in instead of a key. *Since 5 Dec.*
+
+**Answer:** 
+
+## Keeping it running
+
+### K1 · Outside uptime service
+The new health check (`api/health.ts`, [health-alerts.md](health-alerts.md)) runs on Vercel, so it cannot tell anyone when Vercel itself is down. A free outside service (UptimeRobot or Better Stack) calling `/api/health` every few minutes would. Which one, and whose account? Nothing is created until Carlos says so. *Noted 23 Dec.*
+
+**Answer:** 
+
+### K2 · Log drain for our functions' errors
+Counting our functions' failed requests needs a Vercel log drain to `/api/health?job=drain` and a `HEALTH_DRAIN_SECRET` in Vercel. Drains are billed by data volume. Set it up? *Noted 23 Dec.*
+
+**Answer:** 
+
+### K3 · Cause of the 18 December database outage
+The logs show a steady load of server-side profile reads from about 02:00 UTC and the database starving from 16:45 to 20:37 UTC, then a restart. What the platform did at 20:37 (a restart, a resize) is not in our logs. Ask Supabase support, and should the database be bigger before the pilot? *Noted 23 Dec.*
 
 **Answer:** 
 

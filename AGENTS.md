@@ -35,6 +35,7 @@ MedSociety (medsociety.one): a bilingual (EN/ES) directory and lead marketplace 
 | `docs/licence-checks.md` | The Verified badge: how a licence is checked, when the badge shows, going live |
 | `docs/hotels.md` | Hotels near the clinics: the Google Places finder, curation, where they show |
 | `docs/patient-reviews.md` | Patient reviews (`VITE_REVIEWS`, off by default): rules, screens, e-mails, turning it on |
+| `docs/health-alerts.md` | The health check and outage alerts: what is checked, one e-mail per outage and one when it is back, the outside uptime service and log drain still to set up |
 | `docs/email.md` | Every e-mail the site sends: GHL only, one team address, who triggers what, rate limit, how to check |
 | `docs/open-questions.md` | Decisions and checks waiting on someone. Add to it whenever work raises a question that is not answered right away |
 | `docs/wallet-passes.md` | What it takes to add a reservation to Apple, Google or Samsung Wallet (researched, not built) |
@@ -69,6 +70,7 @@ npm run lint                 # has known errors, see HANDOFF.md section 10
 npx tsx scripts/lint-ratchet.ts      # fails if any file gains a lint error vs scripts/lint-baseline.json; `--write` lowers the baseline after a fix or a pure rename
 npx tsx scripts/run-selftests.ts   # every self-test in one go; CI runs this plus `npx tsc -b` on every pull request, and every `supabase/tests/<dir>/run.sh` as its own check (.github/workflows/db-tests.yml; a new folder is picked up on its own)
 npx tsx scripts/deps-selftest.ts   # every imported package is declared in its package.json
+npx tsx scripts/health-selftest.ts # health check and outage alerts: one e-mail per outage, one when back, no network
 npm run sources:selftest     # source pipeline checks, no network
 npm run badges:selftest      # organization badges: links, card layout, API, both languages
 npm run add-doctor-connector:selftest   # add a doctor by telling Claude, no network
