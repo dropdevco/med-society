@@ -68,7 +68,6 @@ export function ServiceList({ services, collapsible = true }: ServiceListProps) 
 
     const shown = collapsible && !expanded ? services.slice(0, VISIBLE) : services;
     const hidden = services.length - shown.length;
-    const anyPriced = services.some((s) => s.priceMxn != null);
 
     return (
         <section>
@@ -137,14 +136,9 @@ export function ServiceList({ services, collapsible = true }: ServiceListProps) 
                     {t('drawer.servicesMore', { count: hidden, defaultValue: `+${hidden} more` })}
                 </button>
             )}
-
-            {anyPriced && (
-                <p style={{ margin: '0.6rem 0 0', fontSize: '0.7rem', color: 'var(--gray-500)', lineHeight: 1.5 }}>
-                    {t('drawer.serviceDisclaimer', {
-                        defaultValue: 'Prices are as published by the provider and may have changed. Confirm before booking.',
-                    })}
-                </p>
-            )}
+            {/* The "as published, may have changed" note sits under the whole
+                price block in ContactCard (PriceNote), so it also covers the
+                "Prices from" line when no service carries a price. */}
         </section>
     );
 }

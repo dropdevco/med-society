@@ -370,6 +370,7 @@
     "servicePrice": "{{price}}",
     "serviceFree": "Free",
     "serviceDisclaimer": "Prices are as published by the provider and may have changed. Confirm before booking.",
+    "usdApprox": "The provider publishes its prices in Mexican pesos. Dollar amounts are approximate, at {{rate}} pesos to the dollar.",
     "licensed": "Licence published",
     "reviewsOn": {
       "doctoralia": "Doctoralia opinions",
