@@ -89,6 +89,15 @@ const SHELL = '<!doctype html><html lang="en"><head><title>Old</title>\n<meta na
 /** The trip planner tests answer their own requests first (null = not theirs). */
 let planStub: ((url: string, init?: RequestInit) => Response | null) | null = null;
 let failList = false;
+/** True = migration 0101 (provider_page) not applied: the server falls back to the three calls. */
+let providerPageMissing = false;
+const REVIEWS = [{ author_label: 'Leticia M.', rating: 5, published_at: '2026-08-01T00:00:00Z', body: 'Muy buena atención', body_es: 'Muy buena atención', body_en: 'Very good care', source_lang: 'es' }];
+/** What provider_public answers for an id: the full listing, a live one from LIST, or null. */
+function publicRow(id: string | undefined): Record<string, unknown> | null {
+    const other = LIST.find((r) => r.id === id);
+    if (id === GOOGLE_ONLY.id) return GOOGLE_ONLY;
+    return id === FULL.id ? FULL : other ? { ...other, services: [], status: 'live' } : null;
+}
 let calls: string[] = [];
 /** Parts are only answered once this settles: the database's API after a quiet spell. */
 let slowParts: Promise<void> | null = null;
@@ -134,11 +143,17 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
         // that goes back to reading them from the table would 401 for real.
         return new Response('permission denied for table providers', { status: 401 });
     }
+    if (url.includes('/rest/v1/rpc/provider_page')) {
+        // Migration 0101: provider_public, provider_team and provider_reviews in one answer.
+        // null = 0101 not applied: PostgREST answers 404 PGRST202 for an unknown function.
+        if (providerPageMissing) return new Response('{"code":"PGRST202","message":"Could not find the function public.provider_page(p_id, p_reviews) in the schema cache"}', { status: 404 });
+        const { p_id: id, p_reviews: n } = JSON.parse(String(init?.body ?? '{}')) as { p_id?: string; p_reviews?: number };
+        const row = publicRow(id);
+        const live = !!row && (row as { status?: string }).status === 'live';
+        return json({ provider: row, team: live ? { practitioners: [], clinics: [] } : null, reviews: live && (n ?? 5) > 0 ? REVIEWS.slice(0, n ?? 5) : [] });
+    }
     if (url.includes('/rest/v1/rpc/provider_public')) {
-        const id = (JSON.parse(String(init?.body ?? '{}')) as { p_id?: string }).p_id;
-        const other = LIST.find((r) => r.id === id);
-        if (id === GOOGLE_ONLY.id) return json(GOOGLE_ONLY);
-        return json(id === FULL.id ? FULL : other ?{ ...other, services: [], status: 'live' } : null);
+        return json(publicRow((JSON.parse(String(init?.body ?? '{}')) as { p_id?: string }).p_id));
     }
     if (url.includes('/rest/v1/hotels?')) {
         // Made-up hotels. Only published rows of the asked region may be requested.
@@ -156,9 +171,7 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
             { id: U(202), name: 'Hostal Sin Liga', description: {}, address: null, city: 'Tijuana', lat: 32.52, lng: -117.01, website: 'javascript:alert(1)', booking_url: null, price_band: null, rating: null, amenities: [] },
         ] : []);
     }
-    if (url.includes('/rpc/provider_reviews')) {
-        return json([{ author_label: 'Leticia M.', rating: 5, published_at: '2026-08-01T00:00:00Z', body: 'Muy buena atención', body_es: 'Muy buena atención', body_en: 'Very good care', source_lang: 'es' }]);
-    }
+    if (url.includes('/rpc/provider_reviews')) return json(REVIEWS);
     if (url.endsWith('/api/ai-search')) {
         return json({ ok: true, isConcern: true, emergency: false, specialties: ['dentist', 'bogus'], specialty: 'dentist', guidance: 'See a dentist.', doctors: [{ providerId: U(1), quotes: [{ reviewId: 'r', body: 'Me quitó el dolor', sourceLang: 'es', translated: false, rating: 5, outcome: 'resolved' }] }, { providerId: 'unknown', quotes: [] }] });
     }
@@ -661,6 +674,94 @@ check('negotiation: browsers and */* get HTML', __test.negotiate({ headers: { ac
 check('negotiation: ?format overrides', __test.negotiate({ headers: { accept: 'text/html' } } as never, new URLSearchParams('format=json')) === 'json');
 r = await get(`route=page&kind=provider&id=${U(99)}`);
 check('missing provider: real 404 status, noindex, not a soft 404', r.status === 404 && /noindex/.test(r.body));
+
+// Crawler load (docs/crawler-load.md): a profile page costs one database call, is kept for crawlers, and stays cached.
+{
+    const db = () => calls.filter((c) => c.includes('/rest/v1/rpc/'));
+    const named = (fn: string) => db().filter((c) => c.endsWith(`/rpc/${fn}`)).length;
+    const page = (id: string, accept = 'text/html') => get(`route=page&kind=provider&id=${id}`, { accept });
+
+    calls = [];
+    let p = await page(U(3));
+    check('crawler load: one profile page is one database call (provider_page)', p.status === 200 && db().length === 1 && named('provider_page') === 1, db());
+    check('crawler load: the CDN keeps a profile a day, and a week more while it refreshes', /s-maxage=86400/.test(p.headers['cache-control']) && /stale-while-revalidate=604800/.test(p.headers['cache-control']), p.headers['cache-control']);
+    check('crawler load: the page carries its cache tag, to refresh one listing', p.headers['vercel-cache-tag'] === `provider-${U(3)}`, p.headers['vercel-cache-tag']);
+    calls = [];
+    p = await page(U(99));
+    check('crawler load: a listing that is not live is one call, and its 404 is kept an hour', p.status === 404 && db().length === 1 && /s-maxage=3600/.test(p.headers['cache-control']), [db(), p.headers['cache-control']]);
+    calls = [];
+    p = await page(U(1), 'application/json');
+    check('crawler load: the reviews come with the same call', p.status === 200 && p.json().data.reviews.length === 1 && db().length === 1, db());
+    calls = [];
+    p = await rest(`providers/${U(1)}`);
+    check('crawler load: the API lookup for agents is one call too', p.status === 200 && db().length === 1 && named('provider_page') === 1, db());
+
+    providerPageMissing = true;
+    calls = [];
+    p = await page(U(1), 'application/json');
+    check('before 0101: falls back to provider_public, provider_team and provider_reviews, same page',
+        p.status === 200 && p.json().data.reviews.length === 1 && p.json().data.name === 'Dr. Ana Lopez'
+        && named('provider_page') === 1 && named('provider_public') === 1 && named('provider_team') === 1 && named('provider_reviews') === 1, db());
+    calls = [];
+    p = await page(U(2));
+    check('before 0101: the instance stops asking for provider_page for a while', p.status === 200 && named('provider_page') === 0 && db().length === 3, db());
+    providerPageMissing = false;
+    __test.forgetProviderPageMissing();
+
+    calls = [];
+    await Promise.all([page(U(5)), page(U(5)), page(U(5))]);
+    check('three crawlers on one profile at once: one database call', named('provider_page') === 1, db());
+
+    // The kept copy in Vercel's Runtime Cache (in-memory here), which a deploy does not empty.
+    process.env.VERCEL = '1';
+    try {
+        await getCache().delete(__test.profileKey(U(4)));
+        calls = [];
+        const first = await page(U(4));
+        const read = db().length;
+        calls = [];
+        const again = await page(U(4));
+        check('kept copy: the next crawler on a profile (CDN emptied by a deploy) makes no database call',
+            first.status === 200 && read === 1 && again.status === 200 && db().length === 0 && again.body === first.body, [read, db()]);
+        calls = [];
+        check('kept copy: the API lookup for agents uses it too', (await rest(`providers/${U(4)}`)).status === 200 && db().length === 0, db());
+        await getCache().delete(__test.profileKey(U(98)));
+        await page(U(98));
+        calls = [];
+        check('kept copy: a listing that is not live is remembered too', (await page(U(98))).status === 404 && db().length === 0, db());
+    } finally {
+        delete process.env.VERCEL;
+    }
+
+    const UA = {
+        googlebotPhone: 'Mozilla/5.0 (Linux; Android 6.0.1; Nexus 5X Build/MMB29P) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.6778.204 Mobile Safari/537.36 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)',
+        bingbot: 'Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; bingbot/2.0; +http://www.bing.com/bingbot.htm) Chrome/116.0.1938.76 Safari/537.36',
+        gptbot: 'Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; GPTBot/1.3; +https://openai.com/gptbot)',
+        claudebot: 'Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; ClaudeBot/1.0; +claudebot@anthropic.com)',
+        bytespider: 'Mozilla/5.0 (Linux; Android 5.0) AppleWebKit/537.36 (KHTML, like Gecko) Mobile Safari/537.36 (compatible; Bytespider; spider-feedback@bytedance.com)',
+        ahrefs: 'Mozilla/5.0 (compatible; AhrefsBot/7.0; +http://ahrefs.com/robot/)',
+        dataforseo: 'Mozilla/5.0 (compatible; DataForSeoBot/1.0; +https://dataforseo.com/dataforseo-bot)',
+    };
+    const as = (ua: string) => get(`route=page&kind=provider&id=${U(1)}`, { 'user-agent': ua, accept: 'text/html' });
+    check('search engines and AI crawlers still get the profile (names after a comma are read whole)',
+        (await Promise.all([UA.googlebotPhone, UA.bingbot, UA.gptbot, UA.claudebot].map(as))).every((x) => x.status === 200));
+    calls = [];
+    const refused = await Promise.all([UA.ahrefs, UA.dataforseo, UA.bytespider].map(as));
+    check('SEO-tool and scraper crawlers are refused before any database call, even when the name comes after a comma',
+        refused.every((x) => x.status === 403) && db().length === 0, refused.map((x) => x.status));
+    check('the refusal is never kept by the CDN (its cache does not vary on User-Agent)', refused.every((x) => x.headers['cache-control'] === 'private, no-store'));
+    const robots = readFileSync(new URL('../public/robots.txt', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+    const disallowed = new Set([...robots.matchAll(/User-agent:\s*(\S+)\s*\nDisallow:\s*\/\s*\n/gi)].map((m) => m[1].toLowerCase()));
+    check('robots.txt disallows every crawler the function refuses, and only those',
+        __test.BLOCKED_CRAWLERS.every((b) => disallowed.has(b.toLowerCase())) && disallowed.size === __test.BLOCKED_CRAWLERS.length,
+        [...disallowed]);
+    check('robots.txt keeps search engines welcome (no Disallow: / for everyone)', /User-agent: \*\n(?:Crawl-delay: \d+\n)?Allow: \/\n/.test(robots));
+
+    failList = true;
+    p = await get(`route=page&kind=provider&id=${U(6)}`, { 'user-agent': UA.bingbot, accept: 'text/html' });
+    check('database down: a crawler is told to come back later (503, Retry-After), never kept by the CDN', p.status === 503 && Number(p.headers['retry-after']) > 0 && p.headers['cache-control'] === 'no-store', [p.status, p.headers]);
+    failList = false;
+}
 r = await get('route=page&kind=home&region=sandiego-tijuana&spec=dentist&list=1');
 check('home with the website\'s own search parameters renders those results', r.status === 200 && r.body.includes('Search results: Dentist · San Diego – Tijuana') && r.body.includes('5 providers match') && /noindex, follow/.test(r.body));
 r = await get('route=page&kind=home&region=sandiego-tijuana&spec=dentist&list=1&clinic=1');
