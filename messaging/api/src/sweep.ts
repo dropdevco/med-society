@@ -87,11 +87,32 @@ export async function forgetOldAlerts(db: Db): Promise<number> {
     }
 }
 
+/**
+ * Wait until the database answers, for a few tries. Just after the server starts, the first
+ * connections can take longer than the pool allows (seen on AWS, 24 Dec 2026), and a sweep that
+ * finds no database waits a whole hour for its next turn: deletions patients asked for with it.
+ * Never throws: after the last try the sweep runs anyway and reports what fails.
+ */
+export async function reachable(db: Db, tries = 4, pauseMs = 5_000): Promise<boolean> {
+    for (let i = 1; ; i += 1) {
+        try {
+            await db.query('select 1');
+            return true;
+        } catch {
+            if (i >= tries) return false;
+            await new Promise((r) => setTimeout(r, pauseMs));
+        }
+    }
+}
+
 /** Run closeQuiet, eraseDue and forgetOldAlerts now and then every hour; returns a function that stops it. */
 export function startSweeps(db: Db): () => void {
-    const sweep = () => { void closeQuiet(db); void eraseDue(db); void forgetOldAlerts(db); };
-    sweep();
-    const timer = setInterval(sweep, SWEEP_EVERY_MS);
+    const sweep = async () => {
+        await reachable(db);
+        void closeQuiet(db); void eraseDue(db); void forgetOldAlerts(db);
+    };
+    void sweep();
+    const timer = setInterval(() => void sweep(), SWEEP_EVERY_MS);
     timer.unref();
     return () => clearInterval(timer);
 }

@@ -10,10 +10,10 @@ import { join } from 'node:path';
 import pg from 'pg';
 import { loadConfig } from './config.js';
 import { demoResolver, parseDevRoles, supabaseResolver, withDevRoles, type RequestContext } from './context.js';
-import { createDb, doctorClinics, withContext } from './db.js';
+import { createDb, doctorClinics, withContext, type Db } from './db.js';
 import { DEMO_PEOPLE } from './demo.js';
 import { HttpError } from './errors.js';
-import { demoDoctors } from './doctors.js';
+import { demoDoctors, supabaseDoctors } from './doctors.js';
 import { demoListings, supabaseListings } from './listings.js';
 import { doctorChecks } from './selftest-doctors.js';
 import { messageChecks } from './selftest-messages.js';
@@ -27,6 +27,7 @@ import { rightsChecks } from './selftest-rights.js';
 import { threadChecks } from './selftest-threads.js';
 import { workflowChecks } from './selftest-workflow.js';
 import { createApp } from './server.js';
+import { reachable } from './sweep.js';
 
 let passed = 0;
 async function check(label: string, fn: () => Promise<void> | void): Promise<void> {
@@ -146,6 +147,73 @@ async function supabaseChecks(): Promise<void> {
     });
     await check('Supabase unreachable is a 503, never a guess', () => rejectsWith(resolver(world(), { mode: 'down' }).r.resolve(bearer(token(USER.patient))), 503));
     await check('Supabase failing is a 503', () => rejectsWith(resolver(world(), { mode: 'error' }).r.resolve(bearer(token(USER.patient))), 503));
+
+    // Supabase slow for a few seconds (24 Dec 2026, on AWS): the first try got no answer in time.
+    const stalling = (stalls: number, onlyPath?: string) => {
+        const fake = fakeSupabase(world());
+        let left = stalls;
+        const tries: string[] = [];
+        const slow = (async (input: string | URL, init?: RequestInit) => {
+            const path = new URL(String(input)).pathname;
+            tries.push(path);
+            if (left > 0 && (!onlyPath || path === onlyPath)) {
+                left -= 1;
+                return new Promise<Response>((_, reject) => init!.signal!.addEventListener('abort', () => reject(init!.signal!.reason as Error)));
+            }
+            return fake.fetch(input, init);
+        }) as typeof globalThis.fetch;
+        return { slow, tries };
+    };
+    const heldOpen = async <T>(work: () => Promise<T>): Promise<T> => {
+        const hold = setInterval(() => undefined, 1_000); // AbortSignal.timeout alone doesn't keep Node running
+        try { return await work(); } finally { clearInterval(hold); }
+    };
+    const base = { url: 'https://supabase.invalid', anonKey: 'anon' };
+    await check('one sign-in read that Supabase leaves hanging is asked again, and the person gets in', () => heldOpen(async () => {
+        for (const path of ['/auth/v1/user', '/rest/v1/provider_owners', '/rest/v1/clinic_practitioners']) {
+            const { slow, tries } = stalling(1, path);
+            const ctx = await supabaseResolver({ ...base, fetch: slow, timeoutMs: 50 }).resolve(bearer(token(USER.clinicOwner)));
+            assert.deepEqual(ctx.providerIds, [L.clinic, L.managedDoctor].sort(), path);
+            assert.ok(tries.filter((x) => x === path).length >= 2, `${path} was not asked again`);
+        }
+    }));
+    await check('left hanging twice it is a 503 whose reason names the service and path, never the person', () => heldOpen(async () => {
+        const { slow, tries } = stalling(99, '/rest/v1/provider_owners');
+        const err = await supabaseResolver({ ...base, fetch: slow, timeoutMs: 50 }).resolve(bearer(token(USER.patient))).then(() => null, (e: unknown) => e as HttpError);
+        assert.equal(err?.status, 503);
+        assert.match(err!.message, /^Supabase is unreachable \(\/rest\/v1\/provider_owners: no answer in time, 2 tries, \d+ms\)$/);
+        assert.ok(!err!.message.includes(USER.patient));
+        assert.deepEqual([err!.code, err!.extra], ['unavailable', {}], 'the reason would reach the person');
+        assert.equal(tries.filter((x) => x === '/rest/v1/provider_owners').length, 2);
+    }));
+    await check('one sign-in never waits past its overall limit, however many reads are slow', () => heldOpen(async () => {
+        const started = Date.now();
+        await rejectsWith(supabaseResolver({ ...base, fetch: stalling(99).slow, timeoutMs: 10_000, questionMs: 300 }).resolve(bearer(token(USER.patient))), 503);
+        assert.ok(Date.now() - started < 2_000, `waited ${Date.now() - started}ms`);
+    }));
+    await check('a refused sign-in is not asked twice, and a failing Supabase is, once', async () => {
+        const no = resolver(world(), { mode: 'reject' });
+        await rejectsWith(no.r.resolve(bearer(token(USER.patient))), 401);
+        assert.equal(no.calls.length, 1);
+        const bad = resolver(world(), { mode: 'error' });
+        await rejectsWith(bad.r.resolve(bearer(token(USER.patient))), 503);
+        assert.equal(bad.calls.length, 2);
+    });
+    await check('the listing check and a clinic\'s doctors survive one failed answer too', async () => {
+        const once = (rows: unknown[]) => { let n = 0; return (async () => (n++ === 0 ? new Response('busy', { status: 503 }) : new Response(JSON.stringify(rows)))) as unknown as typeof globalThis.fetch; };
+        assert.equal(await supabaseListings({ ...base, fetch: once([{ id: L.clinic, kind: 'clinic' }]) }).check(L.clinic), 'ok');
+        assert.deepEqual(await supabaseDoctors({ ...base, fetch: once([]) }).list(L.clinic), []);
+        const down = (async () => new Response('busy', { status: 503 })) as unknown as typeof globalThis.fetch;
+        await rejectsWith(supabaseListings({ ...base, fetch: down }).check(L.clinic), 503);
+        await rejectsWith(supabaseDoctors({ ...base, fetch: down }).list(L.clinic), 503);
+    });
+    await check('the sweeps wait for a database that is slow to answer at start, and give up after a few tries', async () => {
+        const after = (failures: number) => { let n = 0; return { db: { query: async () => { if (n++ < failures) throw new Error('timeout'); } } as unknown as Db, asked: () => n }; };
+        const late = after(2);
+        assert.deepEqual([await reachable(late.db, 4, 1), late.asked()], [true, 3]);
+        const never = after(99);
+        assert.deepEqual([await reachable(never.db, 4, 1), never.asked()], [false, 4]);
+    });
 
     await check('a patient gets no listings and no doctor links, in two calls', async () => {
         const { r, calls } = resolver(world());
