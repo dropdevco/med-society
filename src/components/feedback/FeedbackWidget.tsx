@@ -5,6 +5,8 @@ import { Check, MessageSquarePlus, X } from 'lucide-react';
 import { useSession } from '../../hooks/useSession';
 import { recentErrors } from '../../lib/clientErrors';
 import { distinctId, track } from '../../lib/posthog';
+import { FeedbackScope } from './FeedbackScope';
+import { reportPath, type Scope } from './scope';
 import './feedback.css';
 
 type Kind = 'bug' | 'content' | 'idea' | 'other';
@@ -43,6 +45,7 @@ export function FeedbackWidget() {
 
     const [open, setOpen] = useState(false);
     const [kindChoice, setKindChoice] = useState<Kind | null>(null);
+    const [scope, setScope] = useState<Scope>('page');
     const [message, setMessage] = useState('');
     const [email, setEmail] = useState('');
     const [honeypot, setHoneypot] = useState('');
@@ -60,7 +63,7 @@ export function FeedbackWidget() {
     const close = useCallback(() => {
         setOpen(false);
         // Once sent, the next opening starts clean.
-        if (phase === 'sent') { setPhase('idle'); setMessage(''); setKindChoice(null); }
+        if (phase === 'sent') { setPhase('idle'); setMessage(''); setKindChoice(null); setScope('page'); }
         fabRef.current?.focus();
     }, [phase]);
 
@@ -122,7 +125,7 @@ export function FeedbackWidget() {
                     message: text,
                     email: user ? '' : email.trim(),
                     website: honeypot,
-                    path: pathname,
+                    path: reportPath(scope, pathname),
                     language: i18n.language.startsWith('es') ? 'es' : 'en',
                     viewport: `${window.innerWidth}x${window.innerHeight}`,
                     build: import.meta.env.VITE_APP_BUILD_ID,
@@ -132,7 +135,7 @@ export function FeedbackWidget() {
             });
             const json = (await res.json().catch(() => null)) as { ok?: boolean; error?: string } | null;
             if (!res.ok || !json?.ok) throw new Error(json?.error ?? 'server_error');
-            track('feedback_submitted', { kind });
+            track('feedback_submitted', { kind, scope });
             setPhase('sent');
         } catch (err) {
             const code = err instanceof Error ? err.message : '';
@@ -173,6 +176,8 @@ export function FeedbackWidget() {
                                     </label>
                                 ))}
                             </fieldset>
+
+                            <FeedbackScope name={`${uid}-scope`} scope={scope} onChange={setScope} />
 
                             <label className="fb-field" htmlFor={`${uid}-msg`}>{t('feedback.messageLabel')}</label>
                             <textarea

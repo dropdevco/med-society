@@ -6,6 +6,13 @@
  *   npx tsx scripts/feedback-selftest.ts
  */
 import { createHash } from 'node:crypto';
+import React, { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import i18n from 'i18next';
+import { initReactI18next } from 'react-i18next';
+import en from '../src/i18n/locales/en.json';
+import es from '../src/i18n/locales/es.json';
+import { reportPath } from '../src/components/feedback/scope';
 import handler, {
     applyEvidence, corroborated, fingerprint, heuristicTriage, looksLikeSpam, pageKey, parseFeedback, parseModelReply,
     shouldEscalate, stripQuery, withoutMessagingIds, type Evidence, type FeedbackInput, type Triage,
@@ -277,6 +284,45 @@ reset();
 insertStatus = 500;
 r = await post({ ...good });
 check('insert failure → 500 (the widget must not say "thanks")', r.status === 500 && to('/conversations/messages').length === 0);
+
+// ── "This page / The whole site" (src/components/feedback/scope.ts, FeedbackScope.tsx) ──
+// The widget sends `path: reportPath(scope, pathname)`; these run that value
+// through the real handler, then render the choice the visitor sees.
+console.log('\nscope: this page or the whole site');
+const clinicPage = '/providers/0b7c2c1e-4f0a-4c1e-9d55-3a0f2b6c7d8e';
+check('reportPath: "This page" sends the page, "The whole site" sends none',
+    reportPath('page', clinicPage) === clinicPage && reportPath('site', clinicPage) === '' && reportPath('site', '/') === '');
+
+reset();
+r = await post({ ...good, kind: 'idea', path: reportPath('page', clinicPage) });
+row = sentBody(to('/rest/v1/site_feedback', 'POST')[0]);
+check('about this page → stored with the page and its page type', r.status === 200 && row.page_path === clinicPage && row.page_key === '/providers/:id', row);
+check('…and counted with other reports on that kind of page', to('page_key=eq.').length === 1);
+
+reset();
+r = await post({ ...good, kind: 'idea', path: reportPath('site', clinicPage) });
+row = sentBody(to('/rest/v1/site_feedback', 'POST')[0]);
+check('about the whole site → stored with no page', r.status === 200 && row.page_path === null && row.page_key === null, row);
+check('…and not counted as a report on any page', to('page_key=eq.').length === 0);
+
+(globalThis as { React?: typeof React }).React = React;
+await i18n.use(initReactI18next).init({
+    resources: { en: { translation: en }, es: { translation: es } },
+    lng: 'en', fallbackLng: 'en', interpolation: { escapeValue: false },
+});
+const { FeedbackScope } = await import('../src/components/feedback/FeedbackScope');
+for (const [lang, words] of [
+    ['en', ['Is it about this page or the whole site?', 'This page', 'The whole site']],
+    ['es', ['¿Es sobre esta página o sobre todo el sitio?', 'Esta página', 'Todo el sitio']],
+] as const) {
+    await i18n.changeLanguage(lang);
+    for (const s of ['page', 'site'] as const) {
+        const html = renderToStaticMarkup(createElement(FeedbackScope, { name: 'fb-scope', scope: s, onChange: () => {} }));
+        const checked = /<label class="is-on"><input type="radio" name="fb-scope" checked="" value="(\w+)"/.exec(html)?.[1];
+        check(`${lang}, ${s}: legend and both choices shown, "${s}" is the one chosen`,
+            words.every((w) => html.includes(w)) && checked === s && (html.match(/type="radio"/g) ?? []).length === 2, html);
+    }
+}
 
 console.log(failures ? `\n${failures} check(s) FAILED` : '\nall checks passed');
 process.exit(failures ? 1 : 0);

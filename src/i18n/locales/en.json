@@ -1554,6 +1554,11 @@
       "idea": "An idea",
       "other": "Something else"
     },
+    "scopeLabel": "Is it about this page or the whole site?",
+    "scopes": {
+      "page": "This page",
+      "site": "The whole site"
+    },
     "messageLabel": "Tell us what happened",
     "placeholder": {
       "bug": "What did you try, and what happened instead?",

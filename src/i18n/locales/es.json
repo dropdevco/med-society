@@ -1554,6 +1554,11 @@
       "idea": "Una idea",
       "other": "Otra cosa"
     },
+    "scopeLabel": "¿Es sobre esta página o sobre todo el sitio?",
+    "scopes": {
+      "page": "Esta página",
+      "site": "Todo el sitio"
+    },
     "messageLabel": "Cuéntanos qué pasó",
     "placeholder": {
       "bug": "¿Qué intentaste y qué pasó en su lugar?",
