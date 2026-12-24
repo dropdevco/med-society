@@ -24,7 +24,7 @@ ADR 0017 put messages in their own Postgres on the company's AWS account, withou
 
 - **CloudTrail** (free): every action in the account, kept 6 years.
 - **GuardDuty** (about $2–5): alerts on real threats, such as stolen credentials and odd database sign-ins, and on any use of the root user in the region (its own rule, since GuardDuty rates that low).
-- **E-mail alerts** for sensitive changes in the region (network rules, the database, logging, GuardDuty itself), and a **budget alert**.
+- **E-mail alerts** for sensitive changes in the region (network rules, the database, logging, GuardDuty itself), and a **budget alert**. While testing, passing the budget also stops the server and the database (22 Dec 2026); never with real patients, whose urgent messages would go unseen.
 - **Prowler** (free, open source) run before the pilot and once a month, in place of Security Hub and AWS Config (about $5–7 together). They can be switched on when US providers join or the setup grows.
 - A named person reads the alerts.
 

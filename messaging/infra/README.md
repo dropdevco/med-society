@@ -14,6 +14,7 @@ How the messaging database and API run on AWS for the pilot ([ADR 0023](../../do
 | Audit trail | CloudTrail for every action in the account, kept 6 years | about $0 |
 | Threat detection | GuardDuty, with database sign-in monitoring | $2–5 |
 | Alerts | E-mail for GuardDuty findings and sensitive changes; a budget alert at 50% and 100% | $0 |
+| Stop at the budget | While testing, passing the monthly budget ($50) stops the server and the database (a small Lambda function); never once alerts are live | $0 |
 | Settings | Parameter Store under `/medsociety/messaging/` (the GHL token encrypted) | $0 |
 | Monitoring | The API's log in CloudWatch, kept a year (request ids and routes, never text); alarms by e-mail for the server, its disk, the database's storage and CPU, failing deletions, failing or held-back alerts, and server errors; the server is moved to healthy hardware by itself if AWS's fails | about $0 (free allowance: 10 alarms, 5 GB of logs a month) |
 | Health check (us-east-1, `health.sh`) | Route 53 asks `https://<API address>/v1/health` over HTTPS every 30 seconds and e-mails if it stops answering; the same stack e-mails account-wide permission changes (users, keys, roles, policies, MFA) | $1–2 |
@@ -54,7 +55,8 @@ From here on, every database change is a new numbered migration (ADR 0017): `000
 |---|---|
 | `bash messaging/infra/stop.sh` | Stops the server and the database between tests, and silences the alarms and the outside health check (security alerts stay on) (while stopped, patients' deletions wait: they run at the next start), and keeps the database stopped (AWS starts a stopped database after 7 days; a daily schedule stops it again). The site shows messages as temporarily unavailable meanwhile. **Never during the pilot;** to stop messaging during the pilot, pause it |
 | `bash messaging/infra/start.sh` | Starts both (the database takes 5–10 minutes), turns the keep-stopped schedule off, and turns the alarms and the health check back on once the API answers. Starts paused if it was paused |
-| `bash messaging/infra/status.sh` | Database, server, schedule, the saved pause and alert settings (live or test mode; the API uses them from its next start), what the API answers, which alarms are going off, and whether their e-mails are on |
+| `bash messaging/infra/autostop.sh on` or `off` | Whether passing the budget stops the server and the database by itself. On when the stack is created. **Turn it off before the pilot** (see [Stopping at the budget](#stopping-at-the-budget)) |
+| `bash messaging/infra/status.sh` | Database, server, schedule, whether it stops at the budget, the saved pause and alert settings (live or test mode; the API uses them from its next start), what the API answers, which alarms are going off, and whether their e-mails are on |
 | `bash messaging/infra/pause.sh` | Pauses messaging without stopping AWS: the site shows "Messages are temporarily unavailable", nothing is read or written, and the hourly sweeps keep running. For when something is wrong. Restarts the API (a few seconds). The outside health check then alarms (the API answers 503), as a reminder that messaging is off |
 | `bash messaging/infra/resume.sh` | Turns messaging back on; the site notices within 30 seconds |
 | `bash messaging/infra/release.sh` | A new version of the API |
@@ -65,6 +67,16 @@ From here on, every database change is a new numbered migration (ADR 0017): `000
 To look at the server: `aws ssm start-session --region us-west-2 --target <ApiServerId>`. The API's log is `/var/log/messaging/api.log` on the server (a week, rotated daily) and the log group `/medsociety/messaging/api` in CloudWatch (a year); it holds request ids, routes and statuses, never message text or tokens. `journalctl -u messaging-api` shows only starts and stops.
 
 A stack update that brings a newer Amazon Linux image replaces the server. It holds no data, so run `release.sh` again afterwards.
+
+## Stopping at the budget
+
+When the month's actual spending in the account passes the budget (`MonthlyBudgetUsd`, $50), AWS Budgets tells a small function, which does what `stop.sh` does: stops the server and the database, and turns on the schedule that keeps the database stopped. It e-mails the alert address what it did. `start.sh` brings everything back.
+
+- **It is not a hard cap.** AWS's billing figures run hours behind, and a stopped setup still costs about $6 a month. It stops only messaging; anything else in the account keeps running.
+- **Once a month.** After `start.sh` it doesn't stop by itself again until the next month, so find the cause first.
+- **Never with real patients.** It stops nothing while alerts are live (`settings.sh`, `live`), when it is off, or when it can't read the settings; it e-mails instead. Still turn it off before the pilot, since real patients could write before alerts are live.
+- **The alarms stay on,** unlike with `stop.sh`, so expect their e-mails (the server, the outside health check) after an automatic stop.
+- **Checks:** `python3 messaging/infra/autostop-selftest.py` (no AWS, no network).
 
 ## Security checks
 

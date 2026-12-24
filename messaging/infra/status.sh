@@ -7,6 +7,7 @@ source "$(dirname "$0")/common.sh"
 printf 'database:  %s\n' "$(aws_ rds describe-db-instances --db-instance-identifier "$(out DatabaseId)" --query 'DBInstances[0].DBInstanceStatus' --output text)"
 printf 'server:    %s\n' "$(aws_ ec2 describe-instances --instance-ids "$(out ApiServerId)" --query 'Reservations[0].Instances[0].State.Name' --output text)"
 printf 'keep-stopped schedule: %s\n' "$(aws_ scheduler get-schedule --name medsociety-messaging-restop --query State --output text)"
+printf 'stop at budget: %s\n' "$(aws_ ssm get-parameter --name /medsociety/messaging-autostop --query Parameter.Value --output text 2>/dev/null || echo unknown) (never while alerts are LIVE)"
 # The next two are the SAVED settings. The API reads them only when it starts, so a change made
 # after its last start (release.sh --restart) isn't in effect yet.
 # When they were last saved (dates only, never values): "never" if there are none, "unknown" if the check fails.
