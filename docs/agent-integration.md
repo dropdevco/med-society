@@ -33,7 +33,7 @@ The numbers live in `ANON_ACCESS` / `KEYED_ACCESS` at the top of `api/agent.ts`;
 
 ## What only browsers skip
 
-`/`, `/providers/:id`, `/pricing` and `/contact` are rewritten to the readable-HTML function **only when the request has no `Sec-Fetch-Dest` header**. Every real browser sends it on navigation, so people get the static app exactly as before (no function, no extra latency). Crawlers, link-preview bots, `curl` and fetch-based agents don't, so they get the readable version. Browser-driving agents are real browsers: they get the app (with its landmarks, links and WebMCP tools).
+`/`, `/providers/:id`, `/pricing` and `/contact` are rewritten to the readable-HTML function **only when the request has no `Sec-Fetch-Dest` header**. Every real browser sends it on navigation, so people get the static app exactly as before (no function, no extra latency). Crawlers, link-preview bots, `curl` and fetch-based agents don't, so they get the readable version. Browser-driving agents are real browsers: they get the app (with its landmarks, links and WebMCP tools). A profile page costs one database call and is kept a day at the CDN and 12 hours in the Runtime Cache, so crawlers seldom reach the database ([crawler-load.md](crawler-load.md)).
 
 ## Quick examples
 

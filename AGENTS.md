@@ -36,6 +36,7 @@ MedSociety (medsociety.one): a bilingual (EN/ES) directory and lead marketplace 
 | `docs/hotels.md` | Hotels near the clinics: the Google Places finder, curation, where they show |
 | `docs/patient-reviews.md` | Patient reviews (`VITE_REVIEWS`, off by default): rules, screens, e-mails, turning it on |
 | `docs/health-alerts.md` | The health check and outage alerts: what is checked, one e-mail per outage and one when it is back, the outside uptime service and log drain still to set up |
+| `docs/crawler-load.md` | What a crawler's visit to a profile costs the database, the 18 Dec findings, and the caching and block list that keep crawlers off it |
 | `docs/email.md` | Every e-mail the site sends: GHL only, one team address, who triggers what, rate limit, how to check |
 | `docs/open-questions.md` | Decisions and checks waiting on someone. Add to it whenever work raises a question that is not answered right away |
 | `docs/wallet-passes.md` | What it takes to add a reservation to Apple, Google or Samsung Wallet (researched, not built) |
@@ -85,6 +86,7 @@ bash supabase/tests/licence-checks/run.sh  # licence checks and the Verified bad
 bash supabase/tests/listing-corrections/run.sh   # correcting a listing (0098) in a throwaway Postgres
 bash supabase/tests/listing-reviews/run.sh       # publish or decline a new listing (0099) in a throwaway Postgres
 bash supabase/tests/listing-match/run.sh         # the listing matcher no longer answers on phone or e-mail (0100) in a throwaway Postgres
+bash supabase/tests/provider-page/run.sh         # one database call per profile page (0101) in a throwaway Postgres
 bash supabase/tests/trips/run.sh       # trips migration (0062) in a throwaway Postgres
 npm run reviews:selftest     # patient review e-mails, no network
 bash supabase/tests/patient-reviews/run.sh # patient reviews migration (0090; needs 0080) in a throwaway Postgres

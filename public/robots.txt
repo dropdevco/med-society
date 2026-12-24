@@ -1,12 +1,17 @@
 # MedSociety: a public directory. Search engines and AI agents are welcome.
 # Machine-readable interfaces: https://www.medsociety.one/llms.txt
 
-# SEO-tool crawlers walk every listing and each page costs several database
-# reads; they add load and no patients. Blocked to protect database IO.
+# SEO-tool and scraper crawlers walk every listing and each page costs the
+# database; they add load and no patients. Blocked to protect the database
+# (docs/crawler-load.md). The same list is refused in api/agent.ts
+# (BLOCKED_CRAWLERS); keep the two in step, agent-selftest checks it.
 User-agent: AhrefsBot
 Disallow: /
 
 User-agent: SemrushBot
+Disallow: /
+
+User-agent: SiteAuditBot
 Disallow: /
 
 User-agent: MJ12bot
@@ -15,6 +20,32 @@ Disallow: /
 User-agent: DotBot
 Disallow: /
 
+User-agent: BLEXBot
+Disallow: /
+
+User-agent: DataForSeoBot
+Disallow: /
+
+User-agent: serpstatbot
+Disallow: /
+
+User-agent: Barkrowler
+Disallow: /
+
+User-agent: MegaIndex
+Disallow: /
+
+User-agent: SeekportBot
+Disallow: /
+
+User-agent: Bytespider
+Disallow: /
+
+User-agent: ImagesiftBot
+Disallow: /
+
+# Everyone else. Crawlers that honour Crawl-delay (Bing among them) wait 10 s
+# between requests; Google ignores the line and paces itself.
 User-agent: *
 Crawl-delay: 10
 Allow: /

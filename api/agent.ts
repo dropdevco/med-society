@@ -231,6 +231,21 @@ function clean(v: unknown, max: number): string {
 }
 
 const firstHeader = (v: string | string[] | undefined) => String(Array.isArray(v) ? v[0] : v ?? '').split(',')[0].trim();
+/** The whole User-Agent. Not firstHeader: most agents have a comma ("KHTML, like Gecko") before the bot's name. */
+const userAgentOf = (req: Req) => { const v = req.headers['user-agent']; return String(Array.isArray(v) ? v[0] : v ?? '').trim(); };
+
+/**
+ * SEO-tool and scraper crawlers: they walk every listing, each page costs the
+ * database, and they bring no patients. Refused here (403) and in robots.txt.
+ * Search engines (Googlebot, Bingbot, Applebot, DuckDuckBot, YandexBot…) and the
+ * AI assistants' crawlers (GPTBot, OAI-SearchBot, ClaudeBot, PerplexityBot…)
+ * stay welcome. Keep public/robots.txt in step (agent-selftest checks it).
+ */
+const BLOCKED_CRAWLERS = ['AhrefsBot', 'SemrushBot', 'SiteAuditBot', 'MJ12bot', 'DotBot', 'BLEXBot', 'DataForSeoBot', 'serpstatbot',
+    'Barkrowler', 'MegaIndex', 'SeekportBot', 'Bytespider', 'ImagesiftBot'] as const;
+const BLOCKED_CRAWLER_UA = new RegExp(BLOCKED_CRAWLERS.join('|'), 'i');
+/** Anything that says it is a crawler, for the overload answer (503 + Retry-After). */
+const CRAWLER_UA = /bot\b|bot\/|crawl|spider|slurp|facebookexternalhit|preview/i;
 
 /** All query parameters, from whichever of req.query / req.url the runtime provides. */
 function getParams(req: Req): URLSearchParams {
@@ -271,6 +286,12 @@ function send(res: Res, status: number, contentType: string, body: string, heade
 
 const CACHE_API = 'public, s-maxage=300, stale-while-revalidate=1800';
 const CACHE_PAGE = 'public, s-maxage=600, stale-while-revalidate=3600';
+// A profile page is read by crawlers only (people get the app), and a crawler
+// walking every profile makes each page a cache miss: keep each one for a day,
+// then a week more while it is fetched again in the background
+// (docs/crawler-load.md). A listing that is not live answers 404 for an hour.
+const CACHE_PROFILE = 'public, s-maxage=86400, stale-while-revalidate=604800';
+const CACHE_PROFILE_GONE = 'public, s-maxage=3600';
 const CACHE_STATIC = 'public, s-maxage=3600, stale-while-revalidate=86400';
 
 function sendJson(res: Res, status: number, body: unknown, cache = CACHE_API, headers: Record<string, string> = {}) {
@@ -1574,16 +1595,113 @@ const httpUrl = (v: unknown): string | null => {
     return /^https?:\/\//i.test(s) ? s : null;
 };
 
-/** Public fields of one live provider, or null. Contact e-mail is deliberately left out. */
-async function fetchDetail(id: string): Promise<Detail | null> {
-    if (!UUID.test(id)) return null;
-    // The table grant hides contact columns from the anon key (migration 0032),
-    // so one provider's full row comes from the throttled RPC instead.
+/** A review row as provider_reviews (0027) returns it; toReview picks the visitor's language. */
+type RawReview = Record<string, unknown>;
+
+/** One provider's page: its public fields (null when not live) and its newest reviews. */
+interface Profile { detail: Detail | null; reviews: RawReview[] }
+
+/** Until then this instance asks the three functions, because provider_page (0101) is not applied. */
+let PROVIDER_PAGE_MISSING_UNTIL = 0;
+const isMissingFunction = (err: unknown) => err instanceof Error && / 404: /.test(err.message) && /PGRST202/.test(err.message);
+
+/**
+ * One provider, fresh from the database. One call: provider_page (migration
+ * 0101) returns provider_public, provider_team and provider_reviews together.
+ * Where 0101 is not applied yet, the three are asked as before. The table grant
+ * hides contact columns from the anon key (migration 0032), so the row always
+ * comes from the throttled provider_public, one provider at a time.
+ */
+async function readProfile(id: string, reviews: number): Promise<Profile> {
+    if (!UUID.test(id)) return { detail: null, reviews: [] };
+    if (Date.now() >= PROVIDER_PAGE_MISSING_UNTIL) {
+        try {
+            const { data } = await sb('rpc/provider_page', { method: 'POST', body: { p_id: id, p_reviews: reviews } });
+            const d = data && typeof data === 'object' && !Array.isArray(data) ? (data as Record<string, unknown>) : {};
+            const detail = toDetail(d.provider, d.team);
+            return { detail, reviews: detail && Array.isArray(d.reviews) ? (d.reviews as RawReview[]).slice(0, 20) : [] };
+        } catch (err) {
+            if (!isMissingFunction(err)) throw err;
+            PROVIDER_PAGE_MISSING_UNTIL = Date.now() + 10 * 60_000;
+        }
+    }
     const [{ data }, teamRes] = await Promise.all([
         sb('rpc/provider_public', { method: 'POST', body: { p_id: id } }),
         // Empty, not a failure, before migration 0049 or for a listing with no links.
         sb('rpc/provider_team', { method: 'POST', body: { p_id: id } }).catch(() => ({ data: null })),
     ]);
+    const detail = toDetail(data, teamRes.data);
+    if (!detail || reviews <= 0) return { detail, reviews: [] };
+    let rows: RawReview[] = [];
+    try {
+        const r = await sb('rpc/provider_reviews', { method: 'POST', body: { p_provider_id: id, p_limit: reviews } });
+        rows = Array.isArray(r.data) ? (r.data as RawReview[]) : [];
+    } catch { /* the page is still useful without them */ }
+    return { detail, reviews: rows };
+}
+
+/** Public fields of one live provider, fresh, or null. Contact e-mail is deliberately left out. */
+async function fetchDetail(id: string): Promise<Detail | null> {
+    return (await readProfile(id, 0)).detail;
+}
+
+// ── Profiles for crawlers: kept, so a crawler's visit seldom reaches the database ──
+//
+// Crawlers get the readable profile page (/providers/:id without Sec-Fetch-Dest)
+// and agents the API's provider lookup. On 18 Dec 2026 one crawler walking
+// thousands of different profiles kept the database busy for 14 hours
+// (docs/crawler-load.md). The CDN keeps each page for a day, but every deploy
+// empties it; this copy sits in Vercel's Runtime Cache, shared by the
+// instances of a region and kept across deploys. Owners' tools, the planner
+// and doctor sites read fresh instead (fetchDetail, readProfile).
+
+/** How long a profile is kept for crawlers. A change reaches them within this, plus the CDN's day. */
+const PROFILE_TTL_S = 12 * 60 * 60;
+/** A listing that is not live is remembered for less: it may be published soon. */
+const PROFILE_GONE_TTL_S = 60 * 60;
+/** Reviews kept with a profile: the page shows 5, a doctor site 8. */
+const PROFILE_REVIEWS = 8;
+const profileKey = (id: string) => `provider-page:1:${id}`;
+/** Purging this tag (`vercel cache invalidate --tag provider-<id>`) refreshes one listing everywhere. */
+const profileTag = (id: string) => `provider-${id}`;
+const PROFILE_INFLIGHT = new Map<string, Promise<Profile & { from: 'store' | 'db' }>>();
+
+async function readStoredProfile(id: string): Promise<Profile | null> {
+    if (!hasStore()) return null;
+    try {
+        const v = await getCache().get(profileKey(id)) as { detail?: unknown; reviews?: unknown } | null | undefined;
+        if (!v || typeof v !== 'object' || !('detail' in v) || !Array.isArray(v.reviews)) return null;
+        const detail = v.detail && typeof v.detail === 'object' ? (v.detail as Detail) : null;
+        return detail && !detail.row?.id ? null : { detail, reviews: v.reviews as RawReview[] };
+    } catch (err) {
+        console.warn('[agent] stored profile unreadable:', err instanceof Error ? err.message : err);
+        return null;
+    }
+}
+
+/** One provider as crawlers and agents see it: the kept copy, else one database call that is then kept. */
+function crawlerProfile(id: string): Promise<Profile & { from: 'store' | 'db' }> {
+    if (!UUID.test(id)) return Promise.resolve({ detail: null, reviews: [], from: 'db' });
+    const running = PROFILE_INFLIGHT.get(id);
+    if (running) return running;
+    const work = (async () => {
+        const stored = await readStoredProfile(id);
+        if (stored) return { ...stored, from: 'store' as const };
+        const fresh = await readProfile(id, PROFILE_REVIEWS);
+        if (hasStore()) {
+            waitUntil(getCache().set(profileKey(id), { detail: fresh.detail, reviews: fresh.reviews }, {
+                ttl: fresh.detail ? PROFILE_TTL_S : PROFILE_GONE_TTL_S,
+                tags: [profileTag(id)],
+            }).catch((err: unknown) => console.warn('[agent] could not keep profile:', err instanceof Error ? err.message : err)));
+        }
+        return { ...fresh, from: 'db' as const };
+    })().finally(() => PROFILE_INFLIGHT.delete(id));
+    PROFILE_INFLIGHT.set(id, work);
+    return work;
+}
+
+/** A provider_public row and provider_team answer as a Detail, or null when the listing is not live. */
+function toDetail(data: unknown, teamRaw: unknown): Detail | null {
     const raw = data && typeof data === 'object' && !Array.isArray(data) ? (data as Record<string, unknown>) : null;
     const row = raw && raw.status === 'live' ? toRow(raw) : null;
     if (!raw || !row) return null;
@@ -1619,7 +1737,7 @@ async function fetchDetail(id: string): Promise<Detail | null> {
         socials,
         gallery: strArray(raw.galleryUrls ?? raw.galleryurls).map(photoUrl).filter((u): u is string => u !== null).slice(0, 12),
         services,
-        team: toTeam(teamRes.data),
+        team: toTeam(teamRaw),
     };
 }
 
@@ -1672,20 +1790,23 @@ interface ReviewOut {
 async function fetchReviews(id: string, lang: Lang, limit: number): Promise<ReviewOut[]> {
     if (!UUID.test(id)) return [];
     const { data } = await sb('rpc/provider_reviews', { method: 'POST', body: { p_provider_id: id, p_limit: limit } });
-    return (data as Record<string, unknown>[]).map((r) => {
-        const localized = lang === 'es' ? r.body_es : r.body_en;
-        const source = r.source_lang === 'es' || r.source_lang === 'en' ? (r.source_lang as Lang) : null;
-        const useLocalized = typeof localized === 'string' && localized && source;
-        const rating = toNum(r.rating);
-        return {
-            author: r.author_label ? clean(r.author_label, 60) : null,
-            rating: Number.isFinite(rating) ? rating : null,
-            published_at: typeof r.published_at === 'string' ? r.published_at : null,
-            text: clean(useLocalized ? localized : r.body, 1500),
-            text_language: useLocalized ? lang : source,
-            translated: Boolean(useLocalized && source !== lang),
-        };
-    });
+    return (data as RawReview[]).map((r) => toReview(r, lang));
+}
+
+/** One review row in the visitor's language, saying when it is a translation. */
+function toReview(r: RawReview, lang: Lang): ReviewOut {
+    const localized = lang === 'es' ? r.body_es : r.body_en;
+    const source = r.source_lang === 'es' || r.source_lang === 'en' ? (r.source_lang as Lang) : null;
+    const useLocalized = typeof localized === 'string' && localized && source;
+    const rating = toNum(r.rating);
+    return {
+        author: r.author_label ? clean(r.author_label, 60) : null,
+        rating: Number.isFinite(rating) ? rating : null,
+        published_at: typeof r.published_at === 'string' ? r.published_at : null,
+        text: clean(useLocalized ? localized : r.body, 1500),
+        text_language: useLocalized ? lang : source,
+        translated: Boolean(useLocalized && source !== lang),
+    };
 }
 
 // ── Directory-wide facts ─────────────────────────────────────────────────────
@@ -2235,6 +2356,12 @@ interface PageDoc {
     json: unknown;
     /** Machine-readable twin of this page, advertised in <head>. */
     alternate?: string;
+    /** Cache-Control for this page, when it is not the default (CACHE_PAGE, or a minute for an error). */
+    cache?: string;
+    /** Vercel-Cache-Tag: purging it refreshes this page in the CDN. */
+    tag?: string;
+    /** Where a profile came from: the kept copy or the database. Logged, never sent. */
+    from?: 'store' | 'db';
 }
 
 const COUNTRY_NAME = { US: 'United States', MX: 'Mexico' } as const;
@@ -2258,9 +2385,12 @@ function itemInline(it: ListItem): Inline[] {
 }
 
 async function providerPage(id: string, lang: Lang): Promise<PageDoc> {
-    const detail = await fetchDetail(id);
+    const profile = await crawlerProfile(id);
+    const detail = profile.detail;
+    const tag = UUID.test(id) ? profileTag(id) : undefined;
     if (!detail) {
         return {
+            cache: CACHE_PROFILE_GONE, tag, from: profile.from,
             status: 404, kind: 'notfound', title: 'Provider not found — MedSociety',
             description: 'No live provider has this address. Search the MedSociety directory instead.',
             canonical: `${SITE}/providers/${esc(id).slice(0, 60)}`, ogImage: SHARE_IMAGE, robots: 'noindex',
@@ -2275,8 +2405,7 @@ async function providerPage(id: string, lang: Lang): Promise<PageDoc> {
     const p = detail.row;
     const env = await detailEnvelope(detail, lang);
     const it = env.data;
-    let reviews: ReviewOut[] = [];
-    try { reviews = await fetchReviews(p.id, lang, 5); } catch { /* the page is still useful without them */ }
+    const reviews: ReviewOut[] = profile.reviews.slice(0, 5).map((r) => toReview(r, lang));
 
     const specialtyText = it.specialties.map((s) => s.label).join(', ');
     const where = `${p.city}, ${COUNTRY_NAME[p.country]}`;
@@ -2357,6 +2486,7 @@ async function providerPage(id: string, lang: Lang): Promise<PageDoc> {
         ],
         json: { ...env, data: { ...env.data, reviews } },
         alternate: it.api_url,
+        cache: CACHE_PROFILE, tag, from: profile.from,
     };
 }
 
@@ -2914,18 +3044,30 @@ async function pageRoute(req: Req, res: Res, params: URLSearchParams) {
                 page = await homePage(sp);
             }
         }
-        const cache = page.status === 200 ? CACHE_PAGE : 'public, s-maxage=60';
-        if (rep === 'json') return sendJson(res, page.status, page.json, cache, vary);
+        const cache = page.cache ?? (page.status === 200 ? CACHE_PAGE : 'public, s-maxage=60');
+        const tagged = { ...vary, ...(page.tag ? { 'Vercel-Cache-Tag': page.tag } : {}) };
+        if (page.from) {
+            // One line per profile this function builds, i.e. per CDN miss: who asks, and whether it cost a database call.
+            console.log(`[agent:page] profile ${JSON.stringify({ status: page.status, from: page.from, rep, ua: userAgentOf(req).slice(0, 200) })}`);
+        }
+        if (rep === 'json') return sendJson(res, page.status, page.json, cache, tagged);
         if (rep === 'markdown') {
             return send(res, page.status, 'text/markdown; charset=utf-8',
                 pageMarkdown(page),
-                { 'Cache-Control': cache, ...vary, Link: LINK_HEADER });
+                { 'Cache-Control': cache, ...tagged, Link: LINK_HEADER });
         }
         const shell = await getShell(req);
         return send(res, page.status, 'text/html; charset=utf-8', renderDocument(shell, page),
-            { 'Cache-Control': shell ? cache : 'no-store', ...vary, Link: LINK_HEADER });
+            { 'Cache-Control': shell ? cache : 'no-store', ...tagged, Link: LINK_HEADER });
     } catch (err) {
         console.error('[agent:page]', err);
+        // A crawler is told to come back later (503 + Retry-After), which search
+        // engines obey by slowing down, instead of a 200 app shell that invites the
+        // next request at once. Not kept by the CDN, which does not vary on User-Agent.
+        if (CRAWLER_UA.test(userAgentOf(req))) {
+            return send(res, 503, 'text/plain; charset=utf-8', 'Temporarily unavailable. Please retry later.',
+                { 'Cache-Control': 'no-store', 'Retry-After': '600', ...vary });
+        }
         // The people-facing site must never depend on this: fall back to the plain app shell.
         if (rep === 'html') {
             const shell = await getShell(req);
@@ -3197,7 +3339,8 @@ async function operation(req: Req, name: string, args: Input): Promise<unknown> 
     switch (name) {
         case 'search_providers': return searchEnvelope(parseSearch(args), accessOf(req));
         case 'get_provider': {
-            const detail = await fetchDetail(clean(args.id, 80));
+            // Agents walk profiles as crawlers do: the kept copy (crawlerProfile), else one database call.
+            const { detail } = await crawlerProfile(clean(args.id, 80));
             if (!detail) throw new ApiError(404, 'not_found', 'No live provider has that id. Ids come from search_providers.');
             return detailEnvelope(detail, langArg(args));
         }
@@ -4076,7 +4219,9 @@ async function siteRoute(res: Res, params: URLSearchParams) {
     const missing = (l: Lang) => html(404, siteMessage(404, SITE_COPY[l].missing, SITE_COPY[l].missingBody, SITE_COPY[l].directory), 'public, s-maxage=60');
     try {
         const site = SITE_SUBDOMAIN.test(sub) ? await fetchSite(sub) : null;
-        const detail = site ? await fetchDetail(site.provider_id) : null;
+        // Fresh, not the crawlers' copy: an owner who just took the plan expects the site at once. One call.
+        const profile = site ? await readProfile(site.provider_id, 8) : null;
+        const detail = profile?.detail ?? null;
         if (!site || !detail) return missing(asked === 'en' ? 'en' : 'es');
 
         // Read at render time, like the plan itself: 'featured' is the US$99 plan.
@@ -4101,8 +4246,7 @@ async function siteRoute(res: Res, params: URLSearchParams) {
         const lang: Lang = asked === 'en' || asked === 'es' ? asked : defaultLang;
         if (path !== '/') return missing(lang);
 
-        let reviews: ReviewOut[] = [];
-        try { reviews = await fetchReviews(detail.row.id, lang, 8); } catch { /* the page is still useful without them */ }
+        const reviews: ReviewOut[] = (profile?.reviews ?? []).map((r) => toReview(r, lang));
         return html(200, renderSite(site, detail, reviews, lang, origin, defaultLang),
             indexed ? CACHE_PAGE : 'public, s-maxage=60',
             indexed ? {} : { 'X-Robots-Tag': 'noindex' });
@@ -4562,10 +4706,11 @@ export default async function handler(req: Req, res: Res) {
         return sendJson(res, 405, { ok: false, error: { code: 'method_not_allowed', message: 'Use GET (or POST for /mcp and /api/v1/symptoms).' } });
     }
 
-    // SEO-tool crawlers walk every listing; each page costs several database reads.
-    if (/AhrefsBot|SemrushBot|MJ12bot|DotBot/i.test(firstHeader(req.headers['user-agent']) || '')) {
+    // SEO-tool crawlers walk every listing; each page costs a database read (BLOCKED_CRAWLERS).
+    if (BLOCKED_CRAWLER_UA.test(userAgentOf(req))) {
         res.statusCode = 403;
-        res.setHeader('Cache-Control', 'public, s-maxage=3600');
+        // Never kept by the CDN: its cache does not vary on User-Agent, so a kept 403 could reach Googlebot.
+        res.setHeader('Cache-Control', 'private, no-store');
         return res.end('Crawler blocked: see /robots.txt');
     }
 
@@ -4789,4 +4934,7 @@ export const __test = {
     planFacts, askPlanner, PLAN_SYSTEM, hasSpecialty, isFocusedOn, SPECIALTY_NAMES,
     /** Forget the regions in memory, as a new instance would. */
     forgetRegions: () => HELD.clear(), storedKey,
+    BLOCKED_CRAWLERS, profileKey,
+    /** Ask for provider_page (0101) again, as a new instance would. */
+    forgetProviderPageMissing: () => { PROVIDER_PAGE_MISSING_UNTIL = 0; },
 };

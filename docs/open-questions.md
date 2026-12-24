@@ -8,7 +8,7 @@ When work raises a new question that isn't answered right away, it's added here 
 
 This repository is public: no keys, personal data or security details here.
 
-Last updated 23 December 2026.
+Last updated 24 December 2026.
 
 ## Patient reviews
 
@@ -323,7 +323,27 @@ Counting our functions' failed requests needs a Vercel log drain to `/api/health
 **Answer:** 
 
 ### K3 · Cause of the 18 December database outage
-The logs show a steady load of server-side profile reads from about 02:00 UTC and the database starving from 16:45 to 20:37 UTC, then a restart. What the platform did at 20:37 (a restart, a resize) is not in our logs. Ask Supabase support, and should the database be bigger before the pilot? *Noted 23 Dec.*
+The logs show a steady load of server-side profile reads from about 02:00 UTC and the database starving from 16:45 to 20:37 UTC, then a restart. What the platform did at 20:37 (a restart, a resize) is not in our logs. Ask Supabase support, and should the database be bigger before the pilot? *Noted 23 Dec.* On 24 Dec: Postgres itself has run since 30 October, so 20:37 was not a Postgres restart; it reloaded its settings. Profile reads are now one call each and cached longer ([crawler-load.md](crawler-load.md)).
+
+**Answer:** 
+
+### K4 · Which crawler walks the profiles
+On 18 Dec something fetched about 336 profile pages an hour for 14 hours, and it still comes at about a third of that. Its pace matches robots.txt's `Crawl-delay: 10`, so it obeys robots.txt and is not Googlebot; Bingbot is a likely candidate, but our tools could not read its User-Agent (Vercel keeps no request log we can query on this plan). After this change each profile the function builds logs its User-Agent: read the `[agent:page] profile` lines in Vercel's runtime logs within a day of the deploy, or the Firewall's traffic view in the Vercel dashboard. If it is a crawler we do not want, add it to the block list ([crawler-load.md](crawler-load.md)). *Noted 24 Dec.*
+
+**Answer:** 
+
+### K5 · How late may crawlers see a change to a listing?
+Crawlers now get a profile from a copy kept up to 12 hours, and the CDN keeps the page a day. People always see changes at once. A takedown or a wrong phone number can be refreshed for crawlers by hand with `vercel cache invalidate --tag provider-<id>`. Is a day acceptable, and should a correction from Admin refresh the listing for crawlers on its own? *Noted 24 Dec.*
+
+**Answer:** 
+
+### K6 · Blocking Bytespider
+Bytespider (ByteDance's crawler, which collects text for AI models) is now refused with the SEO tools. It is known to crawl hard and to ignore robots.txt. Our robots.txt welcomes AI agents, so this is a choice: keep it blocked? GPTBot, ClaudeBot, PerplexityBot and the other AI assistants' crawlers stay welcome. *Noted 24 Dec.*
+
+**Answer:** 
+
+### K7 · The profile-read limit and our own server
+The limit on single-profile reads (90 a minute, 1,500 an hour, migration 0032) counts callers by address. Our own server's reads come from a few shared Vercel addresses, so every crawler and agent shares one budget, and a busy hour could refuse real pages. With the new caching it is far from the limit (about 150 reads an hour on 23 Dec). Leave it, or give the server's reads a limit of their own? *Noted 24 Dec.*
 
 **Answer:** 
 
