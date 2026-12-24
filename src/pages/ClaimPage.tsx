@@ -7,6 +7,7 @@ import { supabase } from '../lib/supabase';
 import { fetchProviderRow } from '../lib/providerRead';
 import { normalizeProvider } from '../utils/normalizeProvider';
 import { loadClaimPage } from '../utils/claimLoad';
+import { claimRetry } from '../utils/claimRetry';
 import {
     DOC_ACCEPT, MAX_DOC_BYTES, fetchMyClaim, npiValid, requiredDocs, submitClaim, uploadClaimDocument,
     type ClaimError, type ClaimRole, type DocKind, type MyClaim,
@@ -20,7 +21,6 @@ import { IconArrowRight, IconCheck } from '../components/icons/Icons';
 const DOC_READ_ON = import.meta.env.VITE_CLAIM_DOC_READ === 'on';
 
 const ROLES: ClaimRole[] = ['doctor', 'owner', 'manager'];
-const REJECT_COOLDOWN_DAYS = 30;
 const SECOND_DOC_ERROR: Partial<Record<DocKind, ClaimError>> = {
     cedula: 'cedula_document_required',
     license: 'license_document_required',
@@ -39,7 +39,7 @@ const SECOND_DOC_ERROR: Partial<Record<DocKind, ClaimError>> = {
  * all three in /admin before ownership is granted (migration 0047).
  */
 export function ClaimPage() {
-    const { t } = useTranslation();
+    const { t, i18n } = useTranslation();
     const { providerId } = useParams<{ providerId: string }>();
     const navigate = useNavigate();
     const { user, loading: sessionLoading } = useSession();
@@ -149,15 +149,14 @@ export function ClaimPage() {
     }
 
     if (claim?.status === 'rejected' && claim.reviewed_at && !editing) {
-        const retry = new Date(new Date(claim.reviewed_at).getTime() + REJECT_COOLDOWN_DAYS * 86_400_000);
-        const canRetry = retry.getTime() <= Date.now();
+        const { canRetry, date } = claimRetry(claim.reviewed_at, i18n.language);
         return (
             <AuthShell title={t('account.claimRejectedTitle')}>
                 <ListingBox provider={provider} />
                 {claim.review_note && <p className="ms-claim-note warn" style={{ marginBottom: '1.25rem' }}>{claim.review_note}</p>}
                 {canRetry
                     ? <button type="button" className="press" style={authButton} onClick={() => setEditing(true)}>{t('account.claimTryAgain')}</button>
-                    : <p className="ms-claim-note">{t('account.claimRetryAfter', { date: retry.toLocaleDateString() })}</p>}
+                    : <p className="ms-claim-note">{t('account.claimRetryAfter', { date })}</p>}
             </AuthShell>
         );
     }
