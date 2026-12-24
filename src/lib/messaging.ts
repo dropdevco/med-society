@@ -247,15 +247,17 @@ export interface AlertSettings {
     sending: boolean;
     /** What is sent goes to the test recipient, not to the numbers and addresses listed. */
     testing: boolean;
+    /** MedSociety's team is told in the clinic's place, not the contacts listed. */
+    toTeam: boolean;
     /** urgent: told when a patient message is flagged urgent (with none marked, all are). */
     contacts: { id: string; channel: AlertChannel; value: string; label: string | null; urgent: boolean }[];
     /** The phone and e-mail on the listing's public page: where alerts go while it keeps no contacts. */
     onListing: { channel: AlertChannel; value: string }[];
     recent: {
         id: string; at: string; reason: 'patient_wrote' | 'mentioned' | 'connected' | 'clinic_wrote' | 'urgent'; channel: AlertChannel;
-        /** Where it went; null for a doctor's alert that went to the clinic's list (the doctor isn't shown the clinic's numbers). */
+        /** Where it went; null for a doctor's alert that went to the clinic's list (the doctor isn't shown the clinic's numbers), or to MedSociety's team. */
         to: string | null;
-        source: 'settings' | 'listing' | 'clinic' | 'account';
+        source: 'settings' | 'listing' | 'clinic' | 'account' | 'team';
         /** Set when the clinic was told for one of its doctors, who has no contact of their own. */
         forDoctorId: string | null; threadId: string; clearedAt: string | null; sentAt: string | null;
         /** Sent to the test recipient instead of `to`. */

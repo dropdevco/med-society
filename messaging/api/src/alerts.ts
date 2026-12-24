@@ -11,6 +11,8 @@
 //   - a listing that has set none up, claimed or not: the phone and e-mail on its public page;
 //   - a doctor with neither: the clinic's, so the patient isn't left waiting;
 //   - the patient: their account's e-mail.
+// Except when the API is set to tell MedSociety's team in the clinic's place
+// (MESSAGING_ALERTS_TO=team): then everything but the patient's own goes to the team's address.
 // One alert per conversation and recipient until they open it, and none to someone who
 // has it open as it happens. Alerts are always recorded here. They are sent, through GHL,
 // only when sending is switched on (alert-sender.ts); otherwise `sending` is false and
@@ -52,7 +54,7 @@ export function cleanContact(channel: Channel, raw: string): string {
 interface ContactRow { id: string; channel: Channel; value: string; label: string | null; urgent: boolean; created_at: Date }
 interface AlertRow {
     id: string; conversation_id: string; provider_id: string; recipient_id: string; reason: AlertReason; channel: Channel; destination: string;
-    source: 'settings' | 'listing' | 'clinic' | 'account'; created_at: Date; cleared_at: Date | null; sent_at: Date | null;
+    source: 'settings' | 'listing' | 'clinic' | 'account' | 'team'; created_at: Date; cleared_at: Date | null; sent_at: Date | null;
     send_error: string | null; sent_test: boolean;
 }
 
@@ -87,6 +89,8 @@ export async function readAlerts(
         // false: alerts are only recorded. testing: what is sent goes to the test recipient, not to `to`.
         sending: sender !== null,
         testing: sender?.test ?? false,
+        // true: MedSociety's team is told instead of the contacts below. Its address isn't shown.
+        toTeam: Boolean(sender?.team),
         contacts: contacts.map(contactJson),
         // Where alerts go while the listing keeps no contacts of its own.
         onListing,
@@ -96,7 +100,8 @@ export async function readAlerts(
             reason: a.reason,
             channel: a.channel,
             // A doctor told through the clinic's list sees that it went there, not the clinic's numbers.
-            to: a.source === 'clinic' && !ctx.providerIds.includes(a.provider_id) ? null : a.destination,
+            // Nor is the team's own address.
+            to: a.source === 'team' || (a.source === 'clinic' && !ctx.providerIds.includes(a.provider_id)) ? null : a.destination,
             source: a.source,
             // An alert for one of the clinic's doctors that came to the clinic because the doctor has no contact.
             forDoctorId: a.recipient_id === listingId ? null : a.recipient_id,
@@ -192,11 +197,13 @@ export async function queueAlert(
         if (reason !== 'urgent' && (reason === 'clinic_wrote' ? app.presence.watching(conversationId, 'patient')
             : recipient !== null && app.presence.watching(conversationId, 'clinic', recipient))) return 'watching';
 
+        // MedSociety's team in the clinic's place; never for what the patient is told.
+        const team = reason === 'clinic_wrote' ? null : app.sender?.team ?? null;
         const ask = (onListing: ListingContact[] | null, onClinic: ListingContact[] | null) =>
             withContext(app.db, ctx, async (tx) => (await tx.query<{ r: Queued }>(
-                'select messaging.queue_alert($1, $2, $3::jsonb, $4::jsonb, $5) as r',
+                'select messaging.queue_alert($1, $2, $3::jsonb, $4::jsonb, $5, $6) as r',
                 [conversationId, reason, onListing ? JSON.stringify(onListing) : null, onClinic ? JSON.stringify(onClinic) : null,
-                    reason === 'clinic_wrote' ? null : recipient],
+                    reason === 'clinic_wrote' ? null : recipient, team],
             )).rows[0]!.r);
 
         let out = await ask(null, null);
@@ -222,7 +229,8 @@ export async function queueAlert(
         // Sending takes a second or two with GHL, so the person who wrote is not kept
         // waiting for it (unless asked to, in tests).
         if (out.status === 'queued' && app.sender && out.alerts?.length) {
-            const sending = sendAlerts(app.db, app.sender, ctx, requestId, out.alerts);
+            const alerts = team ? out.alerts.map((a) => ({ ...a, teamAbout: out.clinicId })) : out.alerts;
+            const sending = sendAlerts(app.db, app.sender, ctx, requestId, alerts);
             if (app.sendInline) await sending;
         }
         return out.status;

@@ -424,7 +424,8 @@ create unique index if not exists alert_contacts_one_per_key
 --   flagged urgent: the clinic's urgent contacts, at once, even with an alert already waiting).
 --   source: 'settings' the recipient's own alert contacts; 'listing' the phone or e-mail on
 --   their public listing; 'clinic' the clinic's, because the doctor has none; 'account' a
---   patient's account e-mail.
+--   patient's account e-mail; 'team' MedSociety's own inbox, told in the clinic's place while
+--   the API is set to (MESSAGING_ALERTS_TO=team).
 create table if not exists messaging.alerts (
     id              uuid primary key default gen_random_uuid(),
     conversation_id uuid not null references messaging.conversations (id) on delete cascade,
@@ -434,7 +435,7 @@ create table if not exists messaging.alerts (
     reason          text not null check (reason in ('patient_wrote', 'clinic_wrote', 'mentioned', 'connected', 'urgent')),
     channel         text not null check (channel in ('phone', 'email')),
     destination     text not null check (char_length(destination) between 3 and 254),
-    source          text not null check (source in ('settings', 'listing', 'clinic', 'account')),
+    source          text not null check (source in ('settings', 'listing', 'clinic', 'account', 'team')),
     created_at      timestamptz not null default now(),
     cleared_at      timestamptz,
     sent_at         timestamptz,
@@ -443,6 +444,9 @@ create table if not exists messaging.alerts (
     -- Who did what this alert is about; only they record what became of it (alert_sent()).
     queued_by       uuid
 );
+-- A local database made before 'team' existed keeps the older check otherwise.
+alter table messaging.alerts drop constraint if exists alerts_source_check;
+alter table messaging.alerts add constraint alerts_source_check check (source in ('settings', 'listing', 'clinic', 'account', 'team'));
 -- destination, however it was written (destination_key()): what the per-clinic ceiling counts.
 alter table messaging.alerts add column if not exists destination_key text
     generated always as (messaging.destination_key(channel, destination)) stored;
@@ -1262,6 +1266,9 @@ $$;
 -- else the phone and e-mail on their public listing (p_listing, which the API reads from
 -- Supabase: 'needs_listing' asks it to call again with them); else, for a doctor with
 -- neither, the clinic's alert contacts, then the clinic's public listing (p_clinic).
+-- With p_team (an e-mail address: the API's MESSAGING_ALERTS_TO=team), everything meant for the
+-- clinic side goes there instead, as one alert however many contacts the clinic keeps, and also
+-- when it keeps none. An alert to the patient is never affected.
 -- Returns {status, listingId, clinicId, alerts}: queued, waiting, needs_listing, nowhere, nothing_new
 -- or capped (60 alerts in the last hour to that recipient already, each counted once however
 -- many contacts it went to).
@@ -1300,7 +1307,8 @@ begin
              where a.destination_key = k and a.created_at > now() - interval '1 hour') < case when p_urgent then 360 else 300 end;
 end $$;
 
-create or replace function messaging.queue_alert(p_conv uuid, p_reason text, p_listing jsonb default null, p_clinic jsonb default null, p_recipient uuid default null)
+drop function if exists messaging.queue_alert(uuid, text, jsonb, jsonb, uuid);
+create or replace function messaging.queue_alert(p_conv uuid, p_reason text, p_listing jsonb default null, p_clinic jsonb default null, p_recipient uuid default null, p_team text default null)
 returns jsonb language plpgsql security definer set search_path = messaging, pg_temp
 as $$
 declare
@@ -1412,60 +1420,70 @@ begin
             select f->>'channel', f->>'value' from jsonb_array_elements(coalesce(p_listing, '[]'::jsonb)) f
             union all
             select f->>'channel', f->>'value' from jsonb_array_elements(coalesce(p_clinic, '[]'::jsonb)) f
+            union all
+            select 'email', p_team where kind = 'listing'
         ) x where x.ch in ('phone', 'email') and x.v is not null
         order by 1
     loop
         perform pg_advisory_xact_lock(lk);
     end loop;
 
-    -- The recipient's own contacts. Urgent: the ones marked for it, or all when none is marked.
-    select count(*) into m from messaging.alert_contacts c where c.owner_kind = kind and c.owner_id = rid
-       and (p_reason <> 'urgent' or c.urgent
-            or not exists (select 1 from messaging.alert_contacts u where u.owner_kind = kind and u.owner_id = rid and u.urgent));
-    insert into messaging.alerts (conversation_id, provider_id, recipient_kind, recipient_id, reason, channel, destination, source, queued_by)
-    select p_conv, conv.provider_id, kind, rid, p_reason, c.channel, c.value, case when kind = 'patient' then 'account' else 'settings' end, me
-      from messaging.alert_contacts c where c.owner_kind = kind and c.owner_id = rid
-       and (p_reason <> 'urgent' or c.urgent
-            or not exists (select 1 from messaging.alert_contacts u where u.owner_kind = kind and u.owner_id = rid and u.urgent))
-       and messaging.destination_has_room(conv.provider_id, c.channel, c.value, p_reason = 'urgent');
-    get diagnostics n = row_count;
-    limited := n < m;
-
-    -- Each fallback is for a recipient who keeps nothing there, not for one whose contacts the
-    -- ceiling held back: a clinic's chosen contacts reaching their ceiling doesn't send its
-    -- alerts on to numbers it didn't choose.
-    if m = 0 and kind = 'listing' then
-        if p_listing is null then
-            return jsonb_build_object('status', 'needs_listing', 'listingId', rid, 'clinicId', conv.provider_id);
-        end if;
-        select count(*) into m from jsonb_array_elements(p_listing) f
-         where f->>'channel' in ('phone', 'email') and char_length(f->>'value') between 3 and 254;
+    if p_team is not null and kind = 'listing' then
         insert into messaging.alerts (conversation_id, provider_id, recipient_kind, recipient_id, reason, channel, destination, source, queued_by)
-        select p_conv, conv.provider_id, kind, rid, p_reason, f->>'channel', f->>'value', 'listing', me
-          from jsonb_array_elements(p_listing) f
-         where f->>'channel' in ('phone', 'email') and char_length(f->>'value') between 3 and 254
-           and messaging.destination_has_room(conv.provider_id, f->>'channel', f->>'value', p_reason = 'urgent');
+        select p_conv, conv.provider_id, kind, rid, p_reason, 'email', p_team, 'team', me
+         where messaging.destination_has_room(conv.provider_id, 'email', p_team, p_reason = 'urgent');
         get diagnostics n = row_count;
-        limited := limited or n < m;
-        -- A doctor with nothing of their own: the clinic hears instead, so the patient isn't left waiting.
-        if m = 0 and rid <> conv.provider_id then
-            select count(*) into m from messaging.alert_contacts c where c.owner_kind = 'listing' and c.owner_id = conv.provider_id;
+        limited := n = 0;
+    else
+        -- The recipient's own contacts. Urgent: the ones marked for it, or all when none is marked.
+        select count(*) into m from messaging.alert_contacts c where c.owner_kind = kind and c.owner_id = rid
+           and (p_reason <> 'urgent' or c.urgent
+                or not exists (select 1 from messaging.alert_contacts u where u.owner_kind = kind and u.owner_id = rid and u.urgent));
+        insert into messaging.alerts (conversation_id, provider_id, recipient_kind, recipient_id, reason, channel, destination, source, queued_by)
+        select p_conv, conv.provider_id, kind, rid, p_reason, c.channel, c.value, case when kind = 'patient' then 'account' else 'settings' end, me
+          from messaging.alert_contacts c where c.owner_kind = kind and c.owner_id = rid
+           and (p_reason <> 'urgent' or c.urgent
+                or not exists (select 1 from messaging.alert_contacts u where u.owner_kind = kind and u.owner_id = rid and u.urgent))
+           and messaging.destination_has_room(conv.provider_id, c.channel, c.value, p_reason = 'urgent');
+        get diagnostics n = row_count;
+        limited := n < m;
+
+        -- Each fallback is for a recipient who keeps nothing there, not for one whose contacts the
+        -- ceiling held back: a clinic's chosen contacts reaching their ceiling doesn't send its
+        -- alerts on to numbers it didn't choose.
+        if m = 0 and kind = 'listing' then
+            if p_listing is null then
+                return jsonb_build_object('status', 'needs_listing', 'listingId', rid, 'clinicId', conv.provider_id);
+            end if;
+            select count(*) into m from jsonb_array_elements(p_listing) f
+             where f->>'channel' in ('phone', 'email') and char_length(f->>'value') between 3 and 254;
             insert into messaging.alerts (conversation_id, provider_id, recipient_kind, recipient_id, reason, channel, destination, source, queued_by)
-            select p_conv, conv.provider_id, kind, rid, p_reason, c.channel, c.value, 'clinic', me
-              from messaging.alert_contacts c where c.owner_kind = 'listing' and c.owner_id = conv.provider_id
-               and messaging.destination_has_room(conv.provider_id, c.channel, c.value, p_reason = 'urgent');
+            select p_conv, conv.provider_id, kind, rid, p_reason, f->>'channel', f->>'value', 'listing', me
+              from jsonb_array_elements(p_listing) f
+             where f->>'channel' in ('phone', 'email') and char_length(f->>'value') between 3 and 254
+               and messaging.destination_has_room(conv.provider_id, f->>'channel', f->>'value', p_reason = 'urgent');
             get diagnostics n = row_count;
             limited := limited or n < m;
-            if m = 0 and p_clinic is not null then
-                select count(*) into m from jsonb_array_elements(p_clinic) f
-                 where f->>'channel' in ('phone', 'email') and char_length(f->>'value') between 3 and 254;
+            -- A doctor with nothing of their own: the clinic hears instead, so the patient isn't left waiting.
+            if m = 0 and rid <> conv.provider_id then
+                select count(*) into m from messaging.alert_contacts c where c.owner_kind = 'listing' and c.owner_id = conv.provider_id;
                 insert into messaging.alerts (conversation_id, provider_id, recipient_kind, recipient_id, reason, channel, destination, source, queued_by)
-                select p_conv, conv.provider_id, kind, rid, p_reason, f->>'channel', f->>'value', 'clinic', me
-                  from jsonb_array_elements(p_clinic) f
-                 where f->>'channel' in ('phone', 'email') and char_length(f->>'value') between 3 and 254
-                   and messaging.destination_has_room(conv.provider_id, f->>'channel', f->>'value', p_reason = 'urgent');
+                select p_conv, conv.provider_id, kind, rid, p_reason, c.channel, c.value, 'clinic', me
+                  from messaging.alert_contacts c where c.owner_kind = 'listing' and c.owner_id = conv.provider_id
+                   and messaging.destination_has_room(conv.provider_id, c.channel, c.value, p_reason = 'urgent');
                 get diagnostics n = row_count;
                 limited := limited or n < m;
+                if m = 0 and p_clinic is not null then
+                    select count(*) into m from jsonb_array_elements(p_clinic) f
+                     where f->>'channel' in ('phone', 'email') and char_length(f->>'value') between 3 and 254;
+                    insert into messaging.alerts (conversation_id, provider_id, recipient_kind, recipient_id, reason, channel, destination, source, queued_by)
+                    select p_conv, conv.provider_id, kind, rid, p_reason, f->>'channel', f->>'value', 'clinic', me
+                      from jsonb_array_elements(p_clinic) f
+                     where f->>'channel' in ('phone', 'email') and char_length(f->>'value') between 3 and 254
+                       and messaging.destination_has_room(conv.provider_id, f->>'channel', f->>'value', p_reason = 'urgent');
+                    get diagnostics n = row_count;
+                    limited := limited or n < m;
+                end if;
             end if;
         end if;
     end if;
@@ -1631,7 +1649,7 @@ create trigger read_markers_clear_alerts
 
 revoke all on function
     messaging.touch_conversation(), messaging.clear_alerts_on_read(), messaging.audit_fill(), messaging.manages_alerts(uuid),
-    messaging.remember_patient_email(text, boolean), messaging.my_taken_back_texts(), messaging.forget_old_alerts(), messaging.queue_alert(uuid, text, jsonb, jsonb, uuid),
+    messaging.remember_patient_email(text, boolean), messaging.my_taken_back_texts(), messaging.forget_old_alerts(), messaging.queue_alert(uuid, text, jsonb, jsonb, uuid, text),
     messaging.alert_sent(uuid, text, boolean), messaging.audit_patient(uuid, uuid),
     messaging.reads_thread(uuid), messaging.answers_thread(uuid),
     messaging.sees_message(uuid, boolean), messaging.writes_as(uuid, uuid),
@@ -1947,7 +1965,7 @@ grant execute on function
     messaging.request_erasure(), messaging.cancel_erasure(), messaging.erase_due(), messaging.erasures_due(), messaging.erase_one(bigint), messaging.erasure_failed(bigint, text), messaging.erasure_delay(),
     messaging.erasure_lock(uuid), messaging.conversations_wait_for_erasure(), messaging.erasures_failing(), messaging.destination_has_room(uuid, text, text, boolean), messaging.destination_key(text, text), messaging.destination_lock(text), messaging.summary_entries_hold_cited(), messaging.audit_list(uuid[], text, text),
     messaging.manages_alerts(uuid), messaging.remember_patient_email(text, boolean), messaging.my_taken_back_texts(), messaging.forget_old_alerts(),
-    messaging.queue_alert(uuid, text, jsonb, jsonb, uuid), messaging.alert_sent(uuid, text, boolean),
+    messaging.queue_alert(uuid, text, jsonb, jsonb, uuid, text), messaging.alert_sent(uuid, text, boolean),
     messaging.current_notice(), messaging.has_consent(),
     messaging.give_consent(text, text), messaging.withdraw_consent()
     to messaging_app;

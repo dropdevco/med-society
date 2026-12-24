@@ -2526,6 +2526,7 @@
       "teamOnly": "Los avisos son para el equipo de una clínica y sus médicos.",
       "notSending": "Los avisos se están registrando aquí, pero aún no se envían.",
       "testing": "Modo de prueba: no se envía nada a los números y correos de esta lista. Los avisos van al destinatario de prueba, y un tipo sin destinatario de prueba no se envía.",
+      "toTeam": "Por ahora, los avisos de esta lista llegan al equipo de MedSociety, que te contactará. Lo que agregues aquí se guarda y se usará cuando los avisos te lleguen directamente.",
       "sent": "Enviado",
       "sentTest": "Enviado al destinatario de prueba",
       "recorded": "Registrado, no enviado",
@@ -2573,7 +2574,8 @@
         "settings": "de esta lista",
         "listing": "los del perfil",
         "clinic": "la lista de la clínica, porque el médico no tiene",
-        "account": "correo de la cuenta"
+        "account": "correo de la cuenta",
+        "team": "el equipo de MedSociety"
       },
       "opened": "Abierto",
       "waiting": "Sin abrir"

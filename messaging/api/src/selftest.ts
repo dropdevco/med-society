@@ -318,7 +318,7 @@ async function demoAndConfigChecks(): Promise<void> {
         const ok = loadConfig({ ...on, MESSAGING_ALERTS_TEST_PHONE: '+1 (555) 000-0001', MESSAGING_ALERTS_TEST_EMAIL: ' Tester@Example.org ' }).alerts!;
         assert.equal(ok.testPhone, '+15550000001');
         assert.equal(ok.testEmail, 'tester@example.org');
-        const live = loadConfig({ ...on }).alerts!;
+        const live = loadConfig({ ...on, MESSAGING_ALERTS_TO: 'clinic' }).alerts!;
         assert.equal(live.testEmail, null); assert.equal(live.testPhone, null);
         assert.doesNotThrow(() => loadConfig({ SUPABASE_URL: 'https://x.supabase.co', SUPABASE_ANON_KEY: 'k', MESSAGING_ALERTS_TEST_PHONE: '-' }), 'alerts off: not used');
     });

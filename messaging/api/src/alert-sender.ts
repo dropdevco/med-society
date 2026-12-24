@@ -12,10 +12,13 @@
 // number or address it was meant for (MESSAGING_ALERTS_TEST_EMAIL / _TEST_PHONE). In demo
 // mode that is the only way anything is sent: the demo's own numbers and addresses are
 // invented, so a channel with no test recipient is never sent to.
+// Alerts meant for a clinic can go to MedSociety's team instead (MESSAGING_ALERTS_TO=team). The
+// team can't read the conversation, so its e-mail names the clinic, by a link to its public page,
+// and nothing about the patient.
 import type { AlertReason, Channel } from './alerts.js';
 
 /** `threadId` is for the record of what was sent; it is never put in what goes out. */
-export interface AlertToSend { id: string; channel: Channel; to: string; reason: AlertReason; threadId: string }
+export interface AlertToSend { id: string; channel: Channel; to: string; reason: AlertReason; threadId: string; /** Set when it goes to MedSociety's team: the clinic it is about. */ teamAbout?: string }
 
 /**
  * What became of one alert: sent (to the test recipient or the real one), or a short reason
@@ -27,6 +30,8 @@ export type Delivery = { ok: true; test: boolean } | { ok: false; error: string;
 export interface AlertSender {
     /** Every alert is going to the test recipient, not where it was meant for. */
     readonly test: boolean;
+    /** Where alerts meant for a clinic go instead (MedSociety's team), or null: to the clinic. */
+    readonly team?: string | null;
     deliver(alert: AlertToSend): Promise<Delivery>;
 }
 
@@ -39,6 +44,8 @@ export interface GhlSenderOptions {
     demo: boolean;
     testEmail: string | null;
     testPhone: string | null;
+    /** MedSociety's team, told in the clinic's place; null: the clinic is told. */
+    teamEmail?: string | null;
     /** GHL's id of the approved WhatsApp template; without it phone alerts are not sent. */
     whatsappTemplate: string | null;
     fetch?: typeof fetch;
@@ -59,13 +66,33 @@ export function alertEmail(reason: AlertReason, link: string): { subject: string
     const subject = reason === 'clinic_wrote' ? 'MedSociety: you have a reply · tienes una respuesta'
         : reason === 'urgent' ? 'MedSociety: urgent message · mensaje urgente'
             : 'MedSociety: a message is waiting · un mensaje te espera';
-    const html = `<!doctype html><html><body style="margin:0;padding:24px;background:#f4f5f3;font-family:Arial,Helvetica,sans-serif;color:#14161a">
+    return { subject, html: mailHtml(en, es, link, 'Open MedSociety · Abrir MedSociety',
+        'For your privacy this notice never includes the message. Sign in to read it.', 'Por tu privacidad este aviso nunca incluye el mensaje. Inicia sesión para leerlo.') };
+}
+
+/** The same for MedSociety's team, about a clinic: which clinic (its public page) and nothing about the patient. */
+export function teamAlertEmail(reason: AlertReason, clinicLink: string): { subject: string; html: string } {
+    const lines: Record<Exclude<AlertReason, 'clinic_wrote'>, [en: string, es: string]> = {
+        patient_wrote: ['A patient is waiting for this clinic’s reply on MedSociety. Please let the clinic know.', 'Un paciente espera la respuesta de esta clínica en MedSociety. Avísale a la clínica.'],
+        mentioned: ['A colleague was asked for in a conversation at this clinic. Please let the clinic know.', 'Pidieron a un colega en una conversación de esta clínica. Avísale a la clínica.'],
+        connected: ['A doctor was added to a patient’s care team at this clinic. Please let the clinic know.', 'Agregaron a un médico al equipo de atención de un paciente en esta clínica. Avísale a la clínica.'],
+        urgent: ['A patient message at this clinic was marked urgent. Please contact the clinic now.', 'Un mensaje de un paciente de esta clínica se marcó como urgente. Contacta a la clínica ahora.'],
+    };
+    const [en, es] = lines[reason === 'clinic_wrote' ? 'patient_wrote' : reason];
+    const subject = reason === 'urgent' ? 'MedSociety team: urgent message at a clinic · mensaje urgente en una clínica'
+        : 'MedSociety team: a clinic has a message waiting · una clínica tiene un mensaje';
+    return { subject, html: mailHtml(en, es, clinicLink, 'See the clinic · Ver la clínica',
+        'This notice never includes the message or the patient. Only the clinic can read it, signed in to MedSociety.',
+        'Este aviso nunca incluye el mensaje ni al paciente. Solo la clínica puede leerlo, con su cuenta de MedSociety.') };
+}
+
+function mailHtml(en: string, es: string, link: string, button: string, noteEn: string, noteEs: string): string {
+    return `<!doctype html><html><body style="margin:0;padding:24px;background:#f4f5f3;font-family:Arial,Helvetica,sans-serif;color:#14161a">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:520px;margin:0 auto;background:#ffffff;border-radius:14px">
 <tr><td style="padding:26px 26px 8px;font-size:16px;line-height:1.5"><p style="margin:0 0 6px">${en}</p><p style="margin:0;color:#4a4e55">${es}</p></td></tr>
-<tr><td style="padding:14px 26px 8px"><a href="${link}" style="display:inline-block;background:#14161a;color:#ffffff;text-decoration:none;font-weight:bold;padding:12px 22px;border-radius:100px">Open MedSociety · Abrir MedSociety</a></td></tr>
-<tr><td style="padding:10px 26px 24px;font-size:12px;line-height:1.5;color:#6d7178">For your privacy this notice never includes the message. Sign in to read it.<br>Por tu privacidad este aviso nunca incluye el mensaje. Inicia sesión para leerlo.</td></tr>
+<tr><td style="padding:14px 26px 8px"><a href="${link}" style="display:inline-block;background:#14161a;color:#ffffff;text-decoration:none;font-weight:bold;padding:12px 22px;border-radius:100px">${button}</a></td></tr>
+<tr><td style="padding:10px 26px 24px;font-size:12px;line-height:1.5;color:#6d7178">${noteEn}<br>${noteEs}</td></tr>
 </table></body></html>`;
-    return { subject, html };
 }
 
 export function ghlSender(opts: GhlSenderOptions): AlertSender {
@@ -96,6 +123,7 @@ export function ghlSender(opts: GhlSenderOptions): AlertSender {
     const testMode = Boolean(opts.testEmail || opts.testPhone);
     return {
         test: testMode,
+        team: opts.teamEmail ?? null,
         async deliver(alert) {
             const testTo = alert.channel === 'email' ? opts.testEmail : opts.testPhone;
             // In test mode nothing reaches a real number or address: a kind with no test recipient is
@@ -109,8 +137,9 @@ export function ghlSender(opts: GhlSenderOptions): AlertSender {
                 // The link leads to the inbox, not to one conversation: what GHL keeps of the e-mail
                 // then holds no id of a conversation or a person.
                 const link = `${opts.siteUrl}/messages`;
+                const mail = () => (alert.teamAbout ? teamAlertEmail(alert.reason, `${opts.siteUrl}/providers/${alert.teamAbout}`) : alertEmail(alert.reason, link));
                 const sent = alert.channel === 'email'
-                    ? await call('/conversations/messages', '2021-04-15', { type: 'Email', contactId: contact, ...alertEmail(alert.reason, link) })
+                    ? await call('/conversations/messages', '2021-04-15', { type: 'Email', contactId: contact, ...mail() })
                     // WhatsApp sends only an approved template; its words are fixed in GHL, so nothing of ours goes in it.
                     : await call('/conversations/messages', '2021-04-15', { type: 'WhatsApp', contactId: contact, templateId: opts.whatsappTemplate, toNumber: to });
                 if (sent.ok) return { ok: true, test: Boolean(testTo) };

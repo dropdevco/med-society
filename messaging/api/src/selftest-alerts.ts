@@ -11,15 +11,17 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import pg from 'pg';
-import { alertEmail, ghlSender, type AlertSender, type AlertToSend } from './alert-sender.js';
+import { alertEmail, ghlSender, teamAlertEmail, type AlertSender, type AlertToSend } from './alert-sender.js';
 import { testAlert } from './alert-test.js';
-import { cleanContact, managesAlerts } from './alerts.js';
+import { cleanContact, managesAlerts, queueAlert } from './alerts.js';
 import { loadConfig, loadLocalEnv } from './config.js';
 import type { Db } from './db.js';
 import { HttpError } from './errors.js';
 import { rateLimiter } from './limits.js';
 import { createPresence } from './presence.js';
 import { demoDoctors } from './doctors.js';
+import { demoResolver } from './context.js';
+import { demoListings } from './listings.js';
 import { L, P, startApp, type Check } from './selftest-helpers.js';
 
 const T = {
@@ -129,6 +131,36 @@ export async function alertUnitChecks(check: Check): Promise<void> {
         assert.deepEqual(await mixed.deliver(alert({ channel: 'phone', to: '+12025550101' })), { ok: false, error: 'no_test_recipient' });
         assert.equal(half.calls.length, 0);
     });
+    await check('send: to the team, the e-mail names the clinic by its public page and nothing about the patient; a test recipient still comes first', async () => {
+        const team = 'team@medsociety.example';
+        const about = alert({ to: team, teamAbout: L.juarez });
+        const live = ghl();
+        const sender = ghlSender({ ...base, demo: false, teamEmail: team, fetch: live.fake });
+        assert.equal(sender.team, team);
+        assert.deepEqual(await sender.deliver(about), { ok: true, test: false });
+        assert.equal(live.calls[0]!.body.email, team);
+        const html = String(live.calls[1]!.body.html);
+        assert.ok(html.includes(`href="https://medsociety.one/providers/${L.juarez}"`), 'no link to the clinic');
+        assert.ok(!JSON.stringify(live.calls).includes(T.luisDesk), 'a conversation id went to GHL');
+        // The patient's own alert is worded for the patient, team or not.
+        const patient = ghl();
+        await ghlSender({ ...base, demo: false, teamEmail: team, fetch: patient.fake }).deliver(alert({ to: 'ana@patient.example', reason: 'clinic_wrote' }));
+        assert.equal(patient.calls[0]!.body.email, 'ana@patient.example');
+        assert.ok(String(patient.calls[1]!.body.html).includes('href="https://medsociety.one/messages"'));
+        const trying = ghl();
+        assert.deepEqual(await ghlSender({ ...base, demo: false, teamEmail: team, testEmail: 'tester@test-inbox.example', fetch: trying.fake }).deliver(about), { ok: true, test: true });
+        assert.equal(trying.calls[0]!.body.email, 'tester@test-inbox.example');
+        for (const reason of ['patient_wrote', 'mentioned', 'connected', 'urgent'] as const) assert.equal((teamAlertEmail(reason, 'https://x.example').html.match(/href=/g) ?? []).length, 1);
+    });
+    await check('settings: live alerts need a choice of team or clinic; the team needs a real address; a typo never means the clinic', () => {
+        const live = { SUPABASE_URL: 'https://x.supabase.co', SUPABASE_ANON_KEY: 'k', MESSAGING_ALERTS_SEND: 'on', GHL_PIT_MEDSOCIETY: 't' };
+        assert.throws(() => loadConfig(live), /MESSAGING_ALERTS_TO is required/);
+        for (const bad of ['Team', 'clinics', 'both', 'info@x.example']) assert.throws(() => loadConfig({ ...live, MESSAGING_ALERTS_TO: bad }), /must be team or clinic/, bad);
+        for (const bad of [undefined, '', 'none', 'a@b']) assert.throws(() => loadConfig({ ...live, MESSAGING_ALERTS_TO: 'team', MESSAGING_ALERTS_TEAM_EMAIL: bad }), /MESSAGING_ALERTS_TEAM_EMAIL/, String(bad));
+        assert.equal(loadConfig({ ...live, MESSAGING_ALERTS_TO: 'team', MESSAGING_ALERTS_TEAM_EMAIL: ' Team@MedSociety.example ' }).alerts!.teamEmail, 'team@medsociety.example');
+        assert.equal(loadConfig({ ...live, MESSAGING_ALERTS_TO: 'clinic', MESSAGING_ALERTS_TEAM_EMAIL: 'team@medsociety.example' }).alerts!.teamEmail, null, 'an address left behind does not redirect');
+        assert.doesNotThrow(() => loadConfig({ ...live, MESSAGING_ALERTS_TEST_EMAIL: 'tester@test-inbox.example' }), 'trying it out needs no choice yet');
+    });
     await check('send: when GHL refuses or can\'t be reached, the alert says why in a few words and nothing breaks', async () => {
         const opts = { ...base, testEmail: 'tester@test-inbox.example' };
         // `detail` is GHL's own words, for whoever is setting it up: shown by the test command, never stored.
@@ -137,7 +169,7 @@ export async function alertUnitChecks(check: Check): Promise<void> {
         assert.deepEqual(await ghlSender({ ...opts, fetch: ghl({ down: true }).fake }).deliver(alert()), { ok: false, error: 'ghl_unreachable' });
     });
     await check('test command: sends only to the test recipient, and says what is missing instead of guessing', async () => {
-        const on = { ghlToken: 'tok', ghlLocation: 'loc-1', testEmail: 'tester@test-inbox.example', testPhone: null, whatsappTemplate: null, siteUrl: 'https://medsociety.one' };
+        const on = { ghlToken: 'tok', ghlLocation: 'loc-1', testEmail: 'tester@test-inbox.example', testPhone: null, teamEmail: null, whatsappTemplate: null, siteUrl: 'https://medsociety.one' };
         let asked = 0;
         const make = (result: Awaited<ReturnType<AlertSender['deliver']>>) => (): AlertSender => ({ test: true, async deliver() { asked += 1; return result; } });
         assert.match((await testAlert(null, 'email', make({ ok: true, test: true }))).lines[0]!, /Sending is off/);
@@ -731,6 +763,32 @@ export async function alertChecks(db: Db, check: Check): Promise<void> {
             } finally {
                 await admin.query(`delete from messaging.alerts where destination = 'ceiling-test@clinica-demo.example'`);
             }
+        });
+        await check('team: one e-mail for the clinic however many contacts it keeps, or none (its listing is never asked); the patient is still told themselves', async () => {
+            const got: AlertToSend[] = [];
+            const team = 'team@medsociety.example';
+            const app = {
+                db, presence: createPresence(() => now), sendInline: true,
+                listings: { ...demoListings(), contacts: async () => { throw new Error('the listing was asked'); } },
+                sender: { test: false, team, async deliver(a: AlertToSend) { got.push(a); return { ok: true as const, test: false }; } },
+            };
+            const as = (who: string) => demoResolver().resolve(`Bearer demo:${who}`);
+            assert.equal((await say(P.ana, T.anaDesk, 'One more question (selftest team)')).status, 201);
+            assert.equal((await say(P.luis, T.luisSoto, 'One more question (selftest team)')).status, 201);
+            await admin.query('delete from messaging.alerts');
+            const kept = (await admin.query<{ owner_id: string; n: number }>(`select owner_id, count(*)::int as n from messaging.alert_contacts where owner_id = any ($1) group by 1`, [[L.juarez, L.soto]])).rows;
+            assert.ok(kept.find((k) => k.owner_id === L.juarez)!.n > 1 && !kept.some((k) => k.owner_id === L.soto), 'one with several contacts, one with none');
+            assert.equal(await queueAlert(app, await as(P.ana), 'req-team', T.anaDesk, 'patient_wrote', L.juarez), 'queued');
+            assert.equal(await queueAlert(app, await as(P.ana), 'req-team', T.anaDesk, 'patient_wrote', L.juarez), 'waiting');
+            assert.equal(await queueAlert(app, await as(P.luis), 'req-team', T.luisSoto, 'patient_wrote', L.soto), 'queued');
+            assert.deepEqual(got.map((a) => [a.channel, a.to, a.teamAbout]), [['email', team, L.juarez], ['email', team, L.soto]]);
+            const seen = (await settings(L.juarez, P.desk)).json.recent[0];
+            assert.deepEqual([seen.source, seen.to, Boolean(seen.sentAt)], ['team', null, true], 'the clinic is not shown the team\'s address');
+            assert.equal((await say(P.desk, T.anaDesk, 'An answer (selftest team)')).status, 201);
+            await admin.query(`delete from messaging.alerts where recipient_kind = 'patient'`);
+            got.length = 0;
+            assert.equal(await queueAlert(app, await as(P.desk), 'req-team', T.anaDesk, 'clinic_wrote', null), 'queued');
+            assert.ok(got.length === 1 && got[0]!.to !== team && got[0]!.teamAbout === undefined, 'the patient\'s alert went to the team');
         });
         await check('settings: at most 10 contacts, even when several are added at the same moment', async () => {
             const add = (n: number) => call('POST', `/v1/listings/${L.tijuana}/alert-contacts`, P.tijuana, { channel: 'email', value: `duty${n}@dental-demo.example` });

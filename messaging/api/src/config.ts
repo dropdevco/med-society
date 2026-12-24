@@ -25,6 +25,11 @@
 // Sending alerts (off unless MESSAGING_ALERTS_SEND=on; without it alerts are only recorded):
 //   GHL_PIT_MEDSOCIETY                  the GHL private integration token (secret), the one the site uses
 //   GHL_LOCATION_MEDSOCIETY             the GHL sub-account id (defaults to the MedSociety one)
+//   MESSAGING_ALERTS_TO                 who hears what is meant for a clinic: "team" (one e-mail to
+//                                       MESSAGING_ALERTS_TEAM_EMAIL) or "clinic" (its own alert contacts,
+//                                       else its listing's phone and e-mail). Patients are always told
+//                                       themselves. Required once alerts are live (no test recipient).
+//   MESSAGING_ALERTS_TEAM_EMAIL         the team's address; required with MESSAGING_ALERTS_TO=team
 //   MESSAGING_ALERTS_TEST_EMAIL         every e-mail alert goes here instead of where it was meant for
 //   MESSAGING_ALERTS_TEST_PHONE         every phone alert goes here instead (with country code)
 //   MESSAGING_ALERTS_WHATSAPP_TEMPLATE  GHL's id of the approved WhatsApp template; without it phone alerts are not sent
@@ -56,6 +61,8 @@ export interface Config {
         ghlLocation: string;
         testEmail: string | null;
         testPhone: string | null;
+        /** Alerts meant for a clinic go here instead (MESSAGING_ALERTS_TO=team); null: to the clinic. */
+        teamEmail: string | null;
         whatsappTemplate: string | null;
         siteUrl: string;
     } | null;
@@ -131,6 +138,19 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
             throw new Error('MESSAGING_ALERTS_TEST_PHONE is set but is not a phone number (8 to 15 digits, with country code): fix it or remove it (bash messaging/infra/settings.sh)');
         }
     }
+    // Who hears what is meant for a clinic. Live alerts need an explicit choice: a missing setting must
+    // not start writing to every clinic, nor leave the team thinking it is told when it isn't.
+    const alertsTo = text('MESSAGING_ALERTS_TO');
+    const teamEmail = text('MESSAGING_ALERTS_TEAM_EMAIL')?.toLowerCase() ?? null;
+    if (send) {
+        if (alertsTo !== null && alertsTo !== 'team' && alertsTo !== 'clinic') throw new Error('MESSAGING_ALERTS_TO must be team or clinic');
+        if (alertsTo === null && !demo && !dev && !testEmail && !testPhone) {
+            throw new Error('MESSAGING_ALERTS_TO is required once alerts are live: team or clinic (bash messaging/infra/settings.sh)');
+        }
+        if (alertsTo === 'team' && !(teamEmail && TEST_EMAIL.test(teamEmail))) {
+            throw new Error('MESSAGING_ALERTS_TO=team needs MESSAGING_ALERTS_TEAM_EMAIL, an e-mail address');
+        }
+    }
     // IAM sign-in sends a short-lived pass instead of a password: only over a connection whose
     // certificate is checked, so it can't be handed to anything but the real database.
     const iam = text('MESSAGING_DB_IAM') === 'on';
@@ -158,6 +178,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
             ghlLocation: text('GHL_LOCATION_MEDSOCIETY') ?? GHL_LOCATION,
             testEmail,
             testPhone,
+            teamEmail: alertsTo === 'team' ? teamEmail : null,
             whatsappTemplate: text('MESSAGING_ALERTS_WHATSAPP_TEMPLATE'),
             siteUrl: (text('MESSAGING_SITE_URL') ?? 'https://medsociety.one').replace(/\/+$/, ''),
         } : null,
