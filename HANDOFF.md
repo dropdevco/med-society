@@ -94,7 +94,7 @@ to watch a deploy.
 ```bash
 npm install
 cp .env.example .env.local   # fill in values, see section 7
-npm run dev                  # Vite on port 5174
+npm run dev                  # Vite on port 5174, on this computer only (`-- --host` opens it to the network)
 npm run build                # tsc -b && vite build
 npm run lint                 # eslint .; has known errors, see section 10
 ```
