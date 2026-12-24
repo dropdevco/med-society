@@ -1376,10 +1376,14 @@ An alert tells someone that something is waiting for them. It never carries a me
 | Setting | What it does |
 | --- | --- |
 | `MESSAGING_ALERTS_SEND=on` | Send alerts. Needs `GHL_PIT_MEDSOCIETY` (with `contacts.write` and `conversations/message.write`) |
+| `MESSAGING_ALERTS_TO` | Who hears what is meant for a clinic. `team`: MedSociety, one e-mail to `MESSAGING_ALERTS_TEAM_EMAIL` however many contacts the clinic keeps, and also when it has none. `clinic`: the clinic's own alert contacts, else its listing's phone and e-mail. Patients are always told themselves. Required once alerts are live (no test recipient); anything else stops the API |
+| `MESSAGING_ALERTS_TEAM_EMAIL` | The team's address, required with `MESSAGING_ALERTS_TO=team` |
 | `GHL_LOCATION_MEDSOCIETY` | The GHL sub-account; defaults to the MedSociety one |
 | `MESSAGING_ALERTS_TEST_EMAIL`, `MESSAGING_ALERTS_TEST_PHONE` | Test mode (`testing: true`): nothing reaches a real number or address. An alert goes to the test recipient for its kind, and a kind with no test recipient is not sent. The same in demo mode, whose numbers and addresses are invented |
 | `MESSAGING_ALERTS_WHATSAPP_TEMPLATE` | GHL's id of the approved template; without it phone alerts are not sent |
 | `MESSAGING_SITE_URL` | Where an alert's link leads; defaults to `https://medsociety.one` |
+
+**While the team is told** (`toTeam: true`), its e-mail says that a clinic has a message waiting and links to that clinic's public page; it holds nothing about the patient, but GHL then keeps which clinic was written to. The team can't read or answer the conversation: it contacts the clinic, whose team signs in (or claims the listing) to do that. The alert is recorded with `source: "team"`, and `to` is null so the clinic isn't shown the team's address.
 
 For a local run, put these in `messaging/api/.env.local` (ignored by git). The API also takes the two `GHL_` values from the site's own `.env.local`, and nothing else from it.
 
@@ -1425,6 +1429,7 @@ For whoever keeps the listing's alert contacts: its team, or the doctor whose li
 {
   "sending": false,
   "testing": false,
+  "toTeam": false,
   "contacts": [
     { "id": "…", "channel": "phone", "value": "+12025550101", "label": "Front desk", "urgent": false }
   ],

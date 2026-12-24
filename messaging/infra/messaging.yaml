@@ -325,7 +325,7 @@ Resources:
           # Only the settings the API knows: a parameter can't set NODE_OPTIONS or the database.
           # Read into a variable first, so a failed read stops the start instead of passing silently.
           params=$(aws ssm get-parameters-by-path --region "$AWS_REGION" --path /medsociety/messaging/ --with-decryption --output json)
-          exports=$(jq -r --argjson known '["SUPABASE_URL","SUPABASE_ANON_KEY","MESSAGING_SITE_URL","MESSAGING_ALERTS_SEND","GHL_PIT_MEDSOCIETY","GHL_LOCATION_MEDSOCIETY","MESSAGING_ALERTS_TEST_EMAIL","MESSAGING_ALERTS_TEST_PHONE","MESSAGING_ALERTS_WHATSAPP_TEMPLATE","MESSAGING_PAUSED"]' \
+          exports=$(jq -r --argjson known '["SUPABASE_URL","SUPABASE_ANON_KEY","MESSAGING_SITE_URL","MESSAGING_ALERTS_SEND","MESSAGING_ALERTS_TO","MESSAGING_ALERTS_TEAM_EMAIL","GHL_PIT_MEDSOCIETY","GHL_LOCATION_MEDSOCIETY","MESSAGING_ALERTS_TEST_EMAIL","MESSAGING_ALERTS_TEST_PHONE","MESSAGING_ALERTS_WHATSAPP_TEMPLATE","MESSAGING_PAUSED"]' \
             '.Parameters[] | (.Name | split("/") | last) as $n | select($known | index($n)) | "export \($n)=\(.Value | @sh)"' <<<"$params")
           eval "$exports"
           # The real path: the API starts only when run as its own file, not through the link.

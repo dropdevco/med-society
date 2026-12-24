@@ -29,11 +29,15 @@ fi
 case "$alerts_send:$test_set" in
     unknown:*) alerts="unknown (couldn't read MESSAGING_ALERTS_SEND)" ;;
     on:\?)     alerts="on, test recipients unknown (couldn't read them)" ;;
-    on:)       alerts="on, LIVE (real clinics and patients)" ;;
+    on:)       alerts="on, LIVE" ;;
     on:*)      alerts="on, TEST recipient only ($test_set)" ;;
     *)         alerts=off ;;
 esac
 printf 'alerts:    %s (saved)\n' "$alerts"
+# team: MedSociety's own address; clinic: each clinic's contacts. Patients are always told themselves.
+alerts_to=$(setting MESSAGING_ALERTS_TO)
+[ "$alerts_to" = off ] && alerts_to="not set"
+printf 'alerts for clinics go to: %s (saved)\n' "$alerts_to"
 printf 'api:       %s\n' "$(api_answer)"
 # Monitoring: which alarms are going off now, and whether their e-mails are on (stop.sh turns them off).
 alarming=$(aws_ cloudwatch describe-alarms --alarm-name-prefix medsociety-messaging- --state-value ALARM --query 'MetricAlarms[].AlarmName' --output text 2>/dev/null) || alarming="?"

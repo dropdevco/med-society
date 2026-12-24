@@ -109,7 +109,7 @@ function AlertList({ me, listingId, own, name, names }: { me: Me; listingId: str
     }
 
     // With nothing on the list: the listing's own phone and e-mail; a doctor with neither, the clinic.
-    const fallback = !data || data.contacts.length > 0 ? null
+    const fallback = !data || data.toTeam || data.contacts.length > 0 ? null
         : data.onListing.length > 0 ? t('messaging.alerts.fallbackListing', { list: data.onListing.map((c) => c.value).join(', ') })
             : own && !me.listings.includes(listingId) ? t('messaging.alerts.fallbackClinic') : t('messaging.alerts.fallbackNone');
     const where = (source: AlertSettings['recent'][number]['source']) => t(`messaging.alerts.source.${source}`);
@@ -137,6 +137,7 @@ function AlertList({ me, listingId, own, name, names }: { me: Me; listingId: str
                 <>
                     {!data.sending && <p className="msg-al-off">{t('messaging.alerts.notSending')}</p>}
                     {data.sending && data.testing && <p className="msg-al-off">{t('messaging.alerts.testing')}</p>}
+                    {data.sending && data.toTeam && !data.testing && <p className="msg-al-off">{t('messaging.alerts.toTeam')}</p>}
                     <ul className="msg-card msg-al-list">
                         {data.contacts.length === 0 && <li className="msg-al-empty">{t('messaging.alerts.none')} {fallback}</li>}
                         {data.contacts.map((c) => (
@@ -154,7 +155,7 @@ function AlertList({ me, listingId, own, name, names }: { me: Me; listingId: str
                             </li>
                         ))}
                     </ul>
-                    {!own && data.contacts.length > 0 && (
+                    {!own && !data.toTeam && data.contacts.length > 0 && (
                         <p className="msg-note">{data.contacts.some((c) => c.urgent) ? t('messaging.alerts.urgentSome') : t('messaging.alerts.urgentNone')}</p>
                     )}
 

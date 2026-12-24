@@ -22,6 +22,7 @@ drop() ( # name: removes a setting. Not being there is fine; any other refusal s
         exit 1
     fi
 )
+is_email() { LC_ALL=C grep -qE "^[A-Za-z0-9._%+'-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}\$" <<<"$1"; }
 read -r -p "Supabase project URL (https://....supabase.co): " v; printf '%s' "$v" | put SUPABASE_URL String
 read -r -p "Supabase public (anon) key: " v; printf '%s' "$v" | put SUPABASE_ANON_KEY String
 read -r -p "Site URL for alert links [https://medsociety.one]: " v; printf '%s' "${v:-https://medsociety.one}" | put MESSAGING_SITE_URL String
@@ -34,12 +35,20 @@ case "$send" in on|off) ;; *) say "Answer on or off. Alert settings were not cha
 if [ "$send" = on ]; then
     read -r -s -p "GHL private integration token: " t; say ""
     [ -n "$t" ] || { say "Alerts need the token. Alert settings were not changed."; exit 1; }
+    # Who hears what is meant for a clinic (patients are always told themselves).
+    read -r -p "Alerts meant for clinics go to the MedSociety team or to each clinic? (team/clinic) [team]: " to; to=${to:-team}
+    case "$to" in team|clinic) ;; *) say "Answer team or clinic. Alert settings were not changed."; exit 1 ;; esac
+    team_email=""
+    if [ "$to" = team ]; then
+        read -r -p "The team's e-mail: " team_email
+        is_email "$team_email" || { say "That isn't an e-mail address. Alert settings were not changed."; exit 1; }
+    fi
     read -r -p "Test e-mail that receives every e-mail alert while trying it out (blank: none): " test_email
     read -r -p "Test phone (with country code) that receives every phone alert while trying it out (blank: none): " test_phone
     # A test answer must be a real address or number: anything else ("-", "none", stray
     # characters) would read as "no test recipient" and send real alerts. The API refuses to
     # start on such a value too (config.ts); this catches it before anything is saved.
-    if [ -n "$test_email" ] && ! LC_ALL=C grep -qE "^[A-Za-z0-9._%+'-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}\$" <<<"$test_email"; then
+    if [ -n "$test_email" ] && ! is_email "$test_email"; then
         say "The test e-mail isn't an e-mail address (leave it blank for none). Alert settings were not changed."; exit 1
     fi
     if [ -n "$test_phone" ]; then
@@ -49,7 +58,8 @@ if [ "$send" = on ]; then
     fi
     # Two blank answers mean real alerts: never by pressing Enter alone.
     if [ -z "$test_email" ] && [ -z "$test_phone" ]; then
-        say "LIVE: with no test recipient, alerts go to real clinics and patients."
+        if [ "$to" = team ]; then say "LIVE: with no test recipient, patients are e-mailed for real, and alerts for clinics go to $team_email."
+        else say "LIVE: with no test recipient, alerts go to real clinics and patients."; fi
         confirm=""; IFS= read -r -p "Type live to send real alerts (anything else changes nothing): " confirm || true
         [ "$confirm" = live ] || { say "Alert settings were not changed."; exit 1; }
     fi
@@ -61,6 +71,8 @@ if [ "$send" = on ]; then
     trap 'say "Stopped before the end: alerts are most likely OFF, but may be on if the last step went through. Check: bash messaging/infra/status.sh, then run settings.sh again."' EXIT
     if [ -n "$test_email" ]; then printf '%s' "$test_email" | put MESSAGING_ALERTS_TEST_EMAIL String; else drop MESSAGING_ALERTS_TEST_EMAIL; fi
     if [ -n "$test_phone" ]; then printf '%s' "$test_phone" | put MESSAGING_ALERTS_TEST_PHONE String; else drop MESSAGING_ALERTS_TEST_PHONE; fi
+    if [ -n "$team_email" ]; then printf '%s' "$team_email" | put MESSAGING_ALERTS_TEAM_EMAIL String; else drop MESSAGING_ALERTS_TEAM_EMAIL; fi
+    printf '%s' "$to" | put MESSAGING_ALERTS_TO String
     printf '%s' "$t" | put GHL_PIT_MEDSOCIETY SecureString; unset t
     printf 'on' | put MESSAGING_ALERTS_SEND String
     trap - EXIT

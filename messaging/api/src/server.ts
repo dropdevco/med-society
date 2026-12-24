@@ -699,7 +699,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
         localOnly: config.demo || config.dev,
         sender: config.alerts ? ghlSender({
             token: config.alerts.ghlToken, locationId: config.alerts.ghlLocation, siteUrl: config.alerts.siteUrl, demo: config.demo || config.dev,
-            testEmail: config.alerts.testEmail, testPhone: config.alerts.testPhone, whatsappTemplate: config.alerts.whatsappTemplate,
+            testEmail: config.alerts.testEmail, testPhone: config.alerts.testPhone, teamEmail: config.alerts.teamEmail, whatsappTemplate: config.alerts.whatsappTemplate,
         }) : null,
     }).listen(config.port, config.host, () => {
         console.log(`[messaging] API on http://${config.host}:${config.port}${config.demo ? ' (DEMO people, no Supabase)' : ''}`);
@@ -711,6 +711,6 @@ if (import.meta.url === `file://${process.argv[1]}`) {
         startSweeps(db);
         // Says only whether alerts are sent and to whom in general, never an address, a number or the token.
         console.log(`[messaging] alerts: ${!config.alerts ? 'recorded, not sent'
-            : `sent through GHL${config.alerts.testEmail || config.alerts.testPhone ? ' to the TEST recipient only' : ''}${config.alerts.whatsappTemplate ? '' : '; phone alerts wait for a WhatsApp template'}`}`);
+            : `sent through GHL${config.alerts.testEmail || config.alerts.testPhone ? ' to the TEST recipient only' : ''}${config.alerts.teamEmail ? '; what is meant for clinics goes to the team' : ''}${config.alerts.whatsappTemplate ? '' : '; phone alerts wait for a WhatsApp template'}`}`);
     });
 }

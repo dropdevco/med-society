@@ -2526,6 +2526,7 @@
       "teamOnly": "Alert settings are for a clinic's team and its doctors.",
       "notSending": "Alerts are being recorded here but not sent yet.",
       "testing": "Test mode: nothing is sent to the numbers and addresses listed here. Alerts go to the test recipient, and a kind with no test recipient is not sent.",
+      "toTeam": "For now, alerts for this list go to the MedSociety team, who will contact you. What you add here is kept, and used once alerts come to you directly.",
       "sent": "Sent",
       "sentTest": "Sent to the test recipient",
       "recorded": "Recorded, not sent",
@@ -2573,7 +2574,8 @@
         "settings": "from this list",
         "listing": "the listing's own",
         "clinic": "the clinic's list, because the doctor has none",
-        "account": "account e-mail"
+        "account": "account e-mail",
+        "team": "the MedSociety team"
       },
       "opened": "Opened",
       "waiting": "Not opened yet"

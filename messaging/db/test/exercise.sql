@@ -1066,6 +1066,22 @@ select 'an urgent alert does not stop "patient wrote" from waiting: Ana writing 
        messaging.queue_alert('a0000000-0000-4000-8000-000000000001', 'patient_wrote')->>'status' = 'waiting';
 rollback;
 
+-- ============================================================ alerts to MedSociety's team in the clinic's place
+begin;
+select pg_temp.act_as('b1000000-0000-4000-8000-000000000001') \g /dev/null
+select pg_temp.wrote('a0000000-0000-4000-8000-000000000001', '{}') \g /dev/null
+select messaging.queue_alert('a0000000-0000-4000-8000-000000000001', 'patient_wrote', null, null, null, 'team@medsociety.example') as r \gset
+select 'to the team: one alert, though the clinic keeps 2 contacts', :'r'::jsonb->>'status' = 'queued' and jsonb_array_length(:'r'::jsonb->'alerts') = 1
+       and :'r'::jsonb->'alerts'->0->>'to' = 'team@medsociety.example' and :'r'::jsonb->'alerts'->0->>'channel' = 'email';
+select 'to the team: the same wait is not told twice', messaging.queue_alert('a0000000-0000-4000-8000-000000000001', 'patient_wrote', null, null, null, 'team@medsociety.example')->>'status' = 'waiting';
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000001', '{c1000000-0000-4000-8000-000000000001}') \g /dev/null
+select 'to the team: recorded as the team, for the clinic', count(*) = 1 and bool_and(source = 'team' and recipient_id = provider_id) from messaging.alerts where cleared_at is null;
+select messaging.flag_message('9e000000-0000-4000-8000-000000000005', true) \g /dev/null
+select 'to the team: an urgent one still goes past the waiting one, once',
+       messaging.queue_alert('a0000000-0000-4000-8000-000000000001', 'urgent', null, null, null, 'team@medsociety.example')->>'status' = 'queued';
+select 'to the team: recorded once, as urgent', count(*) = 1 from messaging.alerts where reason = 'urgent' and source = 'team';
+rollback;
+
 -- ============================================================ urgent alerts: only who flagged, only just now
 begin;
 select pg_temp.act_as('f1000000-0000-4000-8000-000000000001', '{c1000000-0000-4000-8000-000000000001}') \g /dev/null

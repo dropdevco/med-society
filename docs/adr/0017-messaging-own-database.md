@@ -13,7 +13,7 @@ The rest of the site lives in Supabase, sends e-mail and SMS through GoHighLevel
 - **Messages and summaries live in a separate Postgres**, in `messaging/`, with its own numbered migrations, not in Supabase. Locally it runs in Docker; in production it will be Postgres on the company's AWS account.
 - **One API (`messaging/api`) is the only way in.** It checks who is signed in against Supabase, using only that person's own token and the public key, and then asks the messaging database as that person. Row-level security in that database decides what they see; the API holds no broader access.
 - **Supabase stays for sign-in and listings only.** It never stores a message or a summary entry.
-- **Alerts are content-free.** "You have a new message" goes out through the existing GHL integration; the text of a message never does. GHL, PostHog, logs, e-mail and the audit log hold IDs and times at most.
+- **Alerts are content-free.** "You have a new message" goes out through the existing GHL integration; the text of a message never does. GHL, PostHog, logs, e-mail and the audit log hold IDs and times at most. While alerts meant for clinics go to MedSociety's team (`MESSAGING_ALERTS_TO=team`, 24 Dec), the team's e-mail also links to the clinic's public page, so it knows whom to contact; it never says anything about the patient.
 - **Entries are never edited or deleted** by the API; the audit log records every read and write, in the same transaction as the work.
 - **The feature is off unless `VITE_MESSAGING=on`.** `VITE_MESSAGING_DEMO=on` swaps sign-ins for invented people and is refused anywhere but a local address.
 
