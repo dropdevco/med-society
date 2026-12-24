@@ -630,6 +630,7 @@ Resources:
       Targets: [{ Id: email, Arn: !Ref AlertTopic }]
   Budget:
     Type: AWS::Budgets::Budget
+    DependsOn: AutoStopTopicPolicy # Budgets checks it may publish there
     Properties:
       Budget:
         BudgetName: medsociety-messaging-monthly
@@ -640,7 +641,9 @@ Resources:
         - Notification: { NotificationType: ACTUAL, ComparisonOperator: GREATER_THAN, Threshold: 50, ThresholdType: PERCENTAGE }
           Subscribers: [{ SubscriptionType: EMAIL, Address: !Ref AlertEmail }]
         - Notification: { NotificationType: ACTUAL, ComparisonOperator: GREATER_THAN, Threshold: 100, ThresholdType: PERCENTAGE }
-          Subscribers: [{ SubscriptionType: EMAIL, Address: !Ref AlertEmail }]
+          Subscribers:
+            - { SubscriptionType: EMAIL, Address: !Ref AlertEmail }
+            - { SubscriptionType: SNS, Address: !Ref AutoStopTopic } # stops everything while testing (below)
         - Notification: { NotificationType: FORECASTED, ComparisonOperator: GREATER_THAN, Threshold: 100, ThresholdType: PERCENTAGE }
           Subscribers: [{ SubscriptionType: EMAIL, Address: !Ref AlertEmail }]
 
@@ -854,6 +857,168 @@ Resources:
         RoleArn: !GetAtt RestopRole.Arn
         Input: '{"DbInstanceIdentifier":"medsociety-messaging"}'
         RetryPolicy: { MaximumRetryAttempts: 0 }
+
+  # ------------------------------------------------------------------ stopping at the budget
+  # When the month's actual spending passes the whole budget, this does what stop.sh does: stops
+  # the server and the database and turns the schedule above on. Only while testing: it stops
+  # nothing once alerts are live (real clinics and patients), after `autostop.sh off`, or when it
+  # can't tell; it e-mails what it did either way. AWS's billing figures run hours behind, and
+  # Budgets tells it once a month. Checked by autostop-selftest.py.
+  AutoStopSetting:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: /medsociety/messaging-autostop
+      Type: String
+      Value: 'on'
+      Description: Stop the messaging server and database when the budget is passed (on or off; autostop.sh)
+  AutoStopTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: medsociety-messaging-autostop
+  AutoStopTopicPolicy:
+    Type: AWS::SNS::TopicPolicy
+    Properties:
+      Topics: [!Ref AutoStopTopic]
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: { Service: budgets.amazonaws.com }
+            Action: 'sns:Publish'
+            Resource: !Ref AutoStopTopic
+            Condition: { StringEquals: { 'aws:SourceAccount': !Ref AWS::AccountId } }
+  AutoStopRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - { Effect: Allow, Principal: { Service: lambda.amazonaws.com }, Action: 'sts:AssumeRole' }
+      Policies:
+        - PolicyName: stop-messaging-at-budget
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: 'ec2:StopInstances'
+                Resource: !Sub 'arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:instance/${ApiServer}'
+              - Effect: Allow
+                Action: 'rds:StopDBInstance'
+                Resource: !Sub 'arn:${AWS::Partition}:rds:${AWS::Region}:${AWS::AccountId}:db:${Database}'
+              - Effect: Allow
+                Action: ['scheduler:GetSchedule', 'scheduler:UpdateSchedule']
+                Resource: !Sub 'arn:${AWS::Partition}:scheduler:${AWS::Region}:${AWS::AccountId}:schedule/default/${RestopSchedule}'
+              - Effect: Allow
+                Action: 'iam:PassRole'
+                Resource: !GetAtt RestopRole.Arn
+                Condition: { StringEquals: { 'iam:PassedToService': scheduler.amazonaws.com } }
+              # Whether alerts are live. The test recipients come back encrypted: only that they exist matters.
+              - Effect: Allow
+                Action: 'ssm:GetParameters'
+                Resource:
+                  - !Sub 'arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${AutoStopSetting}'
+                  - !Sub 'arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/medsociety/messaging/MESSAGING_ALERTS_SEND'
+                  - !Sub 'arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/medsociety/messaging/MESSAGING_ALERTS_TEST_EMAIL'
+                  - !Sub 'arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/medsociety/messaging/MESSAGING_ALERTS_TEST_PHONE'
+              - Effect: Allow
+                Action: 'sns:Publish'
+                Resource: !Ref AlertTopic
+              - Effect: Allow
+                Action: ['logs:CreateLogStream', 'logs:PutLogEvents']
+                Resource: !GetAtt AutoStopLog.Arn
+  AutoStopLog:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: /aws/lambda/medsociety-messaging-autostop
+      RetentionInDays: 365
+  AutoStopFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: medsociety-messaging-autostop
+      Description: Stops messaging at the budget while testing
+      Runtime: python3.13
+      Architectures: [arm64]
+      Handler: index.handler
+      Timeout: 60
+      Role: !GetAtt AutoStopRole.Arn
+      LoggingConfig: { LogGroup: !Ref AutoStopLog }
+      Environment:
+        Variables:
+          INSTANCE: !Ref ApiServer
+          DATABASE: !Ref Database
+          SCHEDULE: !Ref RestopSchedule
+          SETTING: !Ref AutoStopSetting
+          ALERTS: !Ref AlertTopic
+      Code:
+        ZipFile: |
+          import os
+          import boto3
+
+          SEND, EMAIL, PHONE = ('/medsociety/messaging/MESSAGING_ALERTS_' + n for n in ('SEND', 'TEST_EMAIL', 'TEST_PHONE'))
+          KEEP = ('Name', 'ScheduleExpression', 'FlexibleTimeWindow', 'Target', 'Description')
+
+          def why_not():
+              """Why nothing should be stopped, or None. When in doubt, nothing is."""
+              name = os.environ['SETTING']
+              try:
+                  found = boto3.client('ssm').get_parameters(Names=[name, SEND, EMAIL, PHONE])['Parameters']
+              except Exception as e:
+                  return f'the settings could not be read ({type(e).__name__})'
+              s = {p['Name']: p['Value'] for p in found}
+              if s.get(name) != 'on':
+                  return 'the automatic stop is off'
+              if s.get(SEND, 'off') != 'off' and EMAIL not in s and PHONE not in s:
+                  return 'alerts are live, so real patients may be using it'
+              return None
+
+          def keep_stopped():
+              c = boto3.client('scheduler')
+              s = c.get_schedule(Name=os.environ['SCHEDULE'])
+              c.update_schedule(State='ENABLED', **{k: s[k] for k in KEEP if k in s})
+
+          def stop_server():
+              boto3.client('ec2').stop_instances(InstanceIds=[os.environ['INSTANCE']])
+
+          def stop_database():
+              c = boto3.client('rds')
+              try:
+                  c.stop_db_instance(DBInstanceIdentifier=os.environ['DATABASE'])
+              except c.exceptions.InvalidDBInstanceStateFault:
+                  print('database already stopped, or busy: the daily schedule stops it')
+
+          def tell(subject, text):
+              print(subject)
+              boto3.client('sns').publish(TopicArn=os.environ['ALERTS'], Subject=subject, Message=text)
+
+          def handler(event, context):
+              reason = why_not()
+              if reason:
+                  tell('Messaging passed its budget: NOT stopped', f'Spending passed the monthly budget. Nothing was stopped: {reason}. Check the costs, and stop it by hand if needed (stop.sh).')
+                  return
+              failed = []
+              for step in (keep_stopped, stop_server, stop_database):
+                  try:
+                      step()
+                  except Exception as e:
+                      print(step.__name__, repr(e))
+                      failed.append(step.__name__)
+              if failed:
+                  tell('Messaging passed its budget: stop INCOMPLETE', 'Failed: ' + ', '.join(failed) + '. AWS tries again twice; check with status.sh, and run stop.sh.')
+                  raise RuntimeError('failed: ' + ', '.join(failed))
+              tell('Messaging passed its budget: stopping', 'The server and the database are being stopped, and stay stopped until start.sh. Find out what cost so much first: after start.sh it does not stop by itself again this month.')
+  AutoStopPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref AutoStopFunction
+      Action: 'lambda:InvokeFunction'
+      Principal: sns.amazonaws.com
+      SourceArn: !Ref AutoStopTopic
+  AutoStopSubscription:
+    Type: AWS::SNS::Subscription
+    Properties:
+      TopicArn: !Ref AutoStopTopic
+      Protocol: lambda
+      Endpoint: !GetAtt AutoStopFunction.Arn
 
 Outputs:
   ApiAddress:
