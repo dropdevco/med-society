@@ -133,6 +133,13 @@ export interface Provider {
   languages: string[];
   /** True once `languages` has been set by an owner (or by us) rather than guessed. */
   languagesConfirmed: boolean;
+  /**
+   * When the listing was last written (the column itself; normalizeProvider keeps it).
+   * Present on the dashboard's rows (my_providers). The profile form saves only if it
+   * is still the value it read (src/utils/staleSave.ts), so a save from an
+   * out-of-date copy cannot undo someone else's.
+   */
+  updated_at?: string | null;
   promoted: boolean;
   /**
    * A person checked this doctor's licence at the official registry (ADR 0005).

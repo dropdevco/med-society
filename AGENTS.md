@@ -80,6 +80,7 @@ npx tsx scripts/claim-auto-selftest.ts # claim auto-approval rules (ADR 0024) an
 bash supabase/tests/claim-auto/run.sh  # claim auto-approval migration (0081) in a throwaway Postgres
 bash supabase/tests/claim-flow/run.sh  # a whole claim through the real functions (0047-0049, 0081, 0086; with and without 0085) in a throwaway Postgres
 npx tsx scripts/trips-selftest.ts      # My trips: placing bookings in trips, the timeline, no network
+npx tsx scripts/stale-save-selftest.ts # two people editing one profile: a save from an out-of-date copy is refused, no network
 bash supabase/tests/licence-checks/run.sh  # licence checks and the Verified badge (0086, 0087) in a throwaway Postgres
 bash supabase/tests/listing-corrections/run.sh   # correcting a listing (0098) in a throwaway Postgres
 bash supabase/tests/listing-reviews/run.sh       # publish or decline a new listing (0099) in a throwaway Postgres

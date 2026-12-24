@@ -6,6 +6,7 @@ import { ACCEPTED_IMAGE_TYPES, downscale, validateImageFile } from '../../utils/
 import { IconClose } from '../icons/Icons';
 import { clinicPublicUrl, uploadClinicFile } from './uploadWithProgress';
 import { useToast } from './toastContext';
+import { orderChanges } from '../../utils/staleSave';
 
 interface PhotoRow {
     id: string;
@@ -133,13 +134,20 @@ export function ClinicPhotoManager({ clinic, onCountChange, onGoToProfile }: {
         const next = ordered.map((p, i) => ({ ...p, sort: i }));
         setPhotos(next);
         photosRef.current = next;
-        const changed = next.filter((p) => photos.find((x) => x.id === p.id)?.sort !== p.sort);
+        // Each photo moves only if it is still where this copy showed it: when someone else
+        // reordered or deleted photos meanwhile, theirs is not undone (src/utils/staleSave.ts).
+        const changes = orderChanges(photos, next);
         const results = await Promise.all(
-            changed.map((p) => supabase!.from('provider_photos').update({ sort: p.sort }).eq('id', p.id)),
+            changes.map((c) => supabase!.from('provider_photos').update({ sort: c.to }).eq('id', c.id).eq('sort', c.from).select('id')),
         );
         const failed = results.find((r) => r.error);
+        const moved = results.some((r) => !r.error && !r.data?.length);
         if (failed?.error) {
             setError(failed.error.message);
+            await load();
+        } else if (moved) {
+            setError(t('account.stale.photosMoved'));
+            toast(t('account.saveFailed'), 'error');
             await load();
         } else {
             toast(t('account.photosOrderSaved'));

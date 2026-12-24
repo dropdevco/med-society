@@ -24,9 +24,11 @@ check('0095 only acts for the first owner, so a co-owner never undoes the doctor
 check('0095 takes away editing and leaves the link', /set managed = false/.test(sql) && !/delete from/.test(sql));
 
 const form = read('src/components/account/ClinicProfileForm.tsx');
+// Since the stale-save check (src/utils/staleSave.ts) the update also carries `.eq('updated_at', version)`.
 check('the profile form asks which listing was saved',
-    /\.update\(patch\)\.eq\('id', clinic\.id\)\.select\('id'\)/.test(form));
-check('and says nothing was saved when none was', /!err && !changed\?\.length[\s\S]{0,120}account\.saveNotYours/.test(form));
+    /\.update\(patch\)\.eq\('id', clinic\.id\)/.test(form) && /\.select\('id, updated_at'\)/.test(form));
+check('and says nothing was saved when none was',
+    /!err && !changed\?\.length[\s\S]{0,1600}'account\.saveNotYours'/.test(form) && /return \{ kind: 'not_yours' \}/.test(form));
 
 for (const lang of ['en', 'es']) {
     const text = JSON.parse(read(`src/i18n/locales/${lang}.json`));
