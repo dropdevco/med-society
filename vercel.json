@@ -241,6 +241,10 @@
       "schedule": "0 15 * * *"
     },
     {
+      "path": "/api/visit-feedback-ask?job=due",
+      "schedule": "0 17 * * *"
+    },
+    {
       "path": "/api/health?job=watch",
       "schedule": "*/5 * * * *"
     }
