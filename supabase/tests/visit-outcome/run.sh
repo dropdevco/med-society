@@ -20,6 +20,10 @@ psql -c "create table public.trip_items (inquiry_id uuid, updated_at timestamptz
 psql -c "$(sed -n '/^create or replace function public.admin_request_confirm/,/^grant execute on function public.admin_request_confirm/p' "$here/../../migrations/0065_trip_t4.sql")"
 psql -f /migrations/0072_inquiry_queue.sql
 psql -f /migrations/0080_visit_outcome.sql && psql -f /migrations/0080_visit_outcome.sql && echo "0080 applied (twice, to prove it re-runs)"
+# 0103: the column the feedback e-mail job stamps (api/visit-feedback-ask.ts). It must not disturb 0080's checks below.
+psql -f /migrations/0103_visit_feedback_asked.sql && psql -f /migrations/0103_visit_feedback_asked.sql && echo "0103 applied (twice, to prove it re-runs)"
+[ "$(psql -tA -c "select data_type from information_schema.columns where table_schema = 'public' and table_name = 'patient_inquiries' and column_name = 'feedback_asked_at'")" = "timestamp with time zone" ] \
+    || { echo "FAILED: 0103 did not add patient_inquiries.feedback_asked_at as timestamptz"; exit 1; }
 out="$(psql -f /sql/exercise.sql 2>&1)" || { echo "$out"; echo "FAILED: the script stopped on an error"; exit 1; }
 echo "$out"
 if echo "$out" | grep -qE ' \| f?$'; then echo "FAILED: a check returned false or null"; exit 1; fi
