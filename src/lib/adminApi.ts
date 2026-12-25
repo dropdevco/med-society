@@ -1,5 +1,6 @@
 import { supabase } from './supabase';
 import { pingClaimEmails } from './claims';
+import type { RegionCompleteness } from '../utils/adminCompleteness';
 
 /**
  * Admin dashboard data. Every call goes through a SECURITY DEFINER function
@@ -117,6 +118,8 @@ export async function isAdmin(): Promise<boolean> {
 }
 export const fetchForms = () => rpc<FormsOverview>('admin_forms_overview');
 export const fetchSite = () => rpc<SiteOverview>('admin_site_overview');
+/** Per-region field counts for live listings (migration 0102); throws until it is applied. */
+export const fetchCompletenessByRegion = () => rpc<RegionCompleteness[]>('admin_completeness_by_region');
 export const searchProviders = (q: string) => rpc<ProviderHit[]>('admin_provider_search', { q, lim: 25 });
 export const fetchProvider = (pid: string) => rpc<ProviderDetail | null>('admin_provider_detail', { pid });
 
