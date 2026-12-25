@@ -51,8 +51,10 @@ import {
   resolveTarget,
   usAddressParts,
   usSideOfBorder,
+  type AddressComponent,
   type SweepQuery,
 } from './sweep-targets';
+import type { DoctoraliaProfile } from './types';
 
 const argv = process.argv.slice(2);
 const phase = argv.find((a) => !a.startsWith('--')) ?? 'collect';
@@ -145,6 +147,33 @@ const calls = { textSearch: 0, details: 0, cached: 0 };
 
 const PLACES_CACHE = path.join(CACHE_DIR, 'places');
 
+/**
+ * The fields of a Places API (legacy) Text Search or Details answer that this
+ * script reads. Fields the code checks with `typeof` or `Array.isArray` before
+ * use are `unknown`, so those checks stay meaningful.
+ */
+interface PlaceResult {
+  place_id?: string;
+  name?: string;
+  formatted_address?: string;
+  geometry?: { location?: { lat?: unknown; lng?: unknown } };
+  rating?: unknown;
+  user_ratings_total?: unknown;
+  types?: unknown;
+  business_status?: string;
+  international_phone_number?: string;
+  website?: string;
+  address_components?: AddressComponent[];
+}
+
+interface PlacesResponse {
+  status?: string;
+  error_message?: string;
+  results?: PlaceResult[];
+  result?: PlaceResult;
+  next_page_token?: string;
+}
+
 function cacheFile(key: string) {
   const hash = crypto.createHash('sha1').update(key).digest('hex');
   const dir = path.join(PLACES_CACHE, hash.slice(0, 2));
@@ -152,19 +181,19 @@ function cacheFile(key: string) {
   return path.join(dir, `${hash}.json`);
 }
 
-async function places(url: string, kind: 'textSearch' | 'details'): Promise<any> {
+async function places(url: string, kind: 'textSearch' | 'details'): Promise<PlacesResponse> {
   const file = cacheFile(url);
   if (!refetch && fs.existsSync(file)) {
     try {
       calls.cached++;
-      return JSON.parse(fs.readFileSync(file, 'utf-8'));
+      return JSON.parse(fs.readFileSync(file, 'utf-8')) as PlacesResponse;
     } catch {
       // corrupt entry — refetch
     }
   }
 
   const res = await fetch(url);
-  const json = await res.json();
+  const json = (await res.json()) as PlacesResponse;
   calls[kind]++;
 
   if (json.status === 'OVER_QUERY_LIMIT' || json.status === 'REQUEST_DENIED') {
@@ -244,8 +273,8 @@ interface UsExtras {
   postal_code: string | null;
 }
 
-async function textSearchAll(query: SweepQuery): Promise<any[]> {
-  const results: any[] = [];
+async function textSearchAll(query: SweepQuery): Promise<PlaceResult[]> {
+  const results: PlaceResult[] = [];
   let token: string | undefined;
 
   // Google returns at most 3 pages (60 results) per query.
@@ -320,7 +349,7 @@ async function collect() {
   const started = Date.now();
 
   for (const [i, query] of queries.entries()) {
-    let results: any[];
+    let results: PlaceResult[];
     try {
       results = await textSearchAll(query);
     } catch (err) {
@@ -488,7 +517,9 @@ async function link() {
     process.exit(1);
   }
 
-  const docs = await selectAll<{ doctoralia_id: string; name: string; raw: any }>(
+  const docs = await selectAll<{
+    doctoralia_id: string; name: string; raw: Partial<Pick<DoctoraliaProfile, 'addresses'>> | null;
+  }>(
     'doctoralia_doctors',
     'doctoralia_id,name,raw',
   );
@@ -505,7 +536,7 @@ async function link() {
     let best: { id: string; score: number; distance: number; type: 'entity' | 'venue' } | null = null;
 
     for (const d of docs) {
-      const addrs = (d.raw as any)?.addresses ?? [];
+      const addrs = d.raw?.addresses ?? [];
       for (const a of addrs) {
         if (a.lat == null || a.lng == null) continue;
         const distance = distanceMeters(g.lat, g.lng, a.lat, a.lng);
