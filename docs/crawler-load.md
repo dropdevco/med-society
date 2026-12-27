@@ -51,16 +51,31 @@ Checked: `npx tsx scripts/agent-selftest.ts` (one call per page, the fallback wi
 
 ### What a crawler may see late
 
-A change to a listing reaches crawlers within about 12 hours (kept copy) plus up to a day (CDN). People see changes at once. To refresh one listing for crawlers now (a takedown, a wrong phone number): `vercel cache invalidate --tag provider-<id>` (the provider id). That tag is on both the CDN response and the kept copy; it is not verified on Vercel yet. Open question K5.
+A change to a listing reaches crawlers within about 12 hours (kept copy) plus up to a day (CDN). People see changes at once. To refresh one listing for crawlers now (a takedown, a wrong phone number): `vercel cache invalidate --tag provider-<id>` (the provider id). That tag is on both the CDN response and the kept copy; it is not verified on Vercel yet. A day is acceptable and there is no automatic refresh from Admin (K5, settled 26 Dec).
 
 ### Search engines
 
-Nothing here stops a search engine or an AI assistant's crawler: they get the same page, cached longer. The block list holds SEO-tool and scraper crawlers only, plus Bytespider (open question K6).
+Nothing here stops a search engine or an AI assistant's crawler: they get the same page, cached longer. The block list holds SEO-tool and scraper crawlers only, plus Bytespider, kept blocked (K6, settled 26 Dec).
 
 ## Checking it after the deploy
 
 - Vercel runtime logs (kept one day): lines starting `[agent:page] profile`. `"from":"db"` is a database read, `"from":"store"` the kept copy. The `ua` field names the crawler (K4).
 - Supabase logs: `provider_page` requests an hour against `provider_public` an hour. Once 0101 is applied, `provider_team` and `provider_reviews` from user agent `node` should almost stop.
+
+### What the deploy did (read 27 December)
+
+PR 218 and migration 0101 went live on 24 December at 08:41 UTC. Supabase edge logs, requests from our server:
+
+| Window (UTC) | `provider_page` | `provider_public` / `_team` / `_reviews` | Refused (429) |
+|---|---|---|---|
+| 18 Dec, 02:00–16:00 (before) | none | 4,703 / 4,650 / 2,738 | not counted |
+| 24 Dec 12:00 – 25 Dec 02:00 | 1,767 | 4 each | 0 |
+| 25 Dec 02:00 – 26 Dec 02:00 | 1,325 | 0 | 0 |
+| 26 Dec 02:00 – 27 Dec 02:00 | 5 | 12 / 4 / 23 | 0 |
+
+So since the deploy each profile page has made one request, and none was refused. In Postgres (`pg_stat_statements`, 3,182 calls), one `provider_page` call takes 154 ms and reads about 2,100 blocks. The three old calls together took about 189 ms and read about 1,800 blocks. The time saved is mostly the two extra trips through the gateway, at about 770 ms each. The crawl slowed on 25 December and nearly stopped on 26 December. About 3,200 pages were built after the deploy, a quarter of the 12,659 listings.
+
+The crawler of 24–25 December is still not named: Vercel keeps runtime logs one day on this plan, and nobody read them in time. The three lines still kept (26 Dec) are Bingbot (one profile) and Meta's `meta-externalagent` (two, one for a made-up id). Both are welcome. Open question K4.
 
 ## If a crawler ignores robots.txt
 
