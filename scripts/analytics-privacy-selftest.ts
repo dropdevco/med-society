@@ -199,6 +199,11 @@ check("the listing page's sent message, which shows the patient's words, is neve
     assert.ok(form.includes('className={`inq inq-sent ${NO_CAPTURE}`}'));
 });
 
+check('click capture never carries page text: a doctor\'s name or cédula on the claim form stays on the page', () => {
+    const ph = readFileSync('src/lib/posthog.ts', 'utf8');
+    assert.ok(ph.includes('mask_all_text: true') && !ph.includes('mask_all_text: false'));
+});
+
 check('signing out takes every kept draft, not only the unclaimed ones', () => {
     const auth = readFileSync('src/lib/auth.ts', 'utf8');
     assert.ok(auth.includes('clearAllDrafts()') && !auth.includes('clearUnclaimedDrafts()'));

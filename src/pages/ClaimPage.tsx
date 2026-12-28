@@ -124,8 +124,11 @@ export function ClaimPage() {
     );
 
     if (done) {
+        // Only a doctor's claim on a Mexican listing can approve itself, and only while the ID is read
+        // (shared/claimRules.ts). Everyone else is checked by hand, and the plain text says so.
+        const canApproveItself = DOC_READ_ON && role === 'doctor' && provider?.country !== 'US';
         return (
-            <AuthShell title={t('account.claimSentTitle')} subtitle={t('account.claimSentBody')}>
+            <AuthShell title={t('account.claimSentTitle')} subtitle={t(canApproveItself ? 'account.claimSentBodyAuto' : 'account.claimSentBody')}>
                 <div style={{ display: 'flex', justifyContent: 'center', color: 'var(--accent)', marginBottom: '1.5rem' }}>
                     <IconCheck size={40} weight={2} />
                 </div>
