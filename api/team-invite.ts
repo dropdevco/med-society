@@ -35,6 +35,7 @@
  *   PUBLIC_SITE_URL          defaults to https://medsociety.one
  */
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { inLang } from './_mail.js';
 
 type Req = IncomingMessage & { body?: unknown };
 type Res = ServerResponse & { status: (code: number) => Res; json: (body: unknown) => void };
@@ -164,7 +165,7 @@ function inviteIn(row: InviteRow, link: string, lang: Lang): { subject: string; 
         ...(row.inviter_email ? [es ? `Invitación enviada por ${row.inviter_email}.` : `Sent by ${row.inviter_email}.`] : []),
         es ? 'Si no esperabas este correo, puedes ignorarlo.' : "If you weren't expecting this, you can ignore it.",
     ];
-    return { subject, section: { lang, heading, lines, fine, cta: { label: es ? 'Aceptar invitación' : 'Accept invitation', href: link } } };
+    return { subject, section: { lang, heading, lines, fine, cta: { label: es ? 'Aceptar invitación' : 'Accept invitation', href: inLang(link, lang) } } };
 }
 
 export function renderLinkNotice(clinic: { name: string; city: string | null }, doctorName: string, site: string, lang: Lang): { subject: string; html: string } {
@@ -177,7 +178,7 @@ export function renderLinkNotice(clinic: { name: string; city: string | null }, 
             [es ? `Si aceptas, “${doctorName}” aparecerá en la página de la clínica en MedSociety y tu perfil mostrará dónde atiendes. La clínica no podrá editar tu perfil a menos que tú lo permitas.`
                 : `If you accept, “${doctorName}” will appear on the clinic's MedSociety page and your profile will show where you practise. The clinic cannot edit your profile unless you allow it.`],
             [es ? 'Si no trabajas ahí, recházalo en tu panel.' : "If you don't work there, decline it in your dashboard."],
-            { label: es ? 'Responder en mi panel' : 'Answer in my dashboard', href: `${site}/dashboard` }),
+            { label: es ? 'Responder en mi panel' : 'Answer in my dashboard', href: inLang(`${site}/dashboard`, lang) }),
     };
 }
 

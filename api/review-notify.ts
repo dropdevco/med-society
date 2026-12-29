@@ -41,6 +41,7 @@
  */
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { ghlMailConfig, ghlSendEmail, teamRecipients, type GhlMailConfig } from './_ghlMail.js';
+import { inLang } from './_mail.js';
 
 type Req = IncomingMessage & { body?: unknown; query?: Record<string, string | string[]> };
 type Res = ServerResponse & { status: (code: number) => Res; json: (body: unknown) => void };
@@ -141,11 +142,12 @@ function page(blocks: Block[]): string {
 export function renderEmail(e: QueuedReviewEmail, site: string): { subject: string; html: string } {
     const listing = (e.provider_name ?? '').trim() || (e.language === 'es' ? 'tu médico o clínica' : 'your doctor or clinic');
     const id = e.provider_id ?? '';
-    const profile = `${site}/providers/${id}`;
-    const writeUrl = `${site}/providers/${id}/review`;
-    const myReviews = `${site}/my-reviews`;
-    const ownerUrl = `${site}/dashboard?tab=reviews`;
     const lang: Lang = e.language === 'es' ? 'es' : 'en';
+    // Patient e-mails are in one language; the owner's carry both, so each block's button names its own.
+    const profile = inLang(`${site}/providers/${id}`, lang);
+    const writeUrl = inLang(`${site}/providers/${id}/review`, lang);
+    const myReviews = inLang(`${site}/my-reviews`, lang);
+    const ownerUrl = (l: Lang) => inLang(`${site}/dashboard?tab=reviews`, l);
     const stars = starsLine(lang, e.rating);
 
     switch (e.kind) {
@@ -256,7 +258,7 @@ export function renderEmail(e: QueuedReviewEmail, site: string): { subject: stri
                     'Puede responder desde su panel. Una persona revisa cada respuesta antes de mostrarla. Las reseñas no se quitan por la cantidad de estrellas.',
                     ...(low ? ['No todas las reseñas son favorables. Una respuesta amable y breve ayuda a los futuros pacientes.'] : []),
                 ],
-                button: { label: 'Ver mis reseñas', href: ownerUrl },
+                button: { label: 'Ver mis reseñas', href: ownerUrl('es') },
             };
             const en: Block = {
                 heading: 'You have a new review',
@@ -265,7 +267,7 @@ export function renderEmail(e: QueuedReviewEmail, site: string): { subject: stri
                     'You can reply from your dashboard. A person checks each reply before it shows. Reviews are not removed because of the number of stars.',
                     ...(low ? ['Not every review is a happy one. A kind, short reply helps future patients.'] : []),
                 ],
-                button: { label: 'See my reviews', href: ownerUrl },
+                button: { label: 'See my reviews', href: ownerUrl('en') },
             };
             return {
                 subject: spanishFirst ? `Nueva reseña en ${listing} · New review on ${listing}` : `New review on ${listing} · Nueva reseña en ${listing}`,
@@ -281,7 +283,7 @@ export function renderEmail(e: QueuedReviewEmail, site: string): { subject: stri
                     `Motivo: ${reasonPhrase('es', e.reason)}.`,
                     'Puede escribir otra respuesta desde su panel.',
                 ],
-                button: { label: 'Ir a mis reseñas', href: ownerUrl },
+                button: { label: 'Ir a mis reseñas', href: ownerUrl('es') },
             };
             const en: Block = {
                 heading: 'Your reply was not published',
@@ -290,7 +292,7 @@ export function renderEmail(e: QueuedReviewEmail, site: string): { subject: stri
                     `Reason: ${reasonPhrase('en', e.reason)}.`,
                     'You can write another reply from your dashboard.',
                 ],
-                button: { label: 'Go to my reviews', href: ownerUrl },
+                button: { label: 'Go to my reviews', href: ownerUrl('en') },
             };
             return {
                 subject: spanishFirst ? `Su respuesta en ${listing} no se publicó · Your reply on ${listing} was not published` : `Your reply on ${listing} was not published · Su respuesta en ${listing} no se publicó`,

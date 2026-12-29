@@ -235,12 +235,12 @@ console.log('\nlifecycle e-mails');
 
     const w = renderWelcome({ name: 'Dra. Ana López', listing: 'Clínica <b>Semana</b>', providerId: 'p-1', site: 'https://medsociety.one' });
     check('welcome: both languages, names the listing, escaped', w.html.includes('Bienvenido a MedSociety') && w.html.includes('Welcome to MedSociety') && w.html.includes('Clínica &lt;b&gt;Semana') && !w.html.includes('<b>Semana'));
-    check('welcome: links to the dashboard and the profile', hrefs(w.html).includes('https://medsociety.one/dashboard') && hrefs(w.html).includes('https://medsociety.one/providers/p-1'));
+    check('welcome: links to the dashboard and the profile', hrefs(w.html).includes('https://medsociety.one/dashboard?lng=es') && hrefs(w.html).includes('https://medsociety.one/providers/p-1?lng=es'));
     check('welcome: English first when the listing is a US one', renderWelcome({ listing: 'X', providerId: 'p', spanishFirst: false }).subject.startsWith('Welcome'));
 
     for (const what of ['activated', 'cancelled', 'refunded', 'lapsed'] as const) {
         const m = renderPlanEmail({ what, plan: 'Promoted', listing: 'Clínica Semana', providerId: 'p-1', paidThrough: '2027-01-18T00:00:00Z' });
-        check(`plan ${what}: bilingual, names plan and listing, links the dashboard`, m.html.includes('Clínica Semana') && m.html.includes('Promoted') && hrefs(m.html).some((h) => h.endsWith('/dashboard')) && /lang="es"/.test(m.html) && /lang="en"/.test(m.html));
+        check(`plan ${what}: bilingual, names plan and listing, links the dashboard`, m.html.includes('Clínica Semana') && m.html.includes('Promoted') && hrefs(m.html).some((h) => h.endsWith('/dashboard?lng=es')) && /lang="es"/.test(m.html) && /lang="en"/.test(m.html));
     }
     check('plan cancelled: says until when it stays active', renderPlanEmail({ what: 'cancelled', plan: 'Featured', listing: 'X', providerId: 'p', paidThrough: '2027-01-18T00:00:00Z' }).html.includes('2027-01-18'));
 
