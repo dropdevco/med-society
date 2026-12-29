@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useState } from 'react';
-import { adminConfirm, adminRequests, deleteActivity, listAllActivities, saveActivity, type AdminRequest, type TripActivity } from '../../lib/myTrips';
+import { TRIPS_ON, adminConfirm, adminRequests, deleteActivity, listAllActivities, saveActivity, type AdminRequest, type TripActivity } from '../../lib/myTrips';
 import { Card } from './charts';
 import { Select } from '../form/Select';
 import { confirmDialog } from '../form/confirm';
 import { APPOINTMENT_REMINDERS_ON, emailAppointment } from '../../lib/appointmentNotify';
-import { ADMIN_REQUESTS_LIMIT, localDay, requestFilters, requestView, type RequestFilter } from '../../utils/adminRequestView';
+import { MESSAGING_ON } from '../../lib/messaging';
+import { INQUIRY_STATUS_ON } from '../provider/InquiryStatusNote';
+import { ADMIN_REQUESTS_LIMIT, localDay, requestFilters, requestsNote, requestView, type RequestFilter } from '../../utils/adminRequestView';
 
 /**
  * My trips, T4 (migration 0065). The team records the appointment date a
@@ -28,7 +30,7 @@ export function TripRequestsPanel() {
                     </Select>
                 </label>
                 <span className="adm-empty">
-                    Set the date only once the clinic has given it. The patient sees it in My trips as confirmed; after saving you are asked whether to e-mail it to them too.{APPOINTMENT_REMINDERS_ON && ' The day before a visit, open "Visits today or tomorrow" and send each patient a reminder.'} The clinic is not told by this.
+                    {requestsNote(TRIPS_ON, APPOINTMENT_REMINDERS_ON, INQUIRY_STATUS_ON && !MESSAGING_ON)}
                 </span>
             </div>
             {error && <p className="adm-err" role="alert">{error}</p>}
