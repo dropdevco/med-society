@@ -48,8 +48,10 @@ export function initAnalytics(language?: string): void {
             // question id is taken out of every event.
             autocapture: { url_ignorelist: NO_AUTOCAPTURE_URLS },
             before_send: (event) => guardMessagingEvent(event, window.location.pathname),
-            // Keep what autocapture records from carrying page text.
-            mask_all_text: false,
+            // Keep what autocapture records from carrying page text: a click on the claim form,
+            // an account page or the admin claim review must not send the words on screen (a
+            // doctor's name, a cédula, a claim's notes). Our stats use named events, not text.
+            mask_all_text: true,
             mask_all_element_attributes: false,
             persistence: 'localStorage+cookie',
             // With a key in .env.local, `npm run dev` prints every event to the console.
