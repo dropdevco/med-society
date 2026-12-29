@@ -313,8 +313,26 @@ function cached(url: string): string | null {
   }
 }
 
+/**
+ * A profile as an earlier parser wrote it to out/profiles.jsonl. Only the fields this check
+ * reads by name are typed; every other field is compared through `field()`, since an old
+ * file may carry fields the current DoctoraliaProfile no longer has.
+ */
+type OldService = { name: string; price?: string | null; slug?: string | null };
+type OldAddress = { addressId: string | null; doctoraliaPhone?: string | null; services: OldService[] } & Record<string, unknown>;
+type OldProfile = {
+  doctoraliaId: string;
+  entityType: string;
+  url: string;
+  slug: string;
+  reviewCount?: number | null;
+  addresses: OldAddress[];
+} & Record<string, unknown>;
+/** One field of a parsed profile or address, looked up by the name the old file used. */
+const field = (o: object, k: string): unknown => (o as Record<string, unknown>)[k];
+
 console.log('\n# Juárez regression (old parser output: out/profiles.jsonl)');
-const old = readJsonl<any>(path.join(OUT, 'profiles.jsonl'));
+const old = readJsonl<OldProfile>(path.join(OUT, 'profiles.jsonl'));
 // Same merge the scraper does: one entry per URL, slugs/specialisations unioned.
 const index = new Map<string, IndexEntry>();
 for (const e of readJsonl<IndexEntry>(path.join(OUT, 'index.jsonl'))) {
@@ -330,7 +348,7 @@ for (const e of readJsonl<IndexEntry>(path.join(OUT, 'index.jsonl'))) {
 const facilities = old.filter((p) => p.entityType === 'facility');
 const doctors = old.filter((p) => p.entityType === 'doctor');
 const stride = <T>(arr: T[], n: number) => arr.filter((_x, i) => i % Math.max(1, Math.floor(arr.length / n)) === 0).slice(0, n);
-const richDoctors = doctors.filter((p) => p.addresses.some((a: any) => a.services.length && a.doctoraliaPhone));
+const richDoctors = doctors.filter((p) => p.addresses.some((a) => a.services.length && a.doctoraliaPhone));
 const picked = [...stride(facilities, 10), ...stride(richDoctors, 10), ...stride(doctors, 10)];
 
 let compared = 0;
@@ -359,7 +377,7 @@ for (const before of picked) {
     if (k === 'languages' && JSON.stringify(v) === '["es"]') continue;
     // Clinics without a logo used to get Doctoralia's own og.png banner as their photo.
     if (k === 'imageUrl' && /\/open-graph\/og\.png/.test(String(v))) continue;
-    if (!nonEmpty((after as any)[k]) && !(k === 'rating' && after.rating === 0)) lost(k);
+    if (!nonEmpty(field(after, k)) && !(k === 'rating' && after.rating === 0)) lost(k);
   }
   for (const a of before.addresses) {
     const b = after.addresses.find((x) => x.addressId === a.addressId);
@@ -369,7 +387,7 @@ for (const before of picked) {
     }
     for (const [k, v] of Object.entries(a)) {
       if (!nonEmpty(v) || k === 'services' || k === 'doctoraliaPhone') continue;
-      if (!nonEmpty((b as any)[k])) lost(`address ${a.addressId}.${k}`);
+      if (!nonEmpty(field(b, k))) lost(`address ${a.addressId}.${k}`);
     }
     // Fix 8: a practice number that the old parser filed as doctoraliaPhone may now be `phone`.
     if (a.doctoraliaPhone) {
@@ -377,8 +395,8 @@ for (const before of picked) {
       else if (!b.doctoraliaPhone && b.phone === a.doctoraliaPhone) movedPhones++;
     }
     const names = new Set(b.services.map((s) => s.name));
-    const missingSvcs = a.services.filter((s: any) => !names.has(s.name));
-    if (missingSvcs.length) lost(`address ${a.addressId}.services [${missingSvcs.map((s: any) => s.name).join(', ')}]`);
+    const missingSvcs = a.services.filter((s) => !names.has(s.name));
+    if (missingSvcs.length) lost(`address ${a.addressId}.services [${missingSvcs.map((s) => s.name).join(', ')}]`);
     for (const s of a.services) {
       const t = b.services.find((x) => x.name === s.name);
       if (t && ((s.price && !t.price) || (s.slug && !t.slug))) lost(`address ${a.addressId}.services[${s.name}] price/slug`);
