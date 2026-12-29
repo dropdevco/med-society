@@ -60,7 +60,10 @@ from WhatsApp, Instagram or Google. Editorial and warm, not clinical.
   own fonts.
 - **Honest copy.** Every claim comes from the listing (rating, review count, published prices,
   published licence, languages, insurers, address). Fallback wording states facts; it never invents
-  experience, awards or results. Reviews are shown as the patients wrote them.
+  experience, awards or results. Reviews are shown as the patients wrote them. A Google-only
+  listing (`source = 'google'`) shows no rating and no review count: its stored figures are
+  Google's copy, which Google's terms do not let us store or republish, and they are not patient
+  reviews collected here (`ownRating()` in `api/agent.ts`).
 - **Mobile first:** one column under 860px, no horizontal scroll, `100dvh` for the hero.
 - **SEO and sharing:** real HTML, a canonical URL, `hreflang` for both languages, schema.org
   (provider plus `FAQPage`), Open Graph with the doctor's photo, and a per-site `robots.txt` and
