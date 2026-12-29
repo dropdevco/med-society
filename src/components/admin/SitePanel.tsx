@@ -1,16 +1,11 @@
-import { useState } from 'react';
-import type { SiteOverview } from '../../lib/adminApi';
+import { useEffect, useState } from 'react';
+import { fetchCompletenessByRegion, type SiteOverview } from '../../lib/adminApi';
+import { isMissingFunction, type ByRegionGap, type RegionCompleteness } from '../../utils/adminCompleteness';
 import { Card, DailyChart, HBars, Kpi, SplitBar } from './charts';
+import { CompletenessCard } from './CompletenessCard';
 import { SERIES, fmt, pct, type Series } from './format';
 import { pretty, regionName } from './labels';
 import { Select } from '../form/Select';
-
-const FIELD_LABEL: Record<string, string> = {
-    phone: 'Phone number', website: 'Website', email: 'Email', address: 'Street address', hours: 'Opening hours',
-    description: 'Description', photo: 'Photo', languages: 'Languages spoken', insurances: 'Insurances accepted',
-    services: 'Services / prices', socials: 'Social links', coordinates: 'Map location', reviews: 'Has reviews',
-    detail_profile: 'Doctoralia detail profile',
-};
 
 function regions(site: SiteOverview): string[] {
     return [...new Set(site.providers.by_region.map((r) => r.region))].sort();
@@ -23,6 +18,16 @@ export function DirectoryPanel({ site }: { site: SiteOverview }) {
     const p = site.providers;
     const live = (r: string) => p.by_region.filter((x) => x.region === r && x.status === 'live').reduce((s, x) => s + x.n, 0);
     const liveTotal = p.completeness.live ?? 0;
+    // Per-region field counts (0102). Until they arrive, or if they cannot, the
+    // card shows 0026's all-region figures and its hint says so.
+    const [byRegion, setByRegion] = useState<{ rows: RegionCompleteness[] | null; gap?: ByRegionGap }>({ rows: null, gap: 'loading' });
+    useEffect(() => {
+        let live = true;
+        fetchCompletenessByRegion()
+            .then((rows) => { if (live) setByRegion({ rows: Array.isArray(rows) ? rows : [] }); })
+            .catch((e: unknown) => { if (live) setByRegion({ rows: null, gap: isMissingFunction(e instanceof Error ? e.message : String(e)) ? 'missing' : 'failed' }); });
+        return () => { live = false; };
+    }, [site.generated_at]);
 
     const specs = new Map<string, number>();
     for (const r of p.by_specialty.filter((x) => region === 'all' || x.region === region)) specs.set(r.specialty, (specs.get(r.specialty) ?? 0) + r.n);
@@ -68,14 +73,7 @@ export function DirectoryPanel({ site }: { site: SiteOverview }) {
                 <Card title="Clinics by specialty"><HBars rows={toRows(specs, pretty)} limit={12} /></Card>
             </div>
 
-            <Card title="What we know about each live clinic" hint="share of live listings with the field filled in" wide>
-                <HBars
-                    rows={Object.keys(FIELD_LABEL)
-                        .map((k) => ({ label: FIELD_LABEL[k], value: p.completeness[k] ?? 0, sub: `of ${fmt(liveTotal)}` }))
-                        .sort((a, b) => b.value - a.value)}
-                    total={liveTotal || undefined}
-                />
-            </Card>
+            <CompletenessCard region={region} overall={p.completeness} rows={byRegion.rows} gap={byRegion.gap} />
 
             <div className="adm-grid2">
                 <Card title="Plan tiers"><HBars rows={p.by_tier.map((t) => ({ label: pretty(t.tier), value: t.n }))} /></Card>
