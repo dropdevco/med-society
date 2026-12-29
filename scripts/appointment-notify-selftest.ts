@@ -6,7 +6,8 @@
  *
  *   npx tsx scripts/appointment-notify-selftest.ts
  */
-import handler, { calendarLink, clinicToday, formatDay, gettingHereLink, formatTime, maskEmail, recipientFor, remindersOn, renderAppointmentEmail, telLink } from '../api/appointment-notify';
+import handler, { calendarLink, clinicToday, formatDay, gettingHereLink, formatTime, maskEmail, recipientFor, remindersOn, renderAppointmentEmail, telLink, visitFeedbackLink } from '../api/appointment-notify';
+import { askLink } from '../api/visit-feedback-ask';
 import { ADMIN_REQUESTS_LIMIT, localDay, requestFilters, requestView } from '../src/utils/adminRequestView';
 
 const ENV = {
@@ -241,6 +242,47 @@ async function main() {
     r = await post();
     m = sentMail();
     check('unknown region: no guide link', r.code === 200 && Boolean(m && !m.html.includes('getting-here') && !/Cómo llegar/.test(m.text)), m?.text);
+
+    console.log('the "How did your visit go?" link (VITE_VISIT_FEEDBACK)');
+    {
+        const FEEDBACK_ES = `https://medsociety.one/providers/${PROVIDER}?visit=${ID}&lng=es`;
+        delete process.env.VITE_VISIT_FEEDBACK;
+        reset();
+        r = await post();
+        m = sentMail();
+        check('switch unset: no feedback link, no feedback line', r.code === 200 && Boolean(m && !m.html.includes('?visit=') && !/cuéntanos cómo te fue/.test(m.text)), m?.text);
+        process.env.VITE_VISIT_FEEDBACK = 'true';
+        reset();
+        r = await post();
+        check('switch "true" is not "on": no link', r.code === 200 && Boolean(sentMail() && !sentMail()!.html.includes('?visit=')));
+        process.env.VITE_VISIT_FEEDBACK = 'on';
+        reset();
+        r = await post();
+        m = sentMail();
+        check('on, confirmation (es): the question\'s feedback link with lng=es, after the change-or-cancel line', r.code === 200 && Boolean(m && m.html.includes(`<a href="${FEEDBACK_ES.replace(/&/g, '&amp;')}">`) && m.text.indexOf('Después de tu cita, cuéntanos cómo te fue') > m.text.indexOf('Si algo no está bien')), m?.text);
+        check('on (es): no English feedback words', Boolean(m && !/tell us how it went|sign in/i.test(m.text)), m?.text);
+        check('the link is the one the feedback e-mail sends (api/visit-feedback-ask.ts askLink)', visitFeedbackLink('https://medsociety.one', PROVIDER, ID, USER, 'en') === askLink('https://medsociety.one', PROVIDER, ID, 'en') && visitFeedbackLink('https://medsociety.one/', PROVIDER, ID, USER, 'es') === FEEDBACK_ES);
+        reset(); row = { ...baseRow(), language: 'en' };
+        r = await post();
+        m = sentMail();
+        check('on, confirmation (en): English line, lng=en', r.code === 200 && Boolean(m && /After your visit, tell us how it went/.test(m.text) && m.html.includes(`?visit=${ID}&amp;lng=en`) && !m.html.includes('lng=es"') && !/cuéntanos/.test(m.text)), m?.text);
+        reset(); row = { ...baseRow(), user_id: null };
+        r = await post();
+        m = sentMail();
+        check('on, question sent without an account: still sent, but no feedback link (the form would not open)', r.code === 200 && Boolean(m && !m.html.includes('?visit=') && !/cuéntanos cómo te fue/.test(m.text)), m?.text);
+        reset(); row = { ...baseRow(), provider_id: null };
+        r = await post();
+        m = sentMail();
+        check('on, no provider: no feedback link', r.code === 200 && Boolean(m && !m.html.includes('?visit=')), m?.text);
+        check('no link for a malformed id', visitFeedbackLink('https://x', 'nope', ID, USER, 'es') === null && visitFeedbackLink('https://x', PROVIDER, ID, 'nope', 'es') === null);
+        process.env.APPOINTMENT_REMINDERS = 'on';
+        reset(); row = { ...baseRow(), appointment_on: '2099-03-02' };
+        r = await post({ body: { inquiryId: ID, kind: 'reminder' } });
+        m = sentMail();
+        check('on, reminder (es): carries the same feedback link', r.code === 200 && Boolean(m && /^Recordatorio/.test(m.subject) && m.html.includes(`?visit=${ID}&amp;lng=es`)), m?.text);
+        delete process.env.APPOINTMENT_REMINDERS;
+        delete process.env.VITE_VISIT_FEEDBACK;
+    }
 
     console.log('reminder: switched off unless APPOINTMENT_REMINDERS=on');
     delete process.env.APPOINTMENT_REMINDERS;

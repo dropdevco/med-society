@@ -27,7 +27,7 @@ A change in Vercel only reaches new deployments: redeploy after changing one.
 | Patient question: alert | Team | `api/inquiry.ts` | At once, when a patient sends it |
 | Patient question: receipt | Patient | `api/inquiry.ts` | At once |
 | Unanswered patient questions | Team | `api/stats.ts?job=reports` | Daily cron, 15:00 UTC; questions up to 30 days old |
-| Appointment details | Patient | `api/appointment-notify.ts` | An admin presses the button |
+| Appointment details (and the reminder) | Patient | `api/appointment-notify.ts` | An admin presses the button. With `VITE_VISIT_FEEDBACK=on` both end with the question's "How did your visit go?" link (not for a question sent without an account) |
 | Clinic team invite; clinic wants to list a doctor | Invitee, doctor | `api/team-invite.ts` | A clinic owner invites |
 | Profile reports (monthly, weekly for Featured) | Doctor | `api/stats.ts` | Cron: 1st of the month and Mondays |
 | Forum: team prompt, daily digest | Doctors | `api/forum-notify.ts` | Prompt: when posted; digest: daily cron 15:00 UTC |
