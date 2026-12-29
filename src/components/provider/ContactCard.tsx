@@ -1,7 +1,7 @@
 import { lazy, Suspense } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { Provider } from '../../types/provider';
-import { formatPrice } from '../../utils/currency';
+import { formatPrice, isEnglish, MXN_PER_USD } from '../../utils/currency';
 import { ServiceList } from './ServiceList';
 import { OpeningHours } from './OpeningHours';
 import { addressLines, contactLocation, websiteHref } from '../../utils/contactLocation';
@@ -124,6 +124,7 @@ export function ContactCard({ provider }: { provider: Provider }) {
                         </p>
                     )}
                     <ServiceList services={provider.services ?? []} />
+                    <PriceNote provider={provider} />
                 </div>
             )}
 
@@ -141,6 +142,30 @@ export function ContactCard({ provider }: { provider: Provider }) {
                 </div>
             )}
         </div>
+    );
+}
+
+/**
+ * Under every price the card shows: the prices are the provider's own and may
+ * have changed. For an English reader it also says the dollar figures are our
+ * conversion of a peso price at a fixed rate (utils/currency.ts), not what the
+ * provider quoted; without it "$59 USD" reads as the clinic's own price.
+ * Nothing when the card shows no price.
+ */
+function PriceNote({ provider }: { provider: Provider }) {
+    const { t, i18n } = useTranslation();
+    const services = provider.services ?? [];
+    const anyPrice = provider.priceFromMxn != null || services.some((s) => s.priceText);
+    if (!anyPrice) return null;
+    // A dollar figure is drawn only from a peso amount above zero ("Free" and
+    // the raw scraped text are not converted).
+    const converted = isEnglish(i18n.language)
+        && (provider.priceFromMxn != null || services.some((s) => s.priceText && (s.priceMxn ?? 0) > 0));
+    return (
+        <p data-price-note style={{ margin: 0, fontSize: '0.7rem', color: 'var(--gray-500)', lineHeight: 1.5 }}>
+            {t('drawer.serviceDisclaimer')}
+            {converted && <> {t('drawer.usdApprox', { rate: MXN_PER_USD })}</>}
+        </p>
     );
 }
 

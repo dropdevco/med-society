@@ -129,7 +129,30 @@ for (const lang of ['en', 'es']) {
     const mailLink = html.slice(html.indexOf('href="mailto:citas@clinica.mx"'));
     const mailRow = mailLink.slice(0, mailLink.indexOf('</a>'));
     check(`${lang} card: e-mail row has the envelope, not the website globe`, mailRow.includes(ENVELOPE) && !mailRow.includes(GLOBE), mailRow);
+
+    // Prices: the note sits under every price shown, and an English reader is
+    // told the dollar figures are our conversion of a peso price.
+    const tr = i18n.getFixedT(lang);
+    const note = (h: string) => h.match(/<p data-price-note="true"[^>]*>([^<]*)<\/p>/)?.[1] ?? null;
+    const disclaimer = tr('drawer.serviceDisclaimer');
+    const usdLine = tr('drawer.usdApprox', { rate: 17 });
+    const priced = { name: 'Limpieza dental', priceText: 'Desde $1,000', priceMxn: 1000, isFrom: true };
+    html = render(provider({ priceFromMxn: 850 }));
+    check(`${lang} card, "Prices from" and no services: the note is shown`, note(html)?.startsWith(disclaimer) === true, note(html));
+    check(`${lang} card, "Prices from": the dollar line ${lang === 'en' ? 'is' : 'is not'} there`, note(html)?.includes(usdLine) === (lang === 'en'), note(html));
+    if (lang === 'en') check('en card: "Prices from" is the converted figure the note explains', html.includes('$50 USD'), html.slice(html.indexOf('data-price-from'), html.indexOf('data-price-from') + 80));
+    html = render(provider({ services: [priced] }));
+    check(`${lang} card, a priced service: one note, ${lang === 'en' ? 'with' : 'without'} the dollar line`, html.split('data-price-note').length === 2 && note(html)?.includes(usdLine) === (lang === 'en'), note(html));
+    html = render(provider({ services: [{ name: 'Consulta', priceText: 'Gratis', priceMxn: 0 }] }));
+    check(`${lang} card, only a free service: the note, but no dollar line`, note(html) === disclaimer, note(html));
+    html = render(provider({ services: [{ name: 'Consulta', priceText: 'A consultar', priceMxn: null }] }));
+    check(`${lang} card, only the provider's raw price text: the note, but no dollar line`, note(html) === disclaimer, note(html));
+    html = render(provider({ services: [{ name: 'Consulta' }] }));
+    check(`${lang} card, services without prices: no note`, !html.includes('data-price-note'), note(html));
+    html = render(provider({}));
+    check(`${lang} card, no prices at all: no note`, !html.includes('data-price-note'));
 }
+check('both languages have the dollar line, with the rate', /\{\{rate\}\}/.test(en.drawer.usdApprox) && /\{\{rate\}\}/.test(es.drawer.usdApprox));
 
 if (failures) { console.log(`\n${failures} failed`); process.exit(1); }
 console.log('\nall passed');

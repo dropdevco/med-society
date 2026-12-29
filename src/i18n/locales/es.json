@@ -370,6 +370,7 @@
     "servicePrice": "{{price}}",
     "serviceFree": "Gratis",
     "serviceDisclaimer": "Los precios son los publicados por el proveedor y pueden haber cambiado. Confirma antes de agendar.",
+    "usdApprox": "El proveedor publica sus precios en pesos mexicanos. Los montos en dólares son aproximados, a {{rate}} pesos por dólar.",
     "licensed": "Cédula publicada",
     "reviewsOn": {
       "doctoralia": "Opiniones en Doctoralia",
