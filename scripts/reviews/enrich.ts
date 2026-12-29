@@ -82,7 +82,21 @@ const md5 = (s: string) => crypto.createHash('md5').update(s).digest('hex');
 /** Running OpenRouter spend, from the `usage.cost` it reports on every response. */
 let spentUsd = 0;
 
-async function openrouter(path: string, body: unknown, attempts = 4): Promise<any> {
+/** What every OpenRouter answer may carry, whatever the endpoint. */
+interface OpenRouterEnvelope {
+  error?: unknown;
+  usage?: { cost?: number };
+}
+/** The parts of an `embeddings` answer that embed() reads. */
+interface EmbeddingsResponse {
+  data: { index: number; embedding: number[] }[];
+}
+/** The parts of a `chat/completions` answer that tagBatch() and translateBatch() read. */
+interface ChatResponse {
+  choices?: { message?: { content?: string | null } }[];
+}
+
+async function openrouter<T>(path: string, body: unknown, attempts = 4): Promise<T> {
   let lastErr: unknown;
   for (let i = 0; i < attempts; i++) {
     try {
@@ -91,7 +105,7 @@ async function openrouter(path: string, body: unknown, attempts = 4): Promise<an
         headers: { Authorization: `Bearer ${OPENROUTER_API_KEY}`, 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
       });
-      const json = await res.json();
+      const json = (await res.json()) as OpenRouterEnvelope & T;
       if (!res.ok || json.error) throw new Error(`${res.status} ${JSON.stringify(json.error ?? json)}`);
       spentUsd += json.usage?.cost ?? 0;
       return json;
@@ -132,6 +146,14 @@ async function providerRegions(): Promise<Map<string, string | null>> {
 }
 const regionOfProvider = (id: string | null) => (id ? regionMap?.get(id) ?? null : null);
 
+/** One review_embeddings row as pending() selects it, with its review joined in (many-to-one, so one object). */
+interface PendingRow {
+  review_id: string;
+  doctoralia_id: string;
+  provider_id: string | null;
+  doctoralia_reviews: { body: string | null } | null;
+}
+
 /** Rows still missing `column`, with the review text joined in, limited to --region. Paged: PostgREST caps at 1000. */
 async function pending(column: 'embedding' | 'outcome' | 'source_lang'): Promise<Row[]> {
   if (region) await providerRegions();
@@ -144,7 +166,7 @@ async function pending(column: 'embedding' | 'outcome' | 'source_lang'): Promise
       .order('review_id')
       .range(from, from + 999);
     if (error) throw new Error(`select failed: ${error.message}`);
-    for (const r of data as any[]) {
+    for (const r of data as unknown as PendingRow[]) {
       const body = (r.doctoralia_reviews?.body ?? '').trim();
       if (body && inRegion(regionOfProvider(r.provider_id), region)) rows.push({ review_id: r.review_id, doctoralia_id: r.doctoralia_id, provider_id: r.provider_id, body });
     }
@@ -161,14 +183,17 @@ async function save(rows: Record<string, unknown>[]) {
 
 /** Every review with a body, and the listing its doctor is linked to now. */
 async function seedSources(): Promise<SeedSource[]> {
-  const reviews = await selectAll<any>('doctoralia_reviews', 'id, doctoralia_id, body, doctoralia_doctors!inner(provider_id)', 'id');
+  const reviews = await selectAll<{
+    id: string; doctoralia_id: string; body: string | null;
+    doctoralia_doctors: { provider_id: string | null } | null;
+  }>('doctoralia_reviews', 'id, doctoralia_id, body, doctoralia_doctors!inner(provider_id)', 'id');
   return reviews
     .filter((r) => (r.body ?? '').trim())
     .map((r) => ({
       review_id: r.id,
       doctoralia_id: r.doctoralia_id,
       provider_id: r.doctoralia_doctors?.provider_id ?? null,
-      body: r.body,
+      body: r.body!,
     }));
 }
 
@@ -244,12 +269,12 @@ async function embed() {
   const BATCH = 100;
   for (let i = 0; i < rows.length; i += BATCH) {
     const batch = rows.slice(i, i + BATCH);
-    const res = await openrouter('embeddings', {
+    const res = await openrouter<EmbeddingsResponse>('embeddings', {
       model: EMBED_MODEL,
       input: batch.map((r) => r.body),
       dimensions: EMBED_DIMS,
     });
-    const vectors: number[][] = res.data.sort((a: any, b: any) => a.index - b.index).map((d: any) => d.embedding);
+    const vectors: number[][] = res.data.sort((a, b) => a.index - b.index).map((d) => d.embedding);
     if (vectors.length !== batch.length) throw new Error(`expected ${batch.length} vectors, got ${vectors.length}`);
     if (!commit) {
       console.log(`  dry run: ${vectors.length} vectors of ${vectors[0].length} dims, $${spentUsd.toFixed(5)}`);
@@ -281,7 +306,7 @@ Reply with ONLY a JSON array, one object per review in input order: [{"i":0,"sym
 const OUTCOMES = new Set(['resolved', 'improved', 'not_helped', 'unclear']);
 
 async function tagBatch(batch: Row[]) {
-  const res = await openrouter('chat/completions', {
+  const res = await openrouter<ChatResponse>('chat/completions', {
     model: TAG_MODEL,
     temperature: 0,
     max_tokens: 4000,
@@ -361,7 +386,7 @@ For each review:
 Reply with ONLY a JSON array, one object per review in input order: [{"i":0,"lang":"es","translation":"..."}]`;
 
 async function translateBatch(batch: Row[]) {
-  const res = await openrouter('chat/completions', {
+  const res = await openrouter<ChatResponse>('chat/completions', {
     // Sonnet, not Haiku: these are shown as a patient's own words, and Haiku
     // turned "mi niña" (my little girl) into "my granddaughter" in testing.
     model: TRANSLATE_MODEL,
