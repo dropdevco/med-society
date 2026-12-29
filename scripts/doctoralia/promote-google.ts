@@ -72,10 +72,14 @@ if (!SUPABASE_URL || !SERVICE_KEY) {
 }
 const supabase = createClient(SUPABASE_URL, SERVICE_KEY);
 
-async function selectAll<T>(table: string, columns: string, apply?: (q: any) => any): Promise<T[]> {
+const selectQuery = (table: string, columns: string) => supabase.from(table).select(columns);
+/** The query `selectAll` hands to `apply`, which adds filters (`.in`, `.is`) and returns it. */
+type SelectQuery = ReturnType<typeof selectQuery>;
+
+async function selectAll<T>(table: string, columns: string, apply?: (q: SelectQuery) => SelectQuery): Promise<T[]> {
   const out: T[] = [];
   for (let from = 0; ; from += 1000) {
-    let q = supabase.from(table).select(columns);
+    let q = selectQuery(table, columns);
     if (apply) q = apply(q);
     const { data, error } = await q.range(from, from + 999);
     if (error) throw new Error(`could not read ${table}: ${error.message}`);
