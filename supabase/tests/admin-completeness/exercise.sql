@@ -35,6 +35,8 @@ end $$;
 /* ── The counts ── */
 select set_config('test.uid', :ADMIN, false) \g /dev/null
 select public.admin_completeness_by_region() as r \gset
+-- The answer is in :r now. The checks below compare it with the tables, which `authenticated` may not read.
+reset role;
 select 'one row per region with a live listing, a listing with no pin as (none)' as check,
        jsonb_array_length(:'r'::jsonb) = 3
    and (select array_agg(e->>'region' order by e->>'region' collate "C") from jsonb_array_elements(:'r'::jsonb) e) = '{(none),elpaso-juarez,sandiego-tijuana}' as ok;
@@ -62,4 +64,3 @@ select 'every region''s live listings add up to the whole live directory, as 002
 select 'the per-region phone counts add up to 0026''s rule over the whole directory' as check,
        (select sum((e->>'phone')::int) from jsonb_array_elements(:'r'::jsonb) e)
      = (select count(*) filter (where coalesce(phone, '') <> '') from public.providers where status = 'live') as ok;
-reset role;
