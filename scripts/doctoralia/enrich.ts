@@ -134,8 +134,6 @@ interface Candidate {
   address: string | null;
   lat: number;
   lng: number;
-  rating: number | null;
-  reviewCount: number | null;
   distance: number;
   score: number;
 }
@@ -158,8 +156,6 @@ function bestCandidate(results: any[], target: string, lat: number, lng: number)
       address: r.formatted_address ?? null,
       lat: rLat,
       lng: rLng,
-      rating: typeof r.rating === 'number' ? r.rating : null,
-      reviewCount: typeof r.user_ratings_total === 'number' ? r.user_ratings_total : null,
       distance,
       score,
     };
@@ -183,7 +179,10 @@ async function searchFor(query: string, lat: number, lng: number) {
 }
 
 async function detailsFor(placeId: string) {
-  const fields = 'place_id,name,formatted_address,geometry,international_phone_number,website,rating,user_ratings_total';
+  // No rating or user_ratings_total: Google's terms let us store only the place ID, not its
+  // ratings (goal g_google_rating, issue #79), and they are Atmosphere fields billed on top of
+  // the Contact SKU that COST_PER_1K counts. The profile fetches Google's rating live instead.
+  const fields = 'place_id,name,formatted_address,geometry,international_phone_number,website';
   const url =
     'https://maps.googleapis.com/maps/api/place/details/json' +
     `?place_id=${placeId}&fields=${fields}&key=${GOOGLE_KEY}`;
@@ -327,8 +326,6 @@ async function run() {
         google_phone: place?.international_phone_number ?? null,
         google_website: place?.website ?? null,
         google_address: place?.formatted_address ?? null,
-        google_rating: typeof place?.rating === 'number' ? place.rating : null,
-        google_review_count: typeof place?.user_ratings_total === 'number' ? place.user_ratings_total : null,
         google_match_type: result.matchType,
         google_match_score: Number(result.score.toFixed(2)),
         google_distance_m: result.distance === null ? null : Math.round(result.distance),
