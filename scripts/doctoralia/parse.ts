@@ -19,6 +19,79 @@ const clean = (s: string | undefined | null): string | null => {
   return t.length ? t : null;
 };
 
+/** A card or modal from cheerio's `$()` (cheerio does not export its node type). */
+type Card = ReturnType<cheerio.CheerioAPI>;
+
+/*
+ * Shapes of the JSON Doctoralia embeds in its pages, as far as this parser reads them.
+ * Every field is optional because the page, not us, decides what is there; values whose
+ * type the parser checks before use stay `unknown`.
+ */
+
+/** A PHP DateTime as Doctoralia serialises it (see phpDate). */
+interface PhpDate {
+  date?: unknown;
+  timezone?: unknown;
+}
+
+/** One item of the insurer props on <insurances-list> / <insurance-checker-button>. */
+interface VueInsurance {
+  name?: string;
+  insurance?: { name?: string };
+}
+
+/** One treatment of <doctor-services :services>, with the addresses that offer it. */
+interface VueService {
+  name?: string;
+  itemServiceId?: unknown;
+  addresses?: VueServiceAddress[];
+}
+
+interface VueServiceAddress {
+  id?: string | number | null;
+  priceMin?: unknown;
+  priceMax?: unknown;
+  isPriceMin?: unknown;
+  isOnlineOnly?: unknown;
+  serviceOptions?: VueServiceOption[];
+}
+
+interface VueServiceOption {
+  name?: string;
+  description?: string;
+  isBookable?: unknown;
+  earliestBookableDate?: PhpDate;
+}
+
+/** One address of <booking-widget :addresses-extra-data>. */
+interface BookingExtra {
+  id?: string | number | null;
+  hasActiveCalendar?: unknown;
+  insuranceSupport?: string;
+  hasOnlinePaymentsEnabled?: unknown;
+  isOnlineOnly?: unknown;
+}
+
+/** One item of <experience-videos :videos>. */
+interface VueVideo {
+  embedUrl?: string;
+}
+
+/** A JSON-LD block; the parser reads the Physician / MedicalClinic one. */
+interface LdBlock {
+  '@type'?: unknown;
+  name?: string;
+  review?: LdReview[];
+  aggregateRating?: { reviewCount?: unknown; ratingValue?: unknown };
+}
+
+interface LdReview {
+  author?: { name?: string };
+  reviewRating?: { ratingValue?: unknown };
+  datePublished?: string;
+  reviewBody?: string;
+}
+
 /** Run one extractor; a changed page layout must cost a field, never the whole profile. */
 function safe<T>(fallback: T, fn: () => T): T {
   try {
@@ -29,7 +102,7 @@ function safe<T>(fallback: T, fn: () => T): T {
 }
 
 /** Vue islands carry their data as HTML-entity-encoded JSON props; cheerio decodes the entities. */
-function jsonProp<T = any>($: cheerio.CheerioAPI, selector: string, attr: string): T | null {
+function jsonProp<T = unknown>($: cheerio.CheerioAPI, selector: string, attr: string): T | null {
   const raw = $(selector).first().attr(attr);
   if (!raw) return null;
   try {
@@ -39,8 +112,8 @@ function jsonProp<T = any>($: cheerio.CheerioAPI, selector: string, attr: string
   }
 }
 
-function jsonLd(html: string): Record<string, any>[] {
-  const out: Record<string, any>[] = [];
+function jsonLd(html: string): LdBlock[] {
+  const out: LdBlock[] = [];
   for (const m of html.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g)) {
     try {
       out.push(JSON.parse(m[1]));
@@ -62,10 +135,10 @@ const httpsUrl = (raw: string | undefined | null): string | null => {
  * timezone_type: 1, timezone: "+00:00"}. Returned as ISO-8601 UTC when the zone
  * is an offset; a named zone (type 3) is kept as local wall-clock time.
  */
-function phpDate(d: any): string | null {
+function phpDate(d: PhpDate | null | undefined): string | null {
   const m = typeof d?.date === 'string' ? d.date.match(/^(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}:\d{2})/) : null;
   if (!m) return null;
-  const tz = String(d.timezone ?? '');
+  const tz = String(d!.timezone ?? '');
   const offset = /^[+-]\d{2}:\d{2}$/.test(tz) ? tz : /^(UTC|Z|GMT)$/i.test(tz) ? 'Z' : null;
   if (!offset) return `${m[1]}T${m[2]}`;
   const t = new Date(`${m[1]}T${m[2]}${offset}`);
@@ -157,7 +230,7 @@ function phonesByAddress($: cheerio.CheerioAPI): Map<string, AddressPhones> {
 }
 
 /** Older markup without a classifiable modal: the first tel: link in the card, as before. */
-function cardTelFallback($card: cheerio.Cheerio<any>): string | null {
+function cardTelFallback($card: Card): string | null {
   const tel = $card.find('a[href^="tel:"]').first().attr('href');
   if (tel) return clean(decodeURIComponent(tel.replace(/^tel:/, '')));
   const target = $card.find('[data-id="show-phone-number-modal"]').attr('data-target') ?? '';
@@ -198,7 +271,7 @@ function modalItems($: cheerio.CheerioAPI, modalId: string): string[] {
  * <li data-test-id="address-payment-method">; the "Métodos de pago" modal
  * (only rendered when there are more) has the full list.
  */
-function paymentMethods($: cheerio.CheerioAPI, $card: cheerio.Cheerio<any>, addressId: string | null): string[] {
+function paymentMethods($: cheerio.CheerioAPI, $card: Card, addressId: string | null): string[] {
   const inline = $card
     .find('[data-test-id="address-payment-method"]')
     .map((_i, el) => clean($(el).text()) ?? '')
@@ -219,7 +292,7 @@ function insurancesFromVueProps($: cheerio.CheerioAPI): string[] {
       const raw = $(el).attr(attr);
       if (!raw) continue;
       try {
-        for (const item of JSON.parse(raw) as any[]) {
+        for (const item of JSON.parse(raw) as VueInsurance[]) {
           const name = clean(item?.name ?? item?.insurance?.name);
           if (name) names.add(name);
         }
@@ -265,7 +338,7 @@ interface CardService {
 }
 
 /** The visible address card lists at most five services; kept for slugs and as the fallback. */
-function cardServices($: cheerio.CheerioAPI, $card: cheerio.Cheerio<any>): CardService[] {
+function cardServices($: cheerio.CheerioAPI, $card: Card): CardService[] {
   const out: CardService[] = [];
   $card.find('[data-test-id="address-service-item"]').each((_i, s) => {
     const $s = $(s);
@@ -293,7 +366,7 @@ interface JsonAddressServices {
  * isBookable, earliestBookableDate). Grouped here by address id.
  */
 function servicesFromJson($: cheerio.CheerioAPI): Map<string, JsonAddressServices> | null {
-  const items = jsonProp<any[]>($, 'doctor-services', ':services');
+  const items = jsonProp<VueService[]>($, 'doctor-services', ':services');
   if (!Array.isArray(items)) return null;
   const byAddress = new Map<string, JsonAddressServices>();
 
@@ -303,8 +376,8 @@ function servicesFromJson($: cheerio.CheerioAPI): Map<string, JsonAddressService
     for (const a of Array.isArray(item?.addresses) ? item.addresses : []) {
       if (a?.id == null) continue;
       const id = String(a.id);
-      const options: any[] = Array.isArray(a.serviceOptions) ? a.serviceOptions : [];
-      const num = (v: any) => (typeof v === 'number' ? v : null);
+      const options: VueServiceOption[] = Array.isArray(a.serviceOptions) ? a.serviceOptions : [];
+      const num = (v: unknown) => (typeof v === 'number' ? v : null);
       // Price comes only from this address's entry. The item-level priceMin/priceMax
       // is a roll-up across ALL the doctor's addresses (and is 0 for unpriced
       // surgeries), so falling back to it gave unpriced addresses another
@@ -408,17 +481,17 @@ function parseCardPrice(text: string | null): { min: number; max: number; isFrom
 // ---------- booking ----------
 
 /** <booking-widget :addresses-extra-data> — per-address calendar state. */
-function bookingExtra($: cheerio.CheerioAPI): Map<string, any> {
-  const out = new Map<string, any>();
-  const arr = jsonProp<any[]>($, 'booking-widget', ':addresses-extra-data');
+function bookingExtra($: cheerio.CheerioAPI): Map<string, BookingExtra> {
+  const out = new Map<string, BookingExtra>();
+  const arr = jsonProp<BookingExtra[]>($, 'booking-widget', ':addresses-extra-data');
   if (Array.isArray(arr)) for (const a of arr) if (a?.id != null) out.set(String(a.id), a);
   return out;
 }
 
-function addressBooking(extra: any, services: DoctoraliaService[]): DoctoraliaBooking | null {
+function addressBooking(extra: BookingExtra | undefined, services: DoctoraliaService[]): DoctoraliaBooking | null {
   const earliestDate = earliest(services.map((s) => s.earliestBookableDate));
   if (!extra && !earliestDate) return null;
-  const bool = (v: any) => (typeof v === 'boolean' ? v : null);
+  const bool = (v: unknown) => (typeof v === 'boolean' ? v : null);
   return {
     hasActiveCalendar: bool(extra?.hasActiveCalendar),
     insuranceSupport: clean(extra?.insuranceSupport),
@@ -445,7 +518,7 @@ function rollUpBooking(addresses: DoctoraliaAddress[]): DoctoraliaBooking | null
 // ---------- addresses ----------
 
 /** Addresses flagged online-only anywhere on the page (booking buttons carry data-address-id). */
-function onlineOnlyIds($: cheerio.CheerioAPI, extra: Map<string, any>, json: Map<string, JsonAddressServices> | null): Set<string> {
+function onlineOnlyIds($: cheerio.CheerioAPI, extra: Map<string, BookingExtra>, json: Map<string, JsonAddressServices> | null): Set<string> {
   const ids = new Set<string>();
   for (const [id, a] of extra) if (a?.isOnlineOnly === true) ids.add(id);
   if (json) for (const [id, a] of json) if (a.isOnlineOnly) ids.add(id);
@@ -460,7 +533,7 @@ function extractAddresses($: cheerio.CheerioAPI): DoctoraliaAddress[] {
   const addresses: DoctoraliaAddress[] = [];
   const phones = safe(new Map<string, AddressPhones>(), () => phonesByAddress($));
   const json = safe(null, () => servicesFromJson($));
-  const extra = safe(new Map<string, any>(), () => bookingExtra($));
+  const extra = safe(new Map<string, BookingExtra>(), () => bookingExtra($));
   const onlineIds = safe(new Set<string>(), () => onlineOnlyIds($, extra, json));
 
   $('[data-id="doctor-address-item"]').each((_, el) => {
@@ -525,10 +598,10 @@ function extractAddresses($: cheerio.CheerioAPI): DoctoraliaAddress[] {
   return addresses;
 }
 
-function extractReviews(physician: Record<string, any> | undefined): DoctoraliaReview[] {
+function extractReviews(physician: LdBlock | undefined): DoctoraliaReview[] {
   const raw = physician?.review;
   if (!Array.isArray(raw)) return [];
-  return raw.map((r: any) => ({
+  return raw.map((r) => ({
     author: clean(r?.author?.name) ?? null,
     rating: typeof r?.reviewRating?.ratingValue === 'number' ? r.reviewRating.ratingValue : null,
     publishedAt: clean(r?.datePublished) ?? null,
@@ -683,7 +756,7 @@ function extractCertificates($: cheerio.CheerioAPI): { title: string | null; url
 
 /** <experience-videos :videos="[{embedUrl, provider, title, …}]"> */
 function extractVideos($: cheerio.CheerioAPI): string[] {
-  const arr = jsonProp<any[]>($, 'experience-videos', ':videos');
+  const arr = jsonProp<VueVideo[]>($, 'experience-videos', ':videos');
   if (!Array.isArray(arr)) return [];
   return [...new Set(arr.map((v) => httpsUrl(v?.embedUrl)).filter((u): u is string => !!u))];
 }
