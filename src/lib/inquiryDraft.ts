@@ -40,6 +40,13 @@ export interface InquiryDraft {
     message: string;
     /** Saved on the way to sign up or sign in, not by the autosave. */
     fromAuth?: boolean;
+    /**
+     * The question's funnel visit (src/lib/inquiryFunnel.ts), kept with the
+     * draft so the e-mail round trip of creating an account, often in a new
+     * tab, still counts as one question started, not one abandoned and one
+     * sent. A random id; it leaves with the draft.
+     */
+    visit?: string;
 }
 
 interface Stored extends InquiryDraft {
@@ -64,13 +71,17 @@ const accountKey = (userId: string, providerId: string) => `${PREFIX}user:${user
  */
 export const MAX_DRAFT = 10_000;
 
+/** What a kept funnel visit id may look like; anything else is dropped on read. */
+const VISIT_ID = /^[A-Za-z0-9-]{8,64}$/;
+
 function readStored(storageKey: string, ttl: number): InquiryDraft | null {
     const raw = localStorage.getItem(storageKey);
     if (!raw) return null;
     try {
         const d = JSON.parse(raw) as Partial<Stored>;
         if (typeof d.message === 'string' && d.message.trim() && typeof d.savedAt === 'number' && Date.now() - d.savedAt <= ttl) {
-            return { message: d.message.slice(0, MAX_DRAFT), fromAuth: d.fromAuth === true };
+            const visit = typeof d.visit === 'string' && VISIT_ID.test(d.visit) ? d.visit : undefined;
+            return { message: d.message.slice(0, MAX_DRAFT), fromAuth: d.fromAuth === true, ...(visit ? { visit } : {}) };
         }
     } catch {
         // unreadable: dropped below
@@ -205,8 +216,9 @@ export function clearAllDrafts(): void {
  *   revisit does not keep an old draft alive past 48 hours.
  * - `restored` tells it what the page opened with once the account's draft has
  *   been found (the account is only known after the session loads).
+ * - `visit` gives the question's funnel visit id, kept with the draft.
  */
-export function createDraftAutosave(providerId: string, initial: string, delayMs = 500) {
+export function createDraftAutosave(providerId: string, initial: string, delayMs = 500, visit: () => string | undefined = () => undefined) {
     let saved = initial;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const cancel = () => {
@@ -222,7 +234,8 @@ export function createDraftAutosave(providerId: string, initial: string, delayMs
             if (!userId && message.trim()) return;
             timer = setTimeout(() => {
                 timer = undefined;
-                saveDraft(providerId, { message }, userId);
+                const v = visit();
+                saveDraft(providerId, { message, ...(v ? { visit: v } : {}) }, userId);
                 saved = message;
             }, delayMs);
         },

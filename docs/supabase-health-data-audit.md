@@ -35,6 +35,7 @@ Most of Supabase is directory, billing and source data with no patient in it. Th
 
 - **Search and analytics.** Search text never leaves the device: it is matched to a fixed list of services, and only the matching ids are counted (`searchTerms.ts`). The list excludes diagnoses, symptoms, reproductive, sexual and mental health. `market_demand_daily` and `provider_stats_daily` are aggregates.
 - **The Border Health form tracking** (`track.ts`, `form_events`): by its own rule it sends no answers or contact details; it holds a browser id, a hashed IP, region and city, and what step was reached.
+- **The profile message box's funnel** (`src/lib/inquiryFunnel.ts`, `form_events` under `/inquiry`): opened, started typing, sent to sign up, sent, failed. No text, no length, no clinic, no account, no browser id: only a random id for that one question (kept with its draft), the language, and the region, city and daily IP hash the endpoint adds to every event.
 - **PostHog from the inquiry function:** one event with the account id and the clinic id, no text. That pair still says who contacted which clinic. It goes away with the legacy inquiry path.
 - **Forum e-mails** carry the question's title and the first 600 characters of its body, but go to doctors (prompts) or the author (answers); the forum is public already.
 - **Reviews** (`provider_reviews`, `review_embeddings`): public Google reviews, not tied to an account here.

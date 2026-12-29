@@ -21,6 +21,9 @@ function Filter({ label, value, onChange, options }: { label: string; value: str
 }
 
 const SLUG_OPTS: [string, string][] = [['all', 'All forms'], ...Object.entries(SLUG_LABEL)];
+// The profile message box records events only, never a survey response
+// (src/lib/inquiryFunnel.ts), so it has nothing to show under Responses.
+const RESPONSE_SLUG_OPTS = SLUG_OPTS.filter(([v]) => v !== 'inquiry');
 const SEG_OPTS: [string, string][] = [['all', 'All audiences'], ...SEGMENTS.map((s) => [s, SEGMENT_LABEL[s]] as [string, string])];
 const LANG_OPTS: [string, string][] = [['all', 'EN + ES'], ['en', 'English'], ['es', 'Spanish']];
 
@@ -197,7 +200,7 @@ export function ResponsesPanel({ data }: { data: FormsOverview }) {
     return (
         <div className="adm-stack">
             <div className="adm-filters">
-                <Filter label="Form" value={slug} onChange={setSlug} options={SLUG_OPTS} />
+                <Filter label="Form" value={slug} onChange={setSlug} options={RESPONSE_SLUG_OPTS} />
                 <Filter label="Audience (breakdowns)" value={seg} onChange={setSeg} options={SEG_OPTS.slice(1)} />
             </div>
 

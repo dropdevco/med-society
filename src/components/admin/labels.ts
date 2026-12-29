@@ -10,6 +10,8 @@ export const SEGMENT_LABEL: Record<string, string> = {
 export const SLUG_LABEL: Record<string, string> = {
     research: '/research (MLCIC + NSF I-Corps)',
     borderhealth: '/borderhealth (MedSociety)',
+    // The message box on profiles (src/lib/inquiryFunnel.ts): opened, started, sent.
+    inquiry: 'Questions to clinics (profile message box)',
 };
 export const REGION_LABEL: Record<string, string> = {
     'elpaso-juarez': 'El Paso – Juárez',
