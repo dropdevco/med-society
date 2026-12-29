@@ -951,7 +951,8 @@ export function reportMail(r: Recipient, s: StatsPayload, kind: 'monthly' | 'wee
         ? 'Recibes esto porque administras un perfil en MedSociety.'
         : 'You get this because you manage a listing on MedSociety.';
     const unsub = es ? 'Cancelar suscripción' : 'Unsubscribe';
-    const cta = `${SITE}${ctaPath}`;
+    // `lng` opens the dashboard in the report's language (src/i18n/index.ts reads it before the phone's own).
+    const cta = `${SITE}${ctaPath}${ctaPath.includes('?') ? '&' : '?'}lng=${lang}`;
 
     const html = `<!doctype html><html lang="${lang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head><body style="margin:0;background:#f6f6f5;padding:24px 12px">
 <div style="max-width:560px;margin:0 auto;background:#ffffff;border:1px solid #d6d6d3;border-radius:14px;padding:28px 26px;font:15px/1.6 -apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#14161a">
