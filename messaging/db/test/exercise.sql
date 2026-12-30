@@ -2742,3 +2742,38 @@ select 'a failure recorded on a request already carried out changes nothing',
 rollback;
 
 reset role;
+
+-- ============================================================ the admins' alert list (0004)
+begin;
+insert into messaging.alerts (conversation_id, provider_id, recipient_kind, recipient_id, reason, channel, destination, source, created_at, sent_at, sent_test, send_error, cleared_at)
+values
+    ('a0000000-0000-4000-8000-000000000001', 'c1000000-0000-4000-8000-000000000001', 'listing', 'd1000000-0000-4000-8000-000000000001', 'mentioned', 'email', 'equipo@medsociety-demo.example', 'team', now() + interval '1 hour', now(), false, null, null),
+    ('a0000000-0000-4000-8000-000000000001', 'c1000000-0000-4000-8000-000000000001', 'patient', 'b1000000-0000-4000-8000-000000000001', 'clinic_wrote', 'email', 'ana@patient.example', 'account', now() + interval '2 hours', null, false, 'ghl_send_422', now()),
+    ('a0000000-0000-4000-8000-000000000001', 'c1000000-0000-4000-8000-000000000001', 'listing', 'c1000000-0000-4000-8000-000000000001', 'urgent', 'phone', '+12025550000', 'settings', now() - interval '6 minutes', null, false, null, null);
+set role messaging_app;
+-- Marta: an account with no clinic, and no conversation.
+select pg_temp.act_as('b1000000-0000-4000-8000-000000000003') \g /dev/null
+select pg_temp.refused('the alert list without being an admin', 'select * from messaging.team_alerts()');
+select pg_temp.refused('nor its totals', 'select * from messaging.team_alert_counts()');
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000002', '{c1000000-0000-4000-8000-000000000001}') \g /dev/null
+select pg_temp.refused('nor a clinic''s owner', 'select * from messaging.team_alerts()');
+select pg_temp.act_as('') \g /dev/null
+select set_config('app.admin', 'on', true) \g /dev/null
+select pg_temp.refused('nor "an admin" who is nobody', 'select * from messaging.team_alerts()');
+select pg_temp.act_as('b1000000-0000-4000-8000-000000000003') \g /dev/null
+select 'an admin sees the newest first, whom each was for as a kind, and its result',
+       (select array_agg(sent_to || ' ' || reason || ' ' || result order by at desc) = array['patient clinic_wrote failed', 'team mentioned sent'] from messaging.team_alerts('all', null, 2));
+select 'the next page goes on after the last row',
+       (select sent_to = 'team' from messaging.team_alerts('all', (select id from messaging.team_alerts('all', null, 1)), 1));
+select 'problems: the failed one, and the one with no result after 5 minutes',
+       (select array_agg(result order by at desc) = array['failed', 'none'] from messaging.team_alerts('problems'));
+select 'not opened yet: only those', (select bool_and(opened_at is null) and count(*) >= 2 from messaging.team_alerts('unopened'));
+select 'the totals say the same', sent = 1 and failed = 1 and unrecorded = 1 from messaging.team_alert_counts();
+select 'the list names no conversation, patient, doctor or address',
+       not exists (select 1 from messaging.team_alerts() t where t::text ~ '@|\+1202|a0000000-|b1000000-|d1000000-');
+select 'being an admin opens no conversation, message, summary, contact or alert row',
+       (select count(*) from messaging.conversations) + (select count(*) from messaging.messages) + (select count(*) from messaging.patient_summaries)
+     + (select count(*) from messaging.alert_contacts) + (select count(*) from messaging.alerts) = 0;
+rollback;
+
+reset role;

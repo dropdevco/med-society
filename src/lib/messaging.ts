@@ -267,6 +267,24 @@ export interface AlertSettings {
     }[];
 }
 
+export type TeamAlertView = 'all' | 'problems' | 'unopened';
+export interface TeamAlert {
+    id: string; at: string; clinicId: string; to: 'patient' | 'team' | 'clinic';
+    reason: AlertSettings['recent'][number]['reason']; channel: AlertChannel;
+    /** none: no result recorded (being sent right now, or sending was off). */
+    result: 'sent' | 'test' | 'skipped' | 'failed' | 'none'; error: string | null; openedAt: string | null;
+}
+/** GET /team/alerts, for MedSociety's admins: every alert and its result; no patient, conversation or address. */
+export interface TeamAlerts {
+    sending: boolean; testing: boolean; toTeam: boolean;
+    /** The last 7 days by result; unopened: of all that are kept (30 days). */
+    counts: { sent: number; test: number; skipped: number; failed: number; unrecorded: number; unopened: number };
+    alerts: TeamAlert[]; more: boolean;
+}
+/** `before`: the last alert of the page before. */
+export const fetchTeamAlerts = (show: TeamAlertView = 'all', before?: string) =>
+    messagingApi<TeamAlerts>('GET', `/team/alerts?show=${show}${before ? `&before=${before}` : ''}`);
+
 /** The listings whose alert contacts this person keeps: a clinic's as its team, their own as a doctor (`own`). */
 export function alertListingsOf(me: Me): { id: string; own: boolean }[] {
     const mine = new Set(me.doctorAt.map((d) => d.doctorId));

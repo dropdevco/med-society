@@ -34,6 +34,7 @@
 //   POST /v1/listings/:id/alert-contacts    add a phone number or e-mail for alerts
 //   POST /v1/alert-contacts/:id/remove      take one away
 //   POST /v1/alert-contacts/:id/urgent      told about urgent messages, or not
+//   GET  /v1/team/alerts                    MedSociety's admins: every alert and what became of it (no patient, no address)
 // Logs hold the request id, method, path, status and time; never a token, message or summary.
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
@@ -43,13 +44,13 @@ import { demoResolver, isUuid, parseDevRoles, supabaseResolver, withDevRoles, ty
 import { createDb, databaseUnavailable, doctorClinics, isDatabaseDown, withContext, type Db } from './db.js';
 import { DEMO_LISTINGS, DEMO_PEOPLE } from './demo.js';
 import { audit } from './audit.js';
-import { HttpError, invalid, notFound } from './errors.js';
+import { HttpError, forbidden, invalid, notFound } from './errors.js';
 import { choiceParam, intParam, nameField, optionalUuidField, readJson, textField, timeParam, uuidField, uuidParam } from './http.js';
 import { rateLimiter, type RateLimiter } from './limits.js';
 import { demoListings, supabaseListings, type ListingDirectory } from './listings.js';
 import { demoDoctors, supabaseDoctors, type ClinicDoctors } from './doctors.js';
 import { addEntries, checkEntry, parseEntries, readSummary } from './summary.js';
-import { CHANNELS, addContact, alertForMessage, cleanContact, queueAlert, readAlerts, removeContact, setContactUrgent } from './alerts.js';
+import { CHANNELS, addContact, alertForMessage, cleanContact, queueAlert, readAlerts, readTeamAlerts, removeContact, setContactUrgent, TEAM_ALERT_VIEWS } from './alerts.js';
 import { ghlSender, type AlertSender } from './alert-sender.js';
 import { createPresence, type Presence } from './presence.js';
 import { startSweeps } from './sweep.js';
@@ -520,6 +521,16 @@ const routes: [method: string, pattern: RegExp, handler: Handler][] = [
         const ctx = await signedIn(app, r);
         const entryId = pathId(r, 0);
         return send(r.res, 200, await withContext(app.db, ctx, (tx) => checkEntry(tx, ctx, r.requestId, entryId)));
+    }],
+
+    // Every alert and its result, for the site's Admin page: only for MedSociety's admins, as Supabase
+    // says at this moment. It shows no conversation, patient or address (0004_team_alerts.sql).
+    ['GET', /^\/v1\/team\/alerts$/, async (app, r) => {
+        const ctx = await signedIn(app, r);
+        if (!(await app.resolver.isAdmin?.(r.req.headers.authorization))) throw forbidden('not_admin');
+        const show = choiceParam(r.url, 'show', TEAM_ALERT_VIEWS, 'all');
+        const before = uuidParam(r.url, 'before');
+        return send(r.res, 200, await withContext(app.db, ctx, (tx) => readTeamAlerts(tx, ctx, r.requestId, show, before, app.sender ?? null)));
     }],
 
     ['GET', /^\/v1\/listings\/([^/]+)\/alerts$/, async (app, r) => {

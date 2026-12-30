@@ -139,7 +139,7 @@ npm run selftest                 # needs the local database (reset.sh above)
 
 **Demo mode.** `MESSAGING_DEMO=1` swaps Supabase for the people in `seed.sql`, signed in as `Bearer demo:<user id>`. It refuses to start on anything but a loopback address or with `NODE_ENV=production`.
 
-**Requests and logs.** Each request runs in one transaction that sets the context with `set_config(..., true)`, so it disappears at commit and a pooled connection never carries one person's access into another's request. Logs hold the request id, method, path, status and time, never a token, message or summary.
+**Requests and logs.** Each request runs in one transaction that sets the context with `set_config(..., true)`, so it disappears at commit and a pooled connection never carries one person's access into another's request. Logs hold the request id, method, path, status and time, never a token, message or summary. Each alert the API tries to send adds one line with its result: the alert's id, why, by e-mail or phone, whether it was for the patient, the team or the clinic, and the clinic's listing id; never an address or who the patient is. MedSociety's admins see every alert and its result for 30 days in Admin → Message alerts ([`GET /v1/team/alerts`](api/README.md#get-v1teamalerts)): the clinic, why, the kind of recipient and whether it was opened, never the patient, the conversation or an address.
 
 ## Threads
 

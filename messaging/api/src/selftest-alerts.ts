@@ -333,6 +333,72 @@ export async function alertChecks(db: Db, check: Check): Promise<void> {
             assert.ok(email.sentAt && email.sentTest === true && email.sendError === null);
             assert.deepEqual([phone.sentAt, phone.sentTest, phone.sendError], [null, false, 'no_whatsapp_template']);
         });
+        await check('alert: the log tracks each one by id: sent, skipped or refused, never an address, a person or the words', async () => {
+            const lines: string[] = [];
+            const real = { log: console.log, error: console.error };
+            console.log = console.error = (...a: unknown[]) => { lines.push(a.map(String).join(' ')); };
+            const refusing = await startApp(db, {
+                presence: createPresence(() => now),
+                sender: { test: false, async deliver(a) { return a.channel === 'email' ? { ok: false, error: 'ghl_send_422', detail: 'recepcion@clinica-demo.example refused' } : { ok: true, test: false }; } },
+            });
+            let testRun: string[]; let liveRun: string[];
+            try {
+                await settle();
+                await say(P.luis, T.luisDesk, 'Is there an elevator? (selftest alert)');
+                testRun = lines.splice(0).filter((l) => / alert (sent|skipped|not sent)/.test(l));
+                await settle();
+                await refusing.call('POST', `/v1/threads/${T.luisDesk}/messages`, P.luis, { body: 'And a ramp? (selftest alert)', clientId: randomUUID() });
+                liveRun = lines.splice(0).filter((l) => / alert (sent|skipped|not sent)/.test(l));
+            } finally { Object.assign(console, real); refusing.close(); }
+            const shape = (run: string[]) => run.map((l) => l.replace(/^\[messaging\] \S+ /, '').replace(/alert=[0-9a-f-]{36}/, 'alert=ID')).sort();
+            const about = `to=clinic clinic=${L.juarez}`;
+            assert.deepEqual(shape(testRun), [
+                `alert sent: alert=ID reason=patient_wrote channel=email ${about} test=yes`,
+                `alert skipped: no_whatsapp_template alert=ID reason=patient_wrote channel=phone ${about}`]);
+            assert.deepEqual(shape(liveRun), [
+                `alert not sent: ghl_send_422 alert=ID reason=patient_wrote channel=email ${about}`,
+                `alert sent: alert=ID reason=patient_wrote channel=phone ${about}`]);
+            const all = [...testRun, ...liveRun].join('\n');
+            for (const secret of ['@', '+1202', 'elevator', 'ramp', P.luis, T.luisDesk]) assert.ok(!all.includes(secret), `the log holds ${secret}`);
+            await settle();
+            await say(P.luis, T.luisDesk, 'Thank you (selftest alert)');
+        });
+        await check('admin alert list: an admin sees each alert and its result; no patient, conversation or address; nobody else sees it', async () => {
+            const demo = demoResolver();
+            let admin = P.marta;   // Someone with no clinic at all: being an admin is all it takes, and all it gives.
+            const team = await startApp(db, { sender, resolver: { resolve: (a) => demo.resolve(a), isAdmin: async (a) => a === `Bearer demo:${admin}` } });
+            try {
+                const all = await team.call('GET', '/v1/team/alerts', P.marta);
+                assert.equal(all.status, 200);
+                assert.deepEqual([all.json.sending, all.json.testing, all.json.toTeam, all.json.more], [true, true, false, false]);
+                const latest = all.json.alerts.slice(0, 2).map((a: Record<string, unknown>) => [a.channel, a.clinicId, a.to, a.reason, a.result, a.error, a.openedAt]).sort();
+                assert.deepEqual(latest, [
+                    ['email', L.juarez, 'clinic', 'patient_wrote', 'test', null, null],
+                    ['phone', L.juarez, 'clinic', 'patient_wrote', 'skipped', 'no_whatsapp_template', null]]);
+                assert.deepEqual(Object.keys(all.json.alerts[0]).sort(), ['at', 'channel', 'clinicId', 'error', 'id', 'openedAt', 'reason', 'result', 'to']);
+                const text = JSON.stringify(all.json);
+                for (const secret of ['@', '+1202', 'Luis', P.luis, P.ana, T.luisDesk, L.ruiz]) assert.ok(!text.includes(secret), `the list holds ${secret}`);
+                // The refused one from the check above is the only problem; paging goes on from a row.
+                const problems = (await team.call('GET', '/v1/team/alerts?show=problems', P.marta)).json.alerts;
+                assert.deepEqual(problems.map((a: Record<string, unknown>) => [a.result, a.error]), [['failed', 'ghl_send_422']]);
+                assert.equal(all.json.counts.failed, 1);
+                const waitingNow = (await team.call('GET', '/v1/team/alerts?show=unopened', P.marta)).json;
+                assert.ok(waitingNow.alerts.length === waitingNow.counts.unopened && waitingNow.alerts.every((a: { openedAt: unknown }) => a.openedAt === null));
+                const next = (await team.call('GET', `/v1/team/alerts?before=${all.json.alerts[1].id}`, P.marta)).json.alerts;
+                assert.deepEqual(next.map((a: { id: string }) => a.id), all.json.alerts.slice(2).map((a: { id: string }) => a.id));
+                assert.equal((await team.call('GET', '/v1/team/alerts?show=everything', P.marta)).status, 400);
+                // Being an admin opens no conversation and no clinic's settings.
+                assert.equal((await team.call('GET', `/v1/threads/${T.luisDesk}`, P.marta)).status, 404);
+                assert.equal((await team.call('GET', `/v1/listings/${L.juarez}/alerts`, P.marta)).status, 403);
+                assert.deepEqual((await team.call('GET', '/v1/threads', P.marta)).json.threads, []);
+                // A clinic's own team is not MedSociety's; neither is an admin once removed, at the next request.
+                for (const who of [P.owner, P.desk, P.luis]) assert.deepEqual((await team.call('GET', '/v1/team/alerts', who)).json, { error: 'not_admin' });
+                assert.equal((await team.call('GET', '/v1/team/alerts')).status, 401);
+                admin = '';
+                assert.equal((await team.call('GET', '/v1/team/alerts', P.marta)).status, 403);
+                assert.equal((await call('GET', '/v1/team/alerts', P.owner)).status, 403, 'the demo has no admins');
+            } finally { team.close(); }
+        });
         await check('alert: opening the conversation clears it; the next message is a new alert', async () => {
             assert.equal((await read(P.owner, T.luisDesk)).status, 200);
             assert.deepEqual(await waiting(L.juarez, P.desk, T.luisDesk), [], 'a colleague opening it clears it for the clinic');

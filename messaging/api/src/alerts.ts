@@ -115,6 +115,38 @@ export async function readAlerts(
     };
 }
 
+export const TEAM_ALERT_VIEWS = ['all', 'problems', 'unopened'] as const;
+const TEAM_PAGE = 100;
+
+/**
+ * The alert list for MedSociety's admins (the caller has checked that they are one): what was sent,
+ * about which clinic, and what became of it. No conversation, patient or address (0004_team_alerts.sql).
+ */
+export async function readTeamAlerts(
+    tx: Tx, ctx: RequestContext, requestId: string, show: (typeof TEAM_ALERT_VIEWS)[number], before: string | null, sender: AlertSender | null,
+) {
+    await tx.query(`select set_config('app.admin', 'on', true)`);
+    const rows = (await tx.query<{
+        id: string; at: Date; clinic_id: string; sent_to: 'patient' | 'team' | 'clinic'; reason: AlertReason; channel: Channel;
+        result: 'sent' | 'test' | 'skipped' | 'failed' | 'none'; error: string | null; opened_at: Date | null;
+    }>('select * from messaging.team_alerts($1, $2, $3)', [show, before, TEAM_PAGE + 1])).rows;
+    const counts = (await tx.query<{ sent: number; test: number; skipped: number; failed: number; unrecorded: number; unopened: number }>(
+        'select * from messaging.team_alert_counts()')).rows[0]!;
+    // No listing named: the whole list was opened.
+    await audit(tx, ctx, requestId, 'alerts.open');
+    return {
+        sending: sender !== null,
+        testing: sender?.test ?? false,
+        toTeam: Boolean(sender?.team),
+        counts,
+        more: rows.length > TEAM_PAGE,
+        alerts: rows.slice(0, TEAM_PAGE).map((a) => ({
+            id: a.id, at: a.at.toISOString(), clinicId: a.clinic_id, to: a.sent_to, reason: a.reason, channel: a.channel,
+            result: a.result, error: a.error, openedAt: a.opened_at?.toISOString() ?? null,
+        })),
+    };
+}
+
 export async function addContact(
     tx: Tx, ctx: RequestContext, requestId: string, listingId: string,
     input: { channel: Channel; value: string; label: string | null },
@@ -230,7 +262,8 @@ export async function queueAlert(
         // waiting for it (unless asked to, in tests).
         if (out.status === 'queued' && app.sender && out.alerts?.length) {
             const alerts = team ? out.alerts.map((a) => ({ ...a, teamAbout: out.clinicId })) : out.alerts;
-            const sending = sendAlerts(app.db, app.sender, ctx, requestId, alerts);
+            const about = `to=${reason === 'clinic_wrote' ? 'patient' : team ? 'team' : 'clinic'} clinic=${out.clinicId ?? 'unknown'}`;
+            const sending = sendAlerts(app.db, app.sender, ctx, requestId, alerts, about);
             if (app.sendInline) await sending;
         }
         return out.status;
@@ -272,16 +305,23 @@ export async function alertForMessage(
     }
 }
 
-/** Send each alert just recorded and write down what became of it. Never throws: an alert is best effort. */
-async function sendAlerts(db: Db, sender: AlertSender, ctx: RequestContext, requestId: string, alerts: AlertToSend[]): Promise<void> {
+/** Send each alert just recorded, and write down what became of it (in the database, and in the log by id). Never throws: an alert is best effort. */
+async function sendAlerts(db: Db, sender: AlertSender, ctx: RequestContext, requestId: string, alerts: AlertToSend[], about: string): Promise<void> {
     for (const alert of alerts) {
+        const what = `alert=${alert.id} reason=${alert.reason} channel=${alert.channel} ${about}`;
         try {
             const result = await sender.deliver(alert);
+            // The track of every alert, for messaging/infra/alerts.sh: which one, why, whom it was for
+            // (a kind, never an address) and what became of it. "alert not sent" sets off the alarm;
+            // a kind we can't send yet (no WhatsApp template, no test recipient) is only skipped.
+            if (result.ok) console.log(`[messaging] ${requestId} alert sent: ${what}${result.test ? ' test=yes' : ''}`);
+            else if (result.error.startsWith('no_')) console.log(`[messaging] ${requestId} alert skipped: ${result.error} ${what}`);
+            else console.error(`[messaging] ${requestId} alert not sent: ${result.error} ${what}`);
             await withContext(db, ctx, (tx) => tx.query(
                 'select messaging.alert_sent($1, $2, $3)', [alert.id, result.ok ? null : result.error, result.ok ? result.test : false],
             ));
         } catch (err) {
-            console.error(`[messaging] ${requestId} alert not sent:`, err instanceof Error ? err.message : 'unknown error');
+            console.error(`[messaging] ${requestId} alert result not saved: ${what}`, err instanceof Error ? err.message : 'unknown error');
         }
     }
 }

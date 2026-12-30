@@ -2490,6 +2490,11 @@
     "moreViews": "More views",
     "more": "More",
     "inbox": "Inbox",
+    "dash": {
+      "title": "Messages from patients",
+      "body": "Patients write to you from your public page. Read and answer them in your inbox, and choose where your alerts go.",
+      "open": "Open inbox"
+    },
     "views": "Views",
     "loading": "Loading…",
     "loadFailed": "Messages couldn't be loaded. Try again in a moment.",

@@ -21,6 +21,7 @@ import { ClinicTeamPanel } from '../components/account/ClinicTeamPanel';
 import { updatePractitionerLink } from '../lib/team';
 import { fetchMyListingReview } from '../lib/listingReview';
 import { useToast } from '../components/account/toastContext';
+import { InboxCard } from '../components/account/InboxCard';
 import { StatsPanel, StatsSummary } from '../components/account/StatsPanel';
 import { ClinicAvatar } from '../components/account/ClinicAvatar';
 import { ProfileCompleteness } from '../components/account/ProfileCompleteness';
@@ -414,6 +415,7 @@ function Overview({ clinic, published, galleryCount, onGo, stats, statsLoading, 
 }) {
     return (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
+            <InboxCard />
             <ProfileCompleteness clinic={clinic} galleryCount={galleryCount} onGo={onGo} />
             {FORUMS_LISTED && published && <ForumDashCard specialties={clinic.specialty ?? []} />}
             {/*
