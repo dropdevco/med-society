@@ -8,7 +8,7 @@ Messages and summaries are patient health information, so they are **not** in Su
 
 | | Development | Production |
 |---|---|---|
-| Threads, messages, summaries, audit log | Postgres 17 in Docker (`messaging-db`) | AWS RDS Postgres 17, us-west-2 ([`infra/`](infra/README.md), ADR 0023; written, not created yet) |
+| Threads, messages, summaries, audit log | Postgres 17 in Docker (`messaging-db`) | AWS RDS Postgres 17, us-west-2 ([`infra/`](infra/README.md), ADR 0023; on for tests, off between them) |
 | The API | `npm run dev` on 5190, through the site's dev proxy | One EC2 server behind Caddy (HTTPS), at its own address; the site calls it directly |
 | Sign-in | Supabase | Supabase |
 | Alerts | GHL, content-free | GHL, content-free |
@@ -112,7 +112,7 @@ npm run selftest                 # needs the local database (reset.sh above)
 | `GET /v1/demo/people` | Demo mode only: the invented people for the "Sign in as" picker |
 | `GET /v1/consent`, `POST /v1/consent`, `POST /v1/consent/withdraw` | The privacy notice for messages: where you stand, agree, take it back |
 | `GET /v1/threads` | Your inbox, with views: all (open), needs reply, closed |
-| `GET /v1/unread` | How many conversations hold something unread for you |
+| `GET /v1/unread` | How many conversations hold something unread for you, and appointment requests to answer |
 | `POST /v1/threads` | A patient writes to a listing (opens the conversation the first time) |
 | `GET /v1/threads/:id` | One conversation: details, care team, history, messages |
 | `GET /v1/threads/:id/messages?after=` | Newer messages (polling) |
@@ -133,6 +133,13 @@ npm run selftest                 # needs the local database (reset.sh above)
 | `GET /v1/listings/:id/patients/:userId/summary` | The patient summary (`?history=true` for every version) |
 | `POST /v1/listings/:id/patients/:userId/summary/entries` | Add summary entries, corrections and retractions (up to 10 at once) |
 | `POST /v1/summary/entries/:id/check` | A doctor on the care team checks an entry (and again later: still true) |
+| `GET /v1/listings/:id/booking`, `GET …/booking/times` | What a clinic takes appointments for, and one month's open times |
+| `GET` and `POST /v1/listings/:id/booking/settings` | The clinic's appointment settings |
+| `GET` and `POST /v1/listings/:id/appointments` | The clinic's appointments; a patient asks for one |
+| `GET /v1/listings/:id/appointments/day` | One person's day at the clinic: hours, busy in Google, free |
+| `POST /v1/appointments/:id/confirm`, `/decline`, `/cancel` | The clinic answers; either side calls it off |
+| `GET /v1/me/appointments` | Your own appointments, at every clinic |
+| `GET /v1/listings/:id/google-calendar`, `POST …/connect`, `…/match`, `…/disconnect`; `POST /v1/google-calendar/finish` | The clinic's Google Calendar, read for busy times |
 | `GET /v1/listings/:id/alerts`, `POST /v1/listings/:id/alert-contacts`, `POST /v1/alert-contacts/:id/remove` | Where a listing's alerts go, and its latest alerts |
 
 **Who is signed in.** Every request carries the person's Supabase token. The API uses it, with the public anon key and never the service-role key, to read the user's own `provider_owners` rows, the clinic links on their listings, and which of their listings are doctors' listings. From those it sets `app.provider_ids`, `app.doctor_links` and `app.doctor_clinics` (below). Answers are cached for 60 seconds per token, and never longer than the token lives, so a removed team member or clinic link stops working within a minute. If Supabase can't be reached the request fails with 503; it is never answered with less checking. Front-desk staff on a doctor's own listing get the listing but not the doctor link, so they don't see assessments.
@@ -176,6 +183,61 @@ The patient sees each clinic reply as "Front desk" or the doctor's name (`sender
 
 **Sending.** Each message has a `seq` that fixes its order even when two share a timestamp, and an optional `client_id` from the sender's app, so a retried send is stored once. To poll for new messages, ask for `seq` greater than the last one seen. A message can commit slightly after a later-numbered one, so re-read the last few seconds and drop duplicates by `id`.
 
+## Appointments
+
+They stand on their own ([ADR 0025](../docs/adr/0025-appointments.md), proposed): no conversation is needed for one and none is made. They share messaging's switch, API, database and privacy rules. Tables and rules are in [`0002_appointments.sql`](db/migrations/0002_appointments.sql), the API in [`appointments.ts`](api/src/appointments.ts), and which times are open is worked out in [`slots.ts`](api/src/slots.ts).
+
+| Page | Who | What |
+|---|---|---|
+| `/appointments/book/:listingId` | Patient, from "Book an appointment" on a claimed Mexican listing that has set its appointments up | What for, with whom, an open day and time up to 12 months ahead, up to two backups |
+| `/appointments` | Patient | The next one in full, every other a line that opens; add to calendar, ask for another time, cancel |
+| `/appointments/clinic` | The clinic's team and its doctors | Requests to answer on top; what is booked as a list by day or a month calendar |
+| `/appointments/clinic/settings` | The clinic's team (a doctor, for their own listing) | Types, who each is with, hours, Google Calendar, extra open days, days off |
+| `/appointments/google` | Whoever is connecting | Where Google sends them back; goes on to the settings |
+
+- **Only claimed listings.** With nobody running a listing, its page has no booking button and the API answers `not_claimed`. It asks `listing_has_team` in Supabase (yes or no, never who) and remembers the answer for a minute; no answer means no booking. What is already booked can still be cancelled. In development, a role lent in `dev-roles.json` doesn't count as claiming: use a claimed test clinic. In the demo, Clínica Demo Sin Reclamar (`/providers/c1000000-0000-4000-8000-000000000003`) is not claimed.
+- **Only once the clinic has set them up** (Isaac, 30 Dec). A claimed clinic starts closed: no booking button on its page, and the API and the database refuse a request. Its settings start filled in (one 30-minute consultation, with the clinic or one of its doctors, in its opening hours), and saving them the first time, with "Start taking appointments", is what opens it; "Save for later" keeps what it has so far and leaves it closed. Until then its appointments page only says so, with the way to the settings. The clinic can stop taking requests at any time; what is booked stays. The page asks `GET /v1/booking/open`, the one call that needs no sign-in; no answer means no button. In the demo, Dental Demo Tijuana and Dra. Soto haven't set theirs up.
+- **A request, then a yes.** The clinic confirms one of the times, or says none is available and may close those days. A confirmed time is held for as many patients as the clinic said it sees at once, checked in the database.
+- **With no preference,** the clinic picks among the doctors who are in and free at that time, and only those (hours, days off, extra days and bookings, as they are now).
+- **Changing the doctor or the type keeps the times picked.** Those not open with the new choice are marked and named, with a way back to the earlier choice; nothing is taken out unless the patient says so, and the request can't be sent until they decide. The clinic's answer works the same way: a doctor picked by hand is never swapped without saying so.
+- **Long lists.** From nine on, doctors, departments, appointment types and a clinic's patients get a search box (any part of the name, accents or not), in name order without "Dr.". `src/utils/nameSearch.ts`; `Select` takes `search`.
+- **Another time.** The patient's confirmed appointment stands until the clinic confirms the new one.
+- **Whose hours.** A doctor's or department's own, else the clinic's, else the opening hours on the listing. With none, any day can be asked for.
+- **Extra open days** have hours of their own, for one doctor or department or for everyone, in place of the usual ones that day. A doctor can be in only on extra days. A day off wins over an extra day.
+- **Time left free** after each appointment is set per type. Patients aren't shown it; the next time on offer starts after it.
+- **Late.** After 8 working hours without an answer (as for messages), the clinic sees the request marked Late, and the patient that the clinic hasn't answered yet. Nothing is sent.
+- **The clinic's list and calendar.** One button switches what is booked between a list by day and a month with the number booked on each day, where the days somebody is asking for are dashed. The browser remembers which (`ms-appointments-view`; nothing about a patient is kept). The clinic can look at one doctor or department; a doctor starts on their own. A search looks through everyone and answers as a list. Each request and appointment is one line that opens; closing it keeps what was chosen in it. Five requests and about thirty appointments show at first, the rest on a click. There is no grid of hours: with many doctors, or on a phone, it can't be read.
+- **One person's day.** With one person chosen, today in the list and any day of the month show what is booked, "Busy in Google Calendar" and the free time between, in order (`DayPlan.tsx`, from `GET …/appointments/day`). Only inside their hours; what is booked isn't said twice when it is also in Google; under 15 minutes isn't called free. No free time is shown when it isn't known: Google can't be read, nobody has said their hours, or they see several patients at once.
+- **In the patient's Messages.** A card in the conversation with that clinic says what, when and how it stands, placed where it last changed, and the list names the latest one beside the clinic. Booked without ever writing, the clinic gets a line in the list that opens My appointments; no conversation is made. The patient's card is only to read.
+- **In the clinic's inbox.** The same card, for the team and the clinic's doctors, with the buttons of the clinic's appointments page: confirm, not available, cancel. A row says "Appointment to answer", a bar in the conversation points to a request that newer messages have pushed up, and a line above the list counts every request, those of patients who never wrote included. Cards on both sides are read again every 30 seconds while the page is in view.
+- **Walk-ins.** A type that needs no appointment is shown with its hours, its next extra days and its next days off, and can't be booked.
+- **Alerts** say only that something is waiting, to the clinic when the patient acts and to the patient when the clinic does. A request taken back before it was answered sends none.
+- **Limits.** Five unanswered requests per patient at one clinic.
+
+### Google Calendar
+
+A clinic can connect one so patients aren't offered times when someone is busy there ([ADR 0026](../docs/adr/0026-google-calendar-busy-times.md), proposed). We read only when a calendar is busy and write nothing. The code is in [`google-calendar.ts`](api/src/google-calendar.ts) (talking to Google) and [`busy.ts`](api/src/busy.ts) (what it means here); the tables in [`0003_google_calendar.sql`](db/migrations/0003_google_calendar.sql).
+
+**In the demo** three invented calendars stand in for Google: connect them in Appointment settings as the front desk. Dr. López's is busy Mondays 9 to 11, all Tuesday and Thursdays 4 to 7 PM.
+
+**With a real Google account, on this computer:**
+
+1. In Google Cloud, make a project of its own (not the one for the site's Google sign-in) and turn on the Google Calendar API.
+2. Set up the consent screen for External users and add the Google account you will test with as a test user.
+3. Create an OAuth client of type Web application with the redirect address `http://localhost:5177/appointments/google` (demo) and `http://localhost:5178/appointments/google` (`messaging:dev`), exactly.
+4. Put its two values in `messaging/api/.env.local` (ignored by git) as `MESSAGING_GOOGLE_CLIENT_ID` and `MESSAGING_GOOGLE_CLIENT_SECRET`, and start the API again. Its first lines say which calendars it uses.
+5. Connect in Appointment settings and tick both permissions at Google.
+
+While the Google app is in testing, connect again after seven days. Without a key of its own (`MESSAGING_GOOGLE_KEY`) this computer uses a fixed one, so use a calendar with nothing private in it.
+
+| Setting | What |
+|---|---|
+| `MESSAGING_GOOGLE_CLIENT_ID`, `MESSAGING_GOOGLE_CLIENT_SECRET` | The OAuth client. Without them it is off (the demo uses invented calendars) |
+| `MESSAGING_GOOGLE_KEY` | 32 random bytes in base64 that encrypt the connections: `openssl rand -base64 32`. Required anywhere but this computer |
+| `MESSAGING_GOOGLE_RETURN_URL` | The site's `/appointments/google`, https, the same as in Google. Required anywhere but this computer |
+
+On AWS, `bash messaging/infra/google-calendar.sh on` saves all four ([how](infra/README.md#google-calendar)).
+
 ## Consent
 
 A patient agrees to the privacy notice for messages before their first message, and the agreement is on record ([ADR 0019](../docs/adr/0019-messaging-consent.md)). What they write can be about their health, which Mexican law treats as sensitive.
@@ -194,7 +256,7 @@ A clinic's team or doctor is signed out after 75 minutes with no key, click, tou
 
 ## A patient's copy and deletion
 
-Under their conversations a patient can download a copy of everything messaging holds about them as a patient, and ask for it to be deleted (Mexico's ARCO rights; `src/components/messages/DataRights.tsx`, API in [`api/src/rights.ts`](api/src/rights.ts)). Deletion happens 7 days after they ask, so a mistake or someone else on their account can be undone, and they can cancel until then. The hourly sweep then deletes their conversations at every clinic, with everything in them and each clinic's summary of them (a summary belongs to its conversation and goes with it); the clinics no longer see them. A conversation the patient opens while the deletion runs waits for it and is deleted too, and each request is carried out on its own, so one that fails is retried at the next sweep without holding up the others. A failed try is counted on the request with its error code (`failed_tries`, `last_error`), also when it was cancelled for taking too long (the API records that one), and the sweep logs how many due requests keep failing or are still open a day after they fell due. The record of their agreement to the privacy notice and the audit log are kept (ids only). A patient's alert e-mail follows their account when it changes (on their next visit). Alerts are forgotten after 30 days, read or not (each held an e-mail or a phone). A patient's copy includes the words of messages they took back. Outside this database: if alerts were sent, GHL keeps the contact it made for the patient's e-mail, and backups keep deleted data until they expire (7 days on AWS). The notice says both. Requests are `messaging.erasure_requests`; only the database function `erase_one()` deletes (`erase_due()` runs it for every due request, for use at the console). Backups still hold the data until they expire (7 days on AWS). Correcting a summary entry is done by the clinic (an entry that replaces it), not by the patient.
+Under their conversations a patient can download a copy of everything messaging holds about them as a patient, and ask for it to be deleted (Mexico's ARCO rights; `src/components/messages/DataRights.tsx`, API in [`api/src/rights.ts`](api/src/rights.ts)). Deletion happens 7 days after they ask, so a mistake or someone else on their account can be undone, and they can cancel until then. Asking cancels their upcoming appointments and requests at once (`cancel_for_erasure()`), and each clinic that had one confirmed gets one alert, so it has those days to see which it was; cancelling the deletion doesn't bring them back, and no new appointment can be asked for while a deletion is scheduled. The hourly sweep then deletes their conversations at every clinic, with everything in them and each clinic's summary of them (a summary belongs to its conversation and goes with it); the clinics no longer see them. A conversation the patient opens while the deletion runs waits for it and is deleted too, and each request is carried out on its own, so one that fails is retried at the next sweep without holding up the others. A failed try is counted on the request with its error code (`failed_tries`, `last_error`), also when it was cancelled for taking too long (the API records that one), and the sweep logs how many due requests keep failing or are still open a day after they fell due. The record of their agreement to the privacy notice and the audit log are kept (ids only). A patient's alert e-mail follows their account when it changes (on their next visit). Alerts are forgotten after 30 days, read or not (each held an e-mail or a phone). A patient's copy includes the words of messages they took back. Outside this database: if alerts were sent, GHL keeps the contact it made for the patient's e-mail, and backups keep deleted data until they expire (7 days on AWS). The notice says both. Requests are `messaging.erasure_requests`; only the database function `erase_one()` deletes (`erase_due()` runs it for every due request, for use at the console). Backups still hold the data until they expire (7 days on AWS). Correcting a summary entry is done by the clinic (an entry that replaces it), not by the patient.
 
 ## The audit log
 
@@ -251,4 +313,4 @@ These defaults were set on 3 Dec 2026, changed by ADR 0020 on 10 Dec 2026, and s
 
 ## Migrations
 
-`messaging/db/migrations/` is numbered on its own, separate from `supabase/migrations/`. Every migration must be safe to run twice; `test/run.sh` applies them twice. `0001_messaging.sql` is still edited in place, because it has never been applied outside local Docker. Once it is applied anywhere else (the first deploy), it is frozen: every change after that goes in a new numbered migration.
+`messaging/db/migrations/` is numbered on its own, separate from `supabase/migrations/`. Every migration must be safe to run twice; `test/run.sh` applies them twice. `0001_messaging.sql` is on AWS and frozen: every change goes in a new numbered migration. Apply a migration on AWS (`infra/migrate.sh`) before releasing the API version that needs it.

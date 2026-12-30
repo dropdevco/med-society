@@ -8,7 +8,7 @@ When work raises a new question that isn't answered right away, it's added here 
 
 This repository is public: no keys, personal data or security details here.
 
-Last updated 27 December 2026.
+Last updated 30 December 2026.
 
 ## Patient reviews
 
@@ -193,6 +193,7 @@ On invented data at 1,000 patients and 44,000 messages (11 Dec), the Patients li
 ### M19 · Old inquiries and trips once messaging is on
 The first audit of Supabase ([supabase-health-data-audit.md](supabase-health-data-audit.md), 12 Dec) found that `patient_inquiries` (patient name, contact, the question's text, appointment notes) is the same kind of data messaging holds, and My trips points requested visits at it. When messaging replaces the inquiry form: what happens to the rows already there (keep for a set time, delete, or copy into the first message of a conversation), and what does a requested visit in a trip point to instead? The Resend e-mail that carries the text should stop at the same time. Also open: whether My trips needs a line in the privacy notice and a "no health details" hint on its notes.
 *Why it matters:* otherwise health text stays in the shared database after the switch. *Since 12 Dec.*
+*26 Dec:* appointments are kept in the messaging database, not Supabase ([ADR 0025](adr/0025-appointments.md), proposed), so a trip can't read them from Supabase either. Still open: what a trip points to.
 
 **Answer:** 
 
@@ -279,6 +280,38 @@ Fixed in the code, then reviewed again the same day and fixed further: one clini
 ### M30 · Closing a conversation while something is urgent
 Found rehearsing the demo (16 Dec): a conversation can be closed ("care finished") while a patient message in it is marked urgent and nobody has answered. Closing hides the urgent mark from the lists, and it comes back if the patient writes again. Since 17 Dec there is **Mark resolved** for the whole conversation. Should closing ask to resolve first, resolve on its own, or be refused while something is urgent?
 *Why it matters:* a worrying message could be filed away unanswered. *Since 17 Dec.*
+
+**Answer:** 
+
+### M31 · Reminders before an appointment
+Patients can now have confirmed appointments ([ADR 0025](adr/0025-appointments.md), proposed), so a reminder could go out before one. ADR 0021 says nothing is sent automatically. Should reminders be an exception? If so: how long before, by e-mail or WhatsApp too, and may a clinic turn them off? A reminder would say that there is an appointment to look at, never the clinic, the doctor or the reason.
+*Why it matters:* a patient who booked months ahead is the one most likely to forget, and it changes a decision already made. *Since 25 Dec.*
+
+**Answer:** 
+
+### M32 · One calendar for each doctor
+Clinics set each doctor's hours and days off for appointments here ([ADR 0025](adr/0025-appointments.md), proposed), and the medical record being built had a doctor's calendar too. Which one holds the doctor's time?
+
+**Answer (29 Dec 2026, the team):** this one. Appointments and scheduling live in MedSociety, on AWS, and Isaac builds them; the medical record has no calendar of its own and is only told the day of a consultation or a surgery.
+
+Still to agree with Emilio before the record can be told anything:
+- how an appointment here knows which of the record's cases it belongs to;
+- how the same clinic, doctor and patient are matched between the two;
+- which types here (check-up, X-ray, surgery) count as a consultation or a surgery there.
+
+Also open: whether a clinic with a connected calendar can skip the confirm step ([ADR 0026](adr/0026-google-calendar-busy-times.md)).
+*Why it matters:* with two calendars, a doctor can be given to two patients at once. *Since 25 Dec.*
+
+### M33 · The privacy notice speaks only of messages
+A patient who asks for an appointment agrees to the privacy notice for messages first, because what they book is health information too. The notice and the agreement talk about "what I write" and "messages", not appointments. Should they name appointments before this is released? A change of wording needs a new date, and everyone who agreed to the old one is asked again.
+**30 Dec, draft for the lawyer:** one notice and one agreement for messages and appointments, written in both languages with the questions for the lawyer (Isaac has it). Nothing on the site changes until it is approved. Then: a new date, a line in `privacy_notices`, the new hash, and everyone who agreed is asked again. It has to be in place before appointments are released; the pilot starts on 6 January 2027. To confirm before approval: whether appointment details go to a separate medical record system during the pilot.
+*Why it matters:* the agreement should cover what we keep. For whoever answers M13. *Since 26 Dec.*
+
+**Answer:** 
+
+### M34 · Do our clinics keep their schedule in Google Calendar?
+A clinic can now connect one ([ADR 0026](adr/0026-google-calendar-busy-times.md), proposed), so patients aren't offered times when someone is busy there. Before clinics can use it we have to publish the Google app, and Google may review it first (home page, privacy policy, a video, proof that the domain is ours). Ask one or two clinics what they use before doing that. Whose Google Cloud account should own the app?
+*Why it matters:* the work with Google is only worth it if clinics use Google Calendar. *Since 28 Dec.*
 
 **Answer:** 
 

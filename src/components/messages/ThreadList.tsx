@@ -1,12 +1,14 @@
 import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import { ago, initials, type Me, type Scope, type Thread } from '../../lib/messaging';
+import { ago, initials, useMenuCounts, type Me, type Scope, type Thread } from '../../lib/messaging';
 import { threadTitle } from './threadTitle';
-import { IconChevronDown, IconClose, IconSearch } from '../icons/Icons';
+import { IconArrowRight, IconChevronDown, IconClose, IconSearch } from '../icons/Icons';
 import { Menu } from './Menu';
 import { ClinicTabs } from './ClinicTabs';
 import { ConsentLine } from './ConsentLine';
 import { DataRights } from './DataRights';
+import { mineStatus, statusTone, whenLabel, type Appointment } from '../../lib/appointments';
+import { useAppointmentWords } from '../appointments/words';
 
 export type View = 'all' | 'needs_reply' | 'closed';
 
@@ -16,7 +18,7 @@ export type View = 'all' | 'needs_reply' | 'closed';
  * all in it). A doctor at a clinic switches between My patients (their care team's) and All
  * patients (ADR 0022).
  */
-export function ThreadList({ me, threads, names, view, onView, selected, loading, search, onSearch, older, onOlder, scope, onScope }: {
+export function ThreadList({ me, threads, names, view, onView, selected, loading, search, onSearch, older, onOlder, scope, onScope, news, now, onAppointments }: {
     me: Me;
     threads: Thread[] | null;
     names: Record<string, string>;
@@ -33,6 +35,11 @@ export function ThreadList({ me, threads, names, view, onView, selected, loading
     /** A doctor at a clinic: whose patients are listed, and its setter (absent for everyone else). */
     scope?: Scope;
     onScope?: (s: Scope) => void;
+    /** The patient's own appointment to name beside each clinic (by listing), and the time to read them at. */
+    news: Map<string, Appointment>;
+    now: number;
+    /** Their appointments changed from here: read them again. */
+    onAppointments: () => void;
 }) {
     const { t, i18n } = useTranslation();
     const clinicSide = me.listings.length > 0 || me.doctorAt.length > 0;
@@ -41,6 +48,15 @@ export function ThreadList({ me, threads, names, view, onView, selected, loading
     const searching = search.trim().length > 0;
     const more: View[] = clinicSide ? ['closed'] : [];
     const inMore = more.includes(view);
+
+    // Every request waiting at their clinics, those of patients who never wrote included.
+    const { toAnswer } = useMenuCounts(clinicSide).appointments;
+    const words = useAppointmentWords([]);
+    const whenOf = (a: Appointment) => whenLabel(a.startsAt ?? a.times[0]!, a.timeZone, i18n.language, now, 'short');
+    const statusOf = (a: Appointment) => t(`appointments.status.${mineStatus(a, now)}`);
+    // Booked at a clinic they never wrote to: no conversation is made for it, so it gets a row of its own.
+    const unwritten = clinicSide ? [] : [...news.values()].filter((a) => !a.threadId && !threads?.some((th) => th.listingId === a.listingId))
+        .sort((x, y) => Date.parse(y.updatedAt) - Date.parse(x.updatedAt));
 
     // The clinic side by listing; a patient's list is one conversation per clinic, so no headings.
     const groups = new Map<string, Thread[]>();
@@ -79,6 +95,10 @@ export function ThreadList({ me, threads, names, view, onView, selected, loading
             )}
             {searching && <p className="msg-search-note">{t('messaging.searchAll')}</p>}
 
+            {clinicSide && toAnswer > 0 && !searching && (
+                <Link className="msg-appointments press" to="/appointments/clinic">{t('appointments.toAnswer', { count: toAnswer })} <IconArrowRight size={14} /></Link>
+            )}
+
             {scope && onScope && !searching && (
                 <div className="msg-sum-chips msg-scope" role="group" aria-label={t('messaging.scope.label')}>
                     {(['mine', 'all'] as const).map((s) => (
@@ -105,8 +125,32 @@ export function ThreadList({ me, threads, names, view, onView, selected, loading
                 </div>
             )}
 
-            {threads && groups.size === 0 && !loading && (
+            {threads && groups.size === 0 && unwritten.length === 0 && !loading && (
                 <p className="msg-empty">{searching ? t('messaging.noMatches', { q: search.trim() }) : scope === 'mine' ? t('messaging.scope.emptyMine') : clinicSide ? t(`messaging.empty.${view}`) : t('messaging.empty.patient')}</p>
+            )}
+
+            {unwritten.length > 0 && (
+                <div className="msg-group">
+                    <ul>
+                        {unwritten.map((a) => (
+                            <li key={a.id}>
+                                <Link to="/appointments" className="msg-row press">
+                                    <span className="msg-avatar" aria-hidden="true">{initials(names[a.listingId] ?? t('messaging.aClinic'))}</span>
+                                    <span className="msg-row-main">
+                                        <span className="msg-row-top">
+                                            <strong>{names[a.listingId] ?? t('messaging.aClinic')}</strong>
+                                            <time dateTime={a.updatedAt}>{ago(a.updatedAt, i18n.language)}</time>
+                                        </span>
+                                        <span className="msg-row-bottom">
+                                            <span className="msg-row-preview">{words.typeName(a.type)} · {whenOf(a)}</span>
+                                        </span>
+                                        <span className="msg-row-tags"><span className={`msg-pill${statusTone(mineStatus(a, now))}`}>{t('appointments.chat.tag', { what: statusOf(a) })}</span></span>
+                                    </span>
+                                </Link>
+                            </li>
+                        ))}
+                    </ul>
+                </div>
             )}
 
             {[...groups.entries()].map(([listingId, list]) => {
@@ -133,7 +177,7 @@ export function ThreadList({ me, threads, names, view, onView, selected, loading
                                     .map((id) => (id === th.listingId ? t('messaging.frontDesk') : names[id] ?? t('messaging.aDoctor')));
                                 // A colleague asked you here and hasn't heard back.
                                 const askedMe = th.askedOf.find((a) => mineIds.includes(a.listingId));
-                                // At most one status per row, the one that asks something of you first. The
+                                // At most one status of the conversation per row, the one that asks something of you first. The
                                 // clinic's filing (closed, no response) never shows to the patient.
                                 const status = th.urgent ? { text: t('messaging.urgent.tag'), tone: ' is-danger' }
                                     : th.needsReply && th.me.canReply && th.me.role !== 'patient' && onMe ? { text: t('messaging.needsReply'), tone: ' is-warn' }
@@ -142,6 +186,8 @@ export function ThreadList({ me, threads, names, view, onView, selected, loading
                                                     : th.status === 'closed' ? { text: t(`messaging.close.status.${th.closeReason ?? 'finished'}`), tone: '' }
                                                         : th.quiet?.noResponse ? { text: t('messaging.quick.noResponse', { count: th.quiet.days }), tone: '' }
                                                             : th.quiet?.followUp ? { text: t('messaging.quick.followUp'), tone: ' is-info' } : null;
+                                // The patient's own appointment with this clinic: when, once confirmed; else how it stands.
+                                const appointment = th.me.role === 'patient' ? news.get(th.listingId) : undefined;
                                 return (
                                     <li key={th.id}>
                                         <Link to={`/messages/${th.id}`} className={`msg-row press${th.unread ? ' is-unread' : ''}`} aria-current={selected === th.id ? 'page' : undefined}>
@@ -155,7 +201,17 @@ export function ThreadList({ me, threads, names, view, onView, selected, loading
                                                     <span className="msg-row-preview">{preview}</span>
                                                     {th.unread ? <span className="msg-badge" aria-label={t('messaging.unread', { count: th.unread })}>{th.unread}</span> : null}
                                                 </span>
-                                                {status && <span className="msg-row-tags"><span className={`msg-pill${status.tone}`}>{status.text}</span></span>}
+                                                {(status || th.appointmentToAnswer) && (
+                                                    <span className="msg-row-tags">
+                                                        {status && <span className={`msg-pill${status.tone}`}>{status.text}</span>}
+                                                        {th.appointmentToAnswer && <span className="msg-pill is-warn">{t('appointments.chat.rowToAnswer')}</span>}
+                                                    </span>
+                                                )}
+                                                {appointment && (
+                                                    <span className="msg-row-tags"><span className={`msg-pill${statusTone(mineStatus(appointment, now))}`}>
+                                                        {t('appointments.chat.tag', { what: mineStatus(appointment, now) === 'upcoming' ? whenOf(appointment) : statusOf(appointment) })}
+                                                    </span></span>
+                                                )}
                                             </span>
                                         </Link>
                                     </li>
@@ -174,7 +230,7 @@ export function ThreadList({ me, threads, names, view, onView, selected, loading
             )}
             {/* A patient's agreement to the privacy notice: when, the notice itself, and taking it back. */}
             {!clinicSide && <ConsentLine />}
-            {!clinicSide && <DataRights />}
+            {!clinicSide && <DataRights onChanged={onAppointments} />}
         </section>
     );
 }

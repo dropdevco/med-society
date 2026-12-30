@@ -150,7 +150,7 @@ export async function alertUnitChecks(check: Check): Promise<void> {
         const trying = ghl();
         assert.deepEqual(await ghlSender({ ...base, demo: false, teamEmail: team, testEmail: 'tester@test-inbox.example', fetch: trying.fake }).deliver(about), { ok: true, test: true });
         assert.equal(trying.calls[0]!.body.email, 'tester@test-inbox.example');
-        for (const reason of ['patient_wrote', 'mentioned', 'connected', 'urgent'] as const) assert.equal((teamAlertEmail(reason, 'https://x.example').html.match(/href=/g) ?? []).length, 1);
+        for (const reason of ['patient_wrote', 'mentioned', 'connected', 'urgent', 'appointment_patient'] as const) assert.equal((teamAlertEmail(reason, 'https://x.example').html.match(/href=/g) ?? []).length, 1);
     });
     await check('settings: live alerts need a choice of team or clinic; the team needs a real address; a typo never means the clinic', () => {
         const live = { SUPABASE_URL: 'https://x.supabase.co', SUPABASE_ANON_KEY: 'k', MESSAGING_ALERTS_SEND: 'on', GHL_PIT_MEDSOCIETY: 't' };

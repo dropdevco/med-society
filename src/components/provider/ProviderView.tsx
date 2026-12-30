@@ -16,6 +16,8 @@ import { ClinicPhotos } from './ClinicPhotos';
 import { AboutText } from './AboutText';
 import { InsuranceList } from './InsuranceList';
 import { InquiryForm } from './InquiryForm';
+import { BookingCta } from '../appointments/BookingCta';
+import { MESSAGING_ON } from '../../lib/messaging';
 import { ReplyTime } from './ReplyTime';
 import { ContactCard, DetailRow } from './ContactCard';
 import { ClinicMain } from './ClinicView';
@@ -131,6 +133,8 @@ export function ProviderView({ provider, titleId, focusTitle = false }: {
     // Messaging is the page's main action, so it sits in the wide column.
     const inquiry = (
         <div data-section="inquiry">
+            {/* Appointments are for the Mexican side only, for now, and for claimed listings that set theirs up. Once the team is known: a doctor is booked at their clinic. */}
+            {MESSAGING_ON && provider.country === 'MX' && !teamLoading && <BookingCta listingId={provider.id} clinics={isClinic ? [] : team.clinics} />}
             <ReplyTime providerId={provider.id} />
             <InquiryForm
                 provider={provider}

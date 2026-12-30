@@ -9,8 +9,9 @@ interface Erasure { erasure: { requestedAt: string; dueAt: string } | null; dela
  * Under a patient's conversations, beside where they stand with the privacy notice: their
  * rights over what messaging holds about them (Mexico's ARCO rights). A copy of it all, as a
  * file; and deletion, which happens 7 days after they ask, and which they can cancel until then.
+ * Asking calls off their upcoming appointments at once (the clinics are told), so the question says so.
  */
-export function DataRights() {
+export function DataRights({ onChanged }: { onChanged: () => void }) {
     const { t, i18n } = useTranslation();
     const [state, setState] = useState<Erasure | null>(null);
     const [busy, setBusy] = useState(false);
@@ -47,6 +48,7 @@ export function DataRights() {
         setFailed(false);
         try {
             setState(await messagingApi<Erasure>('POST', '/me/erasure'));
+            onChanged();
         } catch {
             setFailed(true);
         } finally { setBusy(false); }

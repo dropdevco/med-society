@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useKeepOnScreen } from '../../hooks/useKeepOnScreen';
 import { todayIso } from '../../utils/hotelLinks';
+import { addMonths, monthCells, monthStart } from '../../utils/monthGrid';
 import { IconChevronLeft, IconChevronRight } from '../icons/Icons';
 
 interface Props {
@@ -16,22 +17,7 @@ interface Props {
 
 const SHARED = new Set(['hotels.prevMonth', 'hotels.nextMonth', 'hotels.addDate', 'hotels.clearDates']);
 
-const pad = (n: number) => String(n).padStart(2, '0');
-const monthStart = (iso: string) => `${iso.slice(0, 7)}-01`;
-const addMonths = (iso: string, n: number) => {
-    const d = new Date(`${monthStart(iso)}T00:00:00Z`);
-    d.setUTCMonth(d.getUTCMonth() + n);
-    return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-01`;
-};
 const nightsBetween = (a: string, b: string) => Math.round((Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / 86400000);
-
-/** The cells of one month: blanks up to the first weekday (Sunday first), then each day as an ISO date. */
-function monthCells(first: string): (string | null)[] {
-    const d = new Date(`${first}T00:00:00Z`);
-    const lead = d.getUTCDay();
-    const days = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)).getUTCDate();
-    return [...Array(lead).fill(null), ...Array.from({ length: days }, (_, i) => `${first.slice(0, 8)}${pad(i + 1)}`)];
-}
 
 /**
  * Check-in and check-out as one range calendar in a popover: the first click

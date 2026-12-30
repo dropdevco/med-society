@@ -3291,9 +3291,13 @@ label > .ms-select, .ms-book-fields .ms-select, .inq-doctor .ms-select, .bh-sele
 .ms-select-value { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ms-select-proxy { position: absolute; left: 0; bottom: 0; width: 100%; height: 1px; margin: 0; padding: 0; border: 0; opacity: 0; pointer-events: none; }
 .ms-select-list {
-  position: fixed; z-index: 400; list-style: none; margin: 0; padding: 0.35rem; overflow-y: auto; overscroll-behavior: contain; max-width: calc(100vw - 16px);
+  position: fixed; z-index: 400; display: flex; flex-direction: column; box-sizing: border-box; overflow: hidden; max-width: calc(100vw - 16px);
   background: var(--navy-800); border: 1px solid var(--border-strong); border-radius: var(--radius); box-shadow: var(--shadow); animation: fadeIn 0.14s var(--ease-out) both;
 }
+.ms-select-list > ul { position: relative; flex: 1 1 auto; min-height: 0; list-style: none; margin: 0; padding: 0.35rem; overflow-y: auto; overscroll-behavior: contain; }
+.ms-select-search { flex: none; display: flex; align-items: center; gap: 0.5rem; padding: 0 0.85rem; border-bottom: 1px solid var(--border); color: var(--gray-500); }
+.ms-select-search input { flex: 1; min-width: 0; min-height: 44px; border: 0; outline: none; background: transparent; color: var(--white); font: inherit; font-size: 1rem; }
+.ms-select-none { padding: 0.6rem 0.7rem; font-size: 0.88rem; color: var(--gray-400); }
 .ms-select-group { display: block; padding: 0.55rem 0.7rem 0.2rem; font-size: 0.7rem; font-weight: 800; text-transform: uppercase; letter-spacing: 0.06em; color: var(--gray-500); }
 .ms-select-opt { display: flex; align-items: center; justify-content: space-between; gap: 0.8rem; min-height: 38px; padding: 0.45rem 0.7rem; border-radius: var(--radius-sm); font-size: 0.9rem; color: var(--white); cursor: pointer; }
 .ms-select-opt.is-active { background: var(--surface-hover); }
@@ -3329,7 +3333,7 @@ input[aria-invalid='true'], textarea[aria-invalid='true'], .ms-select-btn[aria-i
 /* "backwards", not "both": a transform left on the dialog after the animation would make it the
    frame for a dropdown list inside it (position: fixed), which then opens in the wrong place. */
 .ms-confirm::backdrop { background: rgba(0, 0, 0, 0.55); backdrop-filter: blur(3px); }
-.ms-confirm p { margin: 0 0 1.2rem; font-size: 1rem; font-weight: 600; line-height: 1.5; }
+.ms-confirm p { margin: 0 0 1.2rem; font-size: 1rem; font-weight: 600; line-height: 1.5; white-space: pre-line; }
 .ms-confirm div { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 0.6rem; }
 .ms-confirm button { min-height: 44px; padding: 0 1.2rem; border-radius: var(--radius-pill); font: inherit; font-size: 0.9rem; font-weight: 800; cursor: pointer; }
 .ms-confirm-no { background: transparent; color: var(--white); border: 1px solid var(--border-strong); }

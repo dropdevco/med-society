@@ -1,0 +1,213 @@
+/* Appointments (src/pages/*Appointment*Page.tsx). Buttons, tabs, pills and the days of the
+   calendar are the site's own (.ms-mytrips-*, .msg-pill, .ms-cal-*); this is layout. */
+.ap-page { box-sizing: border-box; width: 100%; max-width: 46rem; min-height: 80dvh; margin: 0 auto; padding: calc(68px + 1.4rem) 1rem 4rem; display: flex; flex-direction: column; gap: 1.1rem; }
+.ap-page.is-wide { max-width: 56rem; }
+.ap-page h1 { margin: 0; font-size: clamp(1.6rem, 3vw, 2rem); }
+.ap-page h2 { margin: 0; font-size: 1.15rem; }
+.ap-page h3 { margin: 0; font-size: 1rem; }
+.ap-page ul, .ap-page ol { list-style: none; margin: 0; padding: 0; }
+.ap-page p { margin: 0; }
+.ap-head { display: flex; flex-direction: column; gap: 0.25rem; }
+.ap-back { display: inline-flex; align-items: center; min-height: 40px; color: var(--gray-400); font-size: 0.88rem; font-weight: 650; }
+.ap-sub { color: var(--gray-400); font-size: 0.92rem; line-height: 1.5; }
+.ap-note { padding: 0.7rem 0.9rem; border-radius: var(--radius-sm); background: var(--surface); font-size: 0.9rem; line-height: 1.5; }
+.ap-note.is-good { background: var(--accent-dim); }
+.ap-note.is-empty { display: none; }
+.ap-warn { font-size: 0.9rem; line-height: 1.5; color: var(--gray-300); }
+.ap-note a { color: var(--accent); font-weight: 700; text-decoration: underline; }
+.ap-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.ap-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.75rem; }
+.ap-bar .ms-select { width: min(20rem, 100%); }
+.ap-form, .ap-form section, .ap-shelf, .ap-set, .ap-edit { display: flex; flex-direction: column; gap: 0.8rem; }
+.ap-form { gap: 1.8rem; }
+
+/* A choice as a card: the radio stays a radio. */
+.ap-choices { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(13rem, 100%), 1fr)); gap: 0.6rem; }
+.ap-pick { display: flex; flex-direction: column; gap: 0.45rem; }
+.ap-choice { display: flex; align-items: center; gap: 0.7rem; min-height: 52px; box-sizing: border-box; padding: 0.55rem 0.85rem; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); cursor: pointer; }
+.ap-choice:hover { background: var(--surface-hover); }
+.ap-choice.is-on { border-color: var(--accent); background: var(--accent-dim); }
+.ap-choice.is-off { opacity: 0.6; cursor: default; }
+.ap-choice:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
+.ap-choice input { flex: none; margin: 0; }
+.ap-choice span { display: flex; flex-direction: column; gap: 0.1rem; min-width: 0; font-size: 0.93rem; overflow-wrap: anywhere; }
+.ap-choice small, .ap-line small, .ap-row-main small { color: var(--gray-400); font-size: 0.82rem; line-height: 1.45; }
+.ap-walkin { padding: 0.8rem 0.95rem; border-radius: var(--radius-sm); background: var(--surface); }
+.ap-walkin h3 { font-size: 0.9rem; }
+.ap-walkin li { display: flex; flex-direction: column; gap: 0.15rem; margin-top: 0.55rem; font-size: 0.92rem; }
+.ap-other-days { display: block; }
+.ap-walkin small { color: var(--gray-400); font-size: 0.84rem; line-height: 1.5; }
+
+/* The calendar and the times of the day chosen: side by side, or one under the other. */
+.ap-when { display: grid; grid-template-columns: minmax(0, 20rem) minmax(0, 1fr); gap: 1.4rem; align-items: start; }
+.ap-cal { max-width: 20rem; width: 100%; }
+.ap-cal-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 0.5rem; }
+.ap-cal-nav { display: grid; place-items: center; width: 44px; height: 44px; border: 0; border-radius: 50%; background: none; color: var(--white); cursor: pointer; }
+.ap-cal-nav:hover:not(:disabled) { background: var(--surface-hover); }
+.ap-cal-nav:disabled { opacity: 0.3; cursor: default; }
+.ap-cal .ms-cal-day { height: 2.75rem; font-size: 0.92rem; }
+.ap-cal .ms-cal-day span { width: 2.4rem; height: 2.4rem; }
+.ap-cal:not(.is-roomy) .ms-cal-day:not(:disabled):not(.is-start) span { background: var(--accent-dim); }
+.ap-cal .ms-cal-day.is-start span { color: var(--navy); }
+.ap-cal .ms-cal-day.is-start.is-today span::after { background: var(--navy); }
+.ap-cal[aria-busy='true'] .ms-cal-grid { opacity: 0.55; }
+.ap-cal .ms-cal-day:focus-visible { outline: none; }
+.ap-cal .ms-cal-day:focus-visible span { outline: 2px solid var(--accent); outline-offset: 2px; }
+.ap-times { display: flex; flex-direction: column; gap: 0.7rem; padding-top: 0.6rem; }
+.ap-slots { display: grid; grid-template-columns: repeat(auto-fill, minmax(6.2rem, 1fr)); gap: 0.5rem; max-height: 19rem; overflow-y: auto; padding: 3px; }
+.ap-slot { min-height: 44px; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: transparent; color: var(--white); font: inherit; font-size: 0.9rem; font-weight: 700; cursor: pointer; }
+.ap-slot:hover:not(:disabled) { border-color: var(--accent); }
+/* --navy is the page's own background: white in light, near black in dark, so it reads on --accent in both. */
+.ap-slot[aria-pressed='true'] { background: var(--accent); border-color: var(--accent); color: var(--navy); }
+.ap-slot:disabled { opacity: 0.45; cursor: default; }
+.ap-picked li { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; padding: 0.6rem 0; font-weight: 700; }
+.ap-picked li + li { border-top: 1px solid var(--border); }
+.ap-picked small, .ap-asked small { display: block; color: var(--gray-400); font-size: 0.78rem; font-weight: 650; }
+.ap-picked .inq-link { align-self: center; }
+.ap-field { display: flex; flex-direction: column; gap: 0.35rem; font-size: 0.86rem; font-weight: 700; }
+.ap-field.is-short { max-width: 13rem; }
+.ap-field > input { min-height: 44px; box-sizing: border-box; width: 100%; padding: 0 0.85rem; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--navy); color: var(--white); font: inherit; font-size: 0.95rem; font-weight: 500; }
+.ap-field > input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-dim); }
+.ap-field > input[aria-invalid='true'] { border-color: var(--red); }
+.ap-picked .msg-pill { display: inline-block; margin-left: 0.5rem; font-style: normal; vertical-align: middle; }
+.ap-shut { display: flex; flex-direction: column; gap: 0.7rem; }
+.ap-shut p { margin: 0; }
+.ap-more summary { cursor: pointer; min-height: 36px; display: flex; align-items: center; font-size: 0.84rem; font-weight: 700; color: var(--accent); }
+.ap-send { display: flex; flex-direction: column; align-items: flex-start; gap: 0.9rem; padding-top: 1.2rem; border-top: 1px solid var(--border); }
+
+/* Appointments, one card each; a clinic's booked ones, one line each. */
+.ap-shelf + .ap-shelf { margin-top: 0.9rem; }
+.ap-count { margin-left: 0.5rem; padding: 0.1rem 0.55rem; border-radius: var(--radius-pill); background: var(--accent); color: var(--navy); font-size: 0.8rem; }
+.ap-cards { display: flex; flex-direction: column; gap: 0.8rem; }
+.ap-card { display: flex; flex-direction: column; gap: 0.7rem; padding: 1rem 1.1rem; border: 1px solid var(--border-strong); border-radius: var(--radius); background: var(--navy-800); }
+.ap-card-top .msg-pill { margin-right: auto; }
+.ap-card.is-past { border-color: var(--border); background: none; }
+.ap-card-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.4rem 0.9rem; }
+.ap-card-top small, .ap-card-what, .ap-card-where { font-size: 0.9rem; color: var(--gray-400); }
+.ap-card-where a { color: var(--white); font-weight: 700; }
+.ap-card-where strong { color: var(--white); }
+.ap-card-where small { display: block; margin-top: 0.2rem; font-size: 0.8rem; }
+.ap-asked { display: flex; flex-direction: column; gap: 0.4rem; }
+.ap-asked li { font-weight: 700; }
+.ap-empty { display: flex; flex-direction: column; align-items: flex-start; gap: 1rem; }
+.ap-day { display: flex; flex-direction: column; gap: 0.2rem; }
+.ap-day h3 { font-size: 0.9rem; color: var(--gray-400); }
+.ap-rows li { display: flex; align-items: center; gap: 0.5rem 1rem; padding: 0.65rem 0; }
+.ap-rows li + li { border-top: 1px solid var(--border); }
+.ap-rows time { flex: none; width: 5.2rem; font-weight: 750; font-size: 0.92rem; }
+.ap-row-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 0.1rem; overflow-wrap: anywhere; }
+.ap-row-acts { display: flex; gap: 0.9rem; }
+.ap-rows .inq-link { align-self: center; min-height: 40px; display: inline-flex; align-items: center; }
+.ap-over summary { cursor: pointer; font-weight: 700; min-height: 44px; display: flex; align-items: center; color: var(--gray-400); }
+.ap-decline { display: flex; flex-direction: column; gap: 0.7rem; padding-top: 0.8rem; border-top: 1px solid var(--border); font-size: 0.93rem; }
+.ap-check { display: flex; align-items: center; gap: 0.6rem; min-height: 40px; font-size: 0.93rem; cursor: pointer; }
+.ap-check input { flex: none; margin: 0; }
+.ap-check.is-strong { font-weight: 750; font-size: 1rem; }
+
+/* Settings: each type and each calendar a line that opens. */
+.ap-set { padding-bottom: 1.6rem; border-bottom: 1px solid var(--border); }
+.ap-set > .ms-mytrips-ghost { align-self: flex-start; }
+.ap-pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(15rem, 100%), 1fr)); gap: 0.8rem; }
+.ap-lines > li { border: 1px solid var(--border); border-radius: var(--radius-sm); }
+.ap-lines > li + li { margin-top: 0.5rem; }
+.ap-line { display: flex; align-items: center; justify-content: space-between; gap: 1rem; width: 100%; min-height: 56px; padding: 0.6rem 0.95rem; border: 0; background: none; color: var(--white); font: inherit; text-align: left; cursor: pointer; }
+.ap-line:hover { background: var(--surface-hover); }
+.ap-line > span { display: flex; flex-direction: column; gap: 0.1rem; min-width: 0; overflow-wrap: anywhere; }
+.ap-line em { flex: none; font-style: normal; font-size: 0.84rem; font-weight: 700; color: var(--accent); }
+.ap-edit { gap: 1rem; padding: 0.9rem 0.95rem 1rem; }
+.ap-lines .ap-edit { border-top: 1px solid var(--border); }
+.ap-set > .ap-edit { border: 1px solid var(--border); border-radius: var(--radius-sm); }
+.ap-who { margin: 0; padding: 0; border: 0; min-width: 0; }
+.msg-search.ap-find { margin: 0; }
+.ap-who .msg-search.ap-find { margin-bottom: 0.5rem; }
+.ap-who-count { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.2rem 1rem; margin: 0 0 0.3rem; font-size: 0.84rem; color: var(--gray-400); }
+.ap-who-count .inq-link { min-height: 36px; }
+.ap-who-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(14rem, 100%), 1fr)); gap: 0 1rem; max-height: 18rem; overflow-y: auto; }
+.ap-who legend { padding: 0; margin-bottom: 0.2rem; font-size: 0.86rem; font-weight: 700; }
+.ap-remove { color: var(--red); white-space: normal; text-align: left; }
+.ap-savebar { position: sticky; bottom: 0; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 0.6rem; padding: 0.8rem 0; background: var(--navy); border-top: 1px solid var(--border); z-index: 2; }
+.ap-savebar > span { flex: 1 1 12rem; font-size: 0.88rem; }
+
+/* An appointment among the messages: the patient reads it, the clinic answers it there. */
+.ap-chat-line { align-self: center; width: min(100%, 26rem); }
+.ap-chat { box-sizing: border-box; display: flex; flex-direction: column; gap: 0.45rem; padding: 0.85rem 1rem; border: 1px solid var(--border-strong); border-radius: var(--radius); background: var(--navy-800); font-size: 0.9rem; line-height: 1.45; }
+.ap-chat.is-over { border-color: var(--border); background: none; color: var(--gray-400); }
+.ap-chat p, .ap-chat ol { list-style: none; margin: 0; padding: 0; }
+.ap-chat small { color: var(--gray-400); font-size: 0.82rem; }
+.ap-chat .ap-card-top .msg-pill { margin-right: 0; }
+.ap-chat-when { font-weight: 700; }
+.ap-chat .inq-link { align-self: flex-start; min-height: 32px; display: inline-flex; align-items: center; gap: 0.3rem; }
+
+/* A line that opens (Fold.tsx): requests, booked ones, a patient's own. */
+.ap-folds > li + li:not([hidden]) { border-top: 1px solid var(--border); }
+.ap-page [hidden] { display: none; }
+.ap-fold > .ap-line { gap: 0.9rem; padding: 0.6rem 0.25rem; border-radius: var(--radius-sm); }
+.ap-fold > .ap-line:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.ap-line-lead { flex: none; width: 5.2rem; font-weight: 750; font-size: 0.92rem; }
+.ap-line-main { flex: 1; }
+.ap-line-arrow { flex: none; color: var(--gray-400); transition: transform 0.15s; }
+.ap-line[aria-expanded='true'] .ap-line-arrow { transform: rotate(180deg); }
+.ap-fold-body { display: flex; flex-direction: column; gap: 0.7rem; padding: 0.2rem 0.25rem 1.1rem; }
+.ap-more-rows { align-self: flex-start; min-height: 44px; }
+.ap-ask { display: flex; flex-direction: column; gap: 0.6rem; padding: 0.95rem 1.1rem 0.5rem; border: 1px solid var(--border-strong); border-radius: var(--radius); background: var(--navy-800); }
+.ap-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem 0.8rem; }
+.ap-tools h2 { margin-right: auto; }
+.ap-tools .ms-select { width: min(15rem, 100%); }
+/* What just happened, in sight wherever on the page it was done. */
+.ap-note.is-stuck { position: sticky; top: calc(68px + 0.5rem); z-index: 3; background: linear-gradient(var(--accent-dim), var(--accent-dim)), var(--navy); }
+
+/* One person's day: busy and free time between what is booked, quieter than it. */
+.ap-gap { display: flex; align-items: baseline; gap: 0.9rem; padding: 0.7rem 0.25rem; font-size: 0.93rem; }
+.is-clinic .ap-gap { gap: 0.6rem; }
+.ap-gap small { color: var(--gray-400); font-size: 0.82rem; }
+.ap-gap .ap-line-lead, .ap-gap.is-busy strong { color: var(--gray-400); }
+.ap-gap.is-free strong { color: var(--accent); }
+
+/* The clinic's month: a number under each day that has some booked. */
+.ap-when.is-clinic { grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 1.6rem; }
+.ap-cal.is-roomy { max-width: none; }
+.ap-cal.is-roomy .ms-cal-grid { gap: 3px; }
+.ap-cal.is-roomy .ms-cal-day { flex-direction: column; gap: 0; height: 3.5rem; border: 1px solid transparent; border-radius: var(--radius-sm); }
+.ap-cal.is-roomy .ms-cal-day span { width: auto; height: auto; min-height: 1.3rem; background: none; box-shadow: none; color: inherit; border-radius: 0; }
+.ap-cal.is-roomy .ms-cal-day:not(:disabled):hover { background: var(--surface-hover); }
+.ap-cal.is-roomy .ms-cal-day.ms-cal-day:not(:disabled):hover span { background: none; box-shadow: none; }
+.ap-cal.is-roomy .ms-cal-day.has-some { background: var(--surface); }
+.ap-cal.is-roomy .ms-cal-day.is-asked { border: 1.5px dashed var(--gray-400); }
+.ap-cal.is-roomy .ms-cal-day.is-today > span:first-child { color: var(--accent); font-weight: 800; }
+.ap-cal.is-roomy .ms-cal-day.is-today span::after { content: none; }
+.ap-cal.is-roomy .ms-cal-day.is-start { box-shadow: 0 0 0 2px var(--accent); }
+.ap-cal.is-roomy .ms-cal-day:focus-visible { outline: 2px solid var(--white); outline-offset: 2px; }
+.ap-cal.is-roomy .ms-cal-day small { min-height: 1.05rem; font-size: 0.74rem; font-weight: 700; line-height: 1.05rem; color: var(--gray-400); }
+.ap-page .ap-legend { margin-top: 0.6rem; }
+.ap-asking { margin-top: 0.3rem; }
+.ap-asking li { padding-left: 0.25rem; gap: 0.6rem; }
+.is-clinic .ap-line-lead, .is-clinic .ap-asking time { width: 5rem; font-size: 0.86rem; white-space: nowrap; }
+.is-clinic .ap-fold > .ap-line { gap: 0.6rem; }
+
+/* On a clinic's or doctor's page, above the message box. */
+.ap-cta { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.7rem 1rem; margin-bottom: 0.9rem; padding: 0.95rem 1.1rem; border: 1px solid var(--border); border-radius: calc(var(--radius) + 4px); background: var(--navy-800); }
+.ap-cta p { margin: 0; font-size: 0.9rem; color: var(--gray-400); flex: 1 1 14rem; line-height: 1.45; }
+.ap-cta strong { display: block; color: var(--white); font-size: 1rem; }
+
+@media (max-width: 640px) {
+    .ap-when, .ap-when.is-clinic { grid-template-columns: minmax(0, 1fr); }
+    .ap-tools .ms-select { order: 3; width: 100%; }
+    .ap-line-lead { width: 4.6rem; }
+    .ap-cal { max-width: none; }
+    .ap-times { padding-top: 0; }
+    .ap-slots { max-height: none; }
+    .ap-rows li { flex-wrap: wrap; }
+    .ap-row-main { flex-basis: 60%; }
+    .ap-send .ms-mytrips-primary { width: 100%; }
+}
+.ap-cta .ms-mytrips-primary { display: inline-flex; align-items: center; text-decoration: none; }
+.ap-card.is-next { gap: 0.8rem; padding: 1.25rem 1.3rem; }
+.ap-card.is-next h3 { font-size: 1.3rem; line-height: 1.3; }
+
+/* Whose Google calendar is which. */
+.ap-google li { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 18rem); align-items: center; gap: 0.4rem 1rem; padding: 0.55rem 0; font-size: 0.93rem; overflow-wrap: anywhere; }
+.ap-google li + li { border-top: 1px solid var(--border); }
+.ap-google li > span { font-weight: 700; }
+.ap-google-on { margin-left: 0.6rem; vertical-align: middle; }
+.ap-set[id] { scroll-margin-top: 84px; }
+@media (max-width: 560px) { .ap-google li { grid-template-columns: minmax(0, 1fr); } }

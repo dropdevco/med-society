@@ -16,6 +16,8 @@ export interface DemoPerson {
 
 const JUAREZ = 'c1000000-0000-4000-8000-000000000001';
 const TIJUANA = 'c1000000-0000-4000-8000-000000000002';
+// A listing nobody has claimed: it can be written to, and takes no appointments.
+const UNCLAIMED = 'c1000000-0000-4000-8000-000000000003';
 const LOPEZ = 'd1000000-0000-4000-8000-000000000001';
 const RUIZ = 'd1000000-0000-4000-8000-000000000002';
 const SOTO = 'd1000000-0000-4000-8000-000000000003';
@@ -24,6 +26,7 @@ const SOTO = 'd1000000-0000-4000-8000-000000000003';
 export const DEMO_LISTINGS: Readonly<Record<string, string>> = {
     [JUAREZ]: 'Clínica Demo Juárez',
     [TIJUANA]: 'Dental Demo Tijuana',
+    [UNCLAIMED]: 'Clínica Demo Sin Reclamar',
     [LOPEZ]: 'Dr. Demo López',
     [RUIZ]: 'Dra. Demo Ruiz',
     [SOTO]: 'Dra. Demo Soto',
@@ -40,6 +43,16 @@ export const DEMO_LISTING_CONTACTS: Readonly<Record<string, readonly { channel: 
     [LOPEZ]: [{ channel: 'email', value: 'dr.lopez@clinica-demo.example' }],
     [RUIZ]: [],
     [SOTO]: [{ channel: 'phone', value: '+12135550177' }, { channel: 'email', value: 'dra.soto@consultorio-demo.example' }],
+};
+
+/** Each invented listing's clock and opening hours. Dra. Soto states none, so any day can be asked for. */
+const WEEKDAYS = [['09:00', '14:00'], ['16:00', '19:00']];
+export const DEMO_LISTING_PLACES: Readonly<Record<string, { timeZone: 'America/Denver' | 'America/Tijuana'; hours?: Record<string, string[][]> }>> = {
+    [JUAREZ]: { timeZone: 'America/Denver', hours: { mon: WEEKDAYS, tue: WEEKDAYS, wed: WEEKDAYS, thu: WEEKDAYS, fri: WEEKDAYS, sat: [['09:00', '13:00']], sun: [] } },
+    [TIJUANA]: { timeZone: 'America/Tijuana', hours: { mon: WEEKDAYS, tue: WEEKDAYS, wed: WEEKDAYS, thu: WEEKDAYS, fri: WEEKDAYS, sat: [], sun: [] } },
+    [LOPEZ]: { timeZone: 'America/Denver' },
+    [RUIZ]: { timeZone: 'America/Denver' },
+    [SOTO]: { timeZone: 'America/Tijuana' },
 };
 
 export const DEMO_PEOPLE: readonly DemoPerson[] = [

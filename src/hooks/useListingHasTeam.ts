@@ -1,4 +1,6 @@
 import { useEffect, useState } from 'react';
+import { demoClaimed } from '../data/messagingDemo';
+import { MESSAGING_DEMO, openForBooking } from '../lib/messaging';
 import { supabase } from '../lib/supabase';
 
 interface Result { id: string; hasTeam: boolean | null }
@@ -33,3 +35,36 @@ export function useListingHasTeam(providerId: string | undefined): boolean | nul
     return result && result.id === providerId ? result.hasTeam : undefined;
 }
 
+/**
+ * Which of these listings patients can ask for an appointment at: somebody runs it, and its clinic
+ * has set its appointments up (the messaging API). Undefined while asking. Unlike the claim link,
+ * no answer from either counts as "no": nothing is offered on a guess.
+ */
+export function useBookableListings(ids: readonly string[]): string[] | undefined {
+    const key = [...new Set(ids)].sort().join(',');
+    const [result, setResult] = useState<{ key: string; open: string[] } | null>(null);
+
+    useEffect(() => {
+        if (!key) return;
+        let cancelled = false;
+        const ask = async (): Promise<string[]> => {
+            const claimed = await claimedOf(key.split(','));
+            return claimed.length > 0 ? openForBooking(claimed) : [];
+        };
+        void ask().catch(() => []).then((open) => { if (!cancelled) setResult({ key, open }); });
+        return () => { cancelled = true; };
+    }, [key]);
+
+    if (!key) return [];
+    return result?.key === key ? result.open : undefined;
+}
+
+async function claimedOf(ids: string[]): Promise<string[]> {
+    if (MESSAGING_DEMO) return ids.filter(demoClaimed);
+    const db = supabase;
+    if (!db) return [];
+    return (await Promise.all(ids.map(async (id) => {
+        const { data, error } = await db.rpc('listing_has_team', { p_id: id });
+        return !error && data === true ? [id] : [];
+    }))).flat();
+}

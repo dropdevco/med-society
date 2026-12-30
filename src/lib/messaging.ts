@@ -62,6 +62,8 @@ export interface Thread {
     /** Clinic side: a patient message here is flagged urgent. */
     urgent: boolean;
     needsReply: boolean;
+    /** Clinic side, in lists only: the patient waits for an answer about an appointment (ADR 0025). */
+    appointmentToAnswer?: boolean;
     /** Since when the patient has waited: their first message the clinic hasn't answered. null when nothing is owed. */
     waitingSince: string | null;
     /** Clinic side: whom the patient waits on, as listing ids (the listing itself is its front desk). */
@@ -254,12 +256,12 @@ export interface AlertSettings {
     /** The phone and e-mail on the listing's public page: where alerts go while it keeps no contacts. */
     onListing: { channel: AlertChannel; value: string }[];
     recent: {
-        id: string; at: string; reason: 'patient_wrote' | 'mentioned' | 'connected' | 'clinic_wrote' | 'urgent'; channel: AlertChannel;
+        id: string; at: string; reason: 'patient_wrote' | 'mentioned' | 'connected' | 'clinic_wrote' | 'urgent' | 'appointment_patient' | 'appointment_clinic'; channel: AlertChannel;
         /** Where it went; null for a doctor's alert that went to the clinic's list (the doctor isn't shown the clinic's numbers), or to MedSociety's team. */
         to: string | null;
         source: 'settings' | 'listing' | 'clinic' | 'account' | 'team';
         /** Set when the clinic was told for one of its doctors, who has no contact of their own. */
-        forDoctorId: string | null; threadId: string; clearedAt: string | null; sentAt: string | null;
+        forDoctorId: string | null; /** null: about an appointment. */ threadId: string | null; clearedAt: string | null; sentAt: string | null;
         /** Sent to the test recipient instead of `to`. */
         sentTest: boolean;
         /** A short reason it was not sent (e.g. no_whatsapp_template), or null. */
@@ -291,8 +293,11 @@ export class MessagingError extends Error {
     readonly status: number;
     readonly code: string;
     readonly field?: string;
-    constructor(status: number, code: string, field?: string) {
+    /** time_not_open: which of the times asked for (appointments). */
+    readonly times?: string[];
+    constructor(status: number, code: string, field?: string, times?: string[]) {
         super(code);
+        this.times = times;
         this.status = status;
         this.code = code;
         this.field = field;
@@ -391,6 +396,19 @@ export function useMessagingAvailability(): Availability {
     return state;
 }
 
+/**
+ * GET /booking/open: which of these clinics patients can ask for an appointment at. The one call
+ * that sends no sign-in: it decides whether a public page shows the booking button. No answer throws.
+ */
+export async function openForBooking(ids: readonly string[]): Promise<string[]> {
+    if (BASE === null) throw new MessagingError(0, 'network');
+    const res = await fetch(`${BASE}/booking/open?ids=${ids.join(',')}`, { signal: AbortSignal.timeout(HEALTH_TIMEOUT_MS) });
+    // A site with no API behind /messaging-api can answer 200 with a page of its own.
+    const body = res.ok ? await res.json().catch(() => null) as { open?: unknown } | null : null;
+    if (!Array.isArray(body?.open)) throw new MessagingError(res.status, 'unavailable');
+    return body.open.filter((id): id is string => typeof id === 'string');
+}
+
 export async function messagingApi<T>(method: 'GET' | 'POST', path: string, body?: unknown): Promise<T> {
     const auth = await authHeader();
     if (!auth && !path.startsWith('/demo/')) throw new MessagingError(401, 'unauthorized');
@@ -423,12 +441,12 @@ export async function messagingApi<T>(method: 'GET' | 'POST', path: string, body
         void checkAvailability();
         throw new MessagingError(0, 'network');
     }
-    const json = (await res.json().catch(() => null)) as (T & { error?: string; field?: string }) | null;
+    const json = (await res.json().catch(() => null)) as (T & { error?: string; field?: string; times?: string[] }) | null;
     if (!res.ok) {
         if (json?.error === 'paused') setAvailability('unavailable');
         else if (res.status === 502 || res.status === 503 || res.status === 504) void checkAvailability();
         else if (res.status < 500) setAvailability('up');
-        throw new MessagingError(res.status, json?.error ?? 'server', json?.field);
+        throw new MessagingError(res.status, json?.error ?? 'server', json?.field, json?.times);
     }
     // Every answer from the API is JSON: anything else came from something that isn't it.
     if (json === null) {
@@ -557,7 +575,7 @@ export function useMessagingGet<T>(path: string | null, opts: { keepWhileLoading
 const UNREAD_EVENT = 'ms-messaging-unread';
 const UNREAD_REFRESH_MS = 30_000;
 
-/** Ask for the unread count again now: after reading a conversation, so the menu doesn't wait for its next turn. */
+/** Ask for the menu's counts again now: after reading a conversation or answering an appointment, so the menu doesn't wait for its next turn. */
 export const refreshUnread = () => window.dispatchEvent(new Event(UNREAD_EVENT));
 
 /**
@@ -586,13 +604,21 @@ export const summaryChanged = () => window.dispatchEvent(new Event(SUMMARY_EVENT
 /** A team note was added from the patient panel: the open conversation shows it at once, the same way. */
 export const noteAdded = () => window.dispatchEvent(new Event(SUMMARY_EVENT));
 
+/** For the site menu: conversations with something unread, and appointments (ADR 0025). */
+export interface MenuCounts {
+    threads: number;
+    /** clinic: they answer for a clinic; mine: they have asked for some themselves; toAnswer: requests waiting at their clinics. */
+    appointments: { clinic: boolean; mine: boolean; toAnswer: number };
+}
+const NO_COUNTS: MenuCounts = { threads: 0, appointments: { clinic: false, mine: false, toAnswer: 0 } };
+
 /**
- * How many conversations hold something unread for this person, for the site menu.
+ * What waits for this person, for the site menu: unread conversations and appointment requests.
  * Asked on load, every half minute while the page is in view, when the person comes
- * back to it, and when a conversation is read. 0 while signed out or if the API is away.
+ * back to it, and when a conversation is read. Nothing while signed out or if the API is away.
  */
-export function useUnreadCount(enabled: boolean): number {
-    const [state, setState] = useState<{ who: string; threads: number } | null>(null);
+export function useMenuCounts(enabled: boolean): MenuCounts {
+    const [state, setState] = useState<{ who: string; counts: MenuCounts } | null>(null);
     const [token] = useDemoToken();
     const [tick, setTick] = useState(0);
     // The answer belongs to whoever was signed in when it was asked: never shown to the next person.
@@ -616,13 +642,13 @@ export function useUnreadCount(enabled: boolean): number {
     useEffect(() => {
         if (!enabled) return;
         let live = true;
-        messagingApi<{ threads: number }>('GET', '/unread')
-            .then((d) => { if (live) setState({ who, threads: d.threads }); })
-            .catch(() => { if (live) setState({ who, threads: 0 }); });
+        messagingApi<Partial<MenuCounts>>('GET', '/unread')
+            .then((d) => { if (live) setState({ who, counts: { ...NO_COUNTS, ...d } }); })
+            .catch(() => { if (live) setState({ who, counts: NO_COUNTS }); });
         return () => { live = false; };
     }, [enabled, who, tick]);
 
-    return enabled && state?.who === who ? state.threads : 0;
+    return enabled && state?.who === who ? state.counts : NO_COUNTS;
 }
 
 const CONSENT_EVENT = 'ms-messaging-consent';

@@ -28,7 +28,7 @@ import type { Presence } from './presence.js';
 
 export const CHANNELS = ['phone', 'email'] as const;
 export type Channel = (typeof CHANNELS)[number];
-export type AlertReason = 'patient_wrote' | 'clinic_wrote' | 'mentioned' | 'connected' | 'urgent';
+export type AlertReason = 'patient_wrote' | 'clinic_wrote' | 'mentioned' | 'connected' | 'urgent' | 'appointment_patient' | 'appointment_clinic';
 
 /** A clinic's front desk can keep several; this is a ceiling, not a target. */
 const MAX_CONTACTS = 10;
@@ -53,7 +53,7 @@ export function cleanContact(channel: Channel, raw: string): string {
 
 interface ContactRow { id: string; channel: Channel; value: string; label: string | null; urgent: boolean; created_at: Date }
 interface AlertRow {
-    id: string; conversation_id: string; provider_id: string; recipient_id: string; reason: AlertReason; channel: Channel; destination: string;
+    id: string; conversation_id: string | null; provider_id: string; recipient_id: string; reason: AlertReason; channel: Channel; destination: string;
     source: 'settings' | 'listing' | 'clinic' | 'account' | 'team'; created_at: Date; cleared_at: Date | null; sent_at: Date | null;
     send_error: string | null; sent_test: boolean;
 }
@@ -78,9 +78,11 @@ export async function readAlerts(
         `select id, conversation_id, provider_id, recipient_id, reason, channel, destination, source, created_at, cleared_at, sent_at, send_error, sent_test
            from messaging.alerts
           where recipient_kind = 'listing' and (recipient_id = $1 or (source = 'clinic' and provider_id = $1))
-            -- Never alerts about your own conversation as a patient (urgent flags, asks, care team).
+            -- Never alerts about your own conversation or appointment as a patient (urgent flags, asks, care team).
             and not exists (select 1 from messaging.conversations c
                              where c.id = conversation_id and c.patient_user_id = messaging.app_user())
+            and not exists (select 1 from messaging.appointments v
+                             where v.id = appointment_id and v.patient_user_id = messaging.app_user())
           order by created_at desc, id limit 30`,
         [listingId],
     )).rows;
@@ -220,23 +222,55 @@ export async function queueAlert(
             }
             out = await ask(onListing, onClinic);
         }
-        // Held back by the hourly ceiling: said in the log (by request id only), so it is never silent.
-        if (out.status === 'capped') console.warn(`[messaging] ${requestId} alert held back: 60 an hour already went to that recipient`);
-        if (out.limited) {
-            console.warn(`[messaging] ${requestId} alert held back for one or more numbers or inboxes: 90 an hour from this clinic already went there`
-                + (out.status === 'nowhere' ? '; nobody was told' : ''));
-        }
-        // Sending takes a second or two with GHL, so the person who wrote is not kept
-        // waiting for it (unless asked to, in tests).
-        if (out.status === 'queued' && app.sender && out.alerts?.length) {
-            const alerts = team ? out.alerts.map((a) => ({ ...a, teamAbout: out.clinicId })) : out.alerts;
-            const sending = sendAlerts(app.db, app.sender, ctx, requestId, alerts);
-            if (app.sendInline) await sending;
-        }
+        await deliver(app, ctx, requestId, out, team);
         return out.status;
     } catch (err) {
         console.error(`[messaging] ${requestId} alert not recorded:`, err instanceof Error ? err.message : 'unknown error');
         return 'failed';
+    }
+}
+
+/**
+ * Tell the other side about the step this person just took with an appointment: the clinic's
+ * front desk about the patient's, the patient about the clinic's. Best effort, as queueAlert().
+ */
+export async function queueAppointmentAlert(app: AlertApp, ctx: RequestContext, requestId: string, appointmentId: string, byPatient: boolean): Promise<Queued['status'] | 'failed'> {
+    try {
+        const team = byPatient ? app.sender?.team ?? null : null;
+        const ask = (onListing: ListingContact[] | null) => withContext(app.db, ctx, async (tx) => (await tx.query<{ r: Queued }>(
+            'select messaging.queue_appointment_alert($1, $2::jsonb, $3) as r', [appointmentId, onListing ? JSON.stringify(onListing) : null, team],
+        )).rows[0]!.r);
+        let out = await ask(null);
+        if (out.status === 'needs_listing') {
+            const onListing = await app.listings.contacts(out.listingId);
+            if (onListing === null) {
+                console.warn(`[messaging] ${requestId} alert not sent: the listing's contacts couldn't be read from Supabase`);
+                return 'failed';
+            }
+            out = await ask(onListing);
+        }
+        await deliver(app, ctx, requestId, out, team);
+        return out.status;
+    } catch (err) {
+        console.error(`[messaging] ${requestId} alert not recorded:`, err instanceof Error ? err.message : 'unknown error');
+        return 'failed';
+    }
+}
+
+/** Say in the log what was held back, and send what was recorded. */
+async function deliver(app: AlertApp, ctx: RequestContext, requestId: string, out: Queued, team: string | null): Promise<void> {
+    // Held back by the hourly ceiling: said in the log (by request id only), so it is never silent.
+    if (out.status === 'capped') console.warn(`[messaging] ${requestId} alert held back: 60 an hour already went to that recipient`);
+    if (out.limited) {
+        console.warn(`[messaging] ${requestId} alert held back for one or more numbers or inboxes: 90 an hour from this clinic already went there`
+            + (out.status === 'nowhere' ? '; nobody was told' : ''));
+    }
+    // Sending takes a second or two with GHL, so the person who wrote is not kept
+    // waiting for it (unless asked to, in tests).
+    if (out.status === 'queued' && app.sender && out.alerts?.length) {
+        const alerts = team ? out.alerts.map((a) => ({ ...a, teamAbout: out.clinicId })) : out.alerts;
+        const sending = sendAlerts(app.db, app.sender, ctx, requestId, alerts);
+        if (app.sendInline) await sending;
     }
 }
 

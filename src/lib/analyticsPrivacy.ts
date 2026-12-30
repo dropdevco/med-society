@@ -18,11 +18,11 @@
  * check it without a browser.
  */
 
-/** /messages and everything under it. */
-export const isMessagingPath = (path: string): boolean => /^\/messages(\/|$)/.test(path);
+/** /messages, /appointments and everything under them: who is whose patient. */
+export const isMessagingPath = (path: string): boolean => /^\/(messages|appointments)(\/|$)/.test(path);
 
 /** For PostHog's autocapture `url_ignorelist`: it is matched against the whole address. */
-export const MESSAGING_URLS: RegExp[] = [/^https?:\/\/[^/]+\/messages(\/|$|\?|#)/];
+export const MESSAGING_URLS: RegExp[] = [/^https?:\/\/[^/]+\/(messages|appointments)(\/|$|\?|#)/];
 
 /** The patient review pages: writing a review of one listing, and My reviews. */
 export const isReviewPath = (path: string): boolean => /^\/providers\/[^/]+\/review\/?$/.test(path) || /^\/my-reviews\/?$/.test(path);
@@ -55,9 +55,9 @@ export const NO_CAPTURE = 'ph-no-capture';
 const IDENTITY_EVENTS = new Set(['$identify', '$set', '$create_alias', '$groupidentify']);
 
 /** A messaging address inside a longer string, with whatever follows it in the path, query or hash. */
-const MESSAGING_IN_TEXT = /\/messages(?=[/?#]|$)[^\s"'<>]*/g;
+const MESSAGING_IN_TEXT = /\/(messages|appointments)(?=[/?#]|$)[^\s"'<>]*/g;
 /** The same address URL-encoded (once or more), as a value inside another address: "?next=%2Fmessages%2F<id>". */
-const MESSAGING_ENCODED = /%(?:25)*2Fmessages(?=%(?:25)*(?:2F|3F|23)|[&\s"'<>]|$)[^\s"'<>&]*/gi;
+const MESSAGING_ENCODED = /%(?:25)*2F(messages|appointments)(?=%(?:25)*(?:2F|3F|23)|[&\s"'<>]|$)[^\s"'<>&]*/gi;
 /** A write-a-review address inside a longer string: which listing someone reviews. */
 const REVIEW_IN_TEXT = /\/providers\/[^/?#\s"'<>]+\/review(?=[/?#]|$|[\s"'<>])[^\s"'<>]*/g;
 /** The same, URL-encoded (once or more), as in a sign-in link's "?next=". */
@@ -74,7 +74,7 @@ const dropVisit = (_m: string, sep: string, amp: string | undefined) => (amp ? s
 
 /** An address with every messaging path, write-a-review path and `visit=` parameter taken out. */
 export function scrubAddress(text: string): string {
-    return text.replace(MESSAGING_IN_TEXT, '/messages').replace(MESSAGING_ENCODED, '%2Fmessages')
+    return text.replace(MESSAGING_IN_TEXT, '/$1').replace(MESSAGING_ENCODED, '%2F$1')
         .replace(REVIEW_IN_TEXT, '/review').replace(REVIEW_ENCODED, '%2Freview')
         .replace(VISIT_IN_TEXT, dropVisit).replace(VISIT_ENCODED, dropVisit);
 }

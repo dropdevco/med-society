@@ -13,6 +13,7 @@ import { NoAnswerNote } from './NoAnswer';
 import { ensureConsent } from './consent';
 import { changeStatus, statusItems } from './status';
 import { messageAnchor } from './cite';
+import { cardAnchor, type ThreadCard } from '../appointments/useThreadCards';
 
 const POLL_MS = 4000;
 /** How long a history line the screen added itself waits for the saved one. */
@@ -36,7 +37,7 @@ function SendIcon() {
  * mention), who is then the one alerted. A writer can take a message back for 10 minutes.
  * New messages arrive by asking every few seconds for anything past the last seq.
  */
-export function Conversation({ threadId, me, names, onChanged, onPanelChanged, onThread, panelOpen, onTogglePanel, onCite, onWriteNote }: {
+export function Conversation({ threadId, me, names, onChanged, onPanelChanged, onThread, panelOpen, onTogglePanel, onCite, onWriteNote, cards = [], said = '' }: {
     threadId: string;
     me: Me;
     names: Record<string, string>;
@@ -53,6 +54,9 @@ export function Conversation({ threadId, me, names, onChanged, onPanelChanged, o
     onCite?: (m: { id: string; body: string }) => void;
     /** Clinic side: open the patient panel at its team-note box (notes aren't written in the reply box). */
     onWriteNote?: () => void;
+    /** The patient's appointments here, among the messages (useThreadCards), and what was just done with one. */
+    cards?: ThreadCard[];
+    said?: string;
 }) {
     const { t, i18n } = useTranslation();
     const [loaded, setLoaded] = useState<Loaded | null>(null);
@@ -167,7 +171,7 @@ export function Conversation({ threadId, me, names, onChanged, onPanelChanged, o
         return () => { live = false; };
     }, [threadId, unread, readable, visible, onChanged]);
 
-    const count = (view?.messages.length ?? 0) + pending.length;
+    const count = (view?.messages.length ?? 0) + pending.length + cards.length;
     useLayoutEffect(() => { bottom.current?.scrollIntoView({ block: 'end' }); }, [count, threadId]);
     // Opened from a summary entry (#msg-m-<id>): to that message, once it is on screen.
     const loadedOnce = Boolean(view);
@@ -230,14 +234,17 @@ export function Conversation({ threadId, me, names, onChanged, onPanelChanged, o
         return t(`messaging.event.${e.kind}`, { doctor });
     };
 
-    type Item = { at: string; key: string; event?: ThreadEvent; message?: Failed };
+    type Item = { at: string; key: string; event?: ThreadEvent; message?: Failed; card?: ThreadCard };
     const items: Item[] = [
         ...events.map((e, i) => ({ at: e.at, key: `e${i}`, event: e })),
         ...view.messages.map((m) => ({ at: m.createdAt, key: m.id, message: m as Failed })),
+        // Where it last changed: a card moves down when the clinic answers, so the answer is where one looks.
+        ...cards.map((c) => ({ at: c.at, key: cardAnchor(c.id), card: c })),
     ].sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
     // A poll can bring the stored copy before the send returns: show it once.
     const stored = new Set(view.messages.map((m) => m.clientId).filter(Boolean));
     const allItems: Item[] = [...items, ...pending.filter((m) => !stored.has(m.clientId)).map((m) => ({ at: m.createdAt, key: m.id, message: m }))];
+    const toAnswer = allItems.find((it) => it.card?.toAnswer);
     const dayOf = (iso: string) => new Date(iso).toLocaleDateString(i18n.language, { weekday: 'long', day: 'numeric', month: 'long' });
     const timeOf = (iso: string) => new Date(iso).toLocaleTimeString(i18n.language, { hour: '2-digit', minute: '2-digit' });
 
@@ -522,6 +529,7 @@ export function Conversation({ threadId, me, names, onChanged, onPanelChanged, o
                     if (it.event) {
                         return [dayLine, <div className="msg-event" key={it.key}>{eventText(it.event)}</div>];
                     }
+                    if (it.card) return [dayLine, <div key={it.key} id={it.key} className="ap-chat-line">{it.card.node}</div>];
                     const m = it.message!;
                     // Placed by side, not by who typed it: everything the clinic sent is on the
                     // clinic's side for the whole team, whichever colleague wrote it.
@@ -593,6 +601,17 @@ export function Conversation({ threadId, me, names, onChanged, onPanelChanged, o
                     ))}
                 </div>
             )}
+
+            {/* An appointment request further up, under newer messages, still waits for an answer. */}
+            {toAnswer && toAnswer.key !== allItems.at(-1)?.key && (
+                <div className="msg-asked">
+                    <span className="msg-asked-row">
+                        <span>{t('appointments.chat.waiting', { name: thread.patient.name })}</span>
+                        <button type="button" className="ms-mytrips-ghost" onClick={() => document.getElementById(toAnswer.key)?.scrollIntoView({ block: 'center', behavior: 'smooth' })}>{t('appointments.chat.goTo')}</button>
+                    </span>
+                </div>
+            )}
+            <p className="inq-sr" role="status">{said}</p>
 
             {/* Suggestion worked out from the summary: every reason is marked done, so care looks finished. */}
             {answers && thread.careDone && (

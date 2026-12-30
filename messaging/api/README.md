@@ -4,7 +4,7 @@ Steps 1 to 4 of the build (who is signed in; conversations and messages; the car
 
 ## Overview
 
-The messaging API has 31 endpoints today. Step 1 answers who is signed in. Step 2 lets patients and clinics list their conversations, read them, write, and keep track of what is unread. Step 3 lets the clinic add doctors to a patient's care team and take them off, close and reopen conversations, mark colleagues' asks done, flag a patient's message urgent and mark the urgent matter resolved, and see where each patient stands. Step 4 is the patient summary: reading it, adding entries and corrections, and doctors marking entries checked.
+The messaging API has 45 endpoints today. Step 1 answers who is signed in. Step 2 lets patients and clinics list their conversations, read them, write, and keep track of what is unread. Step 3 lets the clinic add doctors to a patient's care team and take them off, close and reopen conversations, mark colleagues' asks done, flag a patient's message urgent and mark the urgent matter resolved, and see where each patient stands. Step 4 is the patient summary: reading it, adding entries and corrections, and doctors marking entries checked.
 
 A patient has **one conversation with each listing**. The clinic team (owner and front desk) and every doctor at the clinic read and write in it; the patient's care team says which doctors are on the patient (whose "My patients" it is, whom the patient can mention, who is told). The clinic side can also write team notes, which the patient never sees, and mention the front desk or a doctor to ask for them. The API and its paths call a conversation a thread.
 
@@ -22,7 +22,7 @@ The API sits between the web app and the messaging database, a separate Postgres
 | `POST /v1/consent/withdraw` | Yes | Take your agreement back |
 | `GET /v1/me/export` | Yes | A copy of everything messaging holds about you as a patient, as a JSON file |
 | `GET /v1/me/erasure` | Yes | Whether you asked for your messages to be deleted, and when that happens |
-| `POST /v1/me/erasure` | Yes | Ask for your messages and summaries to be deleted in 7 days |
+| `POST /v1/me/erasure` | Yes | Ask for your messages, summaries and appointments to be deleted in 7 days; upcoming appointments are cancelled now |
 | `POST /v1/me/erasure/cancel` | Yes | Cancel that, before it happens |
 | `GET /v1/threads` | Yes | Your conversations (the inbox), newest first, with filters |
 | `GET /v1/unread` | Yes | How many conversations hold something unread for you (the badge on the site menu) |
@@ -49,6 +49,23 @@ The API sits between the web app and the messaging database, a separate Postgres
 | `POST /v1/listings/:id/alert-contacts` | Yes | Add a phone number or e-mail address for alerts |
 | `POST /v1/alert-contacts/:id/remove` | Yes | Take one away |
 | `POST /v1/alert-contacts/:id/urgent` | Yes | Mark a contact as one told about urgent messages, or not |
+| `GET /v1/me/appointments` | Yes | Your own appointments, at every clinic |
+| `GET /v1/booking/open` | No | Which of these listings patients can ask for an appointment at |
+| `GET /v1/listings/:id/booking` | Yes | What a listing takes appointments for, how long each takes and with whom |
+| `GET /v1/listings/:id/booking/times` | Yes | One month's open times |
+| `GET /v1/listings/:id/booking/settings` | Yes | The clinic's appointment settings, to change them |
+| `POST /v1/listings/:id/booking/settings` | Yes | Save them all |
+| `GET /v1/listings/:id/appointments` | Yes | The clinic's appointments: to answer, booked, and the last ones over |
+| `GET /v1/listings/:id/appointments/day` | Yes | One person's day there: hours, busy in Google, free |
+| `POST /v1/listings/:id/appointments` | Yes | A patient asks for an appointment, or for another time |
+| `POST /v1/appointments/:id/confirm` | Yes | The clinic confirms one of the times |
+| `POST /v1/appointments/:id/decline` | Yes | The clinic has none of them |
+| `POST /v1/appointments/:id/cancel` | Yes | Either side calls it off |
+| `GET /v1/listings/:id/google-calendar` | Yes | The clinic's Google Calendar: connected or not, its calendars, and whose is whose |
+| `POST /v1/listings/:id/google-calendar/connect` | Yes | The Google page to send the person to |
+| `POST /v1/google-calendar/finish` | Yes | Ends what `connect` began, with what Google sent back |
+| `POST /v1/listings/:id/google-calendar/match` | Yes | Says whose a calendar is, or that someone has none |
+| `POST /v1/listings/:id/google-calendar/disconnect` | Yes | Forgets the connection and what was chosen |
 
 **Base address.** Locally the API listens on `http://127.0.0.1:5190`. Every path also works with a `/messaging-api` prefix (for example `/messaging-api/v1/me`), which is the prefix the web app will use through its development proxy.
 
@@ -62,9 +79,9 @@ MESSAGING_DEMO=1 npm run dev
 
 The first line starts the messaging database and loads the invented demo data. The last line starts the API in demo mode, which needs no Supabase.
 
-`npm run selftest` runs the API's 300 automated checks. It resets the demo data before and after, because the checks send messages. `npm run selftest:offline` runs only the 44 that need no database. The database's own access rules have their checks too: `bash messaging/db/test/run.sh` (389 checks that hold, and 311 attempts that must be refused and are).
+`npm run selftest` runs the API's 401 automated checks. It resets the demo data before and after, because the checks send messages. `npm run selftest:offline` runs only the 77 that need no database. The database's own access rules have their checks too: `bash messaging/db/test/run.sh` (600 checks that hold, and 363 attempts that must be refused and are).
 
-The code is in `src/`: [`server.ts`](src/server.ts) (endpoints), [`threads.ts`](src/threads.ts) (conversations, messages, team notes, mentions, taking back, the care team, status and urgent flags), [`patients.ts`](src/patients.ts) (the patients list, one patient's overview and activity), [`alerts.ts`](src/alerts.ts) and [`alert-sender.ts`](src/alert-sender.ts) (who is told, and sending), [`presence.ts`](src/presence.ts) (who has a conversation open, who is typing), [`consent.ts`](src/consent.ts) (the privacy notice), [`doctors.ts`](src/doctors.ts) (a clinic's doctors), [`summary.ts`](src/summary.ts) (patient summary), [`context.ts`](src/context.ts) (sign-in and access), [`db.ts`](src/db.ts) (database transactions), [`audit.ts`](src/audit.ts) (audit log), [`http.ts`](src/http.ts) (reading requests), [`limits.ts`](src/limits.ts) (rate limit), [`listings.ts`](src/listings.ts) (listing check), [`demo.ts`](src/demo.ts) (demo people).
+The code is in `src/`: [`server.ts`](src/server.ts) (endpoints), [`threads.ts`](src/threads.ts) (conversations, messages, team notes, mentions, taking back, the care team, status and urgent flags), [`patients.ts`](src/patients.ts) (the patients list, one patient's overview and activity), [`alerts.ts`](src/alerts.ts) and [`alert-sender.ts`](src/alert-sender.ts) (who is told, and sending), [`presence.ts`](src/presence.ts) (who has a conversation open, who is typing), [`consent.ts`](src/consent.ts) (the privacy notice), [`doctors.ts`](src/doctors.ts) (a clinic's doctors), [`summary.ts`](src/summary.ts) (patient summary), [`context.ts`](src/context.ts) (sign-in and access), [`db.ts`](src/db.ts) (database transactions), [`audit.ts`](src/audit.ts) (audit log), [`http.ts`](src/http.ts) (reading requests), [`limits.ts`](src/limits.ts) (rate limit), [`listings.ts`](src/listings.ts) (listing check), [`appointments.ts`](src/appointments.ts) and [`slots.ts`](src/slots.ts) (appointments, a clinic's settings for them, and its open times), [`demo.ts`](src/demo.ts) (demo people).
 
 ## Signing in
 
@@ -321,6 +338,7 @@ Every conversation endpoint answers with threads in this shape, as the signed-in
 | `askedOf` | array of `{listingId, since, byDoctorId, byMe}` | Clinic side: colleagues asked in a clinic message, not yet marked done (below). `byMe`: you wrote one of the asking messages. Empty when closed, and always empty for the patient |
 | `urgent` | boolean | Clinic side: the conversation is open and a patient message here is marked urgent and not cleared. Closing it settles it (reopening shows the mark again). Always false for the patient |
 | `needsReply` | boolean | The conversation is open and the patient wrote last. Shared by the whole clinic side. For the patient it ignores how the clinic filed it: they wrote last, so they are still waiting, closed or not |
+| `appointmentToAnswer` | boolean | Only in `GET /v1/threads`, clinic side: this patient has an appointment request the clinic hasn't answered ([appointments](#appointments)). Always false for the patient |
 | `waitingSince` | time or null | When the patient's wait began: their first message the clinic has not answered (writing again doesn't restart it). null unless `needsReply`. The patient's screen offers other doctors after 8 working hours of it (see `src/lib/workingHours.ts` in the site) |
 | `waitingOn` | array of listing IDs | Clinic side: whom the patient is waiting on. The doctors they mentioned since the clinic last wrote, or `listingId` (the front desk) when they mentioned nobody. Empty when no reply is owed, and always empty for the patient |
 | `careTeam` | array of `{doctorId, addedAt, removedAt}` | The doctors on the patient's care team, in the order they were added. `doctorId` is the doctor's listing. `removedAt` is set when they were taken off or stepped off; adding them again clears it |
@@ -453,8 +471,10 @@ curl -s -H 'authorization: Bearer demo:f1000000-0000-4000-8000-000000000001' htt
 ```
 
 ```json
-{ "threads": 2 }
+{ "threads": 2, "appointments": { "clinic": true, "mine": false, "toAnswer": 1 } }
 ```
+
+`appointments`: whether you answer for a clinic, whether you have any of your own, and how many requests wait at your clinics.
 
 **Errors.** 401; 503.
 
@@ -613,10 +633,11 @@ Clinic staff appear only as listing ids (`doctorListingId`), never by account or
 
 ### POST /v1/me/erasure
 
-**What it does.** Schedules the deletion `delayDays` (7) from now and answers like `GET /v1/me/erasure`. Asking again changes nothing. When it is due, the hourly sweep deletes (`erase_one()`, each request in a transaction of its own with a 5-minute limit, so a large one can't undo the others), for every clinic:
+**What it does.** Schedules the deletion `delayDays` (7) from now and answers like `GET /v1/me/erasure`. Asking again changes nothing. Their appointments still ahead, confirmed or waiting for an answer, are cancelled there and then (audited as `appointment.cancel`), and each clinic with a confirmed one gets one alert; a new one is refused with 409 `deletion_scheduled` until the deletion is done or cancelled. When it is due, the hourly sweep deletes (`erase_one()`, each request in a transaction of its own with a 5-minute limit, so a large one can't undo the others), for every clinic:
 
 - their conversations, with every message (team notes and taken-back texts included), care team, history, read marker and alert;
 - their summaries, with every entry and check;
+- their appointments;
 - their own alert e-mail.
 
 It keeps the record of their agreement to the privacy notice (adding a withdrawal, so writing again asks them to agree again), the audit log (ids only, no text), and the request itself. GHL keeps the contact it made for their e-mail if alerts were sent to them, and backups keep the data until they expire. To the clinic the conversation no longer exists (404).
@@ -625,7 +646,7 @@ It keeps the record of their agreement to the privacy notice (adding a withdrawa
 
 ### POST /v1/me/erasure/cancel
 
-**What it does.** Cancels a scheduled deletion and answers `{ "cancelled": true, "erasure": null, "delayDays": 7 }`; `cancelled` is `false` when there was none.
+**What it does.** Cancels a scheduled deletion (appointments it cancelled stay cancelled) and answers `{ "cancelled": true, "erasure": null, "delayDays": 7 }`; `cancelled` is `false` when there was none.
 
 **Errors.** 401; 503.
 
@@ -1403,6 +1424,8 @@ For a local run, put these in `messaging/api/.env.local` (ignored by git). The A
 | The patient writes and mentions nobody | The front desk (on a doctor's own listing, that doctor) | `patient_wrote` |
 | The patient writes and mentions someone | Each one mentioned (the front desk, a doctor on the care team), and nobody else | `patient_wrote` |
 | The clinic side writes, not a team note | The patient, at their account's e-mail | `clinic_wrote` |
+| The patient asks for an appointment, or cancels one that was confirmed | The front desk (on a doctor's own listing, that doctor) | `appointment_patient` |
+| The clinic confirms, declines or cancels an appointment | The patient, at their account's e-mail | `appointment_clinic` |
 | The clinic side mentions someone (in a reply or a team note) | Each one mentioned, except the writer themself | `mentioned` |
 | A doctor is added to the patient, or added again | That doctor | `connected` |
 | Someone at the clinic marks a patient's message urgent | The clinic's urgent contacts (below) | `urgent` |
@@ -1483,6 +1506,52 @@ curl -s -H 'authorization: Bearer demo:f1000000-0000-4000-8000-000000000001' -H 
 
 **Errors.** 404 `not_found` (no such contact, or one you don't keep: another clinic's, or a clinic's for one of its doctors); 400 `invalid_request` with `field: "urgent"` (missing, or not true or false); 401; 503.
 
+## Appointments
+
+Appointments are apart from conversations ([ADR 0025](../../docs/adr/0025-appointments.md)). `:id` in `/v1/listings/:id` is a clinic or a doctor's own listing. Times are ISO 8601; `timeZone` is the clinic's clock.
+
+**Only claimed listings take appointments.** The two `booking` reads and asking for one answer 409 `not_claimed` when nobody runs the listing, and 503 when that can't be checked. The settings, the clinic's list and answering or cancelling don't ask: whoever can reach them already runs the clinic or has an appointment there.
+
+**A calendar** is who or what has the time. Its `ref` is the listing's own ID for the clinic as a whole, the doctor's listing ID for a doctor, and an ID of its own for a department.
+
+**`GET /v1/booking/open?ids=a,b`** (no sign-in; up to 20 listing ids): `open`, those of them that set their appointments up, take requests and have something to come for. A clinic's public page shows the booking button by it. It says nothing else about a listing and doesn't ask whether it is claimed (the site does first). The list is read from the database at most every 30 seconds, and again after any clinic saves its settings.
+
+**`GET /v1/listings/:id/booking`** (any signed-in person): `accepting`, `timeZone`, `from` and `to` (the first and last day a patient can ask for), `types` (`id`, `kind`, `name`, `minutes`, `needsAppointment`, `note`, `calendars`), `calendars` (`ref`, `kind`, `name`, `hours`), `closures` and `openings` as in the settings, `own` when you work there and can't book, and `deleting` while your data is waiting to be deleted, when nothing new can be asked for.
+
+**`GET /v1/listings/:id/booking/times?type=&month=YYYY-MM`** (any signed-in person): `days`, each with its open `times`, and `hoursKnown`. `calendar` narrows it to one; `moves` is your own appointment you are choosing another time for, so its place counts as free.
+
+**`GET` and `POST /v1/listings/:id/booking/settings`** (the clinic's team, or the doctor whose listing it is): `version` (0: never set up, so nobody can ask for anything until the first save; `accepting` is false until then), `accepting`, `noticeDays` (0 to 60), `monthsAhead` (1 to 12), `calendars` (`ref`, `kind`, `name`, `hours`, `capacity`), `types` (as above, with `gapMinutes`, 0 to 120, left free after each one), `closures` (`ref` or null for everyone, `from`, `to`) and `openings` (`ref` or null, `day`, `spans`: that day's hours, in place of the usual ones). A calendar's `hours` are null for the clinic's, or `{}` for none in a usual week, only on its `openings`. Send all of it, with the `version` you read.
+
+**`POST /v1/listings/:id/appointments`** (a patient who agreed to the privacy notice):
+
+| Field | Meaning |
+| --- | --- |
+| `typeId` | What for |
+| `calendar` | With whom; left out for no preference |
+| `times` | One to three open times, the first choice first |
+| `movesId` | The confirmed appointment this is to replace, if any |
+| `displayName` | The patient's name, as the clinic will see it |
+| `clientId` | A UUID made by the screen; the same one again returns the first request (200, not 201) |
+
+**`GET /v1/listings/:id/appointments`** (the clinic's team and its doctors): `requests` (with `choices`, who does what it is for, and `free`: for each of its times, which of them could take it. With no preference that means in then and with room; with someone the patient chose, with room. An empty list: that time can't be confirmed), `booked` (the next 500; `bookedTo` is when the last of them starts if there are more, else null), `over` (the last 50), `people` (everyone who takes appointments there, booked or not), `accepting` (false: it hasn't set its appointments up, or stopped taking requests), `timeZone` and `canSet`. `?patient=` keeps it to one patient, for their conversation, and marks only that patient's alerts as opened.
+
+**`GET /v1/listings/:id/appointments/day?calendar=&day=`** (the clinic's team and its doctors): the rest of one person's day (`YYYY-MM-DD`, from today to 13 months on), as `{from, to}` pairs. `hours`: when they are in (null: nobody has said; empty: not that day). `busy`: busy in Google Calendar inside those hours, less what is booked here; never what with. `free`: what is left, in gaps of 15 minutes or more, or null when it isn't known (no hours, several patients at once, or `googleUnread`: their calendar couldn't be read). `409 appointment_changed` for someone who isn't there.
+
+**`POST /v1/appointments/:id/confirm`** with `time` (one of those asked for) and, when the patient had no preference, `calendar`: it must be somebody in and free then (`409 time_taken` if not), and left out it is the first who is. **`/decline`** with optional `closeDays` (`YYYY-MM-DD`, days no one else should be offered). **`/cancel`** needs no fields.
+
+**An appointment** has `status`: `requested`, `confirmed`, `declined`, `cancelled` (with `cancelledBy`) or `replaced` (a newer request, or the one it was moved to, took its place).
+
+### Google Calendar
+
+Read for busy times only ([ADR 0026](../../docs/adr/0026-google-calendar-busy-times.md)). All five answer only whoever keeps the listing's appointment settings (403 for anyone else) and 404 `google_off` where no Google client is set up.
+
+- **`GET …/google-calendar`**, and the answer of `match` and `disconnect`: `listingId`, `status` (`off`; `on`; `away`, Google can't be reached now; `broken`, connect again), `calendars` (`id` and `name`; null unless `on`), `matches` (a calendar's id by the `ref` of who it belongs to) and `invented` (the demo's).
+- **`POST …/connect`** answers `{ "url" }`. Send the person there. Google sends them back to the site's `/appointments/google`.
+- **`POST /v1/google-calendar/finish`** with `state` and `code`, as Google sent them, signed in as the same person, within 15 minutes. Answers `{ "listingId" }`.
+- **`POST …/match`** with `ref` and `googleId` (null for none). Only a calendar in `calendars`, and only for one who sees one patient at a time.
+
+Elsewhere: a busy time is left out of `booking/times` and refused with `time_not_open`, without saying why. `GET /v1/listings/:id/appointments` adds `googleCalendar` (`none`, `ok`, or `unchecked` when it couldn't be read) and, for each request, `googleBusy`: by time, who is busy then. It never stops a confirmation.
+
 ## Errors
 
 Every error is a JSON body with `error`, holding a short code. A few add one more field: `field` names the request field that was wrong, and `retryAfter` says how many seconds to wait. Nothing in an error contains a token, a message or patient details; the matching log line, found by the `x-request-id` header, says more.
@@ -1497,11 +1566,22 @@ Every error is a JSON body with `error`, holding a short code. A few add one mor
 | 400 | `invalid_json` | The body isn't a JSON object | Send a JSON object |
 | 400 | `own_listing` | A person writing as a patient to a listing they run | Use the clinic inbox instead |
 | 400 | `not_messageable` | The listing doesn't take patient messages (hotels) | Don't show a message box there |
+| 409 | `not_claimed` | Nobody runs the listing, so it takes no appointments | Don't offer booking there; a message still works |
+| 409 | `time_not_open` | One of the times asked for is no longer open; `times` lists which | Show the open times again |
+| 409 | `time_taken` | The clinic confirms a time that has no room left or, with no preference, with someone who isn't in then | Pick another time or doctor |
+| 409 | `appointment_changed` | The appointment, or what the clinic offers, changed meanwhile | Load it again |
+| 409 | `appointment_passed` | That time has passed | Pick another time |
+| 409 | `deletion_scheduled` | The patient asked for their data to be deleted, so no new appointment is taken | Cancel the deletion first |
+| 409 | `too_many_waiting` | The patient has five unanswered requests at this clinic | Wait for an answer or take one back |
+| 409 | `settings_changed` | Someone saved the settings since you read them | Load them again |
+| 404 | `google_off` | No Google client is set up on this server | Don't show Google Calendar |
+| 409 | `google_start_over` | Coming back from Google took over 15 minutes, was used already, or was begun by someone else | Start again from the settings |
+| 409 | `google_permission` | One of the two permissions wasn't given | Connect again and tick both |
 | 400 | `doctor_not_at_clinic` | Adding a doctor with no active link to the conversation's clinic | Pick from `/v1/listings/:id/doctors` |
 | 400 | `cannot_cite` | A summary entry resting on a message the patient can't read (a team note), one taken back, another patient's or clinic's, or one you can't read | Offer "add to summary" only on messages with `teamOnly: false` and `takenBack: false` |
 | 400 | `invalid_entry` | The database refused a summary entry's shape | Check the entry against the kinds above |
 | 401 | `unauthorized` | No `Authorization` header, or not in the form `Bearer <token>`; Supabase rejects the token (expired, signed out); demo mode: the token is not `demo:` plus a known demo person; normal mode: a `demo:` token | Sign in again. In demo mode, check the user ID against the demo people table |
-| 403 | `consent_needed` | A patient writing without an agreement to the privacy notice in force (never agreed, took it back, or the wording changed) | Show the notice and ask them to agree (`POST /v1/consent`), then send again with the same `clientId` |
+| 403 | `consent_needed` | A patient writing, or asking for an appointment, without an agreement to the privacy notice in force (never agreed, took it back, or the wording changed) | Show the notice and ask them to agree (`POST /v1/consent`), then send again with the same `clientId` |
 | 403 | `cannot_write` | You can see the conversation but not write in it | Hide the message box when `me.canReply` is false |
 | 403 | `cannot_connect` | Adding a doctor when you are not the clinic team or a doctor at the clinic | Offer "add a doctor" only to those |
 | 403 | `cannot_disconnect` | Taking a doctor off when you are not the clinic team or that doctor, or the doctor is not on this care team | Offer "remove" to the team for every doctor, and to each doctor for themself |

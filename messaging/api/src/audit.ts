@@ -12,14 +12,17 @@ export type AuditAction =
     | 'alerts.open' | 'alerts.contact_add' | 'alerts.contact_remove' | 'alerts.contact_urgent'
     | 'consent.give' | 'consent.withdraw'
     | 'patient.export' | 'patient.erasure_request' | 'patient.erasure_cancel'
+    | 'appointment.ask' | 'appointment.confirm' | 'appointment.decline' | 'appointment.cancel' | 'booking.settings'
+    | 'booking.google_connect' | 'booking.google_disconnect' | 'booking.google_match'
     | 'access.refused';
 
 export interface AuditIds {
     conversationId?: string | null;
     messageId?: string | null;
     summaryId?: string | null;
+    appointmentId?: string | null;
     providerId?: string | null;
-    /** Whose information it was, when no conversation or summary is named (the database works it out from those, and they win). */
+    /** Whose information it was, when no conversation, summary or appointment is named (the database works it out from those, and they win). */
     patientUserId?: string | null;
     /** access.refused only: the route and the status, never a value from the request. */
     detail?: string | null;
@@ -27,10 +30,10 @@ export interface AuditIds {
 
 export async function audit(tx: Tx, ctx: RequestContext, requestId: string, action: AuditAction, ids: AuditIds = {}): Promise<void> {
     await tx.query(
-        `insert into messaging.audit_log (actor_user_id, action, conversation_id, message_id, summary_id, provider_id, request_id, patient_user_id, detail)
-         values ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+        `insert into messaging.audit_log (actor_user_id, action, conversation_id, message_id, summary_id, provider_id, request_id, patient_user_id, detail, appointment_id)
+         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
         [ctx.userId, action, ids.conversationId ?? null, ids.messageId ?? null, ids.summaryId ?? null, ids.providerId ?? null, requestId,
-            ids.patientUserId ?? null, ids.detail ?? null],
+            ids.patientUserId ?? null, ids.detail ?? null, ids.appointmentId ?? null],
     );
 }
 

@@ -382,7 +382,7 @@ export async function threadChecks(db: Db, check: Check): Promise<void> {
 
         // ------------------------------------------------ the menu's unread count
         await check('unread: counts the conversations with something unread for you, and reading one lowers it', async () => {
-            const count = async (who: string) => (await call('GET', '/v1/unread', who)).json as { threads: number };
+            const count = async (who: string) => ({ threads: (await call('GET', '/v1/unread', who)).json.threads as number });
             const listed = async (who: string) => ({ threads: (await threads(who, '?limit=100')).filter((t) => (t.unread ?? 0) > 0).length });
             const before = await count(P.tijuana);
             assert.deepEqual(before, await listed(P.tijuana), 'the count and the inbox disagree');

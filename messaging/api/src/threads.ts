@@ -435,8 +435,17 @@ export async function listThreads(
     await audit(tx, ctx, requestId, 'conversation.list', { providerId: q.listingId });
     // Each one shown, under its patient (not your own, as the patient: that is yours).
     await auditList(tx, requestId, page.filter((r) => r.patient_user_id !== ctx.userId).map((r) => r.id));
+    // Patients here with an appointment request the clinic hasn't answered (ADR 0025). Row-level security
+    // gives only those of clinics this person answers for; their own, as a patient, isn't for them to answer.
+    const asks = new Set(page.length ? (await tx.query<{ pair: string }>(
+        `select distinct v.provider_id || ':' || v.patient_user_id as pair
+           from messaging.appointments v
+          where v.status = 'requested' and v.provider_id = any ($1::uuid[]) and v.patient_user_id = any ($2::uuid[]) and v.patient_user_id <> messaging.app_user()
+            and exists (select 1 from unnest(v.times) x where x > now())`,
+        [[...new Set(page.map((r) => r.provider_id))], [...new Set(page.map((r) => r.patient_user_id))]],
+    )).rows.map((r) => r.pair) : []);
     return {
-        threads: page.map((r) => threadJson(r, ctx)),
+        threads: page.map((r) => ({ ...threadJson(r, ctx), appointmentToAnswer: asks.has(`${r.provider_id}:${r.patient_user_id}`) })),
         nextBefore: rows.length > q.limit ? iso(page[page.length - 1]!.last_message_at) : null,
     };
 }

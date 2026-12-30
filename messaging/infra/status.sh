@@ -38,6 +38,11 @@ printf 'alerts:    %s (saved)\n' "$alerts"
 alerts_to=$(setting MESSAGING_ALERTS_TO)
 [ "$alerts_to" = off ] && alerts_to="not set"
 printf 'alerts for clinics go to: %s (saved)\n' "$alerts_to"
+# Its client's id and secret go together: with one of them the API refuses to start.
+google=$(aws_ ssm get-parameters --names /medsociety/messaging/MESSAGING_GOOGLE_CLIENT_ID /medsociety/messaging/MESSAGING_GOOGLE_CLIENT_SECRET \
+    --query 'length(Parameters)' --output text 2>/dev/null) || google="?"
+case "$google" in 2) google=on ;; 0) google=off ;; 1) google="HALF SET: the API won't start. Run google-calendar.sh again" ;; *) google=unknown ;; esac
+printf 'Google Calendar: %s (saved)\n' "$google"
 printf 'api:       %s\n' "$(api_answer)"
 # Monitoring: which alarms are going off now, and whether their e-mails are on (stop.sh turns them off).
 alarming=$(aws_ cloudwatch describe-alarms --alarm-name-prefix medsociety-messaging- --state-value ALARM --query 'MetricAlarms[].AlarmName' --output text 2>/dev/null) || alarming="?"

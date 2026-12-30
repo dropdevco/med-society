@@ -40,7 +40,7 @@ const SKIP_URL = /\/ingest\b|\/api\/feedback\b|\/api\/form-event\b/;
 
 const UUIDS = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
 /** Messaging's pages and API: their addresses name conversations, patients and clinics. */
-const MESSAGING = /\/messages(\/|$)|messaging-api/;
+const MESSAGING = /\/(messages|appointments)(\/|$)|messaging-api/;
 
 function push(type: RecordedError['type'], raw: unknown): void {
     try {
