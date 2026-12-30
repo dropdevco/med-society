@@ -5,8 +5,9 @@ import { useTranslation } from 'react-i18next';
 import type { Provider } from '../../types/provider';
 import { hueOf } from '../../utils/images';
 import { usePortraitPhoto } from '../../hooks/usePortraitPhoto';
-import { ratingOf, ratingSource } from '../../utils/rating';
+import { ratingSource } from '../../utils/rating';
 import { noReviewsYet, unratedLabel } from '../../utils/unratedLabel';
+import { cardRating } from '../../utils/cardRating';
 import { formatPrice } from '../../utils/currency';
 import {
     IconStar, IconMapPin, IconChevronRight, IconPromoted,
@@ -330,15 +331,19 @@ function Badge({ bg, fg, outlined, children }: {
  * "5.0" alone invites a comparison between two things that are not the same
  * measurement. `size="full"` spells the provenance out; the compact form just
  * counts, because a result card has no room for a sentence.
+ *
+ * A Google-only listing draws nothing: its stored figure is a copy of
+ * Google's rating, which we may not show (utils/cardRating.ts).
  */
 export function RatingBadge({ provider, size = 'compact' }: {
     provider: Provider;
     size?: 'compact' | 'full';
 }) {
     const { t, i18n } = useTranslation();
-    const rating = ratingOf(provider);
+    const shown = cardRating(provider);
+    if (shown.kind === 'hidden') return null;
 
-    if (rating === null) {
+    if (shown.kind === 'unrated') {
         // "New" only for self-listed clinics; an unrated import is not new.
         return (
             <span style={{
@@ -351,7 +356,8 @@ export function RatingBadge({ provider, size = 'compact' }: {
         );
     }
 
-    const count = provider.reviewCount.toLocaleString();
+    const { rating } = shown;
+    const count = shown.count.toLocaleString();
     const source = ratingSource(provider);
 
     return (
@@ -363,7 +369,7 @@ export function RatingBadge({ provider, size = 'compact' }: {
             <strong style={{ color: 'var(--white)', fontWeight: 800 }}>{rating.toFixed(1)}</strong>
             <span style={{ color: 'var(--gray-400)' }}>
                 {size === 'full'
-                    ? t(`card.reviewsFrom.${source}`, { count: provider.reviewCount, formatted: count })
+                    ? t(`card.reviewsFrom.${source}`, { count: shown.count, formatted: count })
                     : `(${count})`}
             </span>
         </span>
