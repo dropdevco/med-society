@@ -64,7 +64,7 @@ From here on, every database change is a new numbered migration (ADR 0017): `000
 | `bash messaging/infra/stack.sh` | Applies changes to `messaging.yaml` (keeps the password and settings) |
 | `bash messaging/infra/health.sh` | Applies changes to `messaging-health.yaml` |
 
-To look at the server: `aws ssm start-session --region us-west-2 --target <ApiServerId>`. The API's log is `/var/log/messaging/api.log` on the server (a week, rotated daily) and the log group `/medsociety/messaging/api` in CloudWatch (a year); it holds request ids, routes and statuses, never message text or tokens. `journalctl -u messaging-api` shows only starts and stops.
+To look at the server: `aws ssm start-session --region us-west-2 --target <ApiServerId>`. The API's log is `/var/log/messaging/api.log` on the server (a week, rotated daily) and the log group `/medsociety/messaging/api` in CloudWatch (a year); it holds request ids, routes, statuses and each alert's result (with the clinic's listing id), never message text, addresses or tokens. To see the alerts themselves, use Admin → Message alerts on the site. `journalctl -u messaging-api` shows only starts and stops.
 
 A stack update that brings a newer Amazon Linux image replaces the server. It holds no data, so run `release.sh` again afterwards.
 

@@ -80,6 +80,8 @@
 .adm-table td { padding: 9px 10px; border-bottom: 1px solid var(--border); vertical-align: top; }
 .adm-table .n { text-align: right; font-variant-numeric: tabular-nums; }
 .adm-table a { color: var(--accent); }
+/* Six columns: on a phone the table scrolls sideways instead of squeezing every cell. */
+.adm-alerts { min-width: 820px; }
 .adm-click { cursor: pointer; }
 .adm-click:hover { background: var(--surface-hover); }
 .adm-testrow { opacity: 0.55; }

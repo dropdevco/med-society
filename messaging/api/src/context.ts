@@ -37,6 +37,11 @@ export interface RequestContext {
 
 export interface ContextResolver {
     resolve(authorization: string | undefined): Promise<RequestContext>;
+    /**
+     * Whether whoever signed in is one of MedSociety's admins (Supabase's is_app_admin()). Asked every
+     * time, never remembered, so an admin removed there loses this at once. Absent: nobody is (the demo).
+     */
+    isAdmin?(authorization: string | undefined): Promise<boolean>;
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -251,6 +256,9 @@ export function supabaseResolver(opts: SupabaseResolverOptions): ContextResolver
             }
             return ctx;
         },
+        async isAdmin(authorization) {
+            return (await reader(bearerToken(authorization))('/rest/v1/rpc/is_app_admin')) === true;
+        },
     };
 }
 
@@ -292,6 +300,7 @@ export function parseDevRoles(json: unknown): DevRoles {
 /** Adds the lent roles to whoever signs in with a confirmed e-mail named in the file. */
 export function withDevRoles(inner: ContextResolver, roles: DevRoles): ContextResolver {
     return {
+        isAdmin: async (authorization) => (await inner.isAdmin?.(authorization)) ?? false,
         async resolve(authorization) {
             const ctx = await inner.resolve(authorization);
             const role = ctx.email ? roles.get(ctx.email.toLowerCase()) : undefined;
