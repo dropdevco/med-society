@@ -3,6 +3,8 @@ import { useListingNames } from '../../lib/messaging';
 import { compareNames } from '../../utils/nameSearch';
 import { CLOCK_NAME, type CalendarRef, type TypeKind } from '../../lib/appointments';
 
+export type AppointmentWords = ReturnType<typeof useAppointmentWords>;
+
 /** How an appointment's type, length, person and clinic are said, in the site's language. */
 export function useAppointmentWords(listingIds: readonly string[]) {
     const { t } = useTranslation();

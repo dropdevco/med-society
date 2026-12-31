@@ -1,38 +1,24 @@
-import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import { MessagingError } from '../../lib/messaging';
-import { clinicStatus, errorKey, isLate, statusTone, whenLabel, type AppointmentRequest, type ClinicAppointment } from '../../lib/appointments';
+import { clinicStatus, isLate, statusTone, whenLabel, type AppointmentRequest, type ClinicAppointment } from '../../lib/appointments';
 import { IconArrowRight } from '../icons/Icons';
 import { RequestAnswer } from './RequestAnswer';
-import { cancelBooked } from './cancelBooked';
-import { useAppointmentWords } from './words';
+import { useCancelBooked } from './useCancelBooked';
+import type { AppointmentWords } from './words';
 import './appointments.css';
 
 /**
  * A patient's appointment, inside the clinic's conversation with them: how it stands, and answering or
  * cancelling it right there, for the front desk and the clinic's doctors. `request`: it waits for an answer.
  */
-export function ClinicAppointmentCard({ a, request, now, onDone, onStale }: {
-    a: ClinicAppointment; request: AppointmentRequest | null; now: number; onDone: (said: string) => void; onStale: () => void;
+export function ClinicAppointmentCard({ a, request, now, words, onDone, onStale }: {
+    a: ClinicAppointment; request: AppointmentRequest | null; now: number; words: AppointmentWords; onDone: (said: string) => void; onStale: () => void;
 }) {
     const { t, i18n } = useTranslation();
     const lang = i18n.language;
-    const people = [...(a.with ? [a.with] : []), ...(request?.choices ?? [])];
-    const words = useAppointmentWords(people.filter((c) => c.kind === 'doctor').map((c) => c.ref));
-    const [error, setError] = useState<string | null>(null);
+    const { cancel, error } = useCancelBooked(a, onDone, onStale);
     const status = clinicStatus(a, now);
     const what = t('appointments.chat.tag', { what: words.typeName(a.type) });
-
-    async function cancel() {
-        setError(null);
-        try {
-            if (await cancelBooked(a, t, lang)) onDone(t('appointments.clinic.saidCancelled', { name: a.patient.name }));
-        } catch (err) {
-            setError(t(errorKey(err instanceof MessagingError ? err.code : undefined)));
-            onStale();
-        }
-    }
 
     return (
         <article className={`ap-chat${request || status === 'upcoming' ? '' : ' is-over'}`} aria-label={what}>

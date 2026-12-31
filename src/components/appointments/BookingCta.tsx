@@ -1,8 +1,8 @@
 import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import { useBookableListings } from '../../hooks/useListingHasTeam';
+import { useBookableListings } from '../../hooks/useBookableListings';
 import { NO_CAPTURE } from '../../lib/analyticsPrivacy';
-import './appointments.css';
+import './bookingCta.css';
 
 /**
  * "Book an appointment" on a clinic's or doctor's page, above the message box: no message is
@@ -22,7 +22,7 @@ export function BookingCta({ listingId, clinics }: { listingId: string; clinics:
             {at.length === 0
                 ? <Link className="ms-mytrips-primary msg-signin" to={`/appointments/book/${listingId}`}>{t('appointments.book.title')}</Link>
                 : at.map((c) => (
-                    <Link key={c.id} className="ms-mytrips-primary msg-signin ap-cta-link" to={`/appointments/book/${c.id}?with=${listingId}`}>
+                    <Link key={c.id} className="ms-mytrips-primary msg-signin" to={`/appointments/book/${c.id}?with=${listingId}`}>
                         {at.length === 1 ? t('appointments.book.title') : t('appointments.cta.at', { clinic: c.name })}
                     </Link>
                 ))}

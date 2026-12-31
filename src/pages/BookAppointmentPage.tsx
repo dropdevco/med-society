@@ -5,7 +5,8 @@ import { MESSAGING_DEMO, MessagingError, isUuid, messagingApi, newClientId, refr
 import {
     MAX_TIMES, dayIn, dayLabel, errorKey, shelfOf, timeLabel, toggleTime, whenLabel, type Appointment, type BookingInfo, type BookingType, type MonthTimes,
 } from '../lib/appointments';
-import { hoursLines, dayLabel as weekdayLabel, timeLabel as clockLabel, type OpeningHours } from '../utils/openingHours';
+import { hoursText, spansText, type OpeningHours } from '../utils/openingHours';
+import { isOff } from '../lib/bookingDraft';
 import { monthStart } from '../utils/monthGrid';
 import { emailUnconfirmed } from '../lib/auth';
 import { useSession } from '../hooks/useSession';
@@ -314,20 +315,15 @@ const NEXT_DAYS = 6;
 function WeekHours({ who, of: { ref, hours }, info }: { who: string | null; of: { ref: string; hours: OpeningHours | null }; info: BookingInfo }) {
     const { t, i18n } = useTranslation();
     const lang = i18n.language;
-    const lines = hours ? hoursLines(hours).filter((l) => l.spans.length > 0) : [];
-    const spansText = (spans: readonly [string, string][]) => spans.map(([a, b]) => `${clockLabel(a, lang)} – ${clockLabel(b, lang)}`).join(', ');
+    const usual = hoursText(hours, lang);
     const off = info.closures.filter((c) => c.ref === null || c.ref === ref);
     // A day off wins over an extra day; one's own extra day over everyone's.
-    const extra = info.openings.filter((o) => (o.ref === ref || (o.ref === null && !info.openings.some((p) => p.ref === ref && p.day === o.day))) && !off.some((c) => c.from <= o.day && o.day <= c.to));
+    const extra = info.openings.filter((o) => (o.ref === ref || (o.ref === null && !info.openings.some((p) => p.ref === ref && p.day === o.day))) && !isOff(info.closures, ref, o.day));
     return (
         <small>
             {who && `${who}: `}
-            {lines.length === 0 ? (extra.length === 0 && t('appointments.book.askHours')) : lines.map((l) => {
-                const first = weekdayLabel(l.days[0]!, lang, 'short');
-                const days = l.days.length > 1 ? `${first}–${weekdayLabel(l.days.at(-1)!, lang, 'short')}` : first;
-                return `${days} ${spansText(l.spans)}`;
-            }).join(' · ')}
-            {extra.length > 0 && <span className="ap-other-days">{t('appointments.book.alsoOpen', { days: extra.slice(0, NEXT_DAYS).map((o) => `${dayLabel(o.day, lang, undefined, 'short')}, ${spansText(o.spans)}`).join(' · ') })}</span>}
+            {usual || (extra.length === 0 && t('appointments.book.askHours'))}
+            {extra.length > 0 && <span className="ap-other-days">{t('appointments.book.alsoOpen', { days: extra.slice(0, NEXT_DAYS).map((o) => `${dayLabel(o.day, lang, undefined, 'short')}, ${spansText(o.spans, lang)}`).join(' · ') })}</span>}
             {off.length > 0 && <span className="ap-other-days">{t('appointments.book.closedOn', { days: off.slice(0, NEXT_DAYS).map((c) => (c.from === c.to ? dayLabel(c.from, lang, undefined, 'short')
                 : t('appointments.settings.fromTo', { from: dayLabel(c.from, lang, undefined, 'short'), to: dayLabel(c.to, lang, undefined, 'short') }))).join(' · ') })}</span>}
         </small>

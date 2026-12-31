@@ -1,0 +1,5 @@
+/* BookingCta: on a clinic's or doctor's page, above the message box. Apart from appointments.css, which every visitor of a profile would load. */
+.ap-cta { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.7rem 1rem; margin-bottom: 0.9rem; padding: 0.95rem 1.1rem; border: 1px solid var(--border); border-radius: calc(var(--radius) + 4px); background: var(--navy-800); }
+.ap-cta p { margin: 0; font-size: 0.9rem; color: var(--gray-400); flex: 1 1 14rem; line-height: 1.45; }
+.ap-cta strong { display: block; color: var(--white); font-size: 1rem; }
+.ap-cta .ms-mytrips-primary { display: inline-flex; align-items: center; text-decoration: none; }

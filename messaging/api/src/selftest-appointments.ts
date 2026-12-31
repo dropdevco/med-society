@@ -13,7 +13,7 @@ import { rateLimiter } from './limits.js';
 import { demoListings, supabaseListings } from './listings.js';
 import { demoResolver } from './context.js';
 import { L, P, startApp, type Check } from './selftest-helpers.js';
-import { ANY_HOURS, addMonths, dayIn, dayPlan, isDay, isFull, isIn, momentIn, openTimes, parseHours, type Closure, type Hours, type Opening } from './slots.js';
+import { ANY_HOURS, addMonths, dayIn, dayPlan, isDay, isFull, isIn, momentIn, openTimes, parseHours, type Closure, type Hours, type Opening, wallTime } from './slots.js';
 
 const JZ = 'America/Denver';
 const IMAGING = 'ca000000-0000-4000-8000-000000000001';
@@ -100,7 +100,7 @@ export async function slotChecks(check: Check): Promise<void> {
     });
     await check('who is in: inside their hours to the end of the appointment, not on a day off, extra days included', () => {
         const cal = { ref: 'a', hours };
-        const isInAt = (time: string, minutes = 30, day = '2027-01-11', closures: Closure[] = [], openings: Opening[] = []) => isIn(cal, at(time, day), minutes, JZ, closures, openings);
+        const isInAt = (time: string, minutes = 30, day = '2027-01-11', closures: Closure[] = [], openings: Opening[] = []) => isIn(cal, wallTime(at(time, day), JZ), minutes, closures, openings);
         assert.deepEqual([isInAt('09:00'), isInAt('10:30'), isInAt('10:45'), isInAt('08:45'), isInAt('16:00', 60), isInAt('16:00', 75)], [true, true, false, false, true, false]);
         assert.equal(isInAt('09:00', 30, '2027-01-12'), false);
         assert.equal(isInAt('09:00', 30, '2027-01-11', [{ ref: null, from: '2027-01-11', to: '2027-01-11' }]), false);
@@ -132,12 +132,13 @@ export async function slotChecks(check: Check): Promise<void> {
             asked.push(String(u));
             return new Response(JSON.stringify([row]), { status: 200 });
         }) as typeof fetch });
-        const tj = dir({ region: 'sandiego-tijuana', hours: { mon: [['09:00', '10:00']] } });
-        assert.deepEqual(await tj.place(L.tijuana), { timeZone: 'America/Tijuana', hours: { mon: [['09:00', '10:00']] } });
+        const tj = dir({ region: 'sandiego-tijuana', country: 'MX', hours: { mon: [['09:00', '10:00']] } });
+        assert.deepEqual(await tj.place(L.tijuana), { timeZone: 'America/Tijuana', hours: { mon: [['09:00', '10:00']] }, mexican: true });
         await tj.place(L.tijuana);
         assert.equal(asked.length, 1);
         assert.ok(!/phone|email|\*/.test(asked[0]!), 'no contact details');
-        assert.deepEqual(await dir({ region: null, lng: -117, hours: 'junk' }).place(L.tijuana), { timeZone: 'America/Tijuana', hours: null });
+        assert.deepEqual(await dir({ region: null, lng: -117, hours: 'junk' }).place(L.tijuana), { timeZone: 'America/Tijuana', hours: null, mexican: false }, 'nothing says it is in Mexico');
+        assert.equal((await dir({ region: 'elpaso-juarez', country: 'US' }).place(L.juarez)).mexican, false);
         assert.equal((await dir({ region: 'elpaso-juarez' }).place(L.juarez)).timeZone, 'America/Denver');
         // Written the older way, as some live listings are: read as their page shows them, never as "no hours stated".
         const older = await dir({ region: 'elpaso-juarez', hours: { mon: '9:00-17:00', fri: '9:00-14:00, 16:00-19:00', sat: 'by appointment' } }).place(L.juarez);
@@ -224,7 +225,26 @@ export async function appointmentChecks(db: Db, check: Check): Promise<void> {
                 assert.deepEqual([off.status, off.json.appointment.status], [200, 'cancelled']);
                 assert.equal((await lost.call('GET', `/v1/listings/${L.juarez}/booking/settings`, P.desk)).status, 200, 'whoever runs it still sees its settings');
                 assert.equal((await unknown.call('GET', `/v1/listings/${L.juarez}/booking`, P.ana)).status, 503, 'not known: not offered');
+                const button = (at: typeof lost) => at.call('GET', `/v1/booking/open?ids=${L.juarez}`);
+                assert.deepEqual([(await call('GET', `/v1/booking/open?ids=${L.juarez}`)).json.open, (await button(lost)).json.open, (await button(unknown)).status], [[L.juarez], [], 503], 'nor a button for it');
             } finally { lost.close(); unknown.close(); }
+        });
+        await check('appointments: a listing outside Mexico takes none, and can\'t set them up', async () => {
+            const demo = demoListings();
+            const us = await startApp(db, { listings: { ...demo, place: async (id) => ({ ...(await demo.place(id)), mexican: false }) } });
+            try {
+                const s = await settings(P.desk);
+                for (const [m, path, who, body] of [
+                    ['GET', '/booking', P.ana], ['GET', `/booking/times?type=${TYPE.checkup}&month=${month}`, P.ana],
+                    ['POST', '/appointments', P.ana, { displayName: 'Ana Prueba', clientId: randomUUID(), typeId: TYPE.checkup, times: [`${month}-15T17:00:00Z`] }],
+                    ['GET', '/booking/settings', P.desk], ['POST', '/booking/settings', P.desk, s],
+                ] as [string, string, string, unknown?][]) {
+                    const r = await us.call(m, `/v1/listings/${L.juarez}${path}`, who, body);
+                    assert.deepEqual([r.status, r.json.error], [400, 'not_messageable'], `${m} ${path}`);
+                }
+                assert.deepEqual((await us.call('GET', `/v1/booking/open?ids=${L.juarez}`)).json.open, []);
+                assert.equal((await us.call('GET', `/v1/listings/${L.juarez}/appointments`, P.desk)).status, 200, 'what was booked before can still be seen');
+            } finally { us.close(); }
         });
         await check('appointments: open times follow each doctor\'s and department\'s own hours, up to a year ahead', async () => {
             const lopez = await times(P.ana, TYPE.checkup, `&calendar=${L.lopez}`);

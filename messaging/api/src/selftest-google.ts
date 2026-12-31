@@ -9,6 +9,7 @@ import { loadConfig } from './config.js';
 import type { Db } from './db.js';
 import { GOOGLE_SCOPES, demoCalendar, googleCalendar, readState, seal, startState, unseal } from './google-calendar.js';
 import { rateLimiter } from './limits.js';
+import { demoListings } from './listings.js';
 import { L, P, startApp, type Check } from './selftest-helpers.js';
 import { demoResolver } from './context.js';
 import { busyIn } from './busy.js';
@@ -100,6 +101,27 @@ export async function googleUnitChecks(check: Check): Promise<void> {
         const started = performance.now();
         for (let i = 0; i < 31; i++) openTimes({ day, calendars, closures: [], taken, minutes: 30, zone: JZ, after: 0 });
         assert.ok(performance.now() - started < 3_000, `${Math.round(performance.now() - started)}ms for a month`);
+        // What is slow is reading a clock. A hundred doctors in at the same times read it as often as one does.
+        const real = Intl.DateTimeFormat.prototype.formatToParts;
+        let read = 0;
+        Intl.DateTimeFormat.prototype.formatToParts = function (...a) { read += 1; return real.apply(this, a); };
+        try {
+            const readFor = (cals: typeof calendars) => { read = 0; openTimes({ day, calendars: cals, closures: [], taken: [], minutes: 30, zone: JZ, after: 0 }); return read; };
+            const one = readFor(calendars.slice(0, 1));
+            assert.ok(one > 0);
+            assert.equal(readFor(calendars), one);
+        } finally { Intl.DateTimeFormat.prototype.formatToParts = real; }
+    });
+    await check('Google Calendar: several months asked about at once renew the connection once; a renewal that fails is tried again', async () => {
+        const g = fakeGoogle();
+        const source = client(g);
+        const ask = () => source.busy('t', [LOPEZ_CAL], 0, 1);
+        const renewals = () => g.asked.filter((a) => a.url.endsWith('/token')).length;
+        g.mode = 'refused';
+        await assert.rejects(ask());
+        g.mode = 'ok';
+        await Promise.all([ask(), ask(), ask()]);
+        assert.equal(renewals(), 2);
     });
     await check('Google Calendar settings: all or none, the key required off this computer, the way back an https page', () => {
         const base = { SUPABASE_URL: 'https://x.supabase.co', SUPABASE_ANON_KEY: 'k' };
@@ -452,6 +474,19 @@ export async function doctorCalendarChecks(db: Db, check: Check): Promise<void> 
             } finally { left.close(); }
             await call('POST', `/v1/appointments/${asked.json.appointment.id}/cancel`, P.ana, {});
         });
+        await check('a doctor\'s calendar: a clinic that was taken down no longer learns when she is busy, and keeps its appointments', async () => {
+            const url = `/v1/listings/${L.juarez}/appointments/day?calendar=${L.ruiz}&day=${dayIn(Date.parse(work), JZ)}`;
+            assert.ok((await call('GET', url, P.desk)).json.busy.length > 0, 'while it is up');
+            const down = await start({ listings: { ...demoListings(), check: async () => 'missing' } });
+            try {
+                const n = questions().length;
+                const day = await down.call('GET', url, P.desk);
+                assert.deepEqual([day.status, day.json.busy], [200, []]);
+                const list = await down.call('GET', `/v1/listings/${L.juarez}/appointments`, P.desk);
+                assert.deepEqual([list.status, list.json.googleCalendar], [200, 'none']);
+                assert.deepEqual([(await down.call('GET', shared(), P.desk)).json.own, questions().length], [{}, n], 'and Google isn\'t asked');
+            } finally { down.close(); }
+        });
         await check('a doctor\'s calendar: connected once, it counts at her other clinic too', async () => {
             // Late morning: both clinics are open, an hour apart.
             const shared11 = before.find((t) => new Date(t).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: JZ }) === '11:00')!;
@@ -543,7 +578,7 @@ export async function doctorCalendarChecks(db: Db, check: Check): Promise<void> 
             try {
                 for (const id of ids) await admin.query('insert into messaging.doctor_calendars (doctor_id, token, connected_by, google_ids) values ($1, $2, $1, $3)', [id, seal(KEY, 'refresh', `doctor:${id}`), ['a@mail.example']]);
                 const ctx = await demoResolver().resolve(`Bearer demo:${P.ana}`);
-                const look = (refs?: string[]) => busyIn({ db, calendars: { source: { ...source }, key: KEY } }, ctx, { id: L.juarez, zone: JZ, doctors: ids.map((doctorId) => ({ doctorId })) }, [Date.now()], { refs });
+                const look = (refs?: string[]) => busyIn({ db, calendars: { source: { ...source }, key: KEY } }, ctx, { id: L.juarez, zone: JZ, there: ids }, [Date.now()], { refs });
                 assert.equal((await look()).state, 'ok');
                 assert.deepEqual([asked, most], [100, 20]);
                 asked = 0;

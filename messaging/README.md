@@ -8,7 +8,7 @@ Messages and summaries are patient health information, so they are **not** in Su
 
 | | Development | Production |
 |---|---|---|
-| Threads, messages, summaries, audit log | Postgres 17 in Docker (`messaging-db`) | AWS RDS Postgres 17, us-west-2 ([`infra/`](infra/README.md), ADR 0023; on for tests, off between them) |
+| Threads, messages, summaries, audit log | Postgres 17 in Docker (`messaging-db`) | AWS RDS Postgres 17, us-west-2 ([`infra/`](infra/README.md), ADR 0023; always on since the release, 30 Dec: [pause](infra/README.md#day-to-day) it, never stop it) |
 | The API | `npm run dev` on 5190, through the site's dev proxy | One EC2 server behind Caddy (HTTPS), at its own address; the site calls it directly |
 | Sign-in | Supabase | Supabase |
 | Alerts | GHL, content-free | GHL, content-free |

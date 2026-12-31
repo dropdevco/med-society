@@ -20,7 +20,8 @@ export interface TripDetails {
     photo?: string;
 }
 const stamp = (v: string) => v.slice(0, 16).replace(/[-:]/g, '').replace(/T(\d{4})$/, 'T$100');
-const icsText = (s: string) => s.replace(/\\/g, '\\\\').replace(/\n/g, '\\n').replace(/([,;])/g, '\\$1');
+/** Text as a calendar file writes it. */
+export const icsText = (s: string) => s.replace(/\\/g, '\\\\').replace(/\r?\n/g, '\\n').replace(/([,;])/g, '\\$1');
 
 /**
  * The reservation as a calendar file: one event a flight, or one all-day event
@@ -47,10 +48,14 @@ export function calendarFile(trip: { reference: string; details: TripDetails }, 
     return ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//MedSociety//Reservations//EN', ...events, 'END:VCALENDAR', ''].join('\r\n');
 }
 
-export function downloadCalendar(trip: { reference: string; details: TripDetails }) {
+export const downloadCalendar = (trip: { reference: string; details: TripDetails }) =>
+    downloadIcs(`medsociety-${trip.reference.replace(/[^\w-]/g, '')}.ics`, calendarFile(trip));
+
+/** Saves a calendar file on the person's own device. */
+export function downloadIcs(name: string, file: string) {
     const a = document.createElement('a');
-    a.href = URL.createObjectURL(new Blob([calendarFile(trip)], { type: 'text/calendar;charset=utf-8' }));
-    a.download = `medsociety-${trip.reference.replace(/[^\w-]/g, '')}.ics`;
+    a.href = URL.createObjectURL(new Blob([file], { type: 'text/calendar;charset=utf-8' }));
+    a.download = name;
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }

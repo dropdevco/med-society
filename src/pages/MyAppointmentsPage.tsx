@@ -5,6 +5,7 @@ import { MessagingError, messagingApi, refreshUnread, useConsent, useMessagingGe
 import { appointmentFile, errorKey, isLate, mineStatus, shelfOf, statusTone, whenLabel, type Appointment, type Shelf } from '../lib/appointments';
 import { REGION_TIME_ZONE } from '../lib/workingHours';
 import { REGIONS } from '../utils/region';
+import { downloadIcs } from '../utils/calendarFile';
 import { confirmDialog } from '../components/form/confirm';
 import { ConsentUpdate } from '../components/messages/ConsentUpdate';
 import { AppointmentPage } from '../components/appointments/AppointmentPage';
@@ -144,12 +145,7 @@ function MyDetails({ a, shelf, now, words, problem, onCancel }: OneOfMine) {
 
     function download() {
         const file = appointmentFile({ id: a.id, startsAt: a.startsAt!, minutes: a.minutes }, t('appointments.mine.fileTitle', { type: words.typeName(a.type), clinic }));
-        const url = URL.createObjectURL(new Blob([file], { type: 'text/calendar' }));
-        const link = document.createElement('a');
-        link.href = url;
-        link.download = 'appointment.ics';
-        link.click();
-        window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+        downloadIcs('appointment.ics', file);
     }
 
     return (

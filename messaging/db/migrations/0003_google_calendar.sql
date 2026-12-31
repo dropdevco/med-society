@@ -45,30 +45,7 @@ create table if not exists messaging.doctor_calendars (
     account       text check (char_length(account) = 64)
 );
 
-alter table messaging.audit_log drop constraint if exists audit_log_action_check;
-alter table messaging.audit_log add constraint audit_log_action_check check (action in (
-    'conversation.list', 'conversation.open', 'conversation.create',
-    'conversation.overview', 'conversation.connect_doctor',
-    'conversation.disconnect_doctor', 'conversation.set_status', 'message.flag', 'conversation.ask_done',
-    'conversation.mark_read', 'message.create', 'message.take_back',
-    'summary.open', 'summary.history', 'summary.add_entry', 'summary.check_entry',
-    'alerts.open', 'alerts.contact_add', 'alerts.contact_remove', 'alerts.contact_urgent',
-    'consent.give', 'consent.withdraw',
-    'patient.export', 'patient.erasure_request', 'patient.erasure_cancel',
-    'appointment.list', 'appointment.ask', 'appointment.confirm', 'appointment.decline', 'appointment.cancel',
-    'booking.settings', 'booking.google_connect', 'booking.google_disconnect', 'booking.google_match',
-    'doctor.google_connect', 'doctor.google_disconnect', 'doctor.google_choose',
-    'access.refused'));
-
 -- ---------------------------------------------------------------- a clinic's
-
--- How an earlier version of this file, only ever on a developer's computer, had these.
-drop function if exists messaging.calendar_connect(uuid, text);
-drop function if exists messaging.calendar_connect(uuid, text, text[]);
-drop function if exists messaging.doctor_calendar_connect(uuid, text, text[]);
-drop function if exists messaging.calendar_has_other(uuid);
-drop function if exists messaging.calendar_disconnect(uuid);
-drop function if exists messaging.calendar_lookup(uuid);
 
 -- Whether a Google account still has a connection here, once one of that person's has gone. Google
 -- forgets everything an account agreed to at once, so it is told only when its last one goes. Where
@@ -315,10 +292,7 @@ $$;
 alter table messaging.calendar_links   enable row level security;
 alter table messaging.calendar_matches enable row level security;
 alter table messaging.doctor_calendars enable row level security;
-drop policy if exists calendar_links_select on messaging.calendar_links;
-drop policy if exists calendar_matches_select on messaging.calendar_matches;
 revoke all on messaging.calendar_links, messaging.calendar_matches, messaging.doctor_calendars from public, messaging_app;
-revoke select (provider_id, connected_at, broken_at) on messaging.calendar_links from messaging_app;
 
 revoke all on function
     messaging.calendar_still_used(uuid, text), messaging.calendar_replaced(text, uuid, text, text),

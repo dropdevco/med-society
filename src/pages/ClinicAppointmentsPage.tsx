@@ -2,7 +2,7 @@ import { useCallback, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import { MessagingError, ago, clinicsOf, myDoctorIds, refreshUnread, useMessagingGet, useVisibleInterval, type Me } from '../lib/messaging';
+import { ago, clinicsOf, myDoctorIds, refreshUnread, useMessagingGet, useVisibleInterval, type Me } from '../lib/messaging';
 import { clinicStatus, dayIn, dayLabel, errorKey, firstDays, groupByDay, isLate, timeLabel, whenLabel, type AppointmentRequest, type ClinicAppointment, type ClinicAppointments } from '../lib/appointments';
 import { AppointmentPage } from '../components/appointments/AppointmentPage';
 import { ClinicAppointmentTabs } from '../components/appointments/ClinicAppointmentTabs';
@@ -10,17 +10,16 @@ import { ClinicCalendar } from '../components/appointments/ClinicCalendar';
 import { DayPlan } from '../components/appointments/DayPlan';
 import { Fold } from '../components/appointments/Fold';
 import { RequestAnswer } from '../components/appointments/RequestAnswer';
-import { cancelBooked } from '../components/appointments/cancelBooked';
+import { useCancelBooked } from '../components/appointments/useCancelBooked';
 import { FindBox } from '../components/appointments/FindBox';
 import { Select } from '../components/form/Select';
 import { LONG_LIST, nameMatches } from '../utils/nameSearch';
-import { useAppointmentWords } from '../components/appointments/words';
+import { useAppointmentWords, type AppointmentWords } from '../components/appointments/words';
 
 const REFRESH_MS = 30_000;
 /** Requests in sight before "Show all", and booked ones before "Show later days". */
 const FIRST_REQUESTS = 5;
 const FIRST_BOOKED = 30;
-type Words = ReturnType<typeof useAppointmentWords>;
 
 /** List or calendar, as they left it on this device. */
 type View = 'list' | 'calendar';
@@ -217,7 +216,7 @@ function Board({ me, listingId, listings, onListing }: { me: Me; listingId: stri
 
 /** One request: a line, and opened, the times the patient can make, with whom, and the clinic's answer. */
 function RequestRow({ r, now, off, open, onToggle, words, bookedOn, onDone, onStale }: {
-    r: AppointmentRequest; now: number; off: boolean; open: boolean; onToggle: () => void; words: Words;
+    r: AppointmentRequest; now: number; off: boolean; open: boolean; onToggle: () => void; words: AppointmentWords;
     bookedOn: (ref: string, at: string) => number | null; onDone: (said: string, confirmed?: string) => void; onStale: () => void;
 }) {
     const { t, i18n } = useTranslation();
@@ -238,19 +237,9 @@ function RequestRow({ r, now, off, open, onToggle, words, bookedOn, onDone, onSt
 }
 
 /** One booked appointment: a line, and opened, what can be done about it. */
-function BookedRow({ a, now, named, words, open, onToggle, onDone, onStale }: { a: ClinicAppointment; now: number; /** Says with whom: not when one person's are listed. */ named: boolean; words: Words; open: boolean; onToggle: () => void; onDone: (said: string) => void; onStale: () => void }) {
+function BookedRow({ a, now, named, words, open, onToggle, onDone, onStale }: { a: ClinicAppointment; now: number; /** Says with whom: not when one person's are listed. */ named: boolean; words: AppointmentWords; open: boolean; onToggle: () => void; onDone: (said: string) => void; onStale: () => void }) {
     const { t, i18n } = useTranslation();
-    const [error, setError] = useState<string | null>(null);
-
-    async function cancel() {
-        setError(null);
-        try {
-            if (await cancelBooked(a, t, i18n.language)) onDone(t('appointments.clinic.saidCancelled', { name: a.patient.name }));
-        } catch (err) {
-            setError(t(errorKey(err instanceof MessagingError ? err.code : undefined)));
-            onStale();
-        }
-    }
+    const { cancel, error } = useCancelBooked(a, onDone, onStale);
 
     return (
         <Fold open={open} onToggle={onToggle} lead={<time dateTime={a.startsAt!}>{timeLabel(a.startsAt!, a.timeZone, i18n.language)}</time>} title={a.patient.name}
@@ -266,7 +255,7 @@ function BookedRow({ a, now, named, words, open, onToggle, onDone, onStale }: { 
     );
 }
 
-function OverRow({ a, now, words }: { a: ClinicAppointment; now: number; words: Words }) {
+function OverRow({ a, now, words }: { a: ClinicAppointment; now: number; words: AppointmentWords }) {
     const { t, i18n } = useTranslation();
     return (
         <li>

@@ -24,6 +24,13 @@ const UI_HOST = HOST.includes('eu.') ? 'https://eu.posthog.com' : 'https://us.po
 
 let ready = false;
 
+/** Takes away the cookie PostHog kept here before; its id for the visitor is in local storage as well, so nobody is counted twice. */
+function forgetOldCookie(key: string): void {
+    const host = window.location.hostname.split('.');
+    const domains = ['', ...host.slice(0, -1).map((_, i) => `; domain=.${host.slice(i).join('.')}`)];
+    for (const domain of domains) document.cookie = `ph_${key}_posthog=; path=/; max-age=0${domain}`;
+}
+
 export function initAnalytics(language?: string): void {
     if (ready || !KEY || typeof window === 'undefined') return;
     try {
@@ -57,11 +64,14 @@ export function initAnalytics(language?: string): void {
             // doctor's name, a cédula, a claim's notes). Our stats use named events, not text.
             mask_all_text: true,
             mask_all_element_attributes: false,
-            persistence: 'localStorage+cookie',
+            // Not in a cookie: PostHog's holds the first address opened here, and a cookie goes with every
+            // request to /ingest, past our guard. (vercel.json's Referrer-Policy keeps the address out of them too.)
+            persistence: 'localStorage',
             // With a key in .env.local, `npm run dev` prints every event to the console.
             loaded: (ph) => { if (import.meta.env.DEV) ph.debug(); },
         });
         ready = true;
+        forgetOldCookie(KEY);
         posthog.register({
             app: 'medsociety-marketplace',
             build: import.meta.env.VITE_APP_BUILD_ID,

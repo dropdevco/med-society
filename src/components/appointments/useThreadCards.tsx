@@ -3,6 +3,7 @@ import { clinicsOf, useMessagingGet, useVisibleInterval, type Me, type Thread } 
 import type { Appointment, ClinicAppointments } from '../../lib/appointments';
 import { AppointmentCard } from './AppointmentCard';
 import { ClinicAppointmentCard } from './ClinicAppointmentCard';
+import { useAppointmentWords } from './words';
 
 const REFRESH_MS = 30_000;
 
@@ -22,6 +23,12 @@ export function useThreadCards(me: Me | null, thread: Thread | null, own: readon
     useVisibleInterval(reload, REFRESH_MS, clinicSide);
     const [said, setSaid] = useState('');
 
+    const mine = thread?.me.role === 'patient' ? own.filter((a) => a.listingId === thread.listingId && a.status !== 'replaced') : [];
+    const theirs = data ? [...data.requests, ...data.booked, ...data.over] : [];
+    // Every doctor named on any card, asked for once.
+    const people = [...[...mine, ...theirs].flatMap((a) => (a.with ? [a.with] : [])), ...(data?.requests ?? []).flatMap((r) => r.choices)];
+    const words = useAppointmentWords([...new Set(people.filter((c) => c.kind === 'doctor').map((c) => c.ref))]);
+
     // Once answered, a card moves down to now: whoever answered it is taken along with it.
     const follow = useRef<{ id: string; was: string } | null>(null);
     useEffect(() => {
@@ -35,14 +42,13 @@ export function useThreadCards(me: Me | null, thread: Thread | null, own: readon
     if (!me || !thread) return { cards: [], said };
     if (thread.me.role === 'patient') {
         // One that was moved is told by the one that took its place.
-        const cards = own.filter((a) => a.listingId === thread.listingId && a.status !== 'replaced')
-            .map((a) => ({ id: a.id, at: a.updatedAt, toAnswer: false, node: <AppointmentCard a={a} now={now} /> }));
+        const cards = mine.map((a) => ({ id: a.id, at: a.updatedAt, toAnswer: false, node: <AppointmentCard a={a} now={now} words={words} /> }));
         return { cards, said };
     }
     const requests = new Map((data?.requests ?? []).map((r) => [r.id, r]));
-    const cards = (data ? [...data.requests, ...data.booked, ...data.over] : []).map((a) => ({
+    const cards = theirs.map((a) => ({
         id: a.id, at: a.updatedAt, toAnswer: requests.has(a.id),
-        node: <ClinicAppointmentCard a={a} request={requests.get(a.id) ?? null} now={now} onStale={reload}
+        node: <ClinicAppointmentCard a={a} request={requests.get(a.id) ?? null} now={now} words={words} onStale={reload}
             onDone={(text) => { follow.current = { id: a.id, was: a.status }; setSaid(text); reload(); onChanged(); }} />,
     }));
     return { cards, said };

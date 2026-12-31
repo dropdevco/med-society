@@ -25,7 +25,7 @@ export function RequestAnswer({ r, words, onDone, onStale, more, bookedOn }: { r
     // What was chosen by hand is never swapped for something else without saying so.
     const choices = words.inOrder(r.choices);
     const freeAt = (x: string) => choices.filter((c) => r.free[x]?.includes(c.ref));
-    /** Busy then in the clinic's Google Calendar. It may be for this very patient, so it is said, not refused. */
+    /** Busy then in Google Calendar, their own or the clinic's. It may be for this very patient, so it is said, not refused. */
     const isBusy = (c: { ref: string }, x: string) => r.googleBusy[x]?.includes(c.ref) ?? false;
     // The first time somebody can take, unless they chose another; one where nothing is in Google Calendar before one where there is.
     const time = (pickedTime ? (freeAt(pickedTime).length ? pickedTime : null) : r.times.find((x) => freeAt(x).some((c) => !isBusy(c, x))) ?? r.times.find((x) => freeAt(x).length)) ?? null;

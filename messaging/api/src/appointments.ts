@@ -5,7 +5,7 @@
 //   the patient picks an open time, up to a year ahead, and may add two others that suit them;
 //   the clinic confirms one, or says it has none; either side can call it off, and the patient
 //     can ask for another time while the one they have stands.
-// Only clinics somebody runs (a claimed listing) take them: server.ts asks before each of these.
+// Only clinics somebody runs (a claimed listing) take them: appointment-routes.ts asks before each of these.
 // Which times are open is worked out here (slots.ts); who may do what, and that no time is
 // given twice, are the database's rules (0002_appointments.sql).
 import { audit } from './audit.js';
@@ -17,7 +17,7 @@ import { HttpError, forbidden, invalid, notFound } from './errors.js';
 import { nameField, textField } from './http.js';
 import type { ListingPlace } from './listings.js';
 import {
-    ANY_HOURS, addDays, addMonths, dayIn, dayPlan, isDay, isFull, isIn, openTimes, parseHours, parseSpans, type Calendar, type Closure, type Hours, type Opening, type Taken,
+    ANY_HOURS, addDays, addMonths, dayIn, dayPlan, isDay, isFull, isIn, openTimes, parseHours, parseSpans, type Calendar, type Closure, type Hours, type Opening, type Taken, type WallTime, wallTime,
 } from './slots.js';
 
 export const TYPE_KINDS = ['consultation', 'checkup', 'followup', 'xray', 'ultrasound', 'lab', 'cleaning', 'vaccine', 'procedure', 'surgery', 'other'] as const;
@@ -111,6 +111,9 @@ function range(setup: Setup, now: number) {
 }
 
 const calendarJson = (c: { ref: string; kind: CalendarKind; name: string | null }) => ({ ref: c.ref, kind: c.kind, name: c.name });
+
+/** SQL: a request (`v`) still has a time that hasn't passed, so it waits for an answer. */
+export const TIME_AHEAD = 'exists (select 1 from unnest(v.times) x where x > now())';
 
 /** How long the answer below is kept: a save here is seen at once (forget()), and it changes nowhere else. */
 const OPEN_FOR_MS = 30_000;
@@ -354,11 +357,11 @@ export async function clinicAppointments(
     // Someone at the clinic who is also its patient: their own is on their My appointments, not here.
     const at = `where v.provider_id = $1 and v.patient_user_id <> messaging.app_user() and ($2::uuid is null or v.patient_user_id = $2)`;
     const ask = async (rest: string) => (await tx.query<Row>(`select ${COLUMNS} ${at} ${rest}`, [listingId, patientId])).rows;
-    const requests = await ask(`and v.status = 'requested' and exists (select 1 from unnest(v.times) x where x > now()) order by v.created_at limit 200`);
+    const requests = await ask(`and v.status = 'requested' and ${TIME_AHEAD} order by v.created_at limit 200`);
     const booked = await ask(`and v.status = 'confirmed' and v.starts_at + make_interval(mins => v.minutes) > now() order by v.starts_at, v.id limit ${BOOKED_LIMIT + 1}`);
     const more = booked.length > BOOKED_LIMIT;
     if (more) booked.pop();
-    const over = await ask(`and v.status <> 'replaced' and not (v.status = 'requested' and exists (select 1 from unnest(v.times) x where x > now()))
+    const over = await ask(`and v.status <> 'replaced' and not (v.status = 'requested' and ${TIME_AHEAD})
         and not (v.status = 'confirmed' and v.starts_at + make_interval(mins => v.minutes) > now()) order by coalesce(v.starts_at, v.updated_at) desc limit 50`);
     const setup = await readSetup(tx, listingId, place, doctors);
     const able = await whoCanTake(tx, listingId, place, setup, requests);
@@ -427,11 +430,14 @@ async function whoCanTake(tx: Tx, listingId: string, place: ListingPlace, setup:
         // The one it is to move leaves its own place, so it doesn't count against it.
         const others = r.moves_at && r.moves_calendar && r.moves_status === 'confirmed'
             ? withoutOne(taken, { ref: r.moves_calendar, at: r.moves_at.getTime(), minutes: r.moves_busy! }) : taken;
-        const canTake = (c: (typeof able)[number], at: number) => !isFull(c, at, r.minutes + r.gap_minutes, others)
-            && (r.calendar !== null || isIn({ ref: c.ref, hours: hoursOf(setup, listingId, c.ref, place) ?? ANY_HOURS }, at, r.minutes, setup.zone, setup.closures, setup.openings));
+        const canTake = (c: (typeof able)[number], at: number, then: WallTime) => !isFull(c, at, r.minutes + r.gap_minutes, others)
+            && (r.calendar !== null || isIn({ ref: c.ref, hours: hoursOf(setup, listingId, c.ref, place) ?? ANY_HOURS }, then, r.minutes, setup.closures, setup.openings));
         out.set(r.id, {
             choices: able.map(calendarJson),
-            free: Object.fromEntries(r.times.map((t) => [t.toISOString(), able.filter((c) => canTake(c, t.getTime())).map((c) => c.ref)])),
+            free: Object.fromEntries(r.times.map((t) => {
+                const then = wallTime(t.getTime(), setup.zone);
+                return [t.toISOString(), able.filter((c) => canTake(c, t.getTime(), then)).map((c) => c.ref)];
+            })),
         });
     }
     return out;
@@ -519,7 +525,7 @@ export async function confirmAppointment(
     const row = at && (await tx.query<Row>(`select ${COLUMNS} where v.id = $1`, [id])).rows[0];
     if (at && row && row.times.some((t) => t.toISOString() === time) && Date.parse(time) > Date.now()) {
         const { choices, free } = (await whoCanTake(tx, at.id, at.place, await readSetup(tx, at.id, at.place, at.doctors), [row])).get(id)!;
-        // Somebody the clinic's Google Calendar shows as free then, if there is one.
+        // Somebody Google Calendar shows as free then, if there is one.
         who ??= free[time]!.find((ref) => !isFull({ ref, capacity: 1 }, Date.parse(time), row.minutes, google)) ?? free[time]![0] ?? null;
         if (!who || (choices.some((c) => c.ref === who) && !free[time]!.includes(who))) throw new HttpError(409, 'time_taken');
     }
@@ -553,7 +559,7 @@ export async function appointmentCounts(tx: Tx, ctx: RequestContext) {
         `select exists (select 1 from messaging.appointments where patient_user_id = messaging.app_user()) as mine,
                 (select count(*)::int from messaging.appointments v
                   where v.provider_id = any($1::uuid[]) and v.status = 'requested' and v.patient_user_id <> messaging.app_user()
-                    and exists (select 1 from unnest(v.times) x where x > now())) as to_answer`, [clinics])).rows[0]!;
+                    and ${TIME_AHEAD}) as to_answer`, [clinics])).rows[0]!;
     return { clinic: clinics.length > 0, mine: row.mine, toAnswer: row.to_answer };
 }
 

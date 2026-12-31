@@ -2,7 +2,7 @@ import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { mineStatus, statusTone, whenLabel, type Appointment } from '../../lib/appointments';
 import { IconArrowRight } from '../icons/Icons';
-import { useAppointmentWords } from './words';
+import type { AppointmentWords } from './words';
 import './appointments.css';
 
 /**
@@ -10,9 +10,8 @@ import './appointments.css';
  * and how it stands now. It is only shown there: it isn't a message, and changing it is done in My
  * appointments. The clinic side never gets this card (its appointments have their own page).
  */
-export function AppointmentCard({ a, now }: { a: Appointment; now: number }) {
+export function AppointmentCard({ a, now, words }: { a: Appointment; now: number; words: AppointmentWords }) {
     const { t, i18n } = useTranslation();
-    const words = useAppointmentWords(a.with?.kind === 'doctor' ? [a.with.ref] : []);
     const status = mineStatus(a, now);
     const open = status === 'upcoming' || status === 'waiting';
     const when = (iso: string) => whenLabel(iso, a.timeZone, i18n.language, now);

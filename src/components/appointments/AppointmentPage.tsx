@@ -1,7 +1,8 @@
-import { useEffect, type ReactNode } from 'react';
+import type { ReactNode } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { MESSAGING_DEMO, openDemoPicker, useMessagingMe, type Me } from '../../lib/messaging';
+import { useDocumentTitle } from '../../hooks/useDocumentTitle';
 import { useSession } from '../../hooks/useSession';
 import '../messages/messages.css';
 import './appointments.css';
@@ -16,12 +17,7 @@ export function AppointmentPage({ title, why, wide = false, children }: { title:
     const { me, loading, error } = useMessagingMe();
     const { loading: sessionLoading } = useSession();
 
-    useEffect(() => {
-        const prev = document.title;
-        document.title = `${title} | MedSociety`;
-        return () => { document.title = prev; };
-    }, [title]);
-
+    useDocumentTitle(`${title} | MedSociety`);
     const next = encodeURIComponent(`${pathname}${search}`);
     return (
         <main id="main-content" className={`ap-page${wide ? ' is-wide' : ''}`}>

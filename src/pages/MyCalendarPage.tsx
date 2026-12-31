@@ -1,14 +1,15 @@
 import { useState } from 'react';
 import { Link, useLocation, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import { MessagingError, clinicsOf, clinicsWith, messagingApi, ownDoctorIds, useMessagingGet, type Me } from '../lib/messaging';
-import { errorKey, isGoogleAddress, type OwnGoogleCalendar } from '../lib/appointments';
+import { clinicsOf, clinicsWith, ownDoctorIds, type Me } from '../lib/messaging';
+import { errorKey, type OwnGoogleCalendar } from '../lib/appointments';
 import { compareNames, LONG_LIST, nameMatches } from '../utils/nameSearch';
 import { AppointmentPage } from '../components/appointments/AppointmentPage';
 import { ClinicAppointmentTabs } from '../components/appointments/ClinicAppointmentTabs';
 import { FindBox } from '../components/appointments/FindBox';
+import { GoogleConnectionNotes } from '../components/appointments/GoogleConnectionNotes';
+import { googleCalendarName, useGoogleConnection } from '../components/appointments/useGoogleConnection';
 import { Select } from '../components/form/Select';
-import { confirmDialog } from '../components/form/confirm';
 import { useAppointmentWords } from '../components/appointments/words';
 
 /**
@@ -61,50 +62,20 @@ function Mine({ me }: { me: Me }) {
 function Connection({ ownId, userId }: { ownId: string; userId: string }) {
     const { t } = useTranslation();
     const justOn = (useLocation().state as { connected?: boolean } | null)?.connected === true;
-    const read = useMessagingGet<OwnGoogleCalendar>(`/doctors/${ownId}/google-calendar?u=${userId}`);
-    const [changed, setChanged] = useState<OwnGoogleCalendar | null>(null);
-    const [busy, setBusy] = useState(false);
-    const [leaving, setLeaving] = useState(false);
-    const [note, setNote] = useState<{ good: boolean; text: string } | null>(null);
+    const { google, error, loading, busy, leaving, note, send, connect, disconnect, retry } = useGoogleConnection<OwnGoogleCalendar>(`/doctors/${ownId}/google-calendar`, userId, t('appointments.myCalendar.disconnectAsk'));
     const [find, setFind] = useState('');
-    const google = changed ?? read.data;
-    if (!google) return <p className={read.error ? 'ap-note' : 'msg-empty'}>{read.error ? t(errorKey(read.error.code)) : t('messaging.loading')}</p>;
-
-    const failed = (err: unknown) => setNote({ good: false, text: t(errorKey(err instanceof MessagingError ? err.code : undefined)) });
-    async function send(path: string, body: object, said: string) {
-        setBusy(true);
-        setNote(null);
-        try {
-            setChanged(await messagingApi<OwnGoogleCalendar>('POST', `/doctors/${ownId}/google-calendar/${path}`, body));
-            setNote({ good: true, text: said });
-        } catch (err) { failed(err); } finally { setBusy(false); }
-    }
-    async function connect() {
-        setLeaving(true);
-        setNote(null);
-        try {
-            const { url } = await messagingApi<{ url: string }>('POST', `/doctors/${ownId}/google-calendar/connect`, {});
-            if (!isGoogleAddress(url, window.location.origin)) throw new MessagingError(0, 'network');
-            window.location.assign(url);
-        } catch (err) { setLeaving(false); failed(err); }
-    }
-    const disconnect = async () => {
-        if (await confirmDialog(t('appointments.myCalendar.disconnectAsk'), { confirm: t('appointments.settings.google.disconnect'), danger: true })) await send('disconnect', {}, t('appointments.settings.google.disconnected'));
-    };
+    if (!google) return <p className={error ? 'ap-note' : 'msg-empty'}>{error ? t(errorKey(error.code)) : t('messaging.loading')}</p>;
 
     const { status, mine, chosen } = google;
     // Their main one first; one that is ticked but no longer there can still be unticked.
     const calendars = [...(google.calendars ?? [])].sort((a, b) => Number(b.main ?? false) - Number(a.main ?? false) || compareNames(a.name, b.name));
     const gone = google.calendars ? chosen.filter((id) => !calendars.some((c) => c.id === id)) : [];
-    const nameOf = (c: { id: string; name: string }) => (calendars.some((o) => o.id !== c.id && o.name === c.name) ? `${c.name} (${c.id})` : c.name);
-    const rows = [...gone.map((id) => ({ id, label: t('appointments.settings.google.gone') })), ...calendars.map((c) => ({ id: c.id, label: nameOf(c) }))].filter((c) => nameMatches(c.label, find.trim()));
+    const rows = [...gone.map((id) => ({ id, label: t('appointments.settings.google.gone') })), ...calendars.map((c) => ({ id: c.id, label: googleCalendarName(calendars, c) }))].filter((c) => nameMatches(c.label, find.trim()));
 
     return (
         <section className="ap-set">
             <h2>{t('appointments.settings.google.title')}{status === 'on' && <span className="msg-pill is-info ap-google-on">{t('appointments.settings.google.on')}</span>}</h2>
-            {google.invented && <p className="ap-sub">{t('appointments.settings.google.invented')}</p>}
-            {status === 'broken' && <p className="ap-note" role="status">{t('appointments.settings.google.broken')}</p>}
-            {status === 'away' && <p className="ap-note" role="status">{t('appointments.settings.google.away')}</p>}
+            <GoogleConnectionNotes status={status} invented={google.invented} />
             {status !== 'off' && !mine && <p className="ap-note">{t('appointments.myCalendar.notYours')}</p>}
             {status === 'on' && mine && (
                 <>
@@ -132,7 +103,7 @@ function Connection({ ownId, userId }: { ownId: string; userId: string }) {
                         {t(leaving ? 'appointments.settings.google.going' : status === 'broken' && mine ? 'appointments.settings.google.again' : 'appointments.settings.google.connect')}
                     </button>
                 )}
-                {status === 'away' && <button type="button" className="ms-mytrips-ghost" disabled={busy || read.loading} onClick={() => { setChanged(null); setNote(null); read.reload(); }}>{t('appointments.settings.google.retry')}</button>}
+                {status === 'away' && <button type="button" className="ms-mytrips-ghost" disabled={busy || loading} onClick={retry}>{t('appointments.settings.google.retry')}</button>}
                 {status !== 'off' && <button type="button" className="inq-link ap-remove" disabled={busy || leaving} onClick={() => void disconnect()}>{t('appointments.settings.google.disconnect')}</button>}
             </div>
         </section>

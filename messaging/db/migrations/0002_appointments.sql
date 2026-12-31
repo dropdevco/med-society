@@ -267,8 +267,8 @@ create index if not exists alerts_appointment_idx on messaging.alerts (appointme
 
 alter table messaging.audit_log add column if not exists appointment_id uuid;
 -- Every action the audit log holds, those of 0003 included. Each run applies every file again, so
--- a list here without them would be refused as soon as one had happened. An action a later
--- migration adds goes in this list and in 0003's as well as its own.
+-- a list here without them would be refused as soon as one had happened: an action a later
+-- migration adds goes in this list as well as its own.
 alter table messaging.audit_log drop constraint if exists audit_log_action_check;
 alter table messaging.audit_log add constraint audit_log_action_check check (action in (
     'conversation.list', 'conversation.open', 'conversation.create',
@@ -799,7 +799,6 @@ end $$;
 
 -- Whoever an alert was for has now looked: their own appointments (p_provider null), or a clinic's,
 -- all of them or (p_patient) one patient's.
-drop function if exists messaging.clear_appointment_alerts(uuid);
 create or replace function messaging.clear_appointment_alerts(p_provider uuid default null, p_patient uuid default null)
 returns void language sql security definer set search_path = messaging, pg_temp
 as $$

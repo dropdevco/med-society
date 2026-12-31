@@ -5,6 +5,7 @@
  *
  * Imports nothing that needs the browser, so `scripts/appointments-selftest.ts` can run it.
  */
+import { icsText } from '../utils/calendarFile';
 import type { OpeningHours, Span } from '../utils/openingHours';
 import { waitedTooLong } from './workingHours';
 
@@ -70,7 +71,7 @@ export type ClinicAppointment = Appointment & { patient: { userId: string; name:
 export type AppointmentRequest = ClinicAppointment & {
     /** Who does what it is for, and which of them are in and have room at each of its times (none: it can't be confirmed). */
     choices: CalendarRef[]; free: Record<string, string[]>;
-    /** Which of them the clinic's Google Calendar shows as busy at each of its times: told, never a refusal. */
+    /** Which of them Google Calendar shows as busy at each of its times: told, never a refusal. */
     googleBusy: Record<string, string[]>;
 };
 /** GET /listings/:id/appointments. */
@@ -242,8 +243,6 @@ export const isLate = (a: Pick<Appointment, 'status' | 'createdAt' | 'timeZone'>
 export const MAX_TIMES = 3;
 export const toggleTime = (picked: readonly string[], time: string): string[] =>
     picked.includes(time) ? picked.filter((t) => t !== time) : picked.length < MAX_TIMES ? [...picked, time] : [...picked];
-
-const icsText = (s: string) => s.replace(/\\/g, '\\\\').replace(/\r?\n/g, '\\n').replace(/([,;])/g, '\\$1');
 
 /** A confirmed appointment as a calendar file, made on the patient's own device: the time and `title`, nothing else. */
 export function appointmentFile(a: { id: string; startsAt: string; minutes: number }, title: string, now = new Date()): string {

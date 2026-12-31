@@ -35,7 +35,7 @@
 //   MESSAGING_ALERTS_WHATSAPP_TEMPLATE  GHL's id of the approved WhatsApp template; without it phone alerts are not sent
 //   MESSAGING_SITE_URL                  where an alert's link leads (default https://medsociety.one)
 //
-// Reading busy times from clinics' Google Calendars (ADR 0026; off without a client, except the
+// Reading busy times from Google Calendars, a clinic's or a doctor's own (ADR 0026; off without a client, except the
 // demo, which then has invented calendars):
 //   MESSAGING_GOOGLE_CLIENT_ID          the Google project's web client
 //   MESSAGING_GOOGLE_CLIENT_SECRET      its secret
@@ -66,7 +66,7 @@ export interface Config {
     allowedOrigins: string[];
     /** Messaging is paused: every request answers 503 paused (MESSAGING_PAUSED=on). */
     paused: boolean;
-    /** null: no clinic can connect a Google Calendar. `client` null (demo only): invented calendars. */
+    /** null: nobody can connect a Google Calendar. `client` null (demo only): invented calendars. */
     google: { client: { clientId: string; clientSecret: string } | null; key: Buffer; returnUrl: string } | null;
     /** null: alerts are recorded and nothing is sent. */
     alerts: {

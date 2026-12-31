@@ -7,7 +7,7 @@
 // to the database. No error or log line from this file holds a token, a code, a calendar's id
 // (often someone's e-mail address) or its name.
 import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes } from 'node:crypto';
-import { DAYS, addDays, dayIn, momentIn, type Day } from './slots.js';
+import { addDays, dayIn, momentIn, type Day, weekdayOf } from './slots.js';
 
 /** The least that does it: "see the availability on calendars you have access to" and "see the list of your calendars". */
 export const GOOGLE_SCOPES = ['https://www.googleapis.com/auth/calendar.events.freebusy', 'https://www.googleapis.com/auth/calendar.calendarlist.readonly'] as const;
@@ -100,7 +100,7 @@ const MAX_CALENDARS = 1_000;
 export function googleCalendar(opts: { clientId: string; clientSecret: string; returnUrl: string; fetch?: typeof fetch }): CalendarSource {
     const doFetch = opts.fetch ?? fetch;
     /** The short-lived pass made from each connection, by a hash of it. */
-    const passes = new Map<string, { pass: string; until: number }>();
+    const passes = new Map<string, { pass: Promise<string>; until: number }>();
     const keyOf = (token: string) => createHash('sha256').update(token).digest('hex');
 
     async function ask(url: string, init: RequestInit, what: string): Promise<{ status: number; body: Record<string, unknown> }> {
@@ -117,15 +117,22 @@ export function googleCalendar(opts: { clientId: string; clientSecret: string; r
         body: new URLSearchParams({ client_id: opts.clientId, client_secret: opts.clientSecret, ...fields }),
     }, what);
 
-    async function passFor(token: string): Promise<string> {
-        const hit = passes.get(keyOf(token));
-        if (hit && hit.until > Date.now()) return hit.pass;
+    async function renew(token: string): Promise<{ pass: string; lasts: number }> {
         const { status, body } = await tokens({ grant_type: 'refresh_token', refresh_token: token }, 'renewing');
         if (body.error === 'invalid_grant') throw new CalendarError('refused', 'the connection is no longer accepted');
         if (status !== 200 || typeof body.access_token !== 'string') throw new CalendarError('down', `renewing answered ${status}`);
+        return { pass: body.access_token, lasts: Math.max(0, Number(body.expires_in ?? 0) - 120) * 1000 };
+    }
+    /** One renewal at a time for each connection, whoever is waiting for it. A failure isn't kept. */
+    function passFor(token: string): Promise<string> {
+        const key = keyOf(token);
+        const hit = passes.get(key);
+        if (hit && hit.until > Date.now()) return hit.pass;
+        const kept = { until: Infinity, pass: renew(token).then(({ pass, lasts }) => { kept.until = Date.now() + lasts; return pass; }) };
+        kept.pass.catch(() => { if (passes.get(key) === kept) passes.delete(key); });
         if (passes.size > 5_000) passes.clear();
-        passes.set(keyOf(token), { pass: body.access_token, until: Date.now() + Math.max(0, Number(body.expires_in ?? 0) - 120) * 1000 });
-        return body.access_token;
+        passes.set(key, kept);
+        return kept.pass;
     }
     async function api(token: string, path: string, what: string, json?: unknown): Promise<Record<string, unknown>> {
         for (let again = false; ; again = true) {
@@ -234,7 +241,7 @@ export function demoCalendar(returnUrl: string): CalendarSource {
             const out: Span[] = [];
             const zone = 'America/Denver';
             for (let day = dayIn(from, zone); day <= dayIn(to, zone); day = addDays(day, 1)) {
-                const span = week[DAYS[(new Date(`${day}T00:00:00Z`).getUTCDay() + 6) % 7]!];
+                const span = week[weekdayOf(day)];
                 const [a, b] = span ? [momentIn(day, span[0], zone), momentIn(day, span[1], zone)] : [null, null];
                 if (a !== null && b !== null) out.push([a, b]);
             }

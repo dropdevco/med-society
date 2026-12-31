@@ -98,8 +98,7 @@ function parts(at: number, zone: string): Record<string, string> {
 
 /** The day (YYYY-MM-DD) it is at a moment, on that zone's calendar. */
 export function dayIn(at: number, zone: string): string {
-    const p = parts(at, zone);
-    return `${p.year}-${p.month}-${p.day}`;
+    return wallTime(at, zone).day;
 }
 
 /** The moment a clock in that zone reads `time` (HH:MM) on `day`, or null if it never does (the hour skipped in spring). */
@@ -116,6 +115,16 @@ export function momentIn(day: string, time: string, zone: string): number | null
     const p = parts(at, zone);
     return `${p.year}-${p.month}-${p.day}T${p.hour}:${p.minute}` === `${day}T${time}` ? at : null;
 }
+
+/** The day and the minute of it that a clock in that zone shows at a moment. */
+export interface WallTime { day: string; minute: number }
+export function wallTime(at: number, zone: string): WallTime {
+    const p = parts(at, zone);
+    return { day: `${p.year}-${p.month}-${p.day}`, minute: Number(p.hour) * 60 + Number(p.minute) };
+}
+
+/** The day of the week a date falls on. */
+export const weekdayOf = (day: string): Day => DAYS[(new Date(`${day}T00:00:00Z`).getUTCDay() + 6) % 7]!;
 
 export function addDays(day: string, n: number): string {
     const d = new Date(`${day}T00:00:00Z`);
@@ -141,7 +150,7 @@ export interface Closure { ref: string | null; from: string; to: string }
 export interface Opening { ref: string | null; day: string; spans: [string, string][] }
 /**
  * Something that keeps a calendar busy: a confirmed appointment (its length and the time left
- * free after it) or a busy time in the clinic's Google Calendar (busy.ts). Never whose or what.
+ * free after it) or a busy time in Google Calendar, their own or the clinic's (busy.ts). Never whose or what.
  */
 export interface Taken { ref: string; at: number; minutes: number }
 
@@ -165,14 +174,12 @@ export const stepOf = (busy: number) => Math.min(60, Math.max(15, busy));
 export function spansOn(cal: { ref: string; hours: Hours }, day: string, closures: readonly Closure[], openings: readonly Opening[]): [string, string][] {
     if (closures.some((c) => (c.ref === null || c.ref === cal.ref) && c.from <= day && day <= c.to)) return [];
     const extra = openings.find((o) => o.day === day && o.ref === cal.ref) ?? openings.find((o) => o.day === day && o.ref === null);
-    return extra?.spans ?? cal.hours[DAYS[(new Date(`${day}T00:00:00Z`).getUTCDay() + 6) % 7]!] ?? [];
+    return extra?.spans ?? cal.hours[weekdayOf(day)] ?? [];
 }
 
-/** Whether an appointment of that length, starting at that moment, fits inside the hours a calendar keeps that day. */
-export function isIn(cal: { ref: string; hours: Hours }, at: number, minutes: number, zone: string, closures: readonly Closure[], openings: readonly Opening[]): boolean {
-    const p = parts(at, zone);
-    const from = Number(p.hour) * 60 + Number(p.minute);
-    return spansOn(cal, dayIn(at, zone), closures, openings).some(([open, close]) => minutesOf(open) <= from && from + minutes <= minutesOf(close));
+/** Whether an appointment of that length, starting then on its clock, fits inside the hours a calendar keeps that day. */
+export function isIn(cal: { ref: string; hours: Hours }, { day, minute: from }: WallTime, minutes: number, closures: readonly Closure[], openings: readonly Opening[]): boolean {
+    return spansOn(cal, day, closures, openings).some(([open, close]) => minutesOf(open) <= from && from + minutes <= minutesOf(close));
 }
 
 /**
@@ -191,11 +198,20 @@ export function openTimes(q: { day: string; calendars: readonly Calendar[]; clos
         const its = near.get(t.ref);
         if (its) its.push(t); else near.set(t.ref, [t]);
     }
+    // Reading a clock is slow, and a hundred calendars share the same times: each is read once.
+    const moments = new Map<number, number | null>();
+    const momentOf = (m: number): number | null => {
+        const known = moments.get(m);
+        if (known !== undefined) return known;
+        const at = momentIn(q.day, clock(m), q.zone);
+        moments.set(m, at);
+        return at;
+    };
     for (const cal of q.calendars) {
         const taken = near.get(cal.ref) ?? [];
         for (const [from, to] of spansOn(cal, q.day, q.closures, q.openings ?? [])) {
             for (let m = minutesOf(from); m + q.minutes <= minutesOf(to); m += stepOf(busy)) {
-                const at = momentIn(q.day, clock(m), q.zone);
+                const at = momentOf(m);
                 if (at !== null && at > q.after && !open.has(at) && !isFull(cal, at, busy, taken)) open.add(at);
             }
         }
@@ -225,7 +241,7 @@ export function without(ranges: readonly Range[], taken: readonly Range[]): Rang
 const FREE_MIN = 15 * 60_000;
 const BUSY_MIN = 5 * 60_000;
 /**
- * The rest of one day of someone who sees one patient at a time: the hours they keep, when the clinic's Google Calendar
+ * The rest of one day of someone who sees one patient at a time: the hours they keep, when Google Calendar
  * says they are busy, and what is free. Only inside their hours: what they do in the evening is nobody's business here.
  * What is booked isn't said twice, also when the clinic wrote it in Google too.
  */

@@ -66,8 +66,3 @@ export function demoTeam(id: string): ProviderTeam | undefined {
     if (id === LOPEZ || id === RUIZ) return { practitioners: [], clinics: [clinic(byId(JUAREZ))] };
     return { practitioners: [], clinics: [] };
 }
-
-/** Whether somebody runs a demo listing, as DEMO_PEOPLE in messaging/api has it: only those take appointments. */
-export const demoClaimed = (id: string): boolean => [JUAREZ, TIJUANA, SOTO].includes(id);
-
-export const DEMO_LISTING_IDS = PROVIDERS.map((p) => p.id);

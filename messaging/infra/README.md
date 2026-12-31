@@ -45,9 +45,9 @@ Before any real patient data, accept the AWS Business Associate Addendum in AWS 
 6. `bash messaging/infra/release.sh`: builds the API, uploads it and starts it.
 7. `bash messaging/infra/status.sh`: everything running, and the API answering 200 at `/v1/health`.
 8. `bash messaging/infra/health.sh`: creates the outside health check and the permission alerts in us-east-1, once the API answers 200. Confirm the second subscription e-mail AWS sends (the first was for us-west-2).
-9. In Vercel, set `VITE_MESSAGING_API_URL=https://<API address>` for the **Production** environment only (and `VITE_MESSAGING=on` when messaging is released). Preview deployments then have no messaging API and show messages as temporarily unavailable, so a preview never writes to the pilot's database. Development uses the local database (`npm run messaging:dev`). `vercel.json` already allows `https://messaging-api.medsociety.one` in the CSP; change both if the address differs.
+9. In Vercel, set `VITE_MESSAGING_API_URL=https://<API address>` for the **Production** environment only (and `VITE_MESSAGING=on`, set since the release on 30 Dec 2026). Preview deployments then have no messaging API and show messages as temporarily unavailable, so a preview never writes to the pilot's database. Development uses the local database (`npm run messaging:dev`). `vercel.json` already allows `https://messaging-api.medsociety.one` in the CSP; change both if the address differs.
 
-From here on, every database change is a new numbered migration (ADR 0017): `0001_messaging.sql` is no longer edited in place.
+From here on, every database change is a new numbered migration (ADR 0017): `0001_messaging.sql` and `0004_team_alerts.sql` are in production and are no longer edited in place, nor is any other file once `migrate.sh` has applied it.
 
 ## Day to day
 

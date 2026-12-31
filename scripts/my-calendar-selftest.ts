@@ -37,7 +37,7 @@ try {
 
 check('the page is there, and everything it and the clinic\'s list say exists in both languages', () => {
     assert.match(read('src/App.tsx'), /path="\/appointments\/calendar"/);
-    const used = ['src/pages/MyCalendarPage.tsx', 'src/components/appointments/GoogleCalendarBox.tsx', 'src/pages/GoogleCalendarReturnPage.tsx']
+    const used = ['src/pages/MyCalendarPage.tsx', 'src/components/appointments/GoogleCalendarBox.tsx', 'src/components/appointments/useGoogleConnection.ts', 'src/components/appointments/GoogleConnectionNotes.tsx', 'src/pages/GoogleCalendarReturnPage.tsx']
         .flatMap((f) => [...read(f).matchAll(/'((?:appointments|messaging)\.[A-Za-z0-9.]+)'/g)].map((m) => m[1]!));
     assert.ok(used.length > 40);
     for (const [name, words] of [['en', en], ['es', es]] as const) for (const key of used) {

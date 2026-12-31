@@ -6,6 +6,7 @@
 // simply not found (404), never "forbidden", so nothing leaks about it. One they may see
 // but not write in (a doctor taken off the patient) answers 403 to a send.
 import type { RequestContext } from './context.js';
+import { TIME_AHEAD } from './appointments.js';
 import { audit, auditList } from './audit.js';
 import { requireConsent } from './consent.js';
 import { isRefusal, type Tx } from './db.js';
@@ -441,7 +442,7 @@ export async function listThreads(
         `select distinct v.provider_id || ':' || v.patient_user_id as pair
            from messaging.appointments v
           where v.status = 'requested' and v.provider_id = any ($1::uuid[]) and v.patient_user_id = any ($2::uuid[]) and v.patient_user_id <> messaging.app_user()
-            and exists (select 1 from unnest(v.times) x where x > now())`,
+            and ${TIME_AHEAD}`,
         [[...new Set(page.map((r) => r.provider_id))], [...new Set(page.map((r) => r.patient_user_id))]],
     )).rows.map((r) => r.pair) : []);
     return {

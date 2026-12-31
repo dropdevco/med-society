@@ -140,20 +140,19 @@ check('settings form: a clinic that never set its appointments up opens with its
     assert.deepEqual([bodyOf(draftOf(fresh)).accepting, bodyOf(draftOf({ ...fresh, version: 1 })).accepting], [true, false], 'one that closed itself stays closed');
     assert.equal(bodyOf({ ...draftOf(fresh), accepting: false }).accepting, false);
 });
-check('no way to book where nobody would answer: the button asks who runs the listing, then whether it set appointments up, and no answer is a no', () => {
+check('no way to book where nobody would answer: the button shows only where the API says so (claimed, in Mexico, set up), and no answer is a no', () => {
     const cta = read('src/components/appointments/BookingCta.tsx');
     assert.match(cta, /useBookableListings\([^\n]+\?\? \[\]/);
     assert.match(cta, /at\.length === 0 && !open\.includes\(listingId\)\) return null/);
-    const hook = read('src/hooks/useListingHasTeam.ts');
-    assert.match(hook, /claimed = await claimedOf\([^\n]+\n\s+return claimed\.length > 0 \? openForBooking\(claimed\) : \[\]/);
-    assert.match(hook, /ask\(\)\.catch\(\(\) => \[\]\)/);
+    const hook = read('src/hooks/useBookableListings.ts');
+    assert.match(hook, /openForBooking\(key\.split\(','\)\)\.catch\(\(\) => \[\]\)/);
     const links = ['src/components', 'src/pages'].flatMap((dir) => (readdirSync(new URL(`../${dir}`, import.meta.url), { recursive: true }) as string[]).map((f) => `${dir}/${f}`))
         .filter((f) => f.endsWith('.tsx') && /to=.*\/appointments\/book\//.test(read(f)));
     assert.deepEqual(links.sort(), ['src/components/appointments/BookingCta.tsx', 'src/pages/MyAppointmentsPage.tsx'], 'the other is for someone who already has one there');
 });
 check('every wording key the pages use exists in both languages', () => {
-    const files = ['pages/BookAppointmentPage', 'pages/MyAppointmentsPage', 'pages/ClinicAppointmentsPage', 'pages/AppointmentSettingsPage', 'components/appointments/words', 'components/appointments/AppointmentPage', 'components/appointments/BookingCta', 'components/appointments/AppointmentCard', 'components/appointments/ClinicAppointmentCard', 'components/appointments/RequestAnswer', 'components/appointments/ClinicCalendar', 'components/messages/Conversation', 'components/messages/ThreadList', 'components/appointments/ClinicAppointmentTabs', 'components/layout/Navbar'];
-    const keys = files.flatMap((f) => [read(`src/${f}.ts${f.endsWith('words') ? '' : 'x'}`)]).flatMap((s) => [...s.matchAll(/'(appointments\.[A-Za-z.]+)'/g)].map((m) => m[1]!));
+    const files = ['pages/BookAppointmentPage', 'pages/MyAppointmentsPage', 'pages/ClinicAppointmentsPage', 'pages/AppointmentSettingsPage', 'components/appointments/settings/TypesSection', 'components/appointments/settings/CalendarsSection', 'components/appointments/settings/DaysSections', 'components/appointments/useCancelBooked.ts', 'components/appointments/words.ts', 'components/appointments/AppointmentPage', 'components/appointments/BookingCta', 'components/appointments/AppointmentCard', 'components/appointments/ClinicAppointmentCard', 'components/appointments/RequestAnswer', 'components/appointments/ClinicCalendar', 'components/messages/Conversation', 'components/messages/ThreadList', 'components/appointments/ClinicAppointmentTabs', 'components/layout/Navbar'];
+    const keys = files.flatMap((f) => [read(`src/${f}${f.endsWith('.ts') ? '' : '.tsx'}`)]).flatMap((s) => [...s.matchAll(/'(appointments\.[A-Za-z.]+)'/g)].map((m) => m[1]!));
     assert.ok(keys.length > 90, String(keys.length));
     for (const words of [en, es]) for (const key of keys) {
         const at = (k: string) => k.split('.').reduce<unknown>((o, p) => (o as Record<string, unknown> | undefined)?.[p], words);
@@ -182,7 +181,7 @@ check('in a conversation: the patient reads their own at that clinic; the clinic
     assert.match(cards, /appointments\?patient=\$\{thread!\.patient\.userId\}/);
     assert.match(cards, /own\.filter\(\(a\) => a\.listingId === thread\.listingId/);
     assert.ok(!/RequestAnswer|cancel|messagingApi/.test(read('src/components/appointments/AppointmentCard.tsx').split('*/')[1]!), 'nothing to press but the link');
-    for (const f of ['src/pages/ClinicAppointmentsPage.tsx', 'src/components/appointments/ClinicAppointmentCard.tsx']) assert.match(read(f), /<RequestAnswer [\s\S]*cancelBooked\(|cancelBooked\([\s\S]*<RequestAnswer /, f);
+    for (const f of ['src/pages/ClinicAppointmentsPage.tsx', 'src/components/appointments/ClinicAppointmentCard.tsx']) assert.match(read(f), /<RequestAnswer [\s\S]*useCancelBooked\(|useCancelBooked\([\s\S]*<RequestAnswer /, f);
     const at = Date.parse('2027-01-04T18:00:00Z');
     const off = { status: 'cancelled' as const, times: ['2027-01-20T17:00:00Z'], startsAt: '2027-01-20T17:00:00Z', minutes: 30 };
     assert.deepEqual([clinicStatus({ ...off, cancelledBy: 'patient' }, at), clinicStatus({ ...off, cancelledBy: 'clinic' }, at), clinicStatus({ ...off, status: 'confirmed', cancelledBy: null }, at)], ['cancelledPatient', 'cancelled', 'upcoming']);

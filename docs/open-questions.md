@@ -66,7 +66,7 @@ Is a link out to southwest.com and vivaaerobus.com (or an affiliate link) OK for
 
 ## Patient–clinic messaging
 
-Built and not released; see [ADR 0017](adr/0017-messaging-own-database.md), [0018](adr/0018-messaging-threads-and-visibility.md) and [0020](adr/0020-messaging-one-conversation.md) (one conversation per patient and clinic, from 10 Dec).
+Live for the public since 30 Dec 2026; see [ADR 0017](adr/0017-messaging-own-database.md), [0018](adr/0018-messaging-threads-and-visibility.md) and [0020](adr/0020-messaging-one-conversation.md) (one conversation per patient and clinic, from 10 Dec).
 
 ### M1 · First contact with a doctor who hasn't signed up
 A patient's message to an unclaimed listing waits there. WhatsApp needs the doctor's opt-in before we may write first, so the first contact is by e-mail for now. Do we set up a MedSociety WhatsApp Business account, and through GHL or on its own?
@@ -304,7 +304,7 @@ Also open: whether a clinic with a connected calendar can skip the confirm step 
 Open since 30 Dec: a doctor's Google Calendar now counts at every clinic they are at, but an appointment booked here at one clinic doesn't close that time at another, and nothing of ours is written to Google. Should it, without telling the second clinic where they are?
 *Why it matters:* with two calendars, a doctor can be given to two patients at once. *Since 25 Dec.*
 
-### M33 · The privacy notice speaks only of messages
+### M33 · The privacy notice for messages and appointments
 A patient who asks for an appointment agrees to the privacy notice for messages first, because what they book is health information too. The notice and the agreement talk about "what I write" and "messages", not appointments. Should they name appointments before this is released? A change of wording needs a new date, and everyone who agreed to the old one is asked again.
 **30 Dec, draft for the lawyer:** one notice and one agreement for messages and appointments, written in both languages with the questions for the lawyer (Isaac has it). It is in the appointments branch under the date 2026-12-30, so merging that branch publishes it ([release steps](../messaging/infra/README.md#releasing-appointments-once)). **30 Dec, decision (Isaac):** the release doesn't wait for the lawyer. Everyone who agreed to the earlier notice is shown what changed and asked to agree again, and the lawyer's edits go out the same way, as [an update](../messaging/README.md#updating-the-terms). Still open: the lawyer's review, and whether appointment details go to a separate medical record system during the pilot, which would need an update first.
 *Why it matters:* the agreement should cover what we keep. For whoever answers M13. *Since 26 Dec.*

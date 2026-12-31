@@ -78,7 +78,6 @@
 /* Appointments, one card each; a clinic's booked ones, one line each. */
 .ap-shelf + .ap-shelf { margin-top: 0.9rem; }
 .ap-count { margin-left: 0.5rem; padding: 0.1rem 0.55rem; border-radius: var(--radius-pill); background: var(--accent); color: var(--navy); font-size: 0.8rem; }
-.ap-cards { display: flex; flex-direction: column; gap: 0.8rem; }
 .ap-card { display: flex; flex-direction: column; gap: 0.7rem; padding: 1rem 1.1rem; border: 1px solid var(--border-strong); border-radius: var(--radius); background: var(--navy-800); }
 .ap-card-top .msg-pill { margin-right: auto; }
 .ap-card.is-past { border-color: var(--border); background: none; }
@@ -96,7 +95,6 @@
 .ap-rows li + li { border-top: 1px solid var(--border); }
 .ap-rows time { flex: none; width: 5.2rem; font-weight: 750; font-size: 0.92rem; }
 .ap-row-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 0.1rem; overflow-wrap: anywhere; }
-.ap-row-acts { display: flex; gap: 0.9rem; }
 .ap-rows .inq-link { align-self: center; min-height: 40px; display: inline-flex; align-items: center; }
 .ap-over summary { cursor: pointer; font-weight: 700; min-height: 44px; display: flex; align-items: center; color: var(--gray-400); }
 .ap-decline { display: flex; flex-direction: column; gap: 0.7rem; padding-top: 0.8rem; border-top: 1px solid var(--border); font-size: 0.93rem; }
@@ -184,10 +182,6 @@
 .is-clinic .ap-line-lead, .is-clinic .ap-asking time { width: 5rem; font-size: 0.86rem; white-space: nowrap; }
 .is-clinic .ap-fold > .ap-line { gap: 0.6rem; }
 
-/* On a clinic's or doctor's page, above the message box. */
-.ap-cta { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.7rem 1rem; margin-bottom: 0.9rem; padding: 0.95rem 1.1rem; border: 1px solid var(--border); border-radius: calc(var(--radius) + 4px); background: var(--navy-800); }
-.ap-cta p { margin: 0; font-size: 0.9rem; color: var(--gray-400); flex: 1 1 14rem; line-height: 1.45; }
-.ap-cta strong { display: block; color: var(--white); font-size: 1rem; }
 
 @media (max-width: 640px) {
     .ap-when, .ap-when.is-clinic { grid-template-columns: minmax(0, 1fr); }
@@ -200,7 +194,6 @@
     .ap-row-main { flex-basis: 60%; }
     .ap-send .ms-mytrips-primary { width: 100%; }
 }
-.ap-cta .ms-mytrips-primary { display: inline-flex; align-items: center; text-decoration: none; }
 .ap-card.is-next { gap: 0.8rem; padding: 1.25rem 1.3rem; }
 .ap-card.is-next h3 { font-size: 1.3rem; line-height: 1.3; }
 

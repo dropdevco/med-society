@@ -33,8 +33,8 @@ const FAILED_MS = 20_000;
 const answers = new WeakMap<CalendarSource, Map<string, Answer>>();
 
 interface Link { personal: boolean; owner: string; token: string; connected_at: Date; broken: boolean; ref: string; google_id: string }
-/** A clinic, its clock, and the doctors who work there now: only their own calendars are looked up there. */
-export interface BusyPlace { id: string; zone: TimeZone; doctors: readonly { doctorId: string }[] }
+/** A clinic, its clock, and the doctors whose own calendars may be looked up there (`there`: appointment-routes.ts). */
+export interface BusyPlace { id: string; zone: TimeZone; there: readonly string[] }
 /** `refs` or `typeId`: whom it matters for (whoever does that type); nobody named: everyone. `deciding`: a request is about to be made, so an answer from a moment ago won't do. */
 export interface BusyFor { refs?: readonly string[] | null; typeId?: string; deciding?: boolean }
 
@@ -47,7 +47,7 @@ export async function busyIn(app: { db: Db; calendars?: Calendars | null }, ctx:
     if (!app.calendars || !moments.length) return NO_CALENDAR;
     const calendars = app.calendars;
     const { links, only } = await withContext(app.db, ctx, async (tx) => ({
-        links: (await tx.query<Link>('select personal, owner, token, connected_at, broken, ref, google_id from messaging.calendar_lookup($1, $2::uuid[])', [clinic.id, clinic.doctors.map((d) => d.doctorId)])).rows,
+        links: (await tx.query<Link>('select personal, owner, token, connected_at, broken, ref, google_id from messaging.calendar_lookup($1, $2::uuid[])', [clinic.id, clinic.there])).rows,
         only: asked.refs ?? (asked.typeId ? (await tx.query<{ calendars: string[] }>('select calendars::text[] as calendars from messaging.booking_types where id = $1 and provider_id = $2', [asked.typeId, clinic.id])).rows[0]?.calendars ?? [] : null),
     }));
     const wanted = (l: Link) => !only || only.includes(l.ref);
