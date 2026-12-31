@@ -35,7 +35,7 @@ function Mine({ me }: { me: Me }) {
     const clinics = (ownId ? clinicsWith(me, ownId) : []).map(words.clinicName).sort(compareNames);
     return (
         <>
-            {listings[0] && <ClinicAppointmentTabs me={me} listingId={listings[0]} listings={listings} canSet={me.listings.length > 0} nameOf={words.clinicName} />}
+            {listings[0] && <ClinicAppointmentTabs me={me} listingId={listings[0]} listings={listings} nameOf={words.clinicName} />}
             <header className="ap-head">
                 <h1>{t('appointments.myCalendar.title')}</h1>
                 <p className="ap-sub">{t(ownId ? 'appointments.myCalendar.why' : 'appointments.myCalendar.doctorsOnly')}</p>

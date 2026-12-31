@@ -46,6 +46,7 @@ const MessagingPrivacyPage = lazy(() => import('./pages/MessagingPrivacyPage').t
 const BookAppointmentPage = lazy(() => import('./pages/BookAppointmentPage').then((m) => ({ default: m.BookAppointmentPage })));
 const MyAppointmentsPage = lazy(() => import('./pages/MyAppointmentsPage').then((m) => ({ default: m.MyAppointmentsPage })));
 const ClinicAppointmentsPage = lazy(() => import('./pages/ClinicAppointmentsPage').then((m) => ({ default: m.ClinicAppointmentsPage })));
+const MyHoursPage = lazy(() => import('./pages/MyHoursPage').then((m) => ({ default: m.MyHoursPage })));
 const MyCalendarPage = lazy(() => import('./pages/MyCalendarPage').then((m) => ({ default: m.MyCalendarPage })));
 const GoogleCalendarReturnPage = lazy(() => import('./pages/GoogleCalendarReturnPage').then((m) => ({ default: m.GoogleCalendarReturnPage })));
 const AppointmentSettingsPage = lazy(() => import('./pages/AppointmentSettingsPage').then((m) => ({ default: m.AppointmentSettingsPage })));
@@ -126,6 +127,7 @@ function AppRoutes() {
         {MESSAGING_ON && <Route path="/appointments/book/:listingId" element={<Suspense fallback={null}><MessagingGate><BookAppointmentPage /></MessagingGate></Suspense>} />}
         {MESSAGING_ON && <Route path="/appointments/clinic" element={<Suspense fallback={null}><MessagingGate><ClinicAppointmentsPage /></MessagingGate></Suspense>} />}
         {MESSAGING_ON && <Route path="/appointments/clinic/settings" element={<Suspense fallback={null}><MessagingGate><AppointmentSettingsPage /></MessagingGate></Suspense>} />}
+        {MESSAGING_ON && <Route path="/appointments/hours" element={<Suspense fallback={null}><MessagingGate><MyHoursPage /></MessagingGate></Suspense>} />}
         {MESSAGING_ON && <Route path="/appointments/calendar" element={<Suspense fallback={null}><MessagingGate><MyCalendarPage /></MessagingGate></Suspense>} />}
         {MESSAGING_ON && <Route path="/appointments/google" element={<Suspense fallback={null}><MessagingGate><GoogleCalendarReturnPage /></MessagingGate></Suspense>} />}
         {TRIPS_ON && <Route path="/trips" element={<Suspense fallback={null}><TripsPage /></Suspense>} />}

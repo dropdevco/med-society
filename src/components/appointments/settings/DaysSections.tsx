@@ -9,6 +9,9 @@ import { MonthPicker } from '../MonthPicker';
 import type { AppointmentWords } from '../words';
 import type { PartProps } from './parts';
 
+/** `own`: a doctor's My hours, where every day added is theirs and the whole clinic's are only to read. */
+type DaysProps = Omit<PartProps, 'problems'> & { zone: string; own?: string };
+
 /** Who a day is for, in the lists of extra days and days off. */
 function useWho(d: BookingDraft, words: AppointmentWords) {
     const { t } = useTranslation();
@@ -22,12 +25,12 @@ function useWho(d: BookingDraft, words: AppointmentWords) {
 }
 
 /** Days outside the usual week: tap one or more, say from when to when, and they are offered. */
-export function ExtraDaysSection({ d, zone, words, change }: Omit<PartProps, 'problems'> & { zone: string }) {
+export function ExtraDaysSection({ d, zone, words, change, own }: DaysProps) {
     const { t, i18n } = useTranslation();
     const lang = i18n.language;
     const [today] = useState(() => dayIn(Date.now(), zone));
     const [adding, setAdding] = useState(false);
-    const [who, setWho] = useState('');
+    const [who, setWho] = useState(own ?? '');
     const [days, setDays] = useState<string[]>([]);
     const [span, setSpan] = useState<Span>(['09:00', '14:00']);
     const [month, setMonth] = useState(() => monthStart(today));
@@ -40,26 +43,26 @@ export function ExtraDaysSection({ d, zone, words, change }: Omit<PartProps, 'pr
 
     return (
         <section className="ap-set">
-            <h2>{t('appointments.settings.extra')}</h2>
-            <p className="ap-sub">{t('appointments.settings.extraHint')}</p>
+            <h2>{t(own ? 'appointments.hours.extra' : 'appointments.settings.extra')}</h2>
+            <p className="ap-sub">{t(own ? 'appointments.hours.extraHint' : 'appointments.settings.extraHint')}</p>
             <ul className="ap-rows">
                 {d.openings.map((o) => (
                     <li key={`${o.ref}:${o.day}`}>
                         <span className="ap-row-main">
                             <strong>{dayLabel(o.day, lang)}</strong>
-                            <small>{spansText(o.spans, lang)} · {people.name(o.ref)}</small>
+                            <small>{spansText(o.spans, lang)}{o.ref !== own && <> · {people.name(o.ref)}</>}</small>
                             {isOff(d.closures, o.ref, o.day) && <small className="acct-msg--error">{t('appointments.settings.extraOff')}</small>}
                         </span>
-                        <button type="button" className="inq-link" aria-label={t('appointments.settings.removeExtra', { when: dayLabel(o.day, lang), who: people.name(o.ref) })} onClick={() => change({ openings: d.openings.filter((x) => x !== o) })}>{t('appointments.remove')}</button>
+                        {(!own || o.ref === own) && <button type="button" className="inq-link" aria-label={t('appointments.settings.removeExtra', { when: dayLabel(o.day, lang), who: people.name(o.ref) })} onClick={() => change({ openings: d.openings.filter((x) => x !== o) })}>{t('appointments.remove')}</button>}
                     </li>
                 ))}
             </ul>
             {adding ? (
                 <div className="ap-edit">
-                    <label className="ap-field">
+                    {!own && <label className="ap-field">
                         <span>{t('appointments.settings.extraWho')}</span>
                         <Select value={who} onChange={setWho} search={words.search}>{people.options}</Select>
-                    </label>
+                    </label>}
                     <MonthPicker month={month} onMonth={setMonth} min={today} max={addMonths(today, 24)} isOpen={(day) => !isOff(d.closures, who || null, day)}
                         picked={(day) => on.includes(day)} onPick={(day) => setDays((s) => (s.includes(day) ? s.filter((x) => x !== day) : [...s, day].sort()))} />
                     <p className="ap-sub" aria-live="polite">{on.length > 0 ? on.map((day) => dayLabel(day, lang)).join(' · ') : t('appointments.settings.extraPick')}</p>
@@ -86,12 +89,12 @@ export function ExtraDaysSection({ d, zone, words, change }: Omit<PartProps, 'pr
 }
 
 /** Holidays and absences: tap the first day and the last, for everyone or for one of them. */
-export function DaysOffSection({ d, zone, words, change }: Omit<PartProps, 'problems'> & { zone: string }) {
+export function DaysOffSection({ d, zone, words, change, own }: DaysProps) {
     const { t, i18n } = useTranslation();
     const lang = i18n.language;
     const [today] = useState(() => dayIn(Date.now(), zone));
     const [adding, setAdding] = useState(false);
-    const [who, setWho] = useState('');
+    const [who, setWho] = useState(own ?? '');
     const [range, setRange] = useState<{ from: string; to: string } | null>(null);
     const [month, setMonth] = useState(() => monthStart(today));
     const people = useWho(d, words);
@@ -101,22 +104,22 @@ export function DaysOffSection({ d, zone, words, change }: Omit<PartProps, 'prob
 
     return (
         <section className="ap-set">
-            <h2>{t('appointments.settings.off')}</h2>
-            <p className="ap-sub">{t('appointments.settings.offHint')}</p>
+            <h2>{t(own ? 'appointments.hours.off' : 'appointments.settings.off')}</h2>
+            <p className="ap-sub">{t(own ? 'appointments.hours.offHint' : 'appointments.settings.offHint')}</p>
             <ul className="ap-rows">
                 {d.closures.map((c, i) => (
                     <li key={`${c.ref}:${c.from}:${c.to}:${i}`}>
-                        <span className="ap-row-main"><strong>{span(c)}</strong><small>{people.name(c.ref)}</small></span>
-                        <button type="button" className="inq-link" aria-label={t('appointments.settings.removeOff', { when: span(c), who: people.name(c.ref) })} onClick={() => change({ closures: d.closures.filter((_, j) => j !== i) })}>{t('appointments.remove')}</button>
+                        <span className="ap-row-main"><strong>{span(c)}</strong>{c.ref !== own && <small>{people.name(c.ref)}</small>}</span>
+                        {(!own || c.ref === own) && <button type="button" className="inq-link" aria-label={t('appointments.settings.removeOff', { when: span(c), who: people.name(c.ref) })} onClick={() => change({ closures: d.closures.filter((_, j) => j !== i) })}>{t('appointments.remove')}</button>}
                     </li>
                 ))}
             </ul>
             {adding ? (
                 <div className="ap-edit">
-                    <label className="ap-field">
+                    {!own && <label className="ap-field">
                         <span>{t('appointments.settings.offWho')}</span>
                         <Select value={who} onChange={setWho} search={words.search}>{people.options}</Select>
-                    </label>
+                    </label>}
                     <MonthPicker month={month} onMonth={setMonth} min={today} max={addMonths(today, 24)} isOpen={() => true}
                         picked={(day) => range !== null && day >= range.from && day <= range.to} onPick={pick} />
                     <p className="ap-sub" aria-live="polite">{range ? span(range) : t('appointments.settings.offPick')}</p>

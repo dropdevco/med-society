@@ -290,7 +290,7 @@ Patients can now have confirmed appointments ([ADR 0025](adr/0025-appointments.m
 **Answer:** 
 
 ### M32 · One calendar for each doctor
-Clinics set each doctor's hours and days off for appointments here ([ADR 0025](adr/0025-appointments.md), proposed), and the medical record being built had a doctor's calendar too. Which one holds the doctor's time?
+Each doctor's hours and days off for appointments are kept here, set by the clinic or by the doctor in My hours (Isaac, 31 Dec; [ADR 0025](adr/0025-appointments.md), proposed), and the medical record being built had a doctor's calendar too. Which one holds the doctor's time?
 
 **Answer (29 Dec 2026, the team):** this one. Appointments and scheduling live in MedSociety, on AWS, and Isaac builds them; the medical record has no calendar of its own and is only told the day of a consultation or a surgery.
 

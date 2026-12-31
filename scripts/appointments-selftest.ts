@@ -6,14 +6,14 @@ import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import {
     appointmentNews, clinicStatus, mineStatus, type Appointment,
-    CLOCK_NAME, TYPE_KINDS, appointmentFile, dayIn, dayLabel, errorKey, isGoogleAddress, groupByDay, isLate, personCalendar, planLines, shelfOf, toggleTime, whenLabel, type BookingSettings, type ClinicAppointment,
+    CLOCK_NAME, TYPE_KINDS, appointmentFile, dayIn, dayLabel, errorKey, isGoogleAddress, groupByDay, isLate, personCalendar, planLines, shelfOf, toggleTime, whenLabel, type BookingSettings, type ClinicAppointment, type DoctorHours,
 } from '../src/lib/appointments';
 import { compareNames, nameMatches } from '../src/utils/nameSearch';
-import { bodyOf, draftOf, isOff, lengthChoices, problemsOf, withExtraDays, withoutCalendar } from '../src/lib/bookingDraft';
+import { bodyOf, draftOf, hoursBodyOf, hoursDraftFrom, isOff, lengthChoices, problemsOf, weekFor, withExtraDays, withoutCalendar } from '../src/lib/bookingDraft';
 import { REGION_TIME_ZONE } from '../src/lib/workingHours';
 import { addMonths, monthCells } from '../src/utils/monthGrid';
-import { hoursOf } from '../src/utils/openingHours';
-import { listingHours } from '../messaging/api/src/slots';
+import { halfOf, hoursDraftOf, hoursOf, isWithin, within, type OpeningHours } from '../src/utils/openingHours';
+import { listingHours, typeWeek } from '../messaging/api/src/slots';
 import en from '../src/i18n/locales/en.json';
 import es from '../src/i18n/locales/es.json';
 
@@ -93,6 +93,62 @@ check('settings form: someone who is in only on extra days, and adding those day
     assert.deepEqual(more.map((o) => [o.day, o.spans[0]![0]]), [['2027-01-03', '10:00'], ['2027-01-09', '10:00']], 'the new hours take the place of the old');
     assert.equal(withExtraDays(more, null, ['2027-01-09'], ['08:00', '09:00']).length, 3, 'everyone\'s day is another one');
     assert.deepEqual([isOff(S.closures, 'xray', '2027-01-02'), isOff(S.closures, null, '2027-01-02'), isOff([{ ref: null, from: '2027-01-02', to: '2027-01-02' }], 'ruiz', '2027-01-02')], [true, false, true]);
+});
+check('My hours: a doctor\'s form holds their week and everyone\'s days, and sends back only what is theirs', () => {
+    const everyone = { ref: null, from: '2027-02-01', to: '2027-02-01' };
+    const h: DoctorHours = {
+        clinicId: 'clinic', ref: 'lopez', stamp: 's1', timeZone: JUAREZ, ready: true, bookable: true, hours: { mon: [['10:00', '13:00']] }, clinicHours: { mon: [['09:00', '18:00']] },
+        types: [{ id: 't1', kind: 'checkup', name: null, minutes: 30, needsAppointment: true, hours: { mon: [['10:00', '12:00']] } }, { id: 't2', kind: 'xray', name: null, minutes: 20, needsAppointment: true, hours: null }],
+        closures: [everyone, { ref: 'lopez', from: '2027-01-04', to: '2027-01-08' }], openings: [{ ref: null, day: '2027-01-10', spans: [['09:00', '12:00']] }], changes: [], bookedOutside: 0,
+    };
+    const d = hoursDraftFrom(h);
+    assert.deepEqual([d.calendars.map((c) => [c.ref, c.week]), d.closures, d.openings], [[['clinic', 'own'], ['lopez', 'own']], h.closures, h.openings]);
+    const body = hoursBodyOf(d, h);
+    assert.deepEqual([body.stamp, body.hours?.mon, body.closures, body.openings], ['s1', [['10:00', '13:00']], [h.closures[1]], []], 'never the days of the whole clinic');
+    assert.deepEqual([Object.keys(body.typeHours), body.typeHours.t1!.mon], [['t1'], [['10:00', '12:00']]], 'and the hours of one kind of appointment');
+    const sent = (hours: DoctorHours['hours']) => hoursBodyOf(hoursDraftFrom({ ...h, hours }), h).hours;
+    assert.deepEqual([sent(null), sent({})], [null, {}], 'the same as the clinic\'s, and only on extra days, stay told apart');
+    const wrong = { ...d, calendars: d.calendars.map((c) => (c.ref === 'lopez' ? { ...c, hours: hoursDraftFrom({ ...h, hours: { mon: [['13:00', '10:00']] } }).calendars[1]!.hours } : c)) };
+    assert.deepEqual(problemsOf(wrong).map((p) => p.key), ['hours'], 'hours that end before they begin are pointed at');
+});
+check('hours for each kind: sent for whoever does it, put right first, and never lost by changing something else', () => {
+    const own = { mon: [['09:00', '12:00']] as [string, string][] };
+    const d = draftOf({ ...S, calendars: S.calendars.map((c) => (c.ref === 'lopez' ? { ...c, typeHours: { t1: own } } : c)) });
+    const of = (x: typeof d, ref = 'lopez') => bodyOf(x).calendars.find((c) => c.ref === ref);
+    assert.deepEqual([of(d)!.typeHours.t1!.mon, of(d, 'xray')!.typeHours], [own.mon, {}]);
+    const change = (x: typeof d, next: object) => ({ ...x, calendars: x.calendars.map((c) => (c.ref === 'lopez' ? { ...c, ...next } : c)) });
+    // Back to any time, and to certain hours again: the times are still there.
+    const any = change(d, { byType: { t1: { ...d.calendars[1]!.byType.t1!, on: false } } });
+    assert.deepEqual([of(any)!.typeHours, any.calendars[1]!.byType.t1!.hours.mon.spans], [{}, own.mon]);
+    const none = change(d, { byType: { t1: { on: true, hours: hoursDraftOf(null) } } });
+    assert.deepEqual(problemsOf(none), [{ at: 'lopez', key: 'hours', type: 't1' }], 'none ticked is asked about');
+    assert.deepEqual(problemsOf(change(none, { week: 'none' })), [], 'not where it isn\'t shown');
+    const off = { ...d, types: d.types.map((x) => (x.id === 't1' ? { ...x, calendars: ['ruiz'] } : x)) };
+    assert.deepEqual(of(off)!.typeHours.t1!.mon, own.mon, 'kept while somebody else does it');
+    assert.deepEqual(of({ ...d, types: d.types.slice(1) })?.typeHours ?? {}, {}, 'gone with what is no longer offered');
+});
+check('when somebody is offered for one thing: their hours for it inside their week, wherever that week is set', () => {
+    const [listing, own] = [{ mon: [['09:00', '18:00']] }, { mon: [['08:00', '12:00']], tue: [['09:00', '10:00']] }] as OpeningHours[];
+    const d = draftOf({ ...S, calendars: S.calendars.map((c) => (c.ref === 'lopez' ? { ...c, typeHours: { t1: own! } } : c)) });
+    const at = (x: typeof d, ref = 'lopez', type = 't1') => { const w = weekFor(x, x.calendars.find((c) => c.ref === ref)!, type, listing!); return w && Object.fromEntries(Object.entries(w).filter(([, spans]) => spans.length)); };
+    const change = (ref: string, next: object, x = d) => ({ ...x, calendars: x.calendars.map((c) => (c.ref === ref ? { ...c, ...next } : c)) });
+    assert.deepEqual([at(d), at(d, 'lopez', 't2'), at(d, 'xray', 't2')], [{ mon: [['09:00', '12:00']] }, listing, { mon: [['08:00', '12:00']] }]);
+    const clinic = change('clinic', { week: 'own', hours: hoursDraftOf({ mon: [['11:00', '20:00']] }) });
+    assert.deepEqual([at(clinic), at(clinic, 'ruiz')], [{ mon: [['11:00', '12:00']] }, { mon: [['11:00', '20:00']] }], 'the clinic\'s own hours before its page\'s');
+    // A clinic open only on extra days: so is whoever follows it, and their hours for one thing are neither offered nor asked about.
+    const closed = change('clinic', { week: 'none' }, change('lopez', { byType: { t1: { on: true, hours: hoursDraftOf(null) } } }));
+    assert.deepEqual([at(closed), problemsOf(closed), bodyOf(closed).calendars.find((c) => c.ref === 'lopez')!.typeHours], [{}, [], {}]);
+    assert.equal(weekFor(d, d.calendars.find((c) => c.ref === 'ruiz')!, 't1', null), null, 'nobody has said');
+});
+check('hours for each kind: the page cuts them to the usual week as the API does, and fills in half a day', () => {
+    const [week, own] = [{ mon: [['09:00', '14:00'], ['16:00', '19:00']], tue: [['09:00', '18:00']], sat: [['09:00', '13:00']], sun: [['16:00', '20:00']] }, { mon: [['08:00', '10:00'], ['13:00', '17:00']], wed: [['09:00', '10:00']] }] as OpeningHours[];
+    for (const [w, o] of [[week, own], [own, week], [null, own], [week, week], [{}, own]] as [OpeningHours | null, OpeningHours][]) assert.deepEqual(within(w, o), typeWeek(w, o as Record<string, [string, string][]>));
+    assert.deepEqual(within(week!, own!).mon, [['09:00', '10:00'], ['13:00', '14:00'], ['16:00', '17:00']]);
+    assert.deepEqual([isWithin(week!, own!), isWithin(week!, week!), isWithin(null, own!), isWithin(week!, { tue: [['09:00', '12:00'], ['12:00', '18:00']] })], [false, true, true, true]);
+    const half = (h: 'morning' | 'afternoon') => { const x = halfOf(week!, h)!; return [x.mon, x.tue, x.sat, x.sun]; };
+    assert.deepEqual(half('morning'), [[['09:00', '14:00']], [['09:00', '13:00']], [['09:00', '13:00']], []]);
+    assert.deepEqual(half('afternoon'), [[['16:00', '19:00']], [['13:00', '18:00']], [], [['16:00', '20:00']]]);
+    assert.deepEqual([halfOf({ mon: [['09:00', '14:00']] }, 'afternoon'), halfOf(null, 'morning')], [null, null], 'nothing to fill in with');
 });
 check('a request is late after 8 of the clinic\'s working hours, only while it waits', () => {
     // Friday 18 December 2026, 3 pm in Juárez.

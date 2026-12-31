@@ -9,6 +9,7 @@ import { NO_CALENDAR, busyAt, busyIn, chooseOwn, disconnect, finishConnecting, m
 import { requireBookingConsent } from './consent.js';
 import { isUuid, type RequestContext } from './context.js';
 import { withContext, type Tx } from './db.js';
+import { readDoctorHours, saveDoctorHours } from './doctor-hours.js';
 import { HttpError, forbidden, invalid } from './errors.js';
 import { intParam, nameField, optionalUuidField, readJson, textField, uuidField, uuidParam } from './http.js';
 import { mustTakeMessages, pathId, searchParam, send, signedIn, type App, type Request, type Route } from './routing.js';
@@ -22,13 +23,18 @@ async function hoursAndDoctors(app: App, id: string) {
     // A listing that was taken down keeps its team and its appointments, but no longer learns when its doctors are busy.
     return { place, doctors, there: listing === 'ok' ? doctors.map((d) => d.doctorId) : [] };
 }
-/** The listing in the path, for appointments: it exists and could take them. Only in Mexico, for now. */
-async function bookable(app: App, r: Request) {
-    const id = pathId(r);
+/** A listing (the one in the path), for appointments: it exists and could take them. Only in Mexico, for now. */
+async function bookable(app: App, r: Request, id = pathId(r)) {
     await mustTakeMessages(app, id);
     const found = await hoursAndDoctors(app, id);
     if (!found.place.mexican) throw new HttpError(400, 'not_messageable');
     return { id, ...found };
+}
+/** Which clinic, for what is one doctor's there. */
+function clinicParam(r: Request): string {
+    const id = uuidParam(r.url, 'clinic');
+    if (!id) throw invalid('clinic');
+    return id;
 }
 /**
  * As bookable(), for a patient's side: only a claimed listing takes appointments, since nobody
@@ -205,7 +211,19 @@ export const appointmentRoutes: Route[] = [
         await disconnect(asker);
         return send(r.res, 200, await readConnection(asker));
     }],
-    // A doctor's own, used at every clinic they take appointments at.
+    // A doctor's own hours at one clinic they work at (?clinic=): theirs to change, and nobody else's here.
+    ['GET', /^\/v1\/doctors\/([^/]+)\/hours$/, async (app, r) => {
+        const ctx = await signedIn(app, r);
+        const at = await bookable(app, r, clinicParam(r));
+        return send(r.res, 200, await withContext(app.db, ctx, (tx) => readDoctorHours(tx, ctx, at, pathId(r))));
+    }],
+    ['POST', /^\/v1\/doctors\/([^/]+)\/hours$/, async (app, r) => {
+        const ctx = await signedIn(app, r);
+        const body = await readJson(r.req, MAX_SETTINGS_BYTES);
+        const at = await bookable(app, r, clinicParam(r));
+        return send(r.res, 200, await withContext(app.db, ctx, (tx) => saveDoctorHours(tx, ctx, r.requestId, at, pathId(r), body)));
+    }],
+    // A doctor's own Google Calendar, used at every clinic they take appointments at.
     ['GET', /^\/v1\/doctors\/([^/]+)\/google-calendar$/, async (app, r) => {
         const ctx = await signedIn(app, r);
         return send(r.res, 200, await readOwn(doctorAsker(app, r, ctx)));

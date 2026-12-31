@@ -180,7 +180,7 @@ function BookingForm({ me, info, moving, startWith }: { me: Me; info: BookingInf
                                 {walkIn.map((x) => (
                                     <li key={x.id}>
                                         <strong>{words.typeName(x)}</strong>
-                                        <WalkInHours of={words.inOrder(info.calendars.filter((c) => x.calendars.includes(c.ref)))} info={info} nameOf={words.withName} />
+                                        <WalkInHours of={words.inOrder(info.calendars.filter((c) => x.calendars.includes(c.ref)))} own={x.hours ?? {}} info={info} nameOf={words.withName} />
                                         {x.note && <small>{x.note}</small>}
                                     </li>
                                 ))}
@@ -296,14 +296,22 @@ function choicesFor(type: BookingType, info: BookingInfo) {
     return all.length > 1 ? all.filter((c) => c.kind !== 'clinic') : all;
 }
 
-/** When to come for what needs no appointment: the first few it can be with, the rest a tap away. */
-function WalkInHours({ of, info, nameOf }: { of: BookingInfo['calendars']; info: BookingInfo; nameOf: (c: BookingInfo['calendars'][number]) => string }) {
+type Hours = BookingInfo['calendars'][number]['hours'];
+/** The days ahead somebody has other hours. A day off wins over an extra day; one's own extra day over everyone's. */
+const extraDays = (info: BookingInfo, ref: string) => info.openings.filter((o) => (o.ref === ref || (o.ref === null && !info.openings.some((p) => p.ref === ref && p.day === o.day))) && !isOff(info.closures, ref, o.day));
+/** Not when they are in on no day at all. Null is another thing: nobody has said, so it is worth asking. */
+const isOffered = (info: BookingInfo, ref: string, hours: Hours) => hours === null || Object.values(hours).some((spans) => spans.length > 0) || extraDays(info, ref).length > 0;
+
+/** When to come for what needs no appointment: the first few it is offered with, the rest a tap away. */
+function WalkInHours({ of, own, info, nameOf }: { of: BookingInfo['calendars']; /** Whose hours for this aren't all of theirs. */ own: Record<string, OpeningHours>; info: BookingInfo; nameOf: (c: BookingInfo['calendars'][number]) => string }) {
     const { t } = useTranslation();
-    const line = (c: BookingInfo['calendars'][number]) => <WeekHours key={c.ref} who={of.length > 1 || c.kind === 'department' ? nameOf(c) : null} of={c} info={info} />;
+    const offered = of.map((c) => ({ ...c, hours: own[c.ref] ?? c.hours })).filter((c) => isOffered(info, c.ref, c.hours));
+    if (offered.length === 0) return <small>{t('appointments.book.notNow')}</small>;
+    const line = (c: (typeof offered)[number]) => <WeekHours key={c.ref} who={of.length > 1 || c.kind === 'department' ? nameOf(c) : null} of={c} info={info} />;
     return (
         <>
-            {of.slice(0, FEW).map(line)}
-            {of.length > FEW && <details className="ap-more"><summary>{t('appointments.book.more', { count: of.length - FEW })}</summary>{of.slice(FEW).map(line)}</details>}
+            {offered.slice(0, FEW).map(line)}
+            {offered.length > FEW && <details className="ap-more"><summary>{t('appointments.book.more', { count: offered.length - FEW })}</summary>{offered.slice(FEW).map(line)}</details>}
         </>
     );
 }
@@ -312,13 +320,12 @@ function WalkInHours({ of, info, nameOf }: { of: BookingInfo['calendars']; info:
 const NEXT_DAYS = 6;
 
 /** "Mon–Sat 7:00 AM – 12:00 PM" for what needs no appointment, with the next days that aren't as usual. */
-function WeekHours({ who, of: { ref, hours }, info }: { who: string | null; of: { ref: string; hours: OpeningHours | null }; info: BookingInfo }) {
+function WeekHours({ who, of: { ref, hours }, info }: { who: string | null; of: { ref: string; hours: Hours }; info: BookingInfo }) {
     const { t, i18n } = useTranslation();
     const lang = i18n.language;
     const usual = hoursText(hours, lang);
     const off = info.closures.filter((c) => c.ref === null || c.ref === ref);
-    // A day off wins over an extra day; one's own extra day over everyone's.
-    const extra = info.openings.filter((o) => (o.ref === ref || (o.ref === null && !info.openings.some((p) => p.ref === ref && p.day === o.day))) && !isOff(info.closures, ref, o.day));
+    const extra = extraDays(info, ref);
     return (
         <small>
             {who && `${who}: `}

@@ -3303,6 +3303,193 @@ rollback;
 
 reset role;
 
+-- ============================================================ a doctor's own hours (0005)
+begin;
+set role messaging_app;
+\set juarez '''c1000000-0000-4000-8000-000000000001'''
+\set lopez '''d1000000-0000-4000-8000-000000000001'''
+\set ruiz '''d1000000-0000-4000-8000-000000000002'''
+-- Saves Dr. López's (or p_doctor's) from an up-to-date screen, as whoever the test is acting as.
+create function pg_temp.save_hours(p_config jsonb, p_doctor uuid default 'd1000000-0000-4000-8000-000000000001', p_clinic uuid default 'c1000000-0000-4000-8000-000000000001', p_stamp text default null)
+returns boolean language sql as $$
+    select messaging.save_doctor_hours(p_clinic, p_doctor, coalesce(p_stamp, messaging.doctor_hours_stamp(p_clinic, p_doctor)), '{"hours":null,"types":{},"closures":[],"openings":[]}'::jsonb || p_config);
+$$;
+-- The clinic's settings as its screen would send them back unchanged, with `p_hours` for one doctor, or without one.
+create function pg_temp.clinic_saves(p_ref uuid default null, p_hours jsonb default null, p_without uuid default null) returns integer language sql as $$
+    select messaging.save_booking(s.provider_id, s.version, jsonb_build_object('accepting', s.accepting, 'noticeDays', s.notice_days, 'monthsAhead', s.months_ahead,
+        'calendars', (select jsonb_agg(jsonb_build_object('ref', c.ref, 'kind', c.kind, 'name', c.name, 'capacity', c.capacity, 'hours', case when c.ref = p_ref then p_hours else c.hours end))
+                        from messaging.booking_calendars c where c.provider_id = s.provider_id and c.archived_at is null and c.ref is distinct from p_without),
+        'types', (select jsonb_agg(jsonb_build_object('id', x.id, 'kind', x.kind, 'name', x.name, 'minutes', x.minutes, 'needsAppointment', x.needs_appointment, 'note', x.note, 'calendars', x.calendars))
+                    from messaging.booking_types x where x.provider_id = s.provider_id and x.archived_at is null),
+        'closures', (select coalesce(jsonb_agg(jsonb_build_object('ref', x.ref, 'from', x.from_day, 'to', x.to_day)), '[]') from messaging.booking_closures x where x.provider_id = s.provider_id and x.to_day >= current_date),
+        'openings', (select coalesce(jsonb_agg(jsonb_build_object('ref', x.ref, 'day', x.day, 'spans', x.spans)), '[]') from messaging.booking_openings x where x.provider_id = s.provider_id and x.day >= current_date)))
+      from messaging.booking_settings s where s.provider_id = 'c1000000-0000-4000-8000-000000000001';
+$$;
+select set_config('test.hours', jsonb_build_object('hours', '{"wed":[["10:00","15:00"]],"sat":[]}'::jsonb,
+    'closures', jsonb_build_array(jsonb_build_object('from', current_date + 30, 'to', current_date + 40)),
+    'openings', jsonb_build_array(jsonb_build_object('day', current_date + 50, 'spans', '[["09:00","12:00"]]'::jsonb)))::text, true) \g /dev/null
+
+select pg_temp.act_as('b1000000-0000-4000-8000-000000000001') \g /dev/null
+select pg_temp.refused('a patient can''t change a doctor''s hours', $q$select pg_temp.save_hours(current_setting('test.hours')::jsonb)$q$);
+select pg_temp.act_as('e1000000-0000-4000-8000-000000000002', '{}', '{c1000000-0000-4000-8000-000000000001:d1000000-0000-4000-8000-000000000002}') \g /dev/null
+select pg_temp.refused('nor can another doctor at the same clinic', $q$select pg_temp.save_hours(current_setting('test.hours')::jsonb)$q$);
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000001', '{c1000000-0000-4000-8000-000000000001}') \g /dev/null
+select pg_temp.refused('the front desk has its own way, with everything else', $q$select pg_temp.save_hours(current_setting('test.hours')::jsonb)$q$);
+select pg_temp.act_as('e1000000-0000-4000-8000-000000000001', '{}', '{c1000000-0000-4000-8000-000000000001:d1000000-0000-4000-8000-000000000001}') \g /dev/null
+select pg_temp.refused('a doctor can''t at a clinic they don''t work at', $q$select pg_temp.save_hours(current_setting('test.hours')::jsonb, p_clinic => 'c1000000-0000-4000-8000-000000000002')$q$);
+select pg_temp.act_as('', '{}', '{c1000000-0000-4000-8000-000000000001:d1000000-0000-4000-8000-000000000001}') \g /dev/null
+select pg_temp.refused('nor can nobody', $q$select pg_temp.save_hours(current_setting('test.hours')::jsonb)$q$);
+select pg_temp.act_as('e1000000-0000-4000-8000-000000000001', '{}', '{c1000000-0000-4000-8000-000000000001:d1000000-0000-4000-8000-000000000001}') \g /dev/null
+
+select version as v from messaging.booking_settings where provider_id = :juarez \gset
+select messaging.doctor_hours_stamp(:juarez, :lopez) as was \gset
+select set_config('test.was', :'was', true) \g /dev/null
+select 'a doctor changes their own hours, days off and extra days', pg_temp.save_hours(current_setting('test.hours')::jsonb);
+select 'they are stored for them alone; the rest of the clinic stays as it was',
+       (select hours = '{"wed":[["10:00","15:00"]],"sat":[]}' and capacity = 1 from messaging.booking_calendars where provider_id = :juarez and ref = :lopez)
+   and (select hours is null from messaging.booking_calendars where provider_id = :juarez and ref = :ruiz)
+   and (select array_agg(ref) = array[:lopez::uuid] from messaging.booking_closures where provider_id = :juarez)
+   and (select array_agg(ref) = array[:lopez::uuid] from messaging.booking_openings where provider_id = :juarez)
+   and (select count(*) = 5 from messaging.booking_types where provider_id = :juarez and archived_at is null);
+select 'a settings screen opened before is now out of date', version = :v + 1 from messaging.booking_settings where provider_id = :juarez;
+select 'it says what the doctor changed, and that it was them', count(*) = 1 and bool_and(by_doctor and ref = :lopez and what = '{hours,off,extra}') from messaging.booking_changes;
+select pg_temp.refused_with('a second save from the first screen is refused', $q$select pg_temp.save_hours('{}', p_stamp => current_setting('test.was'))$q$, '55000');
+select 'saving what is already there changes nothing', not pg_temp.save_hours(current_setting('test.hours')::jsonb)
+   and (select version = :v + 1 from messaging.booking_settings where provider_id = :juarez) and (select count(*) = 1 from messaging.booking_changes);
+select messaging.doctor_hours_stamp(:juarez, :lopez) as was \gset
+select pg_temp.refused('who it was isn''t readable, only whether it was the doctor', 'select by_user from messaging.booking_changes');
+select pg_temp.refused('nobody writes the list of changes', $q$insert into messaging.booking_changes (provider_id, ref, what, by_doctor) values ('c1000000-0000-4000-8000-000000000001', 'd1000000-0000-4000-8000-000000000001', '{hours}', true)$q$);
+select pg_temp.refused('nor reads what is kept to compare with', 'select * from messaging.booking_hours_kept');
+
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000001', '{c1000000-0000-4000-8000-000000000001}') \g /dev/null
+select 'the front desk sees it', count(*) = 1 from messaging.booking_changes;
+select 'its save of the same settings isn''t a change of anyone''s hours', pg_temp.clinic_saves() = :v + 2 and (select count(*) = 1 from messaging.booking_changes);
+select 'nor does it get in the way of the doctor''s screen', messaging.doctor_hours_stamp(:juarez, :lopez) = :'was';
+select pg_temp.clinic_saves(:lopez, '{"mon":[["09:00","10:00"]]}') \g /dev/null
+select 'the front desk still changes a doctor''s hours, and that is told apart', (select what = '{hours}' and not by_doctor and ref = :lopez from messaging.booking_changes order by id desc limit 1) and (select count(*) = 2 from messaging.booking_changes);
+select 'and that does put the doctor''s screen out of date', messaging.doctor_hours_stamp(:juarez, :lopez) <> :'was';
+select pg_temp.act_as('e1000000-0000-4000-8000-000000000002', '{}', '{c1000000-0000-4000-8000-000000000001:d1000000-0000-4000-8000-000000000002}') \g /dev/null
+select 'another doctor there sees nothing of it', count(*) = 0 from messaging.booking_changes;
+select pg_temp.act_as('b1000000-0000-4000-8000-000000000001') \g /dev/null
+select 'nor does a patient', count(*) = 0 from messaging.booking_changes;
+
+-- A day closed while declining is a day off for that doctor, whoever declined.
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000001', '{c1000000-0000-4000-8000-000000000001}') \g /dev/null
+select messaging.decline_appointment('af000000-0000-4000-8000-000000000001', array[(select (times[1] at time zone time_zone)::date from messaging.appointments where id = 'af000000-0000-4000-8000-000000000001')]) \g /dev/null
+select 'a day closed while declining is on the list too', (select what = '{off}' and not by_doctor and ref = :lopez from messaging.booking_changes order by id desc limit 1);
+
+-- Days that pass aren't changes.
+reset role;
+update messaging.booking_hours_kept set closures = jsonb_build_array(jsonb_build_object('from', current_date - 9, 'to', current_date - 5)) || closures where ref = :lopez;
+set role messaging_app;
+select count(*) as n from messaging.booking_changes \gset
+select pg_temp.clinic_saves() \g /dev/null
+select 'a day off that is over isn''t read as taken out', count(*) = :n from messaging.booking_changes;
+-- Midnight, with My hours open: the day off that was today is yesterday's.
+create function pg_temp.midnight() returns void language sql as $$
+    delete from messaging.booking_closures where ref = 'd1000000-0000-4000-8000-000000000001';
+    insert into messaging.booking_closures (provider_id, ref, from_day, to_day) select 'c1000000-0000-4000-8000-000000000001', 'd1000000-0000-4000-8000-000000000001', d, d from (select (now() at time zone 'America/Denver')::date - 1) x (d);
+    update messaging.booking_hours_kept set closures = (select jsonb_build_array(jsonb_build_object('from', d, 'to', d)) from (select (now() at time zone 'America/Denver')::date - 1) x (d)) where ref = 'd1000000-0000-4000-8000-000000000001';
+$$;
+select pg_temp.act_as('e1000000-0000-4000-8000-000000000001', '{}', '{c1000000-0000-4000-8000-000000000001:d1000000-0000-4000-8000-000000000001}') \g /dev/null
+select pg_temp.save_hours(jsonb_build_object('closures', jsonb_build_array(jsonb_build_object('from', d, 'to', d)))) from (select (now() at time zone 'America/Denver')::date) x (d) \g /dev/null
+select messaging.doctor_hours_stamp(:juarez, :lopez) as was \gset
+select set_config('test.was', :'was', true) \g /dev/null
+select count(*) as n from messaging.booking_changes \gset
+reset role;
+select pg_temp.midnight() \g /dev/null
+set role messaging_app;
+select 'a day off that ended at midnight doesn''t put the doctor''s screen out of date', messaging.doctor_hours_stamp(:juarez, :lopez) = :'was';
+select 'nor is a save without it a change', not pg_temp.save_hours('{}', p_stamp => current_setting('test.was')) and (select count(*) = :n from messaging.booking_changes);
+reset role;
+select pg_temp.midnight() \g /dev/null
+set role messaging_app;
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000001', '{c1000000-0000-4000-8000-000000000001}') \g /dev/null
+select pg_temp.clinic_saves() \g /dev/null
+select 'nor does the clinic''s next save, which drops it', messaging.doctor_hours_stamp(:juarez, :lopez) = :'was' and not exists (select 1 from messaging.booking_closures where ref = :lopez);
+
+-- Hours for one kind of appointment. Dr. López does check-ups and implant evaluations, not cleanings.
+\set checkup '''ce000000-0000-4000-8000-000000000001'''
+\set implant '''ce000000-0000-4000-8000-000000000003'''
+create function pg_temp.types_of(p_ref uuid) returns jsonb language sql as $$
+    select type_hours from messaging.booking_calendars where provider_id = 'c1000000-0000-4000-8000-000000000001' and ref = p_ref;
+$$;
+select pg_temp.act_as('e1000000-0000-4000-8000-000000000001', '{}', '{c1000000-0000-4000-8000-000000000001:d1000000-0000-4000-8000-000000000001}') \g /dev/null
+select pg_temp.save_hours('{}') \g /dev/null
+select messaging.doctor_hours_stamp(:juarez, :lopez) as was \gset
+select 'a doctor sets hours for one kind of appointment', pg_temp.save_hours('{"types":{"ce000000-0000-4000-8000-000000000001":{"mon":[["09:00","12:00"]],"sat":[]}}}')
+   and pg_temp.types_of(:lopez) = '{"ce000000-0000-4000-8000-000000000001":{"mon":[["09:00","12:00"]],"sat":[]}}';
+select 'it is told as that, and nothing else', (select what = '{types}' and by_doctor and ref = :lopez from messaging.booking_changes order by id desc limit 1);
+select 'and puts other screens of those hours out of date', messaging.doctor_hours_stamp(:juarez, :lopez) <> :'was';
+select messaging.doctor_hours_stamp(:juarez, :lopez) as was \gset
+select 'the same hours, written with other closed days, are no change', not pg_temp.save_hours('{"types":{"ce000000-0000-4000-8000-000000000001":{"mon":[["09:00","12:00"]],"sun":[]}}}')
+   and messaging.doctor_hours_stamp(:juarez, :lopez) = :'was';
+select pg_temp.refused_with('hours for something they don''t do there are refused', $q$select pg_temp.save_hours('{"types":{"ce000000-0000-4000-8000-000000000002":{"mon":[["09:00","12:00"]]}}}')$q$, '55000');
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000001', '{c1000000-0000-4000-8000-000000000001}') \g /dev/null
+select count(*) as n from messaging.booking_changes \gset
+select pg_temp.clinic_saves() \g /dev/null
+select 'a settings screen that doesn''t know of them leaves them as they are', pg_temp.types_of(:lopez) ? :checkup and (select count(*) = :n from messaging.booking_changes);
+-- The clinic's save as its screen sends it, with these hours for kinds of appointment, and without the types named.
+create function pg_temp.clinic_types(p_ref uuid, p_types jsonb, p_without uuid default null) returns integer language sql as $$
+    select messaging.save_booking(s.provider_id, s.version, jsonb_build_object('accepting', s.accepting, 'noticeDays', s.notice_days, 'monthsAhead', s.months_ahead, 'closures', '[]'::jsonb, 'openings', '[]'::jsonb,
+        'calendars', (select jsonb_agg(jsonb_build_object('ref', c.ref, 'kind', c.kind, 'name', c.name, 'capacity', c.capacity, 'hours', c.hours, 'typeHours', case when c.ref = p_ref then p_types else c.type_hours end))
+                        from messaging.booking_calendars c where c.provider_id = s.provider_id and c.archived_at is null),
+        'types', (select jsonb_agg(jsonb_build_object('id', x.id, 'kind', x.kind, 'name', x.name, 'minutes', x.minutes, 'needsAppointment', x.needs_appointment, 'note', x.note, 'calendars', x.calendars))
+                    from messaging.booking_types x where x.provider_id = s.provider_id and x.archived_at is null and x.id is distinct from p_without)))
+      from messaging.booking_settings s where s.provider_id = 'c1000000-0000-4000-8000-000000000001';
+$$;
+select pg_temp.clinic_types(:lopez, '{"ce000000-0000-4000-8000-000000000001":{"mon":[["09:00","12:00"]]},"ce000000-0000-4000-8000-000000000003":{"mon":[["12:00","14:00"]]}}') \g /dev/null
+select 'the clinic sets them too', (select count(*) = 2 from jsonb_object_keys(pg_temp.types_of(:lopez)))
+   and (select what = '{types}' and not by_doctor and ref = :lopez from messaging.booking_changes order by id desc limit 1);
+-- Taken off check-ups for a while: those hours wait, whatever the doctor saves meanwhile.
+reset role;
+update messaging.booking_types set calendars = array[:ruiz::uuid] where id = :checkup;
+set role messaging_app;
+select pg_temp.act_as('e1000000-0000-4000-8000-000000000001', '{}', '{c1000000-0000-4000-8000-000000000001:d1000000-0000-4000-8000-000000000001}') \g /dev/null
+select pg_temp.save_hours('{"types":{}}') \g /dev/null
+select 'hours for what they don''t do now are kept; what they do is as they left it', pg_temp.types_of(:lopez) ? :checkup and not pg_temp.types_of(:lopez) ? :implant;
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000001', '{c1000000-0000-4000-8000-000000000001}') \g /dev/null
+select pg_temp.clinic_types(null, null, :checkup) \g /dev/null
+select 'something the clinic no longer offers has no hours left', pg_temp.types_of(:lopez) = '{}';
+
+-- What is booked stays.
+reset role;
+insert into messaging.appointments (provider_id, patient_user_id, patient_name, type_id, kind, minutes, calendar, times, starts_at, time_zone, status, client_id, updated_by)
+select :juarez, 'b1000000-0000-4000-8000-000000000001', 'Ana Prueba', 'ce000000-0000-4000-8000-000000000001', 'checkup', 30, :lopez, array[x], x, 'America/Denver', 'confirmed', gen_random_uuid(), 'f1000000-0000-4000-8000-000000000001'
+  from (select (current_date + 35 + time '10:00') at time zone 'America/Denver') y (x);
+set role messaging_app;
+select pg_temp.act_as('e1000000-0000-4000-8000-000000000001', '{}', '{c1000000-0000-4000-8000-000000000001:d1000000-0000-4000-8000-000000000001}') \g /dev/null
+select pg_temp.save_hours('{"hours":{}}') \g /dev/null
+select 'what is booked stays booked, on a day off or out of hours', count(*) = 1 from messaging.appointments where calendar = :lopez and status = 'confirmed';
+
+-- Limits, and a clinic that isn't ready.
+select pg_temp.refused_with('no more days off than the clinic''s settings can hold',
+    $q$select pg_temp.save_hours(jsonb_build_object('closures', (select jsonb_agg(jsonb_build_object('from', current_date + n, 'to', current_date + n)) from generate_series(1, 2001) n)))$q$, '22023');
+select pg_temp.refused_with('nor extra days',
+    $q$select pg_temp.save_hours(jsonb_build_object('openings', (select jsonb_agg(jsonb_build_object('day', current_date + n, 'spans', '[["09:00","10:00"]]'::jsonb)) from generate_series(1, 2001) n)))$q$, '22023');
+select pg_temp.act_as('e1000000-0000-4000-8000-000000000001', '{}', '{c1000000-0000-4000-8000-000000000002:d1000000-0000-4000-8000-000000000001}') \g /dev/null
+select messaging.booking_ready('c1000000-0000-4000-8000-000000000002', 'America/Tijuana') \g /dev/null
+select pg_temp.refused_with('nothing to save at a clinic that hasn''t set its appointments up', $q$select pg_temp.save_hours('{}', p_clinic => 'c1000000-0000-4000-8000-000000000002')$q$, '55000');
+select pg_temp.act_as('e1000000-0000-4000-8000-000000000003', '{d1000000-0000-4000-8000-000000000003}', '{d1000000-0000-4000-8000-000000000003:d1000000-0000-4000-8000-000000000003}') \g /dev/null
+select pg_temp.refused('a doctor''s own listing keeps its settings page', $q$select pg_temp.save_hours('{}', 'd1000000-0000-4000-8000-000000000003', 'd1000000-0000-4000-8000-000000000003')$q$);
+
+-- One the clinic takes no appointments with yet: kept for when it does, and offered to nobody.
+select pg_temp.act_as('e1000000-0000-4000-8000-000000000003', '{}', '{c1000000-0000-4000-8000-000000000001:d1000000-0000-4000-8000-000000000003}') \g /dev/null
+select pg_temp.save_hours('{"hours":{"mon":[["09:00","10:00"]]}}', 'd1000000-0000-4000-8000-000000000003') \g /dev/null
+select 'a doctor the clinic hasn''t added keeps their hours ready, and is in none of what patients can come for',
+       (select kind = 'doctor' and archived_at is null from messaging.booking_calendars where provider_id = :juarez and ref = 'd1000000-0000-4000-8000-000000000003')
+   and not exists (select 1 from messaging.booking_types where 'd1000000-0000-4000-8000-000000000003' = any (calendars));
+select messaging.doctor_hours_stamp(:juarez, 'd1000000-0000-4000-8000-000000000003') as was \gset
+select set_config('test.was', :'was', true) \g /dev/null
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000001', '{c1000000-0000-4000-8000-000000000001}') \g /dev/null
+select pg_temp.clinic_saves(p_without => 'd1000000-0000-4000-8000-000000000003') \g /dev/null
+select pg_temp.act_as('e1000000-0000-4000-8000-000000000003', '{}', '{c1000000-0000-4000-8000-000000000001:d1000000-0000-4000-8000-000000000003}') \g /dev/null
+select pg_temp.refused_with('once the clinic takes their hours out, an older screen doesn''t put them back',
+    $q$select pg_temp.save_hours('{"hours":{"mon":[["09:00","11:00"]]}}', 'd1000000-0000-4000-8000-000000000003', p_stamp => current_setting('test.was'))$q$, '55000');
+rollback;
+
+reset role;
+
 -- ============================================================ the admins' alert list (0004)
 begin;
 insert into messaging.alerts (conversation_id, provider_id, recipient_kind, recipient_id, reason, channel, destination, source, created_at, sent_at, sent_test, send_error, cleared_at)

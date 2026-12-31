@@ -101,6 +101,37 @@ export function hoursColumn(draft: HoursDraft): OpeningHours | null {
 /** Same hours? A closed day's remembered times do not count. */
 export const sameHours = (a: HoursDraft, b: HoursDraft): boolean => JSON.stringify(hoursColumn(a)) === JSON.stringify(hoursColumn(b));
 
+/**
+ * `own` where it is inside `week`; as it is when nobody has said the week. As the messaging API cuts what it offers
+ * (typeWeek() in messaging/api/src/slots.ts; scripts/appointments-selftest.ts compares the two).
+ */
+export function within(week: OpeningHours | null, own: OpeningHours): OpeningHours {
+    if (!week) return own;
+    return Object.fromEntries(DAYS.map((d) => [d, (week[d] ?? []).flatMap(([a, b]) => (own[d] ?? []).flatMap(([c, e]): Span[] => {
+        const [from, to] = [a > c ? a : c, b < e ? b : e];
+        return from < to ? [[from, to]] : [];
+    }))]));
+}
+/** Whether all of `own` is inside `week`. */
+export const isWithin = (week: OpeningHours | null, own: OpeningHours): boolean => {
+    const cut = within(week, own);
+    const length = (h: OpeningHours, d: Day) => (h[d] ?? []).reduce((n, [from, to]) => n + minutes(to) - minutes(from), 0);
+    return DAYS.every((d) => length(cut, d) === length(own, d));
+};
+/** The mornings or the afternoons of a week: its first or second shift, or a single one parted at 1 PM. Null when it has none. */
+export function halfOf(week: OpeningHours | null, half: 'morning' | 'afternoon'): OpeningHours | null {
+    const early = half === 'morning';
+    const out = Object.fromEntries(DAYS.map((d): [Day, Span[]] => {
+        const spans = week?.[d] ?? [];
+        if (spans.length !== 1) return [d, spans.filter((_, i) => (i === 0) === early)];
+        const [from, to] = spans[0]!;
+        // One that ends for lunch is a morning, one that starts after it an afternoon: neither is worth parting.
+        if (to <= '14:00' || from >= '12:00') return [d, (to <= '14:00' && from < '12:00') === early ? spans : []];
+        return [d, [early ? [from, '13:00'] : ['13:00', to]]];
+    })) as OpeningHours;
+    return DAYS.some((d) => out[d]?.length) ? out : null;
+}
+
 /** The start or end times on offer: every half hour, plus the one already set. */
 export function timeChoices(kind: 'from' | 'to', current: string): string[] {
     const list = Array.from({ length: 48 }, (_, i) => clock((kind === 'to' ? i + 1 : i) * 30));

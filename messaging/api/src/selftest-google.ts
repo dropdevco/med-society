@@ -407,7 +407,7 @@ export async function doctorCalendarChecks(db: Db, check: Check): Promise<void> 
                         [status, status, status, status], String(who));
                 }
             } finally { managing.close(); }
-            const tried = (await admin.query<{ provider_id: string; detail: string }>("select provider_id, detail from messaging.audit_log where action = 'access.refused' and actor_user_id = $1 and detail like '%/v1/doctors/%'", [P.owner])).rows;
+            const tried = (await admin.query<{ provider_id: string; detail: string }>("select provider_id, detail from messaging.audit_log where action = 'access.refused' and actor_user_id = $1 and detail like '%/v1/doctors/%/google-calendar%'", [P.owner])).rows;
             assert.deepEqual([tried.length, new Set(tried.map((r) => r.provider_id))], [4, new Set([L.ruiz])], 'each try is on record, with whose it was');
             assert.ok(tried.every((r) => !r.detail.includes(L.ruiz)));
             const state = new URL((await call('POST', own('/connect'), P.ruiz, {})).json.url).searchParams.get('state')!;

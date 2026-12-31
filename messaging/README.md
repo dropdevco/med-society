@@ -136,6 +136,7 @@ npm run selftest                 # needs the local database (reset.sh above)
 | `GET /v1/listings/:id/booking`, `GET …/booking/times` | What a clinic takes appointments for, and one month's open times |
 | `GET` and `POST /v1/listings/:id/booking/settings` | The clinic's appointment settings |
 | `GET` and `POST /v1/listings/:id/appointments` | The clinic's appointments; a patient asks for one |
+| `GET` and `POST /v1/doctors/:id/hours?clinic=` | A doctor's own hours, days off and extra days at one clinic, for that doctor |
 | `GET /v1/listings/:id/appointments/day` | One person's day at the clinic: hours, busy in Google, free |
 | `POST /v1/appointments/:id/confirm`, `/decline`, `/cancel` | The clinic answers; either side calls it off |
 | `GET /v1/me/appointments` | Your own appointments, at every clinic |
@@ -185,7 +186,7 @@ The patient sees each clinic reply as "Front desk" or the doctor's name (`sender
 
 ## Appointments
 
-They stand on their own ([ADR 0025](../docs/adr/0025-appointments.md), proposed): no conversation is needed for one and none is made. They share messaging's switch, API, database and privacy rules. Tables and rules are in [`0002_appointments.sql`](db/migrations/0002_appointments.sql), the API in [`appointments.ts`](api/src/appointments.ts), and which times are open is worked out in [`slots.ts`](api/src/slots.ts).
+They stand on their own ([ADR 0025](../docs/adr/0025-appointments.md), proposed): no conversation is needed for one and none is made. They share messaging's switch, API, database and privacy rules. Tables and rules are in [`0002_appointments.sql`](db/migrations/0002_appointments.sql) (a doctor's own hours, in [`0005_doctor_hours.sql`](db/migrations/0005_doctor_hours.sql)), the API in [`appointments.ts`](api/src/appointments.ts) and [`doctor-hours.ts`](api/src/doctor-hours.ts), and which times are open is worked out in [`slots.ts`](api/src/slots.ts).
 
 | Page | Who | What |
 |---|---|---|
@@ -193,6 +194,7 @@ They stand on their own ([ADR 0025](../docs/adr/0025-appointments.md), proposed)
 | `/appointments` | Patient | The next one in full, every other a line that opens; add to calendar, ask for another time, cancel |
 | `/appointments/clinic` | The clinic's team and its doctors | Requests to answer on top; what is booked as a list by day or a month calendar |
 | `/appointments/clinic/settings` | The clinic's team (a doctor, for their own listing) | Types, who each is with, hours, Google Calendar, extra open days, days off |
+| `/appointments/hours` | A doctor, for themselves, at each clinic they work at | "My hours": their usual week, hours for each kind of appointment, days off and extra days |
 | `/appointments/calendar` | A doctor, for themselves only | "My calendar": connect their own Google Calendar and tick which calendars count as busy |
 | `/appointments/google` | Whoever is connecting | Where Google sends them back; goes on to where they began |
 
@@ -205,6 +207,8 @@ They stand on their own ([ADR 0025](../docs/adr/0025-appointments.md), proposed)
 - **Another time.** The patient's confirmed appointment stands until the clinic confirms the new one.
 - **Whose hours.** A doctor's or department's own, else the clinic's, else the opening hours on the listing. With none, any day can be asked for. All on the clock of where the listing is; if our team corrects that, the settings follow at the next look, and what is booked keeps its moment and the clock it was told in.
 - **Leaving the settings** with something unsaved asks first: a link in the site, the Back button, another clinic or closing the tab (`src/hooks/useLeaveGuard.ts`).
+- **Hours for each kind of appointment.** Someone who does more than one thing can have some of them offered only at certain hours of their usual week (`booking_calendars.type_hours`): check-ups in the morning, X-rays in the evening. What is offered is where those hours and the week overlap (`typeWeek()` in `slots.ts`), for the times a patient sees, for asking, for who can take a request, and for what needs no appointment. A day off closes everything, and an extra day opens everything at that day's hours. The setting appears once someone does two things. In the clinic's settings, each item of "What patients can come for" shows those hours beside whoever it is with, and "Change hours" opens them there, or their usual week if they do nothing else. Hours for something they stop doing are kept while the clinic still offers it, in case they do it again.
+- **Who sets a doctor's hours.** The clinic's team, in Appointment settings, and the doctor, on My hours (Isaac, 31 Dec). Either counts at once. Whoever saves from a screen that is out of date is asked to load the latest: for the doctor, only if their own hours changed since; for the clinic, if anything did. The settings say "Changed by the doctor" on that doctor's line for 30 days, and opening it shows the last three changes, theirs or the clinic's; My hours shows the same to the doctor. It says what kind of change and when, never which person at the clinic. What is booked stays, and after saving the doctor is told how many are outside the new hours. A doctor the clinic takes no appointments with yet can keep theirs ready. One trigger in the database notes the changes, whichever way they are made.
 - **Extra open days** have hours of their own, for one doctor or department or for everyone, in place of the usual ones that day. A doctor can be in only on extra days. A day off wins over an extra day.
 - **Time left free** after each appointment is set per type. Patients aren't shown it; the next time on offer starts after it.
 - **Late.** After 8 working hours without an answer (as for messages), the clinic sees the request marked Late, and the patient that the clinic hasn't answered yet. Nothing is sent.
@@ -213,7 +217,7 @@ They stand on their own ([ADR 0025](../docs/adr/0025-appointments.md), proposed)
 - **One person's day.** With one person chosen, today in the list and any day of the month show what is booked, "Busy in Google Calendar" and the free time between, in order (`DayPlan.tsx`, from `GET …/appointments/day`). Only inside their hours; what is booked isn't said twice when it is also in Google; under 15 minutes isn't called free. No free time is shown when it isn't known: Google can't be read, nobody has said their hours, or they see several patients at once.
 - **In the patient's Messages.** A card in the conversation with that clinic says what, when and how it stands, placed where it last changed, and the list names the latest one beside the clinic. Booked without ever writing, the clinic gets a line in the list that opens My appointments; no conversation is made. The patient's card is only to read.
 - **In the clinic's inbox.** The same card, for the team and the clinic's doctors, with the buttons of the clinic's appointments page: confirm, not available, cancel. A row says "Appointment to answer", a bar in the conversation points to a request that newer messages have pushed up, and a line above the list counts every request, those of patients who never wrote included. Cards on both sides are read again every 30 seconds while the page is in view.
-- **Walk-ins.** A type that needs no appointment is shown with its hours, its next extra days and its next days off, and can't be booked.
+- **Walk-ins.** A type that needs no appointment is shown with its hours, its next extra days and its next days off, and can't be booked. Whoever is in on no day for it, because its hours no longer meet their usual week, is left out; with nobody left it says "Not offered right now". "Ask the clinic for its hours" is only for hours nobody has stated.
 - **Alerts** say only that something is waiting, to the clinic when the patient acts and to the patient when the clinic does. A request taken back before it was answered sends none. A doctor is told when somebody else books, moves or cancels an appointment with them, at their own alert contacts, else their listing's: one at a time until they look, or an hour has passed. Not one who has left the clinic, nor one whose listing nobody has claimed. While alerts go to MedSociety's team (`MESSAGING_ALERTS_TO=team`), these do too.
 - **Limits.** Five unanswered requests per patient at one clinic.
 

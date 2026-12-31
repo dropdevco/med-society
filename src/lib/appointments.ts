@@ -29,7 +29,7 @@ export interface ExtraDay { ref: string | null; day: string; spans: Span[] }
 
 /** GET /listings/:id/booking: what a patient can choose. */
 export interface BookingInfo {
-    listingId: string; accepting: boolean; timeZone: string; from: string; to: string; types: BookingType[];
+    listingId: string; accepting: boolean; timeZone: string; from: string; to: string; types: (BookingType & { hours?: Record<string, OpeningHours> })[];
     calendars: (CalendarRef & { hours: OpeningHours | null })[]; closures: DaysOff[]; openings: ExtraDay[];
     /** The person asking works here. */
     own: boolean;
@@ -50,9 +50,33 @@ export type SettingsType = BookingType & { gapMinutes: number };
 /** GET and POST /listings/:id/booking/settings. */
 export interface BookingSettings {
     listingId: string; version: number; accepting: boolean; noticeDays: number; monthsAhead: number; timeZone: string;
-    calendars: (CalendarRef & { hours: OpeningHours | null; capacity: number })[];
+    /** typeHours: of what they do, by its id, what is only offered at some of their hours (an older server doesn't say). */
+    calendars: (CalendarRef & { hours: OpeningHours | null; capacity: number; typeHours?: Record<string, OpeningHours> })[];
     types: SettingsType[]; closures: DaysOff[]; openings: ExtraDay[];
     listingHours: OpeningHours | null; doctors: { ref: string; name: string | null }[];
+    /** The last few changes of each doctor's hours, latest first (an older server doesn't say). */
+    changes?: HoursChange[];
+}
+/** One change of a doctor's hours: by the doctor, or by somebody else at the clinic. */
+export interface HoursChange { ref: string; what: ('hours' | 'types' | 'off' | 'extra')[]; byDoctor: boolean; at: string }
+
+/** GET and POST /doctors/:id/hours?clinic=: a doctor's own at one clinic, for that doctor. */
+export interface DoctorHours {
+    /** ref: the doctor's listing. */
+    clinicId: string; ref: string; stamp: string; timeZone: string;
+    /** false: the clinic hasn't set its appointments up yet. */
+    ready: boolean;
+    /** Whether patients can come to them for something there. */
+    bookable: boolean;
+    /** null: the same as the clinic's. */
+    hours: OpeningHours | null; clinicHours: OpeningHours | null;
+    /** What they do there, the clinic's to decide. hours null: offered in all of their hours. */
+    types: (Pick<BookingType, 'id' | 'kind' | 'name' | 'minutes' | 'needsAppointment'> & { hours: OpeningHours | null })[];
+    /** Theirs, and (ref null) the whole clinic's, which only the clinic changes. */
+    closures: DaysOff[]; openings: ExtraDay[];
+    changes: HoursChange[];
+    /** How many booked with them are outside these hours. They stay booked. */
+    bookedOutside: number;
 }
 
 export type AppointmentStatus = 'requested' | 'confirmed' | 'declined' | 'cancelled' | 'replaced';

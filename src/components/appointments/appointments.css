@@ -5,6 +5,7 @@
 .ap-page h1 { margin: 0; font-size: clamp(1.6rem, 3vw, 2rem); }
 .ap-page h2 { margin: 0; font-size: 1.15rem; }
 .ap-page h3 { margin: 0; font-size: 1rem; }
+.ap-page h3.ap-kinds { margin-top: 0.8rem; }
 .ap-page ul, .ap-page ol { list-style: none; margin: 0; padding: 0; }
 .ap-page p { margin: 0; }
 .ap-head { display: flex; flex-direction: column; gap: 0.25rem; }
@@ -120,7 +121,8 @@
 .ap-who .msg-search.ap-find { margin-bottom: 0.5rem; }
 .ap-who-count { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.2rem 1rem; margin: 0 0 0.3rem; font-size: 0.84rem; color: var(--gray-400); }
 .ap-who-count .inq-link { min-height: 36px; }
-.ap-who-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(14rem, 100%), 1fr)); gap: 0 1rem; max-height: 18rem; overflow-y: auto; }
+.ap-who-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(16rem, 100%), 1fr)); gap: 0 1rem; max-height: 22rem; overflow-y: auto; }
+.ap-page .ap-who-when { margin: -0.3rem 0 0.5rem 1.75rem; color: var(--gray-400); font-size: 0.82rem; line-height: 1.45; }
 .ap-who legend { padding: 0; margin-bottom: 0.2rem; font-size: 0.86rem; font-weight: 700; }
 .ap-remove { color: var(--red); white-space: normal; text-align: left; }
 .ap-savebar { position: sticky; bottom: 0; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 0.6rem; padding: 0.8rem 0; background: var(--navy); border-top: 1px solid var(--border); z-index: 2; }
@@ -184,6 +186,9 @@
 
 
 @media (max-width: 640px) {
+    /* A doctor on the clinic's team has four tabs: they wrap rather than run off the edge. */
+    .ap-bar nav { flex-wrap: wrap; border-radius: 1.4rem; }
+    .ap-bar nav a { white-space: nowrap; }
     .ap-when, .ap-when.is-clinic { grid-template-columns: minmax(0, 1fr); }
     .ap-tools .ms-select { order: 3; width: 100%; }
     .ap-line-lead { width: 4.6rem; }
@@ -208,6 +213,8 @@
 .ap-ticks .ap-check span { min-width: 0; overflow-wrap: anywhere; }
 .ap-facts { display: flex; flex-direction: column; gap: 0.5rem; margin: 0; padding-left: 1.1rem; list-style: disc; color: var(--gray-400); font-size: 0.92rem; line-height: 1.5; }
 .ap-facts a { color: var(--accent); font-weight: 700; text-decoration: underline; }
+.ap-changes { font-size: 0.88rem; line-height: 1.5; color: var(--gray-400); }
+.ap-changes ul { list-style: none; margin: 0.2rem 0 0; padding: 0; }
 .ap-google-on { margin-left: 0.6rem; vertical-align: middle; }
-.ap-set[id] { scroll-margin-top: 84px; }
+.ap-set[id], .ap-lines > li[id] { scroll-margin-top: 84px; }
 @media (max-width: 560px) { .ap-google li { grid-template-columns: minmax(0, 1fr); } }
