@@ -48,6 +48,10 @@ export function initAnalytics(language?: string): void {
             // question id is taken out of every event.
             autocapture: { url_ignorelist: NO_AUTOCAPTURE_URLS },
             before_send: (event) => guardMessagingEvent(event, window.location.pathname),
+            // before_send sees events only. PostHog's feature-flag request goes around it, with the
+            // person's id and the first address they ever opened here (a booking or a conversation,
+            // say). We use no feature flags: before using any, that address has to be dealt with.
+            advanced_disable_feature_flags: true,
             // Keep what autocapture records from carrying page text: a click on the claim form,
             // an account page or the admin claim review must not send the words on screen (a
             // doctor's name, a cédula, a claim's notes). Our stats use named events, not text.
