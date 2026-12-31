@@ -134,10 +134,10 @@ export async function readErasure(tx: Tx) {
 
 /**
  * Ask for deletion in 7 days (asking again changes nothing). Audited. Appointments still ahead are called off
- * now; `tell` holds one per clinic to be told, once this is stored.
+ * now; `tell` holds one per clinic, and one per doctor, to be told once this is stored.
  */
 export async function requestErasure(tx: Tx, ctx: RequestContext, requestId: string) {
-    let tell: string[] = [];
+    let tell: Awaited<ReturnType<typeof calledOffByErasure>> = { clinics: [], doctors: [] };
     if (!(await readErasure(tx)).erasure) {
         await tx.query('select messaging.request_erasure()');
         await audit(tx, ctx, requestId, 'patient.erasure_request', { patientUserId: ctx.userId });

@@ -171,16 +171,35 @@ export function Conversation({ threadId, me, names, onChanged, onPanelChanged, o
         return () => { live = false; };
     }, [threadId, unread, readable, visible, onChanged]);
 
-    const count = (view?.messages.length ?? 0) + pending.length + cards.length;
-    useLayoutEffect(() => { bottom.current?.scrollIntoView({ block: 'end' }); }, [count, threadId]);
+    // The message they were taken to by a link, until a new one comes; `moved`: they have done something since.
+    const linked = useRef<{ id: string; moved: boolean } | null>(null);
+    useEffect(() => {
+        const moved = () => { if (linked.current) linked.current.moved = true; };
+        const acts = ['wheel', 'touchmove', 'pointerdown', 'keydown'] as const;
+        for (const act of acts) window.addEventListener(act, moved, { capture: true, passive: true });
+        return () => { for (const act of acts) window.removeEventListener(act, moved, { capture: true }); };
+    }, []);
+    const count = (view?.messages.length ?? 0) + pending.length;
+    useLayoutEffect(() => {
+        linked.current = null;
+        bottom.current?.scrollIntoView({ block: 'end' });
+    }, [count, threadId]);
+    // Appointments come after the messages, and push them around: whoever followed a link stays at it.
+    useLayoutEffect(() => {
+        const at = linked.current;
+        if (!at) bottom.current?.scrollIntoView({ block: 'end' });
+        else if (!at.moved) document.getElementById(at.id)?.scrollIntoView({ block: 'center' });
+    }, [cards.length]);
     // Opened from a summary entry (#msg-m-<id>): to that message, once it is on screen.
     const loadedOnce = Boolean(view);
     useEffect(() => {
         const id = window.location.hash.slice(1);
         if (!loadedOnce || !id.startsWith('msg-m-')) return;
         const el = document.getElementById(id);
-        el?.scrollIntoView({ block: 'center' });
-        el?.classList.add('is-flash');
+        if (!el) return;
+        linked.current = { id, moved: false };
+        el.scrollIntoView({ block: 'center' });
+        el.classList.add('is-flash');
     }, [loadedOnce]);
 
     if (error) {

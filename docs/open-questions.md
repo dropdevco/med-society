@@ -300,6 +300,8 @@ Still to agree with Emilio before the record can be told anything:
 - which types here (check-up, X-ray, surgery) count as a consultation or a surgery there.
 
 Also open: whether a clinic with a connected calendar can skip the confirm step ([ADR 0026](adr/0026-google-calendar-busy-times.md)).
+
+Open since 30 Dec: a doctor's Google Calendar now counts at every clinic they are at, but an appointment booked here at one clinic doesn't close that time at another, and nothing of ours is written to Google. Should it, without telling the second clinic where they are?
 *Why it matters:* with two calendars, a doctor can be given to two patients at once. *Since 25 Dec.*
 
 ### M33 · The privacy notice speaks only of messages
@@ -310,7 +312,7 @@ A patient who asks for an appointment agrees to the privacy notice for messages 
 **Answer:** 
 
 ### M34 · Do our clinics keep their schedule in Google Calendar?
-A clinic can now connect one ([ADR 0026](adr/0026-google-calendar-busy-times.md), proposed), so patients aren't offered times when someone is busy there. Before clinics can use it we have to publish the Google app, and Google may review it first (home page, privacy policy, a video, proof that the domain is ours). Ask one or two clinics what they use before doing that. Whose Google Cloud account should own the app?
+A clinic, and each doctor their own, can now connect one ([ADR 0026](adr/0026-google-calendar-busy-times.md), proposed), so patients aren't offered times when someone is busy there. Before clinics can use it we have to publish the Google app, and Google may review it first (home page, privacy policy, a video, proof that the domain is ours). Ask one or two clinics what they use before doing that. Whose Google Cloud account should own the app? Until it is published, only accounts on its list can connect, and each connects again every seven days: for the pilot, one or two doctors.
 *Why it matters:* the work with Google is only worth it if clinics use Google Calendar. *Since 28 Dec.*
 
 **Answer:** 

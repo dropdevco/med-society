@@ -10,6 +10,8 @@ import type { Db } from './db.js';
 import { GOOGLE_SCOPES, demoCalendar, googleCalendar, readState, seal, startState, unseal } from './google-calendar.js';
 import { rateLimiter } from './limits.js';
 import { L, P, startApp, type Check } from './selftest-helpers.js';
+import { demoResolver } from './context.js';
+import { busyIn } from './busy.js';
 import { addMonths, dayIn, momentIn, openTimes, type Taken } from './slots.js';
 
 const JZ = 'America/Denver';
@@ -66,8 +68,8 @@ export async function googleUnitChecks(check: Check): Promise<void> {
         assert.deepEqual([unseal(KEY, sealed, L.tijuana), unseal(Buffer.alloc(32, 8), sealed, L.juarez), unseal(KEY, `A${sealed.slice(1)}` === sealed ? `B${sealed.slice(1)}` : `A${sealed.slice(1)}`, L.juarez), unseal(KEY, 'x', L.juarez)], [null, null, null, null]);
     });
     await check('Google Calendar: coming back counts only for who started, within fifteen minutes', () => {
-        const { state } = startState(KEY, L.juarez, P.desk, 0);
-        assert.equal(readState(KEY, state, P.desk, 14 * 60_000)?.listingId, L.juarez);
+        const { state } = startState(KEY, { own: false, id: L.juarez }, P.desk, 0);
+        assert.deepEqual(readState(KEY, state, P.desk, 14 * 60_000)?.holder, { own: false, id: L.juarez });
         assert.deepEqual([readState(KEY, state, P.owner, 0), readState(KEY, state, P.desk, 16 * 60_000), readState(KEY, 'made-up', P.desk, 0)], [null, null, null]);
     });
     await check('Google Calendar: asks for two permissions, neither of which can read an event or change anything', () => {
@@ -157,7 +159,7 @@ export async function googleChecks(db: Db, check: Check): Promise<void> {
             assert.equal((await call('GET', at(), P.desk)).json.status, 'off');
         });
         await check('Google Calendar: connected, its calendars are named to the clinic, and the connection is kept sealed', async () => {
-            assert.deepEqual((await connect()).json, { listingId: L.juarez });
+            assert.deepEqual((await connect()).json, { listingId: L.juarez, own: false });
             const r = (await call('GET', at(), P.desk)).json;
             assert.deepEqual([r.status, r.invented, r.calendars, r.matches], ['on', false, [{ id: LOPEZ_CAL, name: 'Consulta López' }, { id: RUIZ_CAL, name: 'Dra. Ruiz' }], {}]);
             assert.ok(!JSON.stringify(r).includes('refresh-'));
@@ -243,6 +245,26 @@ export async function googleChecks(db: Db, check: Check): Promise<void> {
             await connect();
             assert.equal((await call('POST', `/v1/appointments/${id}/confirm`, P.desk, { time })).json.appointment.with.ref, L.ruiz);
         });
+        await check('Google Calendar: only whoever connected it sees its calendars\' names and chooses; a colleague sees that it is connected', async () => {
+            const r = (await call('GET', at(), P.owner)).json;
+            assert.deepEqual([r.status, r.mine, r.calendars, r.matches, r.chosen, r.own], ['on', false, null, {}, [L.lopez], {}]);
+            assert.ok(!/mail\.example|Consulta|Agenda/.test(JSON.stringify(r)));
+            for (const googleId of [LOPEZ_CAL, null]) assert.equal((await call('POST', at('/match'), P.owner, { ref: L.lopez, googleId })).status, 403);
+            assert.equal((await call('GET', at(), P.desk)).json.matches[L.lopez], LOPEZ_CAL, 'and nothing changed');
+        });
+        await check('Google Calendar: a colleague who connects theirs in its place keeps what they see too, and learns nothing of the rest', async () => {
+            await call('POST', at('/match'), P.desk, { ref: L.ruiz, googleId: RUIZ_CAL });
+            const all = g.names;
+            g.names = [{ id: LOPEZ_CAL, summary: 'Consulta López' }, { id: 'owner@mail.example', summary: 'Marco' }];
+            await connect(P.owner);
+            const r = (await call('GET', at(), P.owner)).json;
+            assert.deepEqual([r.mine, r.matches, r.chosen], [true, { [L.lopez]: LOPEZ_CAL }, [L.lopez]]);
+            assert.ok(!JSON.stringify(r).includes(RUIZ_CAL));
+            assert.deepEqual((({ mine, matches }) => [mine, matches])((await call('GET', at(), P.desk)).json), [false, {}]);
+            g.names = all;
+            await connect(P.desk);
+            assert.deepEqual((await call('GET', at(), P.desk)).json.matches, { [L.lopez]: LOPEZ_CAL });
+        });
         await check('Google Calendar: when Google is away patients can still ask, and the clinic is told it wasn\'t checked', async () => {
             await connect();
             g.mode = 'down';
@@ -321,6 +343,242 @@ export async function googleChecks(db: Db, check: Check): Promise<void> {
     } finally {
         console.error = said;
         close();
+        await admin.end();
+    }
+}
+
+/** A doctor's own calendar: theirs alone, used at the clinics they are at now, before what a clinic chose for them. */
+export async function doctorCalendarChecks(db: Db, check: Check): Promise<void> {
+    const g = fakeGoogle();
+    const [WORK, HOME] = ['ruiz.work@mail.example', 'ruiz.home@mail.example'];
+    const hers = [{ id: WORK, summary: 'Consultorio', primary: true }, { id: HOME, summary: 'Familia' }] as unknown as typeof g.names;
+    g.names = hers;
+    const many = () => rateLimiter(10_000, 60_000);
+    const calendars = { source: client(g), key: KEY };
+    const start = (opts: Parameters<typeof startApp>[1] = {}) => startApp(db, { calendars, writeLimiter: many(), askLimiter: many(), ...opts });
+    const app = await start();
+    const { call } = app;
+    const admin = new pg.Pool({ connectionString: 'postgres://postgres:localdev@127.0.0.1:54340/messaging', max: 1 });
+    const own = (rest = '', id = L.ruiz) => `/v1/doctors/${id}/google-calendar${rest}`;
+    const shared = (rest = '', id = L.juarez) => `/v1/listings/${id}/google-calendar${rest}`;
+    const finish = async (path: string, who: string) => {
+        const { json } = await call('POST', path, who, {});
+        return call('POST', '/v1/google-calendar/finish', who, { state: new URL(json.url).searchParams.get('state'), code: 'good' });
+    };
+    const month = addMonths(dayIn(Date.now(), JZ), 7).slice(0, 7);
+    const open = async (ref: string = L.ruiz, on = app) => ((await on.call('GET', `/v1/listings/${L.juarez}/booking/times?type=${CHECKUP}&month=${month}&calendar=${ref}`, P.ana)).json.days as { times: string[] }[]).flatMap((d) => d.times);
+    const half = (t: string): [string, string] => [t, new Date(Date.parse(t) + 30 * 60_000).toISOString()];
+    const settings = async (who = P.desk) => (await call('GET', shared(), who)).json;
+    const questions = () => g.asked.filter((a) => a.url.endsWith('/freeBusy'));
+    const said = console.error;
+    console.error = (...args: unknown[]) => { if (!String(args[0]).startsWith('[messaging]')) said(...args); };
+    try {
+        await check('a doctor\'s calendar: only that doctor sees, connects, chooses or ends it; not the clinic, nor one that manages the listing', async () => {
+            const demo = demoResolver();
+            const managing = await start({ resolver: { resolve: async (a) => { const c = await demo.resolve(a); return c.userId === P.desk ? { ...c, providerIds: [...c.providerIds, L.ruiz] } : c; } } });
+            try {
+                for (const [on, who, status] of [[app, P.desk, 403], [app, P.owner, 403], [app, P.lopez, 403], [app, P.ana, 403], [app, undefined, 401], [managing, P.desk, 403]] as const) {
+                    assert.deepEqual([(await on.call('GET', own(), who)).status, (await on.call('POST', own('/connect'), who, {})).status, (await on.call('POST', own('/choose'), who, { googleId: WORK, on: true })).status, (await on.call('POST', own('/disconnect'), who, {})).status],
+                        [status, status, status, status], String(who));
+                }
+            } finally { managing.close(); }
+            const tried = (await admin.query<{ provider_id: string; detail: string }>("select provider_id, detail from messaging.audit_log where action = 'access.refused' and actor_user_id = $1 and detail like '%/v1/doctors/%'", [P.owner])).rows;
+            assert.deepEqual([tried.length, new Set(tried.map((r) => r.provider_id))], [4, new Set([L.ruiz])], 'each try is on record, with whose it was');
+            assert.ok(tried.every((r) => !r.detail.includes(L.ruiz)));
+            const state = new URL((await call('POST', own('/connect'), P.ruiz, {})).json.url).searchParams.get('state')!;
+            assert.equal((await call('POST', '/v1/google-calendar/finish', P.desk, { state, code: 'good' })).json.error, 'google_start_over');
+            assert.equal((await call('GET', own(), P.ruiz)).json.status, 'off');
+        });
+        const before = await open();
+        const [work, home, clinicOnly] = [before[0]!, before[1]!, before[2]!];
+        g.busy[WORK] = [half(work)];
+        g.busy[HOME] = [half(home)];
+        g.busy[RUIZ_CAL] = [half(clinicOnly)];
+        await check('a doctor\'s calendar: her main one counts from the start; others when she ticks them; no other can be', async () => {
+            assert.deepEqual((await finish(own('/connect'), P.ruiz)).json, { listingId: L.ruiz, own: true });
+            const r = (await call('GET', own(), P.ruiz)).json;
+            assert.deepEqual([r.status, r.mine, r.chosen, r.calendars.map((c: { name: string }) => c.name)], ['on', true, [WORK], ['Consultorio', 'Familia']]);
+            assert.deepEqual((await open()).slice(0, 2), [home, clinicOnly], 'the clinic connected nothing');
+            assert.deepEqual((await call('POST', own('/choose'), P.ruiz, { googleId: HOME, on: true })).json.chosen, [WORK, HOME]);
+            assert.equal((await open())[0], clinicOnly);
+            assert.equal((await call('POST', own('/choose'), P.ruiz, { googleId: 'someone@mail.example', on: true })).status, 400);
+            assert.equal((await call('POST', own('/choose'), P.ruiz, { googleId: HOME })).status, 400);
+            const { token } = (await admin.query<{ token: string }>('select token from messaging.doctor_calendars')).rows[0]!;
+            assert.deepEqual([unseal(KEY, token, L.ruiz), /^refresh-/.test(unseal(KEY, token, `doctor:${L.ruiz}`)!)], [null, true], 'never openable as a clinic\'s');
+        });
+        await check('a doctor\'s calendar: the clinic learns that she connected hers and when she is busy, and nothing else; a patient, neither', async () => {
+            const page = await settings();
+            assert.deepEqual([page.status, page.own, page.chosen], ['off', { [L.ruiz]: 'on' }, []]);
+            const day = (await call('GET', `/v1/listings/${L.juarez}/appointments/day?calendar=${L.ruiz}&day=${dayIn(Date.parse(work), JZ)}`, P.desk)).json;
+            assert.ok(day.busy.some((b: { from: string }) => b.from === work));
+            const seen = JSON.stringify([page, day, await open(), (await call('GET', `/v1/listings/${L.juarez}/booking`, P.ana)).json]);
+            assert.ok(!/mail\.example|Consultorio|Familia/.test(seen));
+        });
+        await check('a doctor\'s calendar: hers is used in place of the clinic\'s choice, which is kept and counts again when she disconnects', async () => {
+            g.names = [{ id: RUIZ_CAL, summary: 'Agenda' }];
+            await finish(shared('/connect'), P.desk);
+            await call('POST', shared('/match'), P.desk, { ref: L.ruiz, googleId: RUIZ_CAL });
+            g.names = hers;
+            const page = await settings();
+            assert.deepEqual([page.own, page.chosen, page.matches], [{ [L.ruiz]: 'on' }, [L.ruiz], { [L.ruiz]: RUIZ_CAL }]);
+            assert.equal((await open())[0], clinicOnly, 'the clinic\'s isn\'t asked');
+            const r = (await call('POST', own('/disconnect'), P.ruiz, {})).json;
+            assert.deepEqual([r.status, r.chosen], ['off', []]);
+            assert.ok(g.asked.at(-1)!.url.endsWith('/revoke'));
+            assert.deepEqual((await open()).slice(0, 2), [work, home]);
+            assert.ok(!(await open()).includes(clinicOnly));
+            await call('POST', shared('/disconnect'), P.desk, {});
+            assert.deepEqual((await open()).slice(0, 3), [work, home, clinicOnly], 'and with neither, nothing is asked');
+        });
+        await check('a doctor\'s calendar: with none ticked the clinic\'s choice counts; connecting again keeps what she ticked', async () => {
+            await finish(own('/connect'), P.ruiz);
+            await call('POST', own('/choose'), P.ruiz, { googleId: HOME, on: true });
+            await call('POST', own('/choose'), P.ruiz, { googleId: WORK, on: false });
+            await finish(own('/connect'), P.ruiz);
+            assert.deepEqual((await call('GET', own(), P.ruiz)).json.chosen, [HOME]);
+            await call('POST', own('/choose'), P.ruiz, { googleId: HOME, on: false });
+            assert.deepEqual([(await settings()).own, (await open())[1]], [{}, home]);
+            await call('POST', own('/choose'), P.ruiz, { googleId: HOME, on: true });
+        });
+        await check('a doctor\'s calendar: a clinic she left no longer looks her up, though a request with her is still there', async () => {
+            const asked = await call('POST', `/v1/listings/${L.juarez}/appointments`, P.ana, { displayName: 'Ana Prueba', clientId: randomUUID(), typeId: CHECKUP, calendar: L.ruiz, times: [work] });
+            assert.equal(asked.status, 201);
+            const left = await start({ doctors: { list: async () => [{ doctorId: L.lopez, name: null }] } });
+            try {
+                const n = questions().length;
+                const list = (await left.call('GET', `/v1/listings/${L.juarez}/appointments`, P.desk)).json;
+                assert.ok(list.requests.some((q: { id: string }) => q.id === asked.json.appointment.id));
+                assert.deepEqual([list.googleCalendar, (await left.call('GET', shared(), P.desk)).json.own, questions().length], ['none', {}, n]);
+            } finally { left.close(); }
+            await call('POST', `/v1/appointments/${asked.json.appointment.id}/cancel`, P.ana, {});
+        });
+        await check('a doctor\'s calendar: connected once, it counts at her other clinic too', async () => {
+            // Late morning: both clinics are open, an hour apart.
+            const shared11 = before.find((t) => new Date(t).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: JZ }) === '11:00')!;
+            g.busy[HOME] = [half(home), half(shared11)];
+            const both = await start({ calendars: { source: client(g), key: KEY }, doctors: { list: async (id) => (id === L.tijuana || id === L.juarez ? [{ doctorId: L.ruiz, name: null }] : []) } });
+            try {
+                const path = `/v1/listings/${L.tijuana}/booking/settings`;
+                const s = (await both.call('GET', path, P.tijuana)).json;
+                const type = { ...s.types[0], calendars: [L.ruiz] };
+                const saved = await both.call('POST', path, P.tijuana, { ...s, accepting: true, types: [type], calendars: [...s.calendars, { ref: L.ruiz, kind: 'doctor', name: null, hours: null, capacity: 1 }] });
+                assert.equal(saved.status, 200, JSON.stringify(saved.json));
+                const day = (await both.call('GET', `/v1/listings/${L.tijuana}/appointments/day?calendar=${L.ruiz}&day=${dayIn(Date.parse(shared11), 'America/Tijuana')}`, P.tijuana)).json;
+                assert.deepEqual(day.busy, [{ from: shared11, to: half(shared11)[1] }]);
+                assert.equal((await both.call('GET', shared('', L.tijuana), P.tijuana)).json.own[L.ruiz], 'on');
+            } finally { both.close(); g.busy[HOME] = [half(home)]; }
+        });
+        await check('a doctor\'s calendar: access taken back asks her to connect again; the clinic sees "not checked", never "free"', async () => {
+            const fresh = await start({ calendars: { source: client(g), key: KEY } });
+            try {
+                g.mode = 'refused';
+                assert.equal((await fresh.call('GET', own(), P.ruiz)).json.status, 'broken');
+                g.mode = 'ok';
+                assert.equal((await settings()).own[L.ruiz], 'broken');
+                const day = (await call('GET', `/v1/listings/${L.juarez}/appointments/day?calendar=${L.ruiz}&day=${dayIn(Date.parse(home), JZ)}`, P.desk)).json;
+                assert.deepEqual([day.googleUnread, day.free], [true, null]);
+                assert.ok((await open()).includes(home), 'patients can still ask');
+            } finally { fresh.close(); }
+        });
+        await check('a doctor\'s calendar: if the listing changes hands, the new doctor sees no names and can end it', async () => {
+            const demo = demoResolver();
+            const now = await start({ resolver: { resolve: async (a) => { const c = await demo.resolve(a); return c.userId === P.soto ? { ...c, doctorLinks: [...c.doctorLinks, `${L.ruiz}:${L.ruiz}`] } : c; } } });
+            try {
+                await finish(own('/connect'), P.ruiz);
+                const r = (await now.call('GET', own(), P.soto)).json;
+                assert.deepEqual([r.status, r.mine, r.calendars, r.chosen], ['on', false, null, []]);
+                assert.equal((await now.call('POST', own('/choose'), P.soto, { googleId: HOME, on: false })).status, 409);
+                assert.equal((await now.call('POST', own('/disconnect'), P.soto, {})).json.status, 'off');
+            } finally { now.close(); }
+        });
+        await check('Google is told to forget someone only when their last connection here goes', async () => {
+            const forgot = () => g.asked.filter((a) => a.url.endsWith('/revoke')).length;
+            await finish(own('/connect', L.soto), P.soto);
+            await call('GET', `/v1/listings/${L.soto}/booking/settings`, P.soto);
+            await finish(shared('/connect', L.soto), P.soto);
+            const n = forgot();
+            await call('POST', own('/disconnect', L.soto), P.soto, {});
+            assert.equal(forgot(), n, 'the other one still needs it');
+            await call('POST', shared('/disconnect', L.soto), P.soto, {});
+            assert.equal(forgot(), n + 1);
+        });
+        await check('connecting another Google account in place of one: Google is told to forget the first, never the same one, nor one still used here', async () => {
+            const forgot = (from: number) => g.asked.slice(from).filter((a) => a.url.endsWith('/revoke')).map((a) => new URLSearchParams(a.body).get('token'));
+            const [one, other] = [[{ id: 'soto.one@mail.example', summary: 'A', primary: true }], [{ id: 'soto.other@mail.example', summary: 'B', primary: true }]] as unknown as (typeof g.names)[];
+            /** Connects as that Google account; what Google was told to forget, and the token now kept. */
+            const as = async (names: typeof g.names, to = own('/connect', L.soto)) => {
+                g.names = names;
+                const n = g.asked.length;
+                assert.equal((await finish(to, P.soto)).status, 200);
+                return { forgot: forgot(n), token: `refresh-${g.tokens}` };
+            };
+            const first = await as(one!);
+            const again = await as(one!);
+            assert.deepEqual([first.forgot, again.forgot], [[], []], 'the same account: it would end the new one too');
+            const changed = await as(other!);
+            assert.deepEqual(changed.forgot, [again.token]);
+            const clinic = await as(other!, shared('/connect', L.soto));
+            assert.deepEqual((await as(one!)).forgot, [], 'the clinic\'s connection still uses it');
+            assert.deepEqual((await as(one!, shared('/connect', L.soto))).forgot, [clinic.token], 'until that one is replaced too');
+            const nameless = await as([{ id: 'x@mail.example', summary: 'X' }]);
+            assert.deepEqual([nameless.forgot, (await as(one!)).forgot], [[], []], 'not known which: left alone');
+            const kept = JSON.stringify((await admin.query('select * from messaging.calendar_links union all select doctor_id, token, connected_by, connected_at, broken_at, account from messaging.doctor_calendars')).rows);
+            assert.ok(/"account":"[0-9a-f]{64}"/.test(kept) && !kept.includes('soto.'), 'told apart without keeping an address');
+            await call('POST', own('/disconnect', L.soto), P.soto, {});
+            const n = g.asked.length;
+            await call('POST', shared('/disconnect', L.soto), P.soto, {});
+            assert.equal(forgot(n).length, 1);
+            g.names = hers;
+        });
+        await check('a hundred doctors with their own: twenty asked about at once, only those it matters for, and nobody waits long for a slow Google', async () => {
+            const ids = Array.from({ length: 100 }, (_, i) => `d9000000-0000-4000-8000-${String(i).padStart(12, '0')}`);
+            let [now, most, asked, slow] = [0, 0, 0, 5];
+            const source = { ...demoCalendar(RETURN), busy: async (_t: string, cals: readonly string[]) => {
+                asked += 1; now += 1; most = Math.max(most, now);
+                await new Promise((ok) => setTimeout(ok, slow));
+                now -= 1;
+                return new Map(cals.map((c) => [c, []]));
+            } };
+            await admin.query(`insert into messaging.booking_calendars (provider_id, ref, kind) select $1, x, 'doctor' from unnest($2::uuid[]) x`, [L.juarez, ids]);
+            try {
+                for (const id of ids) await admin.query('insert into messaging.doctor_calendars (doctor_id, token, connected_by, google_ids) values ($1, $2, $1, $3)', [id, seal(KEY, 'refresh', `doctor:${id}`), ['a@mail.example']]);
+                const ctx = await demoResolver().resolve(`Bearer demo:${P.ana}`);
+                const look = (refs?: string[]) => busyIn({ db, calendars: { source: { ...source }, key: KEY } }, ctx, { id: L.juarez, zone: JZ, doctors: ids.map((doctorId) => ({ doctorId })) }, [Date.now()], { refs });
+                assert.equal((await look()).state, 'ok');
+                assert.deepEqual([asked, most], [100, 20]);
+                asked = 0;
+                await look(ids.slice(0, 3));
+                assert.equal(asked, 3);
+                slow = 1_500;
+                const at = performance.now();
+                const late = await look();
+                assert.ok(performance.now() - at < 7_000, `${Math.round(performance.now() - at)}ms`);
+                assert.ok(late.state === 'unchecked' && late.unread.length > 0 && late.unread.length < 100, 'those not reached are "not checked"');
+            } finally {
+                await admin.query('delete from messaging.doctor_calendars where doctor_id = any($1::uuid[])', [ids]);
+                await admin.query('delete from messaging.booking_calendars where ref = any($1::uuid[])', [ids]);
+            }
+        });
+        await check('a doctor\'s calendar: nothing of ours is sent, and the audit log says who and when, never which calendar', async () => {
+            const sent = JSON.stringify(g.asked.map((a) => [a.url, a.body]));
+            for (const ours of ['Ana', P.ana, P.ruiz, L.ruiz, L.juarez, CHECKUP]) assert.ok(!sent.includes(ours), ours);
+            const audit = (await admin.query<{ action: string; actor_user_id: string }>("select * from messaging.audit_log where action like 'doctor.google%'")).rows;
+            assert.deepEqual([...new Set(audit.map((a) => a.action))].sort(), ['doctor.google_choose', 'doctor.google_connect', 'doctor.google_disconnect']);
+            assert.ok(!JSON.stringify(audit).includes('mail.example') && audit.every((a) => [P.ruiz, P.soto].includes(a.actor_user_id as typeof P.ruiz)));
+        });
+        await check('a doctor\'s calendar in the demo: invented ones of their own, the main one ticked', async () => {
+            const demo = await start({ calendars: { source: demoCalendar(RETURN), key: KEY } });
+            try {
+                const back = new URL((await demo.call('POST', own('/connect'), P.ruiz, {})).json.url);
+                assert.equal((await demo.call('POST', '/v1/google-calendar/finish', P.ruiz, Object.fromEntries(back.searchParams))).status, 200);
+                const r = (await demo.call('GET', own(), P.ruiz)).json;
+                assert.deepEqual([r.status, r.invented, r.calendars.length, r.chosen], ['on', true, 2, ['work@calendar-demo.example']]);
+                await demo.call('POST', own('/disconnect'), P.ruiz, {});
+            } finally { demo.close(); }
+        });
+    } finally {
+        console.error = said;
+        app.close();
         await admin.end();
     }
 }

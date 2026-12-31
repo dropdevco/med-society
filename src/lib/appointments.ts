@@ -110,15 +110,33 @@ export function planLines(booked: readonly ClinicAppointment[], day: Pick<Clinic
     ].sort((a, b) => start(a) - start(b));
 }
 
-/** GET /listings/:id/google-calendar. `away`: Google can't be reached; `broken`: it has to be connected again. */
-export interface GoogleConnection {
-    listingId: string; status: 'off' | 'on' | 'away' | 'broken';
+interface GoogleBase {
+    /** `away`: Google can't be reached; `broken`: it has to be connected again. */
+    status: 'off' | 'on' | 'away' | 'broken';
+    /** Whether the person looking made the connection: only they see its calendars. */
+    mine: boolean;
     /** The demo's made-up calendars. */
     invented: boolean;
-    calendars: { id: string; name: string }[] | null;
-    /** Whose calendar is which: a Google calendar's id by doctor, department or clinic. */
-    matches: Record<string, string>;
+    calendars: GoogleCalendarName[] | null;
 }
+export interface GoogleCalendarName { id: string; name: string; main?: boolean }
+/** GET /listings/:id/google-calendar: the clinic's. */
+export interface GoogleConnection extends GoogleBase {
+    listingId: string;
+    /** Whose calendar is which: a Google calendar's id by doctor, department or clinic. Empty unless `mine`. */
+    matches: Record<string, string>;
+    /** Whom the clinic chose a calendar for. */
+    chosen: string[];
+    /** The doctors who connected their own, used in place of the clinic's choice. */
+    own: Record<string, 'on' | 'broken'>;
+}
+/** GET /doctors/:id/google-calendar: a doctor's own, for that doctor only. `chosen`: the ones that count as busy. */
+export interface OwnGoogleCalendar extends GoogleBase { listingId: string; chosen: string[] }
+
+export type PersonCalendar = 'own' | 'ownBroken' | 'clinic' | 'none';
+/** Whose calendar says when one person is busy: their own before the clinic's choice. */
+export const personCalendar = (g: Pick<GoogleConnection, 'chosen' | 'own'>, ref: string): PersonCalendar =>
+    (g.own[ref] === 'on' ? 'own' : g.own[ref] === 'broken' ? 'ownBroken' : g.chosen.includes(ref) ? 'clinic' : 'none');
 /** Where "Connect Google Calendar" may send someone: Google's own page, or this site's (the demo). */
 export function isGoogleAddress(url: string, site: string): boolean {
     try { return ['https://accounts.google.com', site].includes(new URL(url).origin); } catch { return false; }

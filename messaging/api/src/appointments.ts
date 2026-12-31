@@ -59,7 +59,8 @@ interface Setup {
 
 /**
  * A clinic's settings, made on first sight (one consultation, with the clinic or a doctor there). A doctor who no
- * longer works there is left out: nobody can book them, and the settings screen no longer lists them.
+ * longer works there is left out: nobody can book them, and the settings screen no longer lists them. Their clock
+ * follows the listing's when our team corrects where it is, but never a guess.
  */
 async function readSetup(tx: Tx, listingId: string, place: ListingPlace, doctors: readonly ClinicDoctor[]): Promise<Setup> {
     const read = async () => (await tx.query<{ version: number; accepting: boolean; notice_days: number; months_ahead: number; time_zone: string }>(
@@ -70,8 +71,9 @@ async function readSetup(tx: Tx, listingId: string, place: ListingPlace, doctors
     const known = s && s.version === 0 && there.size
         ? new Set((await tx.query<{ ref: string }>('select ref from messaging.booking_calendars where provider_id = $1', [listingId])).rows.map((c) => c.ref)) : null;
     const start = [...there].slice(0, 100);
-    if (!s || (known && start.some((d) => !known.has(d)))) {
-        await tx.query('select messaging.booking_ready($1, $2, $3::uuid[])', [listingId, place.timeZone, start]);
+    const zone = s && place.guessed ? s.time_zone : place.timeZone;
+    if (!s || s.time_zone !== zone || (known && start.some((d) => !known.has(d)))) {
+        await tx.query('select messaging.booking_ready($1, $2, $3::uuid[])', [listingId, zone, start]);
         s = (await read())!;
     }
     const calendars = (await tx.query<{ ref: string; kind: CalendarKind; name: string | null; hours: unknown; capacity: number }>(
@@ -228,6 +230,9 @@ const list = (v: unknown, field: string, max: number): Record<string, unknown>[]
 const uuid = (v: unknown, field: string): string => { if (!isUuid(v)) throw invalid(field); return v.toLowerCase(); };
 const optionalText = (o: Record<string, unknown>, key: string, read: () => string) => (o[key] === undefined || o[key] === null || o[key] === '' ? null : read());
 
+/** Days off still ahead: as many as decline_appointment() ever leaves (0002_appointments.sql), so what a clinic has can always be saved. */
+const CLOSURES_MAX = 2_000;
+
 /** The settings as sent, checked: the clinic's own calendar, its doctors and departments, its types, days off and extra open days. */
 export function parseSettings(body: Record<string, unknown>, listingId: string, doctors: readonly ClinicDoctor[]) {
     const there = new Set(doctors.map((d) => d.doctorId));
@@ -254,7 +259,7 @@ export function parseSettings(body: Record<string, unknown>, listingId: string, 
     });
     if (new Set(types.map((t) => t.id)).size !== types.length) throw invalid('types');
     const furthest = addMonths(dayIn(Date.now(), 'UTC'), 36);
-    const closures = list(body.closures, 'closures', 200).map((c) => {
+    const closures = list(body.closures, 'closures', CLOSURES_MAX).map((c) => {
         const ref = c.ref === null || c.ref === undefined ? null : uuid(c.ref, 'closures');
         if (!isDay(c.from) || !isDay(c.to) || c.to < c.from || c.to > furthest || (ref && !refs.has(ref))) throw invalid('closures');
         return { ref, from: c.from, to: c.to };
@@ -294,10 +299,10 @@ interface Row {
     id: string; provider_id: string; patient_user_id: string; patient_name: string; type_id: string; kind: TypeKind; type_name: string | null; minutes: number; gap_minutes: number; note: string | null;
     calendar: string | null; calendar_kind: CalendarKind | null; calendar_name: string | null; times: Date[]; starts_at: Date | null; time_zone: string;
     status: 'requested' | 'confirmed' | 'declined' | 'cancelled' | 'replaced'; cancelled_by: 'patient' | 'clinic' | null; created_at: Date; updated_at: Date;
-    moves_id: string | null; moves_at: Date | null; moves_status: Row['status'] | null; move_asked: boolean; thread_id: string | null;
+    moves_id: string | null; moves_at: Date | null; moves_calendar: string | null; moves_busy: number | null; moves_status: Row['status'] | null; move_asked: boolean; thread_id: string | null;
 }
 const COLUMNS = `v.id, v.provider_id, v.patient_user_id, v.patient_name, v.type_id, v.kind, v.type_name, v.minutes, v.gap_minutes, v.note, v.calendar, c.kind as calendar_kind, c.name as calendar_name,
-        v.times, v.starts_at, v.time_zone, v.status, v.cancelled_by, v.created_at, v.updated_at, v.moves_id, m.starts_at as moves_at, m.status as moves_status,
+        v.times, v.starts_at, v.time_zone, v.status, v.cancelled_by, v.created_at, v.updated_at, v.moves_id, m.starts_at as moves_at, m.calendar as moves_calendar, m.minutes + m.gap_minutes as moves_busy, m.status as moves_status,
         exists (select 1 from messaging.appointments n where n.moves_id = v.id and n.status = 'requested') as move_asked,
         (select t.id from messaging.conversations t where t.provider_id = v.provider_id and t.patient_user_id = v.patient_user_id) as thread_id
    from messaging.appointments v
@@ -365,7 +370,7 @@ export async function clinicAppointments(
         canSet: setsBooking(ctx, listingId),
         /** false: it hasn't set its appointments up, or stopped taking requests. */
         accepting: setup.accepting,
-        timeZone: place.timeZone,
+        timeZone: setup.zone,
         /** Everyone who takes appointments here, to look at one's day whether or not anything is booked. */
         people: setup.calendars.filter((c) => setup.types.some((t) => t.needsAppointment && t.calendars.includes(c.ref))).map(calendarJson),
         bookedTo: more ? booked.at(-1)!.starts_at!.toISOString() : null,
@@ -420,8 +425,8 @@ async function whoCanTake(tx: Tx, listingId: string, place: ListingPlace, setup:
     for (const r of requests) {
         const able = (r.calendar ? [r.calendar] : (does.get(r.type_id) ?? []).filter((ref) => live.has(ref))).map((ref) => calendars.get(ref)).filter((c) => c !== undefined);
         // The one it is to move leaves its own place, so it doesn't count against it.
-        const others = r.moves_at && r.moves_status === 'confirmed'
-            ? withoutOne(taken, { at: r.moves_at.getTime(), refs: able.map((c) => c.ref) }) : taken;
+        const others = r.moves_at && r.moves_calendar && r.moves_status === 'confirmed'
+            ? withoutOne(taken, { ref: r.moves_calendar, at: r.moves_at.getTime(), minutes: r.moves_busy! }) : taken;
         const canTake = (c: (typeof able)[number], at: number) => !isFull(c, at, r.minutes + r.gap_minutes, others)
             && (r.calendar !== null || isIn({ ref: c.ref, hours: hoursOf(setup, listingId, c.ref, place) ?? ANY_HOURS }, at, r.minutes, setup.zone, setup.closures, setup.openings));
         out.set(r.id, {
@@ -431,8 +436,9 @@ async function whoCanTake(tx: Tx, listingId: string, place: ListingPlace, setup:
     }
     return out;
 }
-function withoutOne(taken: Taken[], one: { at: number; refs: string[] }): Taken[] {
-    const i = taken.findIndex((t) => t.at === one.at && one.refs.includes(t.ref));
+/** Less that one, by whose, when and how long: any other just like it leaves the same room. */
+function withoutOne(taken: Taken[], one: Taken): Taken[] {
+    const i = taken.findIndex((t) => t.ref === one.ref && t.at === one.at && t.minutes === one.minutes);
     return i < 0 ? taken : taken.filter((_, n) => n !== i);
 }
 
@@ -527,15 +533,17 @@ export const cancelAppointment = (tx: Tx, ctx: RequestContext, requestId: string
 
 /**
  * What asking for deletion just called off, in this same transaction (cancel_for_erasure() in 0002). Each is
- * recorded; returned is one confirmed appointment per clinic, for the one alert that tells it there is news.
+ * recorded; returned is one confirmed appointment per clinic, and one per person it was with there, for the one
+ * alert that tells each there is news.
  */
-export async function calledOffByErasure(tx: Tx, ctx: RequestContext, requestId: string): Promise<string[]> {
-    const rows = (await tx.query<{ id: string; provider_id: string; starts_at: Date | null }>(
-        `select id, provider_id, starts_at from messaging.appointments
+export async function calledOffByErasure(tx: Tx, ctx: RequestContext, requestId: string): Promise<{ clinics: string[]; doctors: string[] }> {
+    const rows = (await tx.query<{ id: string; provider_id: string; calendar: string | null; starts_at: Date | null }>(
+        `select id, provider_id, calendar, starts_at from messaging.appointments
           where patient_user_id = messaging.app_user() and status = 'cancelled' and cancelled_by = 'patient' and updated_at = now() order by starts_at`)).rows;
     for (const v of rows) await audit(tx, ctx, requestId, 'appointment.cancel', { appointmentId: v.id, providerId: v.provider_id });
     // As when a patient cancels: a request nobody had answered just leaves the clinic's list.
-    return [...new Map(rows.filter((v) => v.starts_at).map((v) => [v.provider_id, v.id])).values()];
+    const one = (by: (v: (typeof rows)[number]) => string) => [...new Map(rows.filter((v) => v.starts_at).map((v) => [by(v), v.id])).values()];
+    return { clinics: one((v) => v.provider_id), doctors: one((v) => `${v.provider_id}:${v.calendar}`) };
 }
 
 /** For the site menu: whether this person answers for a clinic, its requests waiting, and whether they have any of their own. */

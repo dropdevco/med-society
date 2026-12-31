@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import {
     appointmentNews, clinicStatus, mineStatus, type Appointment,
-    CLOCK_NAME, TYPE_KINDS, appointmentFile, dayIn, dayLabel, errorKey, firstDays, isGoogleAddress, groupByDay, isLate, planLines, shelfOf, toggleTime, whenLabel, type BookingSettings, type ClinicAppointment,
+    CLOCK_NAME, TYPE_KINDS, appointmentFile, dayIn, dayLabel, errorKey, firstDays, isGoogleAddress, groupByDay, isLate, personCalendar, planLines, shelfOf, toggleTime, whenLabel, type BookingSettings, type ClinicAppointment,
 } from '../src/lib/appointments';
 import { compareNames, nameMatches } from '../src/utils/nameSearch';
 import { bodyOf, draftOf, isOff, lengthChoices, problemsOf, withExtraDays, withoutCalendar } from '../src/lib/bookingDraft';
@@ -31,6 +31,15 @@ check('days and times are read on the clinic\'s clock, in both languages, with t
     assert.equal(dayLabel('2026-12-28', 'en', NOW), 'Monday, December 28');
     assert.equal(dayIn(Date.parse('2027-01-01T05:00:00Z'), JUAREZ), '2026-12-31', 'late evening there is already tomorrow in UTC');
 });
+check('a doctor\'s own calendar is named before the clinic\'s choice, and every state has its words', () => {
+    const g = { chosen: ['a', 'b', 'c'], own: { b: 'on', c: 'broken' } as const };
+    assert.deepEqual(['a', 'b', 'c', 'd'].map((ref) => personCalendar(g, ref)), ['clinic', 'own', 'ownBroken', 'none']);
+    for (const words of [en, es]) {
+        assert.deepEqual(Object.keys(words.appointments.settings.google.person).sort(), ['clinic', 'none', 'own', 'ownBroken', 'paused']);
+        assert.ok(words.messaging.alerts.reason.appointment_doctor);
+    }
+});
+
 check('connecting a Google Calendar leads only to Google\'s own page, or back to this site', () => {
     const go = (url: string) => isGoogleAddress(url, 'https://medsociety.one');
     assert.deepEqual([go('https://accounts.google.com/o/oauth2/v2/auth?x=1'), go('https://medsociety.one/appointments/google?code=demo')], [true, true]);

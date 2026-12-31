@@ -39,8 +39,8 @@ try {
         createElement(MessageAlertsView, { view: 'all', list: null, error: '', busy: false, onView: none, onOlder: none, onRefresh: none, ...props }))).replace(/<!-- -->/g, '');
     const html = render({ list: list() });
     check('each alert shows why, whom it was for, and its result', ['A patient wrote', 'MedSociety team, by e-mail', 'The clinic replied', 'The patient, by e-mail', '>Sent<', '>Failed<', 'GoHighLevel refused it (422)', 'WhatsApp isn’t set up yet'].every((t) => html.includes(t)));
-    const booked = render({ list: list({ alerts: [row(4, { reason: 'appointment_patient' }), row(5, { to: 'patient', reason: 'appointment_clinic' })] }) });
-    check('an appointment’s alerts say what happened', booked.includes('>A patient asked for, moved or cancelled an appointment<') && booked.includes('>The clinic answered or cancelled an appointment<'));
+    const booked = render({ list: list({ alerts: [row(4, { reason: 'appointment_patient' }), row(5, { to: 'patient', reason: 'appointment_clinic' }), row(6, { reason: 'appointment_doctor' })] }) });
+    check('an appointment’s alerts say what happened', booked.includes('>A patient asked for, moved or cancelled an appointment<') && booked.includes('>The clinic answered or cancelled an appointment<') && booked.includes('>An appointment with a doctor was booked, moved or cancelled<'));
     check('each links to the clinic’s page; a listing the site can’t read says so', html.split(`href="/providers/${CLINIC}"`).length === 4 && html.includes('Listing not public'));
     check('failed counts the ones with no result too', />Failed<\/div><div class="adm-kpi-v">2</.test(html));
     check('it says alerts are live and where the clinics’ go', html.includes('Alerts are live. Alerts for clinics go to the MedSociety team'));

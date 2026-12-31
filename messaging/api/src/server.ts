@@ -40,6 +40,8 @@
 //   POST /v1/google-calendar/finish                   back from Google with its one-time code
 //   POST /v1/listings/:id/google-calendar/match       say whose calendar one is, or that they have none
 //   POST /v1/listings/:id/google-calendar/disconnect  forget the connection, here and at Google
+//   GET  /v1/doctors/:id/google-calendar              a doctor's own: connected or not, its calendars, and which count
+//   POST /v1/doctors/:id/google-calendar/connect, /choose, /disconnect   only that doctor
 //   GET  /v1/listings/:id/appointments      the clinic's: to answer, booked, and the last ones over
 //   GET  /v1/listings/:id/appointments/day  one person's day there: hours, busy in Google, free
 //   POST /v1/listings/:id/appointments      a patient asks for a time (or another time for one they have)
@@ -67,13 +69,13 @@ import { rateLimiter, type RateLimiter } from './limits.js';
 import { demoListings, supabaseListings, type ListingDirectory } from './listings.js';
 import { demoDoctors, supabaseDoctors, type ClinicDoctors } from './doctors.js';
 import { addEntries, checkEntry, parseEntries, readSummary } from './summary.js';
-import { CHANNELS, addContact, alertForMessage, cleanContact, queueAlert, queueAppointmentAlert, readAlerts, readTeamAlerts, removeContact, setContactUrgent, TEAM_ALERT_VIEWS } from './alerts.js';
+import { CHANNELS, addContact, alertForMessage, cleanContact, queueAlert, queueAppointmentAlert, queueDoctorAlert, readAlerts, readTeamAlerts, removeContact, setContactUrgent, TEAM_ALERT_VIEWS } from './alerts.js';
 import { ghlSender, type AlertSender } from './alert-sender.js';
 import {
     appointmentCounts, askAppointment, bookingInfo, cancelAppointment, clinicAppointments, clinicDay, confirmAppointment, declineAppointment, forgetOpen, monthTimes, myAppointments, openChoiceAt, openForBooking,
     readSettings, runsAppointments, saveSettings, setsBooking, timesField,
 } from './appointments.js';
-import { NO_CALENDAR, busyAt, busyIn, disconnect, finishConnecting, matchCalendar, readConnection, returning, startConnecting, type Calendars } from './busy.js';
+import { NO_CALENDAR, busyAt, busyIn, chooseOwn, disconnect, finishConnecting, matchCalendar, readConnection, readOwn, returning, startConnecting, type Asker, type Calendars } from './busy.js';
 import { demoCalendar, googleCalendar } from './google-calendar.js';
 import { addDays, addMonths, dayIn, isDay } from './slots.js';
 import { createPresence, type Presence } from './presence.js';
@@ -224,8 +226,8 @@ function pathId(r: Request, n = 0): string {
     return id.toLowerCase();
 }
 const threadId = (r: Request) => pathId(r, 0);
-/** A clinic's whole appointment settings: up to 40 types and 200 calendars with their hours, every type with any of them. */
-const MAX_SETTINGS_BYTES = 512 * 1024;
+/** A clinic's whole appointment settings: up to 40 types and 200 calendars with their hours, every type with any of them, and 2,000 days off. */
+const MAX_SETTINGS_BYTES = 1024 * 1024;
 /** The listing in the path, for appointments: it exists and takes them, its clock and hours, and its doctors. */
 async function bookable(app: App, r: Request) {
     const id = pathId(r);
@@ -249,14 +251,23 @@ async function claimedOnly(app: App, r: Request) {
     return listing;
 }
 /** Who is asking about a clinic's Google Calendar, and the check that they keep its settings. */
-async function calendarAsker(app: App, r: Request, ctx: RequestContext, listingId = pathId(r)) {
+async function calendarAsker(app: App, r: Request, ctx: RequestContext, listingId = pathId(r)): Promise<Asker> {
     if (!app.calendars) throw new HttpError(404, 'google_off');
     if (!setsBooking(ctx, listingId)) throw forbidden('not_yours');
     const { place, doctors } = await hoursAndDoctors(app, listingId);
-    return [
-        { db: app.db, calendars: app.calendars, ctx, requestId: r.requestId, listingId },
-        (tx: Tx) => readSettings(tx, ctx, listingId, place, doctors),
-    ] as const;
+    return {
+        db: app.db, calendars: app.calendars, ctx, requestId: r.requestId, holder: { own: false, id: listingId }, there: doctors.map((d) => d.doctorId),
+        allowed: (tx: Tx) => readSettings(tx, ctx, listingId, place, doctors),
+    };
+}
+/**
+ * The same for a doctor's own calendar: only the doctor (whoever owns that listing as a doctor), never a clinic that
+ * manages the listing for them, nor someone at its front desk.
+ */
+function doctorAsker(app: App, r: Request, ctx: RequestContext, doctorId = pathId(r)): Asker {
+    if (!app.calendars) throw new HttpError(404, 'google_off');
+    if (!ctx.doctorLinks.some((l) => l.split(':')[1] === doctorId)) throw forbidden('not_yours');
+    return { db: app.db, calendars: app.calendars, ctx, requestId: r.requestId, holder: { own: true, id: doctorId }, there: [], allowed: async () => undefined };
 }
 /** Until when each database last answered /v1/health (per database, so separate servers don't share it). */
 const healthyUntil = new WeakMap<Db, number>();
@@ -289,6 +300,8 @@ const routes: [method: string, pattern: RegExp, handler: Handler][] = [
         return send(r.res, 200, {
             userId: ctx.userId,
             source: ctx.source,
+            // Whether a Google Calendar can be connected here at all.
+            googleCalendar: Boolean(app.calendars),
             listings: ctx.providerIds,
             doctorAt: ctx.doctorLinks.map((l) => {
                 const [clinicId, doctorId] = l.split(':');
@@ -340,7 +353,8 @@ const routes: [method: string, pattern: RegExp, handler: Handler][] = [
     ['POST', /^\/v1\/me\/erasure$/, async (app, r) => {
         const ctx = await signedIn(app, r);
         const { answer, tell } = await withContext(app.db, ctx, (tx) => requestErasure(tx, ctx, r.requestId));
-        for (const id of tell) await queueAppointmentAlert(app, ctx, r.requestId, id, true);
+        for (const id of tell.clinics) await queueAppointmentAlert(app, ctx, r.requestId, id, true);
+        for (const id of tell.doctors) await queueDoctorAlert(app, ctx, r.requestId, id);
         return send(r.res, 200, answer);
     }],
     ['POST', /^\/v1\/me\/erasure\/cancel$/, async (app, r) => {
@@ -611,7 +625,7 @@ const routes: [method: string, pattern: RegExp, handler: Handler][] = [
         if (!typeId) throw invalid('type');
         const q = { typeId, calendar: uuidParam(r.url, 'calendar'), month, except: uuidParam(r.url, 'moves') };
         const { id, place, doctors } = await claimedOnly(app, r);
-        const google = await busyIn(app, ctx, id, place.timeZone, [Date.parse(`${month}-02T12:00:00Z`)]);
+        const google = await busyIn(app, ctx, { id, zone: place.timeZone, doctors }, [Date.parse(`${month}-02T12:00:00Z`)], q.calendar ? { refs: [q.calendar] } : { typeId });
         return send(r.res, 200, await withContext(app.db, ctx, (tx) => monthTimes(tx, id, place, doctors, q, google.taken)));
     }],
     ['GET', /^\/v1\/listings\/([^/]+)\/booking\/settings$/, async (app, r) => {
@@ -635,7 +649,7 @@ const routes: [method: string, pattern: RegExp, handler: Handler][] = [
         const { place, doctors } = await hoursAndDoctors(app, id);
         const out = await withContext(app.db, ctx, (tx) => clinicAppointments(tx, ctx, r.requestId, id, place, doctors, patientId));
         // Busy in Google is told, never decided on: the clinic may have put this same patient there.
-        const google = await busyIn(app, ctx, id, place.timeZone, out.requests.flatMap((q) => q.times.map((t) => Date.parse(t))));
+        const google = await busyIn(app, ctx, { id, zone: place.timeZone, doctors }, out.requests.flatMap((q) => q.times.map((t) => Date.parse(t))), { refs: out.requests.flatMap((q) => q.choices.map((c) => c.ref)) });
         return send(r.res, 200, {
             ...out, googleCalendar: google.state,
             requests: out.requests.map((q) => ({ ...q, googleBusy: busyAt(google, q.times, q.choices.map((c) => c.ref), q.minutes) })),
@@ -652,35 +666,58 @@ const routes: [method: string, pattern: RegExp, handler: Handler][] = [
         if (!isDay(day) || day < addDays(today, -2) || day > addMonths(today, 13)) throw invalid('day');
         if (!runsAppointments(ctx, id)) throw forbidden('not_yours');
         const { place, doctors } = await hoursAndDoctors(app, id);
-        const google = await busyIn(app, ctx, id, place.timeZone, [Date.parse(`${day}T18:00:00Z`)]);
+        const google = await busyIn(app, ctx, { id, zone: place.timeZone, doctors }, [Date.parse(`${day}T18:00:00Z`)], { refs: [calendar] });
         return send(r.res, 200, await withContext(app.db, ctx, (tx) => clinicDay(tx, ctx, id, place, doctors, { calendar, day }, google)));
     }],
     // The clinic's Google Calendar (ADR 0026): connected and matched by whoever keeps its settings.
     ['GET', /^\/v1\/listings\/([^/]+)\/google-calendar$/, async (app, r) => {
         const ctx = await signedIn(app, r);
-        return send(r.res, 200, await readConnection(...await calendarAsker(app, r, ctx)));
+        return send(r.res, 200, await readConnection(await calendarAsker(app, r, ctx)));
     }],
     ['POST', /^\/v1\/listings\/([^/]+)\/google-calendar\/connect$/, async (app, r) => {
         const ctx = await signedIn(app, r);
-        return send(r.res, 200, await startConnecting(...await calendarAsker(app, r, ctx)));
+        return send(r.res, 200, await startConnecting(await calendarAsker(app, r, ctx)));
     }],
     ['POST', /^\/v1\/google-calendar\/finish$/, async (app, r) => {
         const ctx = await signedIn(app, r);
         const body = await readJson(r.req);
         const [state, code] = [textField(body, 'state', 20, 4096), textField(body, 'code', 1, 2048)];
         if (!app.calendars) throw new HttpError(404, 'google_off');
-        const { listingId, verifier } = returning(app.calendars, ctx, state);
-        return send(r.res, 200, await finishConnecting(...await calendarAsker(app, r, ctx, listingId), code, verifier));
+        const { holder, verifier } = returning(app.calendars, ctx, state);
+        return send(r.res, 200, await finishConnecting(holder.own ? doctorAsker(app, r, ctx, holder.id) : await calendarAsker(app, r, ctx, holder.id), code, verifier));
     }],
     ['POST', /^\/v1\/listings\/([^/]+)\/google-calendar\/match$/, async (app, r) => {
         const ctx = await signedIn(app, r);
         const body = await readJson(r.req);
         const googleId = body.googleId === null ? null : textField(body, 'googleId', 1, 320);
-        return send(r.res, 200, await matchCalendar(...await calendarAsker(app, r, ctx), uuidField(body, 'ref'), googleId));
+        return send(r.res, 200, await matchCalendar(await calendarAsker(app, r, ctx), uuidField(body, 'ref'), googleId));
     }],
     ['POST', /^\/v1\/listings\/([^/]+)\/google-calendar\/disconnect$/, async (app, r) => {
         const ctx = await signedIn(app, r);
-        return send(r.res, 200, await disconnect(...await calendarAsker(app, r, ctx)));
+        const asker = await calendarAsker(app, r, ctx);
+        await disconnect(asker);
+        return send(r.res, 200, await readConnection(asker));
+    }],
+    // A doctor's own, used at every clinic they take appointments at.
+    ['GET', /^\/v1\/doctors\/([^/]+)\/google-calendar$/, async (app, r) => {
+        const ctx = await signedIn(app, r);
+        return send(r.res, 200, await readOwn(doctorAsker(app, r, ctx)));
+    }],
+    ['POST', /^\/v1\/doctors\/([^/]+)\/google-calendar\/connect$/, async (app, r) => {
+        const ctx = await signedIn(app, r);
+        return send(r.res, 200, await startConnecting(doctorAsker(app, r, ctx)));
+    }],
+    ['POST', /^\/v1\/doctors\/([^/]+)\/google-calendar\/choose$/, async (app, r) => {
+        const ctx = await signedIn(app, r);
+        const body = await readJson(r.req);
+        if (typeof body.on !== 'boolean') throw invalid('on');
+        return send(r.res, 200, await chooseOwn(doctorAsker(app, r, ctx), textField(body, 'googleId', 1, 320), body.on));
+    }],
+    ['POST', /^\/v1\/doctors\/([^/]+)\/google-calendar\/disconnect$/, async (app, r) => {
+        const ctx = await signedIn(app, r);
+        const asker = doctorAsker(app, r, ctx);
+        await disconnect(asker);
+        return send(r.res, 200, await readOwn(asker));
     }],
     ['POST', /^\/v1\/listings\/([^/]+)\/appointments$/, async (app, r) => {
         const ctx = await signedIn(app, r);
@@ -698,7 +735,7 @@ const routes: [method: string, pattern: RegExp, handler: Handler][] = [
         // Asked first, so a request refused for want of the agreement uses up none of the person's allowance.
         await withContext(app.db, ctx, (tx) => requireConsent(tx));
         app.askLimiter.take(ctx.userId);
-        const google = await busyIn(app, ctx, id, place.timeZone, input.times.map((t) => Date.parse(t)), true);
+        const google = await busyIn(app, ctx, { id, zone: place.timeZone, doctors }, input.times.map((t) => Date.parse(t)), { ...(input.calendar ? { refs: [input.calendar] } : { typeId: input.typeId }), deciding: true });
         const out = await withContext(app.db, ctx, (tx) => askAppointment(tx, ctx, r.requestId, id, place, doctors, input, google.taken));
         if (out.created) await queueAppointmentAlert(app, ctx, r.requestId, out.appointment.id, true);
         return send(r.res, out.created ? 201 : 200, { appointment: out.appointment });
@@ -712,9 +749,14 @@ const routes: [method: string, pattern: RegExp, handler: Handler][] = [
         const listingId = await withContext(app.db, ctx, (tx) => openChoiceAt(tx, ctx, id));
         const at = listingId ? { id: listingId, ...await hoursAndDoctors(app, listingId) } : null;
         // Nobody named: somebody not busy in Google Calendar first.
-        const google = at && !calendar ? await busyIn(app, ctx, at.id, at.place.timeZone, [Date.parse(time!)]) : NO_CALENDAR;
+        const google = at && !calendar ? await busyIn(app, ctx, { id: at.id, zone: at.place.timeZone, doctors: at.doctors }, [Date.parse(time!)]) : NO_CALENDAR;
         const out = await withContext(app.db, ctx, (tx) => confirmAppointment(tx, ctx, r.requestId, id, time!, calendar, at, google.taken));
-        if (out.changed) await queueAppointmentAlert(app, ctx, r.requestId, id, false);
+        if (out.changed) {
+            await queueAppointmentAlert(app, ctx, r.requestId, id, false);
+            await queueDoctorAlert(app, ctx, r.requestId, id);
+            // It took the place of one that may have been with somebody else: they are free then again.
+            if (out.appointment.moves) await queueDoctorAlert(app, ctx, r.requestId, out.appointment.moves.id);
+        }
         return send(r.res, 200, { appointment: out.appointment });
     }],
     ['POST', /^\/v1\/appointments\/([^/]+)\/decline$/, async (app, r) => {
@@ -731,7 +773,10 @@ const routes: [method: string, pattern: RegExp, handler: Handler][] = [
         const id = pathId(r);
         const out = await withContext(app.db, ctx, (tx) => cancelAppointment(tx, ctx, r.requestId, id));
         // A request taken back before it was answered needs no alert: it just leaves the clinic's list.
-        if (out.changed && out.appointment.startsAt) await queueAppointmentAlert(app, ctx, r.requestId, id, out.appointment.cancelledBy === 'patient');
+        if (out.changed && out.appointment.startsAt) {
+            await queueAppointmentAlert(app, ctx, r.requestId, id, out.appointment.cancelledBy === 'patient');
+            await queueDoctorAlert(app, ctx, r.requestId, id);
+        }
         return send(r.res, 200, { appointment: out.appointment });
     }],
 
@@ -787,7 +832,7 @@ const UUIDS = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
 
 /**
  * Record a refused request (403 or 404) in the audit log: who asked, for what kind of
- * thing, and which conversation, listing or patient, so guessing ids and browsing where
+ * thing, and which conversation, listing, doctor or patient, so guessing ids and browsing where
  * one shouldn't leave a trace. Never lets the record itself change the answer.
  */
 async function recordRefusal(app: App, req: IncomingMessage, path: string, status: number, requestId: string): Promise<void> {
@@ -797,6 +842,7 @@ async function recordRefusal(app: App, req: IncomingMessage, path: string, statu
         const target = path.startsWith('/v1/threads/') ? { conversationId: ids[0] }
             : path.startsWith('/v1/messages/') ? { messageId: ids[0] }
             : path.startsWith('/v1/appointments/') ? { appointmentId: ids[0] }
+            : path.startsWith('/v1/doctors/') ? { providerId: ids[0] }
             : path.startsWith('/v1/listings/') ? { providerId: ids[0], patientUserId: ids[1] } : {};
         const detail = `${req.method} ${path.replace(UUIDS, ':id')} ${status}`.slice(0, 120);
         await withContext(app.db, ctx, (tx) => audit(tx, ctx, requestId, 'access.refused', { ...target, detail }));

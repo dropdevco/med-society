@@ -193,16 +193,18 @@ They stand on their own ([ADR 0025](../docs/adr/0025-appointments.md), proposed)
 | `/appointments` | Patient | The next one in full, every other a line that opens; add to calendar, ask for another time, cancel |
 | `/appointments/clinic` | The clinic's team and its doctors | Requests to answer on top; what is booked as a list by day or a month calendar |
 | `/appointments/clinic/settings` | The clinic's team (a doctor, for their own listing) | Types, who each is with, hours, Google Calendar, extra open days, days off |
-| `/appointments/google` | Whoever is connecting | Where Google sends them back; goes on to the settings |
+| `/appointments/calendar` | A doctor, for themselves only | "My calendar": connect their own Google Calendar and tick which calendars count as busy |
+| `/appointments/google` | Whoever is connecting | Where Google sends them back; goes on to where they began |
 
 - **Only claimed listings.** With nobody running a listing, its page has no booking button and the API answers `not_claimed`. It asks `listing_has_team` in Supabase (yes or no, never who) and remembers the answer for a minute; no answer means no booking. What is already booked can still be cancelled. In development, a role lent in `dev-roles.json` doesn't count as claiming: use a claimed test clinic. In the demo, Clínica Demo Sin Reclamar (`/providers/c1000000-0000-4000-8000-000000000003`) is not claimed.
 - **Only once the clinic has set them up** (Isaac, 30 Dec). A claimed clinic starts closed: no booking button on its page, and the API and the database refuse a request. Its settings start filled in (one 30-minute consultation, with the clinic or one of its doctors, in its opening hours), and saving them the first time, with "Start taking appointments", is what opens it; "Save for later" keeps what it has so far and leaves it closed. Until then its appointments page only says so, with the way to the settings. The clinic can stop taking requests at any time; what is booked stays. The page asks `GET /v1/booking/open`, the one call that needs no sign-in; no answer means no button. In the demo, Dental Demo Tijuana and Dra. Soto haven't set theirs up.
-- **A request, then a yes.** The clinic confirms one of the times, or says none is available and may close those days. A confirmed time is held for as many patients as the clinic said it sees at once, checked in the database.
+- **A request, then a yes.** The clinic confirms one of the times, or says none is available and may close those days. A confirmed time is held for as many patients as the clinic said it sees at once, checked in the database: what counts is how many are there at the same moment, so two short visits in a row leave room beside them for a long one. At most 2,000 days off still ahead are kept, for closing days while declining and for saving the settings alike.
 - **With no preference,** the clinic picks among the doctors who are in and free at that time, and only those (hours, days off, extra days and bookings, as they are now).
 - **Changing the doctor or the type keeps the times picked.** Those not open with the new choice are marked and named, with a way back to the earlier choice; nothing is taken out unless the patient says so, and the request can't be sent until they decide. The clinic's answer works the same way: a doctor picked by hand is never swapped without saying so.
 - **Long lists.** From nine on, doctors, departments, appointment types and a clinic's patients get a search box (any part of the name, accents or not), in name order without "Dr.". `src/utils/nameSearch.ts`; `Select` takes `search`.
 - **Another time.** The patient's confirmed appointment stands until the clinic confirms the new one.
-- **Whose hours.** A doctor's or department's own, else the clinic's, else the opening hours on the listing. With none, any day can be asked for.
+- **Whose hours.** A doctor's or department's own, else the clinic's, else the opening hours on the listing. With none, any day can be asked for. All on the clock of where the listing is; if our team corrects that, the settings follow at the next look, and what is booked keeps its moment and the clock it was told in.
+- **Leaving the settings** with something unsaved asks first: a link in the site, the Back button, another clinic or closing the tab (`src/hooks/useLeaveGuard.ts`).
 - **Extra open days** have hours of their own, for one doctor or department or for everyone, in place of the usual ones that day. A doctor can be in only on extra days. A day off wins over an extra day.
 - **Time left free** after each appointment is set per type. Patients aren't shown it; the next time on offer starts after it.
 - **Late.** After 8 working hours without an answer (as for messages), the clinic sees the request marked Late, and the patient that the clinic hasn't answered yet. Nothing is sent.
@@ -211,14 +213,16 @@ They stand on their own ([ADR 0025](../docs/adr/0025-appointments.md), proposed)
 - **In the patient's Messages.** A card in the conversation with that clinic says what, when and how it stands, placed where it last changed, and the list names the latest one beside the clinic. Booked without ever writing, the clinic gets a line in the list that opens My appointments; no conversation is made. The patient's card is only to read.
 - **In the clinic's inbox.** The same card, for the team and the clinic's doctors, with the buttons of the clinic's appointments page: confirm, not available, cancel. A row says "Appointment to answer", a bar in the conversation points to a request that newer messages have pushed up, and a line above the list counts every request, those of patients who never wrote included. Cards on both sides are read again every 30 seconds while the page is in view.
 - **Walk-ins.** A type that needs no appointment is shown with its hours, its next extra days and its next days off, and can't be booked.
-- **Alerts** say only that something is waiting, to the clinic when the patient acts and to the patient when the clinic does. A request taken back before it was answered sends none.
+- **Alerts** say only that something is waiting, to the clinic when the patient acts and to the patient when the clinic does. A request taken back before it was answered sends none. A doctor is told when somebody else books, moves or cancels an appointment with them, at their own alert contacts, else their listing's: one at a time until they look, or an hour has passed. Not one who has left the clinic, nor one whose listing nobody has claimed. While alerts go to MedSociety's team (`MESSAGING_ALERTS_TO=team`), these do too.
 - **Limits.** Five unanswered requests per patient at one clinic.
 
 ### Google Calendar
 
-A clinic can connect one so patients aren't offered times when someone is busy there ([ADR 0026](../docs/adr/0026-google-calendar-busy-times.md), proposed). We read only when a calendar is busy and write nothing. The code is in [`google-calendar.ts`](api/src/google-calendar.ts) (talking to Google) and [`busy.ts`](api/src/busy.ts) (what it means here); the tables in [`0003_google_calendar.sql`](db/migrations/0003_google_calendar.sql).
+Each doctor can connect their own, and a clinic one for departments and for doctors who haven't, so patients aren't offered times when someone is busy there ([ADR 0026](../docs/adr/0026-google-calendar-busy-times.md), proposed). We read only when a calendar is busy and write nothing. The code is in [`google-calendar.ts`](api/src/google-calendar.ts) (talking to Google) and [`busy.ts`](api/src/busy.ts) (what it means here); the tables in [`0003_google_calendar.sql`](db/migrations/0003_google_calendar.sql).
 
-**In the demo** three invented calendars stand in for Google: connect them in Appointment settings as the front desk. Dr. López's is busy Mondays 9 to 11, all Tuesday and Thursdays 4 to 7 PM.
+A doctor connects once, on My calendar, and it counts at every clinic they are at; it wins over what a clinic chose for them. Only whoever made a connection sees the names of its calendars. Appointment settings list each person as "Connected by the doctor", "Clinic calendar" or "Not connected", with a search and a filter for the last from nine people on.
+
+**In the demo** invented calendars stand in for Google. As Dr. López or Dra. Ruiz, connect on My calendar: work is busy Wednesdays 9 AM to 2 PM; personal, Mondays 4 to 6 PM and Fridays 10 AM to noon. For the clinic, three more: connect them in Appointment settings as the front desk. Dr. López's is busy Mondays 9 to 11, all Tuesday and Thursdays 4 to 7 PM.
 
 **With a real Google account, on this computer:**
 
@@ -226,7 +230,7 @@ A clinic can connect one so patients aren't offered times when someone is busy t
 2. Set up the consent screen for External users and add the Google account you will test with as a test user.
 3. Create an OAuth client of type Web application with the redirect address `http://localhost:5177/appointments/google` (demo) and `http://localhost:5178/appointments/google` (`messaging:dev`), exactly.
 4. Put its two values in `messaging/api/.env.local` (ignored by git) as `MESSAGING_GOOGLE_CLIENT_ID` and `MESSAGING_GOOGLE_CLIENT_SECRET`, and start the API again. Its first lines say which calendars it uses.
-5. Connect in Appointment settings and tick both permissions at Google.
+5. Connect on My calendar (as a doctor) or in Appointment settings (as the front desk) and tick both permissions at Google.
 
 While the Google app is in testing, connect again after seven days. Without a key of its own (`MESSAGING_GOOGLE_KEY`) this computer uses a fixed one, so use a calendar with nothing private in it.
 
@@ -313,4 +317,4 @@ These defaults were set on 3 Dec 2026, changed by ADR 0020 on 10 Dec 2026, and s
 
 ## Migrations
 
-`messaging/db/migrations/` is numbered on its own, separate from `supabase/migrations/`. Every migration must be safe to run twice; `test/run.sh` applies them twice. `0001_messaging.sql` is on AWS and frozen: every change goes in a new numbered migration. Apply a migration on AWS (`infra/migrate.sh`) before releasing the API version that needs it.
+`messaging/db/migrations/` is numbered on its own, separate from `supabase/migrations/`. Every migration must be safe to run twice; `test/run.sh` applies them twice, and once more with the database in use. `migrate.sh` runs every file each time, so a rule an older file puts back (the audit log's actions) must allow what later files added. `0001_messaging.sql` is on AWS and frozen: every change goes in a new numbered migration. Apply a migration on AWS (`infra/migrate.sh`) before releasing the API version that needs it.

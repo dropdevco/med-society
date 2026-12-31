@@ -109,11 +109,17 @@ export interface Opening { ref: string | null; day: string; spans: [string, stri
  */
 export interface Taken { ref: string; at: number; minutes: number }
 
-/** Whether a calendar has no room left at that moment for an appointment that keeps it busy that long. */
+/**
+ * Whether a calendar has no room left at that moment for an appointment that keeps it busy that long: at some
+ * moment of it, as many are there already as it sees at once. Two short ones in a row are one at a time, not two.
+ * The database counts the same way (booked_at_once() in 0002_appointments.sql).
+ */
 export function isFull(cal: { ref: string; capacity: number }, at: number, busy: number, taken: readonly Taken[]): boolean {
-    let n = 0;
-    for (const t of taken) if (t.ref === cal.ref && t.at < at + busy * 60_000 && t.at + t.minutes * 60_000 > at) n += 1;
-    return n >= cal.capacity;
+    const end = (t: Taken) => t.at + t.minutes * 60_000;
+    const then = taken.filter((t) => t.ref === cal.ref && t.at < at + busy * 60_000 && end(t) > at);
+    if (then.length < cal.capacity) return false;
+    // It is fullest as one of them starts, or as this one does.
+    return then.map((x) => Math.max(x.at, at)).some((m) => then.filter((t) => t.at <= m && end(t) > m).length >= cal.capacity);
 }
 
 /** How far apart the times on offer are: how long one keeps the calendar busy, between a quarter of an hour and an hour. */

@@ -15,8 +15,8 @@ export type ListingCheck = 'ok' | 'missing' | 'not_messageable';
 
 export interface ListingContact { channel: 'phone' | 'email'; value: string }
 
-/** The clock a listing keeps and the opening hours on its page (null: it states none), for appointments. */
-export interface ListingPlace { timeZone: TimeZone; hours: Hours | null }
+/** The clock a listing keeps and the opening hours on its page (null: it states none), for appointments. `guessed`: nothing says where it is, so the clock is only the likelier one. */
+export interface ListingPlace { timeZone: TimeZone; hours: Hours | null; guessed?: true }
 
 export interface ListingDirectory {
     check(listingId: string): Promise<ListingCheck>;
@@ -32,7 +32,7 @@ export function demoListings(): ListingDirectory {
     return {
         async check(id) { return id in DEMO_LISTINGS ? 'ok' : 'missing'; },
         async contacts(id) { return [...(DEMO_LISTING_CONTACTS[id] ?? [])]; },
-        async claimed(id) { return DEMO_PEOPLE.some((p) => p.providerIds.includes(id)); },
+        async claimed(id) { return DEMO_PEOPLE.some((p) => p.providerIds.includes(id) || p.doctorLinks.some((l) => l.split(':')[1] === id)); },
         async place(id) {
             const p = DEMO_LISTING_PLACES[id];
             return { timeZone: p?.timeZone ?? 'America/Denver', hours: parseHours(p?.hours) };
@@ -77,8 +77,9 @@ export function supabaseListings(opts: { url: string; anonKey: string; fetch?: t
             if (!Array.isArray(body)) throw unavailable('Supabase', `/rest/v1/providers: answered ${status}`);
             const row = body[0] as { region?: unknown; lng?: unknown; hours?: unknown } | undefined;
             // As shared/region.ts: the region stored, else which side of 111° W the listing is on.
-            const west = row?.region === 'sandiego-tijuana' || (row?.region !== 'elpaso-juarez' && typeof row?.lng === 'number' && row.lng < -110);
-            const place: ListingPlace = { timeZone: west ? 'America/Tijuana' : 'America/Denver', hours: parseHours(row?.hours) };
+            const stored = row?.region === 'sandiego-tijuana' || row?.region === 'elpaso-juarez';
+            const west = stored ? row.region === 'sandiego-tijuana' : typeof row?.lng === 'number' && row.lng < -110;
+            const place: ListingPlace = { timeZone: west ? 'America/Tijuana' : 'America/Denver', hours: parseHours(row?.hours), ...(stored || typeof row?.lng === 'number' ? {} : { guessed: true as const }) };
             placeCache.set(id, { place, expires: Date.now() + Math.min(ttlMs, 60_000) });
             if (placeCache.size > 20_000) placeCache.clear();
             return place;

@@ -14,6 +14,7 @@ export type AuditAction =
     | 'patient.export' | 'patient.erasure_request' | 'patient.erasure_cancel'
     | 'appointment.ask' | 'appointment.confirm' | 'appointment.decline' | 'appointment.cancel' | 'booking.settings'
     | 'booking.google_connect' | 'booking.google_disconnect' | 'booking.google_match'
+    | 'doctor.google_connect' | 'doctor.google_disconnect' | 'doctor.google_choose'
     | 'access.refused';
 
 export interface AuditIds {

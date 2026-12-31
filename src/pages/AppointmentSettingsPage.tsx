@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { MessagingError, clinicsOf, messagingApi, useMessagingGet, type Me } from '../lib/messaging';
@@ -15,6 +15,7 @@ import { MonthPicker } from '../components/appointments/MonthPicker';
 import { GoogleCalendarBox } from '../components/appointments/GoogleCalendarBox';
 import { FindBox } from '../components/appointments/FindBox';
 import { useAppointmentWords } from '../components/appointments/words';
+import { useLeaveGuard } from '../hooks/useLeaveGuard';
 import { LONG_LIST, nameMatches } from '../utils/nameSearch';
 
 type Words = ReturnType<typeof useAppointmentWords>;
@@ -57,15 +58,10 @@ function Settings({ me }: { me: Me }) {
         setDraft({ of: saved.data.listingId, d, from: d });
     }
     const dirty = useMemo(() => Boolean(draft) && JSON.stringify(bodyOf(draft!.d)) !== JSON.stringify(bodyOf(draft!.from)), [draft]);
-    useEffect(() => {
-        if (!dirty) return;
-        const ask = (e: BeforeUnloadEvent) => e.preventDefault();
-        window.addEventListener('beforeunload', ask);
-        return () => window.removeEventListener('beforeunload', ask);
-    }, [dirty]);
+    useLeaveGuard(dirty, t('appointments.settings.leave'), t('appointments.settings.discard'));
 
     const tabs = listingId && (
-        <ClinicAppointmentTabs listingId={listingId} listings={listings} canSet nameOf={words.clinicName}
+        <ClinicAppointmentTabs me={me} listingId={listingId} listings={listings} canSet nameOf={words.clinicName}
             onListing={(id) => { void (async () => {
                 if (dirty && !(await confirmDialog(t('appointments.settings.leave'), { confirm: t('appointments.settings.discard'), danger: true }))) return;
                 setNote(null);

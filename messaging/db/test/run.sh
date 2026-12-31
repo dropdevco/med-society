@@ -21,4 +21,10 @@ psql -f /messaging-db/seed.sql
 out="$(psql -f /messaging-db/test/exercise.sql 2>&1)" || { echo "$out"; echo "FAILED: exercise stopped on an error"; exit 1; }
 echo "$out"
 if echo "$out" | grep -qE ' \| f$'; then echo "FAILED: a check returned false"; exit 1; fi
+# Once more with everything in use, as every later release does on the live database: a rule put
+# back without something that has happened since would be refused, and no migration could land.
+psql -f /messaging-db/test/activity.sql
+for m in "$db"/migrations/*.sql; do
+    psql -f "/messaging-db/migrations/$(basename "$m")" || { echo "FAILED: $(basename "$m") can't be applied again once the database is in use"; exit 1; }
+done
 echo "all checks passed: $(echo "$out" | grep -cE ' \| t$') true, $(echo "$out" | grep -c 'NOTICE:  ok') refused"

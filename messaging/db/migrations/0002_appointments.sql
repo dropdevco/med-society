@@ -165,6 +165,8 @@ returns trigger language plpgsql security definer set search_path = messaging, p
 as $$
 begin
     perform pg_advisory_xact_lock(hashtextextended('messaging.appointments:' || new.user_id::text, 0));
+    -- One by one, the older first: see confirm_appointment().
+    perform 1 from messaging.appointments where patient_user_id = new.user_id and status in ('requested', 'confirmed') order by created_at, id for update;
     update messaging.appointments set status = 'cancelled', cancelled_by = 'patient', updated_at = now(), updated_by = new.user_id
      where patient_user_id = new.user_id and (status = 'requested' or (status = 'confirmed' and starts_at > now()));
     return new;
@@ -205,10 +207,13 @@ alter table messaging.alerts drop constraint if exists alerts_about_one;
 alter table messaging.alerts add constraint alerts_about_one check ((conversation_id is null) <> (appointment_id is null));
 alter table messaging.alerts drop constraint if exists alerts_reason_check;
 alter table messaging.alerts add constraint alerts_reason_check check (reason in (
-    'patient_wrote', 'clinic_wrote', 'mentioned', 'connected', 'urgent', 'appointment_patient', 'appointment_clinic'));
+    'patient_wrote', 'clinic_wrote', 'mentioned', 'connected', 'urgent', 'appointment_patient', 'appointment_clinic', 'appointment_doctor'));
 create index if not exists alerts_appointment_idx on messaging.alerts (appointment_id) where appointment_id is not null;
 
 alter table messaging.audit_log add column if not exists appointment_id uuid;
+-- Every action the audit log holds, those of 0003 included. Each run applies every file again, so
+-- a list here without them would be refused as soon as one had happened. An action a later
+-- migration adds goes in this list and in 0003's as well as its own.
 alter table messaging.audit_log drop constraint if exists audit_log_action_check;
 alter table messaging.audit_log add constraint audit_log_action_check check (action in (
     'conversation.list', 'conversation.open', 'conversation.create',
@@ -220,7 +225,8 @@ alter table messaging.audit_log add constraint audit_log_action_check check (act
     'consent.give', 'consent.withdraw',
     'patient.export', 'patient.erasure_request', 'patient.erasure_cancel',
     'appointment.list', 'appointment.ask', 'appointment.confirm', 'appointment.decline', 'appointment.cancel',
-    'booking.settings',
+    'booking.settings', 'booking.google_connect', 'booking.google_disconnect', 'booking.google_match',
+    'doctor.google_connect', 'doctor.google_disconnect', 'doctor.google_choose',
     'access.refused'));
 create index if not exists audit_log_appointment_idx on messaging.audit_log (actor_user_id, appointment_id, at desc)
     where action = 'appointment.list' and appointment_id is not null;
@@ -256,6 +262,9 @@ $$;
 -- A clinic's settings exist from the first time someone looks at them: one type, a
 -- consultation, with the clinic as a whole. They are where its settings screen starts, and
 -- nobody can ask for anything until it saves them. The API asks only for a listing that exists.
+-- p_zone: its listing's clock. If our team corrects where the listing is, the settings follow at the
+-- next look: 9:00 is 9:00 there. What was asked for or booked before keeps its moment and the clock
+-- both sides were told it in.
 create or replace function messaging.booking_ready(p_provider uuid, p_zone text, p_doctors uuid[] default '{}')
 returns void language plpgsql security definer set search_path = messaging, pg_temp
 as $$
@@ -268,6 +277,8 @@ begin
         insert into messaging.booking_calendars (provider_id, ref, kind) values (p_provider, p_provider, 'clinic');
         insert into messaging.booking_types (id, provider_id, kind, minutes, calendars)
         values (gen_random_uuid(), p_provider, 'consultation', 30, array[p_provider]);
+    else
+        update messaging.booking_settings set time_zone = p_zone, updated_at = now() where provider_id = p_provider and time_zone <> p_zone;
     end if;
     -- Until the clinic sets anything up itself, its doctors are part of where it starts.
     perform 1 from messaging.booking_settings where provider_id = p_provider and version = 0 for update;
@@ -379,6 +390,21 @@ as $$
        and (v.id is distinct from p_except or v.patient_user_id <> messaging.app_user());
 $$;
 
+-- The most appointments a calendar has at any one moment between two, the time left free after each
+-- included: two short ones in a row are one at a time, not two. The API counts the same way (isFull()
+-- in slots.ts). p_except: the one being moved.
+create or replace function messaging.booked_at_once(p_provider uuid, p_ref uuid, p_from timestamptz, p_to timestamptz, p_except uuid)
+returns integer language sql stable security definer set search_path = messaging, pg_temp
+as $$
+    with there as materialized (
+        select greatest(o.starts_at, p_from) as since, o.starts_at + make_interval(mins => o.minutes + o.gap_minutes) as until
+          from messaging.appointments o
+         where o.provider_id = p_provider and o.calendar = p_ref and o.status = 'confirmed' and o.id is distinct from p_except
+           and o.starts_at < p_to and o.starts_at + make_interval(mins => o.minutes + o.gap_minutes) > p_from)
+    -- It is fullest as one of them starts.
+    select coalesce(max((select count(*) from there y where y.since <= x.since and y.until > x.since)), 0)::integer from there x;
+$$;
+
 -- ---------------------------------------------------------------- asking and answering
 
 -- The patient asks for a time (and up to two others that also suit them). p_calendar: with
@@ -464,6 +490,8 @@ end $$;
 -- no preference (null: the first one free). Whether they are in then is the API's check, in
 -- the same transaction. Refused (23P01) when that calendar is full then,
 -- so two patients can't be given the same time. An appointment this one moves ends now, not before.
+-- Whoever needs both locks the older one first, as here: a patient cancelling it at the same moment
+-- waits, or is waited for, and is told what became of it.
 create or replace function messaging.confirm_appointment(p_id uuid, p_time timestamptz, p_calendar uuid)
 returns jsonb language plpgsql security definer set search_path = messaging, pg_temp
 as $$
@@ -473,6 +501,7 @@ declare
     cals  uuid[];
     found_ref uuid;
 begin
+    perform 1 from messaging.appointments o where o.id = (select r.moves_id from messaging.appointments r where r.id = p_id) for update;
     v := messaging.clinic_appointment(p_id);
     if v.status = 'confirmed' and v.starts_at = p_time and (p_calendar is null or p_calendar = v.calendar) then
         return jsonb_build_object('id', v.id, 'changed', false);
@@ -497,10 +526,7 @@ begin
     perform pg_advisory_xact_lock(hashtextextended('messaging.booking:' || v.provider_id::text, 0));
     for c in select b.* from messaging.booking_calendars b where b.provider_id = v.provider_id and b.ref = any (cals)
               order by array_position(cals, b.ref) loop
-        if (select count(*) from messaging.appointments o
-             where o.provider_id = v.provider_id and o.calendar = c.ref and o.status = 'confirmed' and o.id is distinct from v.moves_id
-               and o.starts_at < p_time + make_interval(mins => v.minutes + v.gap_minutes)
-               and o.starts_at + make_interval(mins => o.minutes + o.gap_minutes) > p_time) < c.capacity then
+        if messaging.booked_at_once(v.provider_id, c.ref, p_time, p_time + make_interval(mins => v.minutes + v.gap_minutes), v.moves_id) < c.capacity then
             found_ref := c.ref;
             exit;
         end if;
@@ -516,7 +542,10 @@ begin
 end $$;
 
 -- The clinic has none of those times. p_close: days among them that are full or closed: no
--- one else is offered them, for whoever this one could have been with.
+-- one else is offered them, for whoever this one could have been with. When that is everyone who
+-- takes anything there, it is one day off for the whole clinic; days in a row are one row. No more
+-- than 2,000 days off still ahead (22023): as many as the settings can be saved with (CLOSURES_MAX in
+-- appointments.ts), so declining never leaves settings that can't be saved.
 create or replace function messaging.decline_appointment(p_id uuid, p_close date[] default '{}')
 returns jsonb language plpgsql security definer set search_path = messaging, pg_temp
 as $$
@@ -537,10 +566,21 @@ begin
     select case when v.calendar is null then t.calendars else array[v.calendar] end into cals from messaging.booking_types t where t.id = v.type_id;
     if cardinality(p_close) > 0 then
         perform 1 from messaging.booking_settings where provider_id = v.provider_id for update;
+        if cardinality(cals) > 1 and not exists (select 1 from messaging.booking_types t
+                where t.provider_id = v.provider_id and t.archived_at is null and not t.calendars <@ cals) then
+            cals := array[null::uuid];
+        end if;
         insert into messaging.booking_closures (provider_id, ref, from_day, to_day)
-        select distinct v.provider_id, c, d, d from unnest(cals) c cross join unnest(p_close) d
-         where not exists (select 1 from messaging.booking_closures b
-                            where b.provider_id = v.provider_id and (b.ref is null or b.ref = c) and d between b.from_day and b.to_day);
+        select v.provider_id, x.c, min(x.d), max(x.d)
+          from (select c, d, d - (row_number() over (partition by c order by d))::integer as run
+                  from unnest(cals) c cross join (select distinct u from unnest(p_close) u) days (d)
+                 where not exists (select 1 from messaging.booking_closures b
+                                    where b.provider_id = v.provider_id and (b.ref is null or b.ref = c) and d between b.from_day and b.to_day)) x
+         group by x.c, x.run;
+        if (select count(*) from messaging.booking_closures b
+             where b.provider_id = v.provider_id and b.to_day >= (now() at time zone v.time_zone)::date) > 2000 then
+            raise exception 'closeDays' using errcode = '22023';
+        end if;
         update messaging.booking_settings set version = version + 1, updated_at = now() where provider_id = v.provider_id;
     end if;
     update messaging.appointments set status = 'declined', updated_at = now(), updated_by = messaging.app_user() where id = v.id;
@@ -582,40 +622,42 @@ end $$;
 
 -- ---------------------------------------------------------------- telling the other side
 
--- Record that the other side should be told about the step this person just took: the clinic's
--- front desk about the patient's, the patient about the clinic's. Each step is told once. Where
--- it goes and the ceilings are those of queue_alert() in 0001: the clinic's own alert contacts,
--- else its public phone and e-mail (p_listing; 'needs_listing' asks the API for them), or
--- MedSociety's team in its place (p_team); the patient's account e-mail.
-create or replace function messaging.queue_appointment_alert(p_id uuid, p_listing jsonb default null, p_team text default null)
-returns jsonb language plpgsql security definer set search_path = messaging, pg_temp
+-- This user is that doctor: the owner of the doctor's own listing (the API makes a doctor link for
+-- nobody else). Not a clinic that manages the listing for them: that is is_team().
+create or replace function messaging.is_doctor(doctor uuid)
+returns boolean language sql stable
+as $$ select doctor is not null and exists (select 1 from unnest(messaging.app_doctor_links()) l where split_part(l, ':', 2) = doctor::text) $$;
+
+-- The step this person just took with an appointment: the only thing they may tell anyone about.
+create or replace function messaging.appointment_step(p_id uuid)
+returns messaging.appointments language plpgsql security definer set search_path = messaging, pg_temp
 as $$
 declare
-    me     uuid := messaging.app_user();
-    v      messaging.appointments%rowtype;
-    who    text;
-    rid    uuid;
-    why    text;
-    places jsonb;
-    lk     bigint;
-    n      int;
-    base   jsonb;
-    stamp  timestamptz := clock_timestamp();
+    me uuid := messaging.app_user();
+    v  messaging.appointments%rowtype;
 begin
     select * into v from messaging.appointments where id = p_id for update;
     if not found or me is null or v.updated_by <> me or v.updated_at < now() - interval '1 minute'
        or not (v.patient_user_id = me or messaging.runs_appointments(v.provider_id)) then
         raise exception 'not allowed' using errcode = '42501';
     end if;
-    if v.patient_user_id = me then
-        who := 'listing'; rid := v.provider_id; why := 'appointment_patient';
-    else
-        who := 'patient'; rid := v.patient_user_id; why := 'appointment_clinic';
-    end if;
-    base := jsonb_build_object('listingId', v.provider_id, 'clinicId', v.provider_id);
-    if exists (select 1 from messaging.alerts a where a.appointment_id = v.id and a.recipient_kind = who and a.created_at >= v.updated_at) then
-        return base || '{"status":"waiting"}';
-    end if;
+    return v;
+end $$;
+
+-- Record one alert about an appointment. Where it goes and the ceilings are those of queue_alert()
+-- in 0001: the recipient's own alert contacts, else its public phone and e-mail (p_listing;
+-- 'needs_listing' asks the API for them), or MedSociety's team in its place (p_team); the
+-- patient's account e-mail.
+create or replace function messaging.tell_appointment(v messaging.appointments, who text, rid uuid, why text, p_listing jsonb, p_team text)
+returns jsonb language plpgsql security definer set search_path = messaging, pg_temp
+as $$
+declare
+    places jsonb;
+    lk     bigint;
+    n      int;
+    base   jsonb := jsonb_build_object('listingId', rid, 'clinicId', v.provider_id);
+    stamp  timestamptz := clock_timestamp();
+begin
     if (select count(distinct (a.appointment_id, a.created_at)) from messaging.alerts a
          where a.recipient_kind = who and a.recipient_id = rid and a.provider_id = v.provider_id and a.appointment_id is not null
            and a.created_at > now() - interval '1 hour') >= 60 then
@@ -642,7 +684,7 @@ begin
         perform pg_advisory_xact_lock(lk);
     end loop;
     insert into messaging.alerts (appointment_id, provider_id, recipient_kind, recipient_id, reason, channel, destination, source, queued_by, created_at)
-    select v.id, v.provider_id, who, rid, why, f->>'channel', f->>'value', f->>'source', me, stamp
+    select v.id, v.provider_id, who, rid, why, f->>'channel', f->>'value', f->>'source', messaging.app_user(), stamp
       from jsonb_array_elements(coalesce(places, '[]'::jsonb)) f
      where messaging.destination_has_room(v.provider_id, f->>'channel', f->>'value', false);
     get diagnostics n = row_count;
@@ -650,8 +692,54 @@ begin
         'limited', n < jsonb_array_length(coalesce(places, '[]'::jsonb)),
         'alerts', coalesce((select jsonb_agg(jsonb_build_object('id', a.id, 'channel', a.channel, 'to', a.destination, 'reason', a.reason))
                               from messaging.alerts a
-                             where a.appointment_id = v.id and a.recipient_kind = who and a.created_at = stamp
+                             where a.appointment_id = v.id and a.recipient_kind = who and a.recipient_id = rid and a.created_at = stamp
                                and a.sent_at is null and a.send_error is null), '[]'::jsonb));
+end $$;
+
+-- Record that the other side should be told about the step this person just took: the clinic's
+-- front desk about the patient's, the patient about the clinic's. Each step is told once.
+create or replace function messaging.queue_appointment_alert(p_id uuid, p_listing jsonb default null, p_team text default null)
+returns jsonb language plpgsql security definer set search_path = messaging, pg_temp
+as $$
+declare
+    v   messaging.appointments%rowtype := messaging.appointment_step(p_id);
+    who text := case when v.patient_user_id = messaging.app_user() then 'listing' else 'patient' end;
+    rid uuid := case when who = 'listing' then v.provider_id else v.patient_user_id end;
+begin
+    if exists (select 1 from messaging.alerts a
+                where a.appointment_id = v.id and a.recipient_kind = who and a.recipient_id = rid and a.created_at >= v.updated_at) then
+        return jsonb_build_object('status', 'waiting', 'listingId', v.provider_id, 'clinicId', v.provider_id);
+    end if;
+    return messaging.tell_appointment(v, who, rid, case when who = 'listing' then 'appointment_patient' else 'appointment_clinic' end, p_listing, p_team);
+end $$;
+
+-- The same for the doctor it is with, when somebody else books, moves or cancels it: a doctor who
+-- only looks at their own calendar would miss it. Not for a request nobody has confirmed (that is
+-- the clinic's to answer), nor for a department. One that went out in the last hour and that they
+-- haven't opened yet still stands, so a front desk confirming a morning's requests sends one.
+create or replace function messaging.queue_doctor_alert(p_id uuid, p_listing jsonb default null, p_team text default null)
+returns jsonb language plpgsql security definer set search_path = messaging, pg_temp
+as $$
+declare
+    v    messaging.appointments%rowtype := messaging.appointment_step(p_id);
+    base jsonb := jsonb_build_object('listingId', v.calendar, 'clinicId', v.provider_id);
+begin
+    if v.starts_at is null or v.status not in ('confirmed', 'cancelled', 'replaced') or messaging.is_doctor(v.calendar)
+       or not exists (select 1 from messaging.booking_calendars b where b.provider_id = v.provider_id and b.ref = v.calendar and b.kind = 'doctor')
+       -- The team has just been told of the patient's step, for this clinic: not twice.
+       or (p_team is not null and v.patient_user_id = messaging.app_user()) then
+        return base || '{"status":"nothing_new"}';
+    end if;
+    -- One doctor's alerts one after the other, so two bookings at the same moment send one.
+    perform pg_advisory_xact_lock(hashtextextended('messaging.doctor_alert:' || v.provider_id::text || ':' || v.calendar::text, 0));
+    if exists (select 1 from messaging.alerts a
+                where a.provider_id = v.provider_id and a.recipient_kind = 'listing' and a.recipient_id = v.calendar and a.reason = 'appointment_doctor'
+                  and ((a.appointment_id = v.id and a.created_at >= v.updated_at)
+                       or (a.cleared_at is null and a.created_at > now() - interval '1 hour'
+                           and a.send_error is null and (a.sent_at is not null or a.created_at > now() - interval '2 minutes')))) then
+        return base || '{"status":"waiting"}';
+    end if;
+    return messaging.tell_appointment(v, 'listing', v.calendar, 'appointment_doctor', p_listing, p_team);
 end $$;
 
 -- Whoever an alert was for has now looked: their own appointments (p_provider null), or a clinic's,
@@ -663,7 +751,9 @@ as $$
     update messaging.alerts set cleared_at = now()
      where cleared_at is null and appointment_id is not null and messaging.app_user() is not null
        and case when p_provider is null then recipient_kind = 'patient' and recipient_id = messaging.app_user()
-                else recipient_kind = 'listing' and recipient_id = p_provider and messaging.runs_appointments(p_provider)
+                -- The clinic's, and a doctor's own when it is that doctor who looks.
+                else recipient_kind = 'listing' and provider_id = p_provider and messaging.runs_appointments(p_provider)
+                     and (recipient_id = p_provider or messaging.is_doctor(recipient_id))
                      and (p_patient is null or exists (select 1 from messaging.appointments v where v.id = appointment_id and v.patient_user_id = p_patient)) end;
 $$;
 
@@ -719,17 +809,18 @@ grant insert (appointment_id) on messaging.audit_log to messaging_app;
 revoke all on function
     messaging.runs_appointments(uuid), messaging.sets_booking(uuid), messaging.erase_appointments(), messaging.cancel_for_erasure(), messaging.audit_appointments(uuid[], text),
     messaging.booking_ready(uuid, text, uuid[]), messaging.save_booking(uuid, integer, jsonb), messaging.booking_open(),
-    messaging.booking_taken(uuid, timestamptz, timestamptz, uuid),
+    messaging.booking_taken(uuid, timestamptz, timestamptz, uuid), messaging.booked_at_once(uuid, uuid, timestamptz, timestamptz, uuid),
     messaging.ask_appointment(uuid, uuid, uuid, timestamptz[], uuid, text, uuid), messaging.clinic_appointment(uuid),
     messaging.confirm_appointment(uuid, timestamptz, uuid), messaging.decline_appointment(uuid, date[]), messaging.cancel_appointment(uuid),
-    messaging.queue_appointment_alert(uuid, jsonb, text), messaging.clear_appointment_alerts(uuid, uuid)
+    messaging.is_doctor(uuid), messaging.appointment_step(uuid), messaging.tell_appointment(messaging.appointments, text, uuid, text, jsonb, text),
+    messaging.queue_appointment_alert(uuid, jsonb, text), messaging.queue_doctor_alert(uuid, jsonb, text), messaging.clear_appointment_alerts(uuid, uuid)
     from public;
--- clinic_appointment(), erase_appointments() and cancel_for_erasure() are for the functions above only.
+-- booked_at_once(), clinic_appointment(), appointment_step(), tell_appointment(), erase_appointments() and cancel_for_erasure() are for the functions above only.
 grant execute on function
     messaging.runs_appointments(uuid), messaging.sets_booking(uuid), messaging.audit_appointments(uuid[], text),
     messaging.booking_ready(uuid, text, uuid[]), messaging.save_booking(uuid, integer, jsonb), messaging.booking_open(),
     messaging.booking_taken(uuid, timestamptz, timestamptz, uuid),
     messaging.ask_appointment(uuid, uuid, uuid, timestamptz[], uuid, text, uuid),
     messaging.confirm_appointment(uuid, timestamptz, uuid), messaging.decline_appointment(uuid, date[]), messaging.cancel_appointment(uuid),
-    messaging.queue_appointment_alert(uuid, jsonb, text), messaging.clear_appointment_alerts(uuid, uuid)
+    messaging.is_doctor(uuid), messaging.queue_appointment_alert(uuid, jsonb, text), messaging.queue_doctor_alert(uuid, jsonb, text), messaging.clear_appointment_alerts(uuid, uuid)
     to messaging_app;

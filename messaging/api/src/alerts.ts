@@ -28,7 +28,7 @@ import type { Presence } from './presence.js';
 
 export const CHANNELS = ['phone', 'email'] as const;
 export type Channel = (typeof CHANNELS)[number];
-export type AlertReason = 'patient_wrote' | 'clinic_wrote' | 'mentioned' | 'connected' | 'urgent' | 'appointment_patient' | 'appointment_clinic';
+export type AlertReason = 'patient_wrote' | 'clinic_wrote' | 'mentioned' | 'connected' | 'urgent' | 'appointment_patient' | 'appointment_clinic' | 'appointment_doctor';
 
 /** A clinic's front desk can keep several; this is a ceiling, not a target. */
 const MAX_CONTACTS = 10;
@@ -268,25 +268,48 @@ export async function queueAlert(
  */
 export async function queueAppointmentAlert(app: AlertApp, ctx: RequestContext, requestId: string, appointmentId: string, byPatient: boolean): Promise<Queued['status'] | 'failed'> {
     try {
-        const team = byPatient ? app.sender?.team ?? null : null;
-        const ask = (onListing: ListingContact[] | null) => withContext(app.db, ctx, async (tx) => (await tx.query<{ r: Queued }>(
-            'select messaging.queue_appointment_alert($1, $2::jsonb, $3) as r', [appointmentId, onListing ? JSON.stringify(onListing) : null, team],
-        )).rows[0]!.r);
-        let out = await ask(null);
-        if (out.status === 'needs_listing') {
-            const onListing = await app.listings.contacts(out.listingId);
-            if (onListing === null) {
-                console.warn(`[messaging] ${requestId} alert not sent: the listing's contacts couldn't be read from Supabase`);
-                return 'failed';
-            }
-            out = await ask(onListing);
-        }
-        await deliver(app, ctx, requestId, out, team, !byPatient);
-        return out.status;
+        return await tellStep(app, ctx, requestId, 'queue_appointment_alert', appointmentId, byPatient ? app.sender?.team ?? null : null, !byPatient);
     } catch (err) {
         console.error(`[messaging] ${requestId} alert not recorded:`, err instanceof Error ? err.message : 'unknown error');
         return 'failed';
     }
+}
+
+/**
+ * Tell the doctor an appointment is with that somebody booked, moved or cancelled it: one who only looks at their own
+ * calendar would miss it. Not about what they did themselves (the database says), nor a doctor who has left the clinic,
+ * nor one whose listing nobody has claimed: they have no account to look with, so the clinic tells them.
+ */
+export async function queueDoctorAlert(app: AlertApp, ctx: RequestContext, requestId: string, appointmentId: string): Promise<Queued['status'] | 'failed'> {
+    try {
+        const at = (await withContext(app.db, ctx, (tx) => tx.query<{ clinic: string; doctor: string }>(
+            `select v.provider_id as clinic, v.calendar as doctor from messaging.appointments v
+               join messaging.booking_calendars c on c.provider_id = v.provider_id and c.ref = v.calendar and c.kind = 'doctor' where v.id = $1`, [appointmentId]))).rows[0];
+        if (!at) return 'nothing_new';
+        const [claimed, there] = await Promise.all([app.listings.claimed(at.doctor), app.doctors?.list(at.clinic) ?? null]);
+        if (!claimed || (there && !there.some((d) => d.doctorId === at.doctor))) return 'nothing_new';
+        return await tellStep(app, ctx, requestId, 'queue_doctor_alert', appointmentId, app.sender?.team ?? null, false);
+    } catch (err) {
+        console.error(`[messaging] ${requestId} alert not recorded:`, err instanceof Error ? err.message : 'unknown error');
+        return 'failed';
+    }
+}
+
+async function tellStep(app: AlertApp, ctx: RequestContext, requestId: string, fn: 'queue_appointment_alert' | 'queue_doctor_alert', appointmentId: string, team: string | null, toPatient: boolean) {
+    const ask = (onListing: ListingContact[] | null) => withContext(app.db, ctx, async (tx) => (await tx.query<{ r: Queued }>(
+        `select messaging.${fn}($1, $2::jsonb, $3) as r`, [appointmentId, onListing ? JSON.stringify(onListing) : null, team],
+    )).rows[0]!.r);
+    let out = await ask(null);
+    if (out.status === 'needs_listing') {
+        const onListing = await app.listings.contacts(out.listingId);
+        if (onListing === null) {
+            console.warn(`[messaging] ${requestId} alert not sent: the listing's contacts couldn't be read from Supabase`);
+            return 'failed' as const;
+        }
+        out = await ask(onListing);
+    }
+    await deliver(app, ctx, requestId, out, team, toPatient);
+    return out.status;
 }
 
 /** Say in the log what was held back, and send what was recorded. `toPatient`: it is for the patient, not the clinic's side. */

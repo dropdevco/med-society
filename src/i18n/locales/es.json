@@ -2546,7 +2546,7 @@
       "frontDesk": "Recepción",
       "yours": "Tus avisos",
       "frontDeskHelp": "Todos los de esta lista reciben aviso cuando un paciente escribe sin pedir a un médico en particular, o cuando alguien pide a recepción. Para un mensaje marcado urgente, solo reciben aviso los contactos marcados con \"Avisos urgentes\", o todos si no hay ninguno marcado.",
-      "yoursHelp": "Aquí recibes aviso cuando te agregan al equipo de atención de un paciente, o cuando alguien te pide en una conversación.",
+      "yoursHelp": "Aquí recibes aviso cuando te agregan al equipo de atención de un paciente, cuando alguien te pide en una conversación, o cuando otra persona agenda, cambia o cancela una cita contigo.",
       "kind": "Teléfono o correo",
       "channel": { "phone": "Teléfono", "email": "Correo" },
       "none": "Aún no hay nada agregado.",
@@ -2575,7 +2575,8 @@
         "urgent": "Se marcó un mensaje como urgente",
         "clinic_wrote": "La clínica respondió",
         "appointment_patient": "Un paciente pidió o cambió una cita",
-        "appointment_clinic": "La clínica respondió sobre una cita"
+        "appointment_clinic": "La clínica respondió sobre una cita",
+        "appointment_doctor": "Se agendó, cambió o canceló una cita contigo"
       },
       "forDoctor": "para {{doctor}}",
       "to": "a {{to}}",
@@ -3260,7 +3261,8 @@
       "removeType": "Quitar {{name}}",
       "google": {
         "title": "Google Calendar",
-        "why": "Conéctalo y a los pacientes ya no se les ofrecen horarios en que alguien está ocupado ahí. Solo vemos cuándo está ocupado, nunca por qué, y no agregamos nada a tu calendario. Tu equipo y los doctores ven esos horarios como “Ocupado”.",
+        "why": "A los pacientes no se les ofrecen horarios en que alguien está ocupado en Google Calendar. Solo vemos cuándo, nunca por qué, y no agregamos nada ahí; tu equipo y los médicos ven “Ocupado”.",
+        "who": "Cada médico puede conectar el suyo en “Mi calendario”. Conecta aquí el de la clínica para los departamentos y para los médicos que no lo han hecho.",
         "connect": "Conectar Google Calendar",
         "again": "Conectar de nuevo",
         "going": "Abriendo Google…",
@@ -3268,7 +3270,7 @@
         "on": "Conectado",
         "justOn": "Conectado. Ahora elige el calendario de cada persona.",
         "whose": "El calendario de cada persona",
-        "whoseHint": "Solo revisamos a quienes tienen un calendario elegido aquí. Cada elección se guarda al momento.",
+        "whoseHint": "Elige uno para quien no ha conectado el suyo. Cada elección se guarda al momento.",
         "none": "Ninguno",
         "gone": "Este calendario ya no está disponible",
         "saved": "Guardado.",
@@ -3279,14 +3281,27 @@
         "retry": "Reintentar",
         "broken": "Hay que conectar Google Calendar de nuevo. Mientras tanto no revisamos los horarios ocupados. Lo que elegiste se conserva.",
         "disconnect": "Desconectar",
-        "disconnectAsk": "¿Desconectar Google Calendar? A los pacientes se les ofrecerán horarios en que alguien está ocupado ahí, y tendrías que elegir los calendarios otra vez.",
+        "disconnectAsk": "¿Desconectar el Google Calendar de la clínica? A los pacientes se les ofrecerán horarios en que alguien está ocupado ahí, y habría que elegir los calendarios otra vez. Los que conectaron los propios médicos siguen conectados.",
         "disconnected": "Desconectado. Ya no revisamos los horarios ocupados.",
         "invented": "Demo: estos calendarios son inventados. No se consulta a Google.",
         "back": "Volver a la configuración",
         "finishing": "Terminando la conexión…",
         "declined": "No se conectó nada, porque no se dio acceso en Google.",
         "notAll": "No se conectó nada, porque quedó sin marcar uno de los dos permisos. Inténtalo de nuevo y marca los dos.",
-        "startOver": "Tardó demasiado o ya se había usado. Empieza de nuevo desde la configuración."
+        "startOver": "Tardó demasiado o ya se había usado. Empieza de nuevo.",
+        "connectClinic": "Conectar el Google Calendar de la clínica",
+        "person": {
+          "own": "Conectado por el médico",
+          "ownBroken": "El médico tiene que conectar el suyo de nuevo. Mientras tanto no revisamos sus horarios ocupados.",
+          "clinic": "Calendario de la clínica",
+          "none": "Sin conectar",
+          "paused": "Lo que eligió la clínica se conserva, pero no se usa."
+        },
+        "onlyMissing_one": "Solo sin conectar ({{count}})",
+        "onlyMissing_other": "Solo sin conectar ({{count}})",
+        "someoneElse": "Otra persona de tu equipo conectó el calendario de la clínica. Solo esa persona ve sus calendarios y elige de quién es cada uno.",
+        "instead": "Conectar el mío en su lugar",
+        "insteadAsk": "¿Conectar tu cuenta de Google en lugar de la de tu colega? Lo que eligió se conserva solo en los calendarios que tú también ves. Lo demás hay que elegirlo otra vez."
       },
       "people": "Horario de médicos y departamentos",
       "peopleHint": "A los pacientes solo se les ofrecen horarios en que el médico o departamento atiende.",
@@ -3358,6 +3373,22 @@
       "notClaimed": "Esta clínica todavía no recibe citas en MedSociety. Puedes mandarle un mensaje desde su página.",
       "unconfirmed": "Primero confirma tu correo: abre el enlace que te enviamos y vuelve aquí.",
       "generic": "Algo salió mal. Inténtalo de nuevo."
+    },
+    "myCalendar": {
+      "title": "Mi calendario",
+      "signIn": "Inicia sesión con tu cuenta de médico para conectar tu calendario.",
+      "why": "Conecta tu Google Calendar una sola vez y a los pacientes ya no se les ofrecen horarios en que estás ocupado.",
+      "doctorsOnly": "Esta página es para médicos con cuenta de MedSociety. El calendario de una clínica está en la configuración de sus citas.",
+      "which": "Qué médico",
+      "tickWhich": "¿Qué calendarios cuentan como ocupado?",
+      "private": "Solo tú ves tus calendarios. Tu clínica ve cuándo estás ocupado, nunca por qué, y no agregamos nada a Google.",
+      "usedAt": "Se usa en: {{names}}.",
+      "alerts": "Cuando otra persona agenda, cambia o cancela una cita contigo, se envía un aviso, sin el nombre del paciente.",
+      "alertsLink": "A dónde llegan tus avisos",
+      "justOn": "Conectado. Marca todos los calendarios que deben contar como ocupado, por ejemplo el del trabajo y el personal.",
+      "noneTicked": "No hay ningún calendario marcado, así que el tuyo no se usa. Si la clínica eligió uno para ti, ese es el que cuenta.",
+      "notYours": "Alguien que tuvo este perfil antes que tú conectó un calendario. Puedes desconectarlo o conectar el tuyo en su lugar.",
+      "disconnectAsk": "¿Desconectar tu Google Calendar? A los pacientes se les ofrecerán horarios en que estás ocupado ahí, a menos que la clínica haya elegido un calendario para ti."
     }
   }
 }

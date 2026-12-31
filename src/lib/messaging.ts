@@ -127,6 +127,8 @@ export interface Me {
     source: 'supabase' | 'demo';
     listings: string[];
     doctorAt: { clinicId: string; doctorId: string }[];
+    /** Whether this server can connect a Google Calendar (an older one doesn't say). */
+    googleCalendar?: boolean;
     demo?: { name: string; role: string };
 }
 
@@ -256,7 +258,7 @@ export interface AlertSettings {
     /** The phone and e-mail on the listing's public page: where alerts go while it keeps no contacts. */
     onListing: { channel: AlertChannel; value: string }[];
     recent: {
-        id: string; at: string; reason: 'patient_wrote' | 'mentioned' | 'connected' | 'clinic_wrote' | 'urgent' | 'appointment_patient' | 'appointment_clinic'; channel: AlertChannel;
+        id: string; at: string; reason: 'patient_wrote' | 'mentioned' | 'connected' | 'clinic_wrote' | 'urgent' | 'appointment_patient' | 'appointment_clinic' | 'appointment_doctor'; channel: AlertChannel;
         /** Where it went; null for a doctor's alert that went to the clinic's list (the doctor isn't shown the clinic's numbers), or to MedSociety's team. */
         to: string | null;
         source: 'settings' | 'listing' | 'clinic' | 'account' | 'team';
@@ -298,6 +300,12 @@ export function alertListingsOf(me: Me): { id: string; own: boolean }[] {
 
 /** The clinics where this person has a Patients screen: their listings' teams, and where they are a doctor. */
 export const clinicsOf = (me: Me): string[] => [...new Set([...me.listings, ...me.doctorAt.map((d) => d.clinicId)])];
+
+/** Every listing this person is the doctor of (usually one). */
+export const ownDoctorIds = (me: Me): string[] => [...new Set(me.doctorAt.map((d) => d.doctorId))];
+
+/** The clinics one of those listings takes appointments and patients at, besides its own page. */
+export const clinicsWith = (me: Me, ownId: string): string[] => me.doctorAt.filter((d) => d.doctorId === ownId && d.clinicId !== ownId).map((d) => d.clinicId);
 
 /** This person's doctor listings at a clinic (usually one), to say "you" instead of their name. */
 export const myDoctorIds = (me: Me, clinicId: string): string[] =>

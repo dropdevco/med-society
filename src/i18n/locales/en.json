@@ -2546,7 +2546,7 @@
       "frontDesk": "Front desk",
       "yours": "Your alerts",
       "frontDeskHelp": "Everyone on this list is told when a patient writes without asking for a particular doctor, or when someone asks for the front desk. For a message flagged urgent, only the contacts marked \"Urgent alerts\" are told, or everyone when none is marked.",
-      "yoursHelp": "You are told here when you're added to a patient's care team, or when someone asks for you in a conversation.",
+      "yoursHelp": "You are told here when you're added to a patient's care team, when someone asks for you in a conversation, or when someone else books, moves or cancels an appointment with you.",
       "kind": "Phone or e-mail",
       "channel": { "phone": "Phone", "email": "E-mail" },
       "none": "Nothing added yet.",
@@ -2575,7 +2575,8 @@
         "urgent": "A message was marked urgent",
         "clinic_wrote": "The clinic replied",
         "appointment_patient": "A patient asked for or changed an appointment",
-        "appointment_clinic": "The clinic answered about an appointment"
+        "appointment_clinic": "The clinic answered about an appointment",
+        "appointment_doctor": "An appointment with you was booked, moved or cancelled"
       },
       "forDoctor": "for {{doctor}}",
       "to": "to {{to}}",
@@ -3260,7 +3261,8 @@
       "removeType": "Remove {{name}}",
       "google": {
         "title": "Google Calendar",
-        "why": "Connect it and patients stop being offered times when someone is busy there. We only see when they are busy, never why, and we add nothing to your calendar. Your team and doctors see those times as “Busy”.",
+        "why": "Patients aren't offered times when someone is busy in Google Calendar. We see only when, never why, and add nothing to it; your team and doctors see “Busy”.",
+        "who": "Each doctor can connect their own in “My calendar”. Connect the clinic's here for departments and for doctors who haven't.",
         "connect": "Connect Google Calendar",
         "again": "Connect again",
         "going": "Opening Google…",
@@ -3268,7 +3270,7 @@
         "on": "Connected",
         "justOn": "Connected. Now choose each person's calendar.",
         "whose": "Each person's calendar",
-        "whoseHint": "We check only the people with a calendar chosen here. Each choice is saved right away.",
+        "whoseHint": "Choose one for whoever hasn't connected their own. Each choice is saved right away.",
         "none": "None",
         "gone": "Calendar no longer available",
         "saved": "Saved.",
@@ -3279,14 +3281,27 @@
         "retry": "Try again",
         "broken": "Google Calendar needs to be connected again. Until then, busy times aren't checked. What you chose is kept.",
         "disconnect": "Disconnect",
-        "disconnectAsk": "Disconnect Google Calendar? Patients will be offered times when someone is busy there, and you'd have to choose the calendars again.",
+        "disconnectAsk": "Disconnect the clinic's Google Calendar? Patients will be offered times when someone is busy there, and the calendars would have to be chosen again. Calendars that doctors connected themselves stay connected.",
         "disconnected": "Disconnected. Busy times are no longer checked.",
         "invented": "Demo: these calendars are invented. Nothing is asked of Google.",
         "back": "Back to settings",
         "finishing": "Finishing the connection…",
         "declined": "Nothing was connected, because access wasn't allowed at Google.",
         "notAll": "Nothing was connected, because one of the two permissions was left unticked. Try again and tick both.",
-        "startOver": "That took too long or was already used. Start again from the settings."
+        "startOver": "That took too long or was already used. Start again.",
+        "connectClinic": "Connect the clinic's Google Calendar",
+        "person": {
+          "own": "Connected by the doctor",
+          "ownBroken": "The doctor has to connect theirs again. Until then, busy times aren't checked.",
+          "clinic": "Clinic calendar",
+          "none": "Not connected",
+          "paused": "The clinic's choice is kept, but not used."
+        },
+        "onlyMissing_one": "Only not connected ({{count}})",
+        "onlyMissing_other": "Only not connected ({{count}})",
+        "someoneElse": "Someone else on your team connected the clinic's calendar. Only they see its calendars and choose whose is whose.",
+        "instead": "Connect mine instead",
+        "insteadAsk": "Connect your Google account in place of your colleague's? What they chose stays only for calendars you can see too. The rest has to be chosen again."
       },
       "people": "Hours of doctors and departments",
       "peopleHint": "Patients are only offered times when the doctor or department is in.",
@@ -3358,6 +3373,22 @@
       "notClaimed": "This clinic doesn't take appointments on MedSociety yet. You can still send it a message from its page.",
       "unconfirmed": "Confirm your e-mail first: open the link we sent you, then come back here.",
       "generic": "Something went wrong. Try again."
+    },
+    "myCalendar": {
+      "title": "My calendar",
+      "signIn": "Sign in with your doctor account to connect your calendar.",
+      "why": "Connect your Google Calendar once, and patients stop being offered times when you're busy.",
+      "doctorsOnly": "This page is for doctors with a MedSociety account. A clinic's calendar is in its appointment settings.",
+      "which": "Which doctor",
+      "tickWhich": "Which calendars count as busy?",
+      "private": "Only you see your calendars. Your clinic sees when you're busy, never why, and we add nothing to Google.",
+      "usedAt": "Used at: {{names}}.",
+      "alerts": "When an appointment with you is booked, moved or cancelled by someone else, an alert goes out, without the patient's name.",
+      "alertsLink": "Where your alerts go",
+      "justOn": "Connected. Tick every calendar that should count as busy, for example work and personal.",
+      "noneTicked": "No calendar is ticked, so yours isn't used. If the clinic chose one for you, that one counts.",
+      "notYours": "Someone who had this profile before you connected a calendar. You can disconnect it, or connect yours in its place.",
+      "disconnectAsk": "Disconnect your Google Calendar? Patients will be offered times when you're busy there, unless the clinic chose a calendar for you."
     }
   }
 }

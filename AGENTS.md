@@ -17,7 +17,7 @@ MedSociety (medsociety.one): a bilingual (EN/ES) directory and lead marketplace 
 | `api/` | Vercel functions. They cannot import from `src/`, only from `shared/`; other shared logic is copied and checked by self-tests |
 | `supabase/migrations/` | Applied by hand to production. Check production's `schema_migrations` and open PRs before choosing a number |
 | `messaging/` | Patient–clinic messaging, built and not released (off unless `VITE_MESSAGING=on`): its own Postgres (`db/`), its API (`api/`) and a local demo. Start with its [README](messaging/README.md); decisions are [ADR 0017](docs/adr/0017-messaging-own-database.md) and [0018](docs/adr/0018-messaging-threads-and-visibility.md) |
-| `src/pages/*Appointment*.tsx`, `src/components/appointments/` | Appointments, apart from messages and only for claimed listings that have set theirs up: booking, My appointments, the clinic's list and its settings. Same switch, API and database as messaging. [How it works](messaging/README.md#appointments), [ADR 0025](docs/adr/0025-appointments.md). A clinic's Google Calendar is read for busy times only ([ADR 0026](docs/adr/0026-google-calendar-busy-times.md)) |
+| `src/pages/*Appointment*.tsx`, `src/components/appointments/` | Appointments, apart from messages and only for claimed listings that have set theirs up: booking, My appointments, the clinic's list and its settings. Same switch, API and database as messaging. [How it works](messaging/README.md#appointments), [ADR 0025](docs/adr/0025-appointments.md). Google Calendar, a doctor's own (My calendar) or a clinic's, is read for busy times only ([ADR 0026](docs/adr/0026-google-calendar-busy-times.md)) |
 | `messaging/infra/` | Messaging on AWS for the pilot: one CloudFormation stack (RDS, one API server, CloudTrail, GuardDuty, alerts) and start, stop, migrate and release scripts. Creating it costs money: tell David first. See its [README](messaging/infra/README.md) and [ADR 0023](docs/adr/0023-messaging-hosting-on-aws.md) |
 | `scripts/doctoralia/` | One-off listing importer (Doctoralia, Google Places) |
 | `scripts/sources/` | Recurring organization-source pipeline for badges and verification. See its [README](scripts/sources/README.md) |
@@ -98,11 +98,14 @@ npx tsx scripts/search-parity.ts --selftest   # server search answers as the pag
 bash supabase/tests/doctors-and-badges/run.sh  # doctor and badge migrations in a throwaway Postgres
 npm run sources -- --source=hospital-angeles   # one source, dry run
 docker compose up -d scheduler dashboard       # weekly timer + health page on http://localhost:5180
+npx tsx scripts/analytics-requests-selftest.ts # what PostHog is really sent: no booking address, no feature-flag request
 npx tsx scripts/analytics-privacy-selftest.ts  # analytics gets nothing from messaging; no screen-recording script
 npx tsx scripts/working-hours-selftest.ts      # messaging: "no answer yet" after 8 working hours, on the clinic's clock
 npx tsx scripts/messaging-infra-selftest.ts    # messaging on AWS: every API setting reaches the server; google-calendar.sh and settings.sh, no AWS
 npx tsx scripts/messaging-consent-selftest.ts  # messaging: the privacy notice's words match its date, in both languages
 npx tsx scripts/appointments-selftest.ts       # appointments: times on the clinic's clock, the settings form, the calendar file, both languages
+npx tsx scripts/appointments-pages-selftest.ts # appointments in a real browser: links to a message, leaving unsaved settings (needs Chrome or Playwright's Chromium)
+npx tsx scripts/my-calendar-selftest.ts         # a doctor's own Google Calendar: who is offered it, and its wording in both languages
 npx tsx scripts/idle-signout-selftest.ts       # messaging: clinic accounts are signed out after 75 minutes without activity
 npm run messaging:demo                         # messaging demo with invented people: resets its data, API on 5190, site on 5177
 npm run messaging:dev                          # messaging with real sign-ins against the local Docker database (never AWS): API on 5190, site on 5178

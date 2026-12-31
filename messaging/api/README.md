@@ -63,6 +63,8 @@ The API sits between the web app and the messaging database, a separate Postgres
 | `POST /v1/appointments/:id/cancel` | Yes | Either side calls it off |
 | `GET /v1/listings/:id/google-calendar` | Yes | The clinic's Google Calendar: connected or not, its calendars, and whose is whose |
 | `POST /v1/listings/:id/google-calendar/connect` | Yes | The Google page to send the person to |
+| `GET /v1/doctors/:id/google-calendar` | Yes, that doctor | Their own Google Calendar: connected or not, its calendars, and which count as busy |
+| `POST /v1/doctors/:id/google-calendar/connect`, `/choose`, `/disconnect` | Yes, that doctor | The same for their own; `choose` ticks or unticks one calendar |
 | `POST /v1/google-calendar/finish` | Yes | Ends what `connect` began, with what Google sent back |
 | `POST /v1/listings/:id/google-calendar/match` | Yes | Says whose a calendar is, or that someone has none |
 | `POST /v1/listings/:id/google-calendar/disconnect` | Yes | Forgets the connection and what was chosen |
@@ -1427,6 +1429,7 @@ For a local run, put these in `messaging/api/.env.local` (ignored by git). The A
 | The clinic side writes, not a team note | The patient, at their account's e-mail | `clinic_wrote` |
 | The patient asks for an appointment, or cancels one that was confirmed | The front desk (on a doctor's own listing, that doctor) | `appointment_patient` |
 | The clinic confirms, declines or cancels an appointment | The patient, at their account's e-mail | `appointment_clinic` |
+| Somebody else confirms, moves or cancels an appointment with a doctor | That doctor, if their listing is claimed and they still work there; never the front desk in their place | `appointment_doctor` |
 | The clinic side mentions someone (in a reply or a team note) | Each one mentioned, except the writer themself | `mentioned` |
 | A doctor is added to the patient, or added again | That doctor | `connected` |
 | Someone at the clinic marks a patient's message urgent | The clinic's urgent contacts (below) | `urgent` |
@@ -1563,12 +1566,13 @@ Appointments are apart from conversations ([ADR 0025](../../docs/adr/0025-appoin
 
 ### Google Calendar
 
-Read for busy times only ([ADR 0026](../../docs/adr/0026-google-calendar-busy-times.md)). All five answer only whoever keeps the listing's appointment settings (403 for anyone else) and 404 `google_off` where no Google client is set up.
+Read for busy times only ([ADR 0026](../../docs/adr/0026-google-calendar-busy-times.md)). A clinic's answers only whoever keeps the listing's appointment settings; a doctor's own, only that doctor, not someone who manages their listing (403 for anyone else). All answer 404 `google_off` where no Google client is set up; `GET /v1/me` says so beforehand (`googleCalendar`).
 
-- **`GET …/google-calendar`**, and the answer of `match` and `disconnect`: `listingId`, `status` (`off`; `on`; `away`, Google can't be reached now; `broken`, connect again), `calendars` (`id` and `name`; null unless `on`), `matches` (a calendar's id by the `ref` of who it belongs to) and `invented` (the demo's).
+- **`GET …/google-calendar`**, and the answer of `match` and `disconnect`: `listingId`, `status` (`off`; `on`; `away`, Google can't be reached now; `broken`, connect again), `mine` (this person made the connection), `calendars` (`id` and `name`, `main` for the account's first; null unless `on` and `mine`), `matches` (a calendar's id by the `ref` of who it belongs to; empty unless `mine`), `chosen` (whom the clinic picked one for), `own` (the doctors who connected theirs, `on` or `broken`, used in place of the clinic's) and `invented` (the demo's). Connecting in a colleague's place keeps only the choices the new account can see too.
 - **`POST …/connect`** answers `{ "url" }`. Send the person there. Google sends them back to the site's `/appointments/google`.
-- **`POST /v1/google-calendar/finish`** with `state` and `code`, as Google sent them, signed in as the same person, within 15 minutes. Answers `{ "listingId" }`.
-- **`POST …/match`** with `ref` and `googleId` (null for none). Only a calendar in `calendars`, and only for one who sees one patient at a time.
+- **`POST /v1/google-calendar/finish`** with `state` and `code`, as Google sent them, signed in as the same person, within 15 minutes. Answers `{ "listingId", "own" }`: whose it is, and whether it is a doctor's own.
+- **`POST …/match`** with `ref` and `googleId` (null for none). Only a calendar in `calendars`, and only for one who sees one patient at a time. 403 `not_yours` unless this person made the connection.
+- **`…/doctors/:id/google-calendar`** answers `listingId` (the doctor's), `status`, `mine`, `calendars`, `invented` and `chosen` (the ids that count as busy). `choose` takes `googleId` and `on` (true or false). The main calendar counts from the first connection; connecting again keeps what was chosen. `mine` is false only if the listing changed hands: then no names, and it can be ended or replaced.
 
 Elsewhere: a busy time is left out of `booking/times` and refused with `time_not_open`, without saying why. `GET /v1/listings/:id/appointments` adds `googleCalendar` (`none`, `ok`, or `unchecked` when it couldn't be read) and, for each request, `googleBusy`: by time, who is busy then. It never stops a confirmation.
 

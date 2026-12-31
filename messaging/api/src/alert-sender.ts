@@ -53,10 +53,10 @@ export interface GhlSenderOptions {
 
 const GHL = 'https://services.leadconnectorhq.com';
 
-const isAppointment = (reason: AlertReason) => reason === 'appointment_patient' || reason === 'appointment_clinic';
+const isAppointment = (reason: AlertReason) => reason === 'appointment_patient' || reason === 'appointment_clinic' || reason === 'appointment_doctor';
 
 /** Where an alert leads: the inbox, or the appointments page of whoever it is for. Never one conversation or appointment. */
-const pageFor = (reason: AlertReason) => (reason === 'appointment_patient' ? '/appointments/clinic' : reason === 'appointment_clinic' ? '/appointments' : '/messages');
+const pageFor = (reason: AlertReason) => (reason === 'appointment_patient' || reason === 'appointment_doctor' ? '/appointments/clinic' : reason === 'appointment_clinic' ? '/appointments' : '/messages');
 
 /** The words of an alert, in both languages (we don't know which the reader prefers). Never anything from the conversation. */
 export function alertEmail(reason: AlertReason, link: string): { subject: string; html: string } {
@@ -68,6 +68,7 @@ export function alertEmail(reason: AlertReason, link: string): { subject: string
         urgent: ['A patient message was marked urgent on MedSociety. Please look at it now.', 'Un mensaje de un paciente se marcó como urgente en MedSociety. Revísalo ahora.'],
         appointment_patient: ['There is news about an appointment at your clinic on MedSociety.', 'Hay novedades de una cita en tu clínica en MedSociety.'],
         appointment_clinic: ['There is news about an appointment on MedSociety.', 'Hay novedades de una cita en MedSociety.'],
+        appointment_doctor: ['There is news about an appointment with you on MedSociety.', 'Hay novedades de una cita contigo en MedSociety.'],
     };
     const [en, es] = lines[reason];
     // Never the date, what it is for or with whom.
@@ -90,6 +91,7 @@ export function teamAlertEmail(reason: AlertReason, clinicLink: string): { subje
         connected: ['A doctor was added to a patient’s care team at this clinic. Please let the clinic know.', 'Agregaron a un médico al equipo de atención de un paciente en esta clínica. Avísale a la clínica.'],
         urgent: ['A patient message at this clinic was marked urgent. Please contact the clinic now.', 'Un mensaje de un paciente de esta clínica se marcó como urgente. Contacta a la clínica ahora.'],
         appointment_patient: ['There is news about an appointment at this clinic on MedSociety. Please let the clinic know.', 'Hay novedades de una cita en esta clínica en MedSociety. Avísale a la clínica.'],
+        appointment_doctor: ['An appointment with a doctor at this clinic was booked, moved or cancelled on MedSociety. Please let the doctor know.', 'Se agendó, cambió o canceló una cita con un médico de esta clínica en MedSociety. Avísale al médico.'],
     };
     const [en, es] = lines[reason === 'clinic_wrote' || reason === 'appointment_clinic' ? 'patient_wrote' : reason];
     const subject = reason === 'urgent' ? 'MedSociety team: urgent message at a clinic · mensaje urgente en una clínica'

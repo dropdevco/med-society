@@ -82,7 +82,7 @@ function Board({ me, listingId, listings, onListing }: { me: Me; listingId: stri
 
     const top = (
         <>
-            <ClinicAppointmentTabs listingId={listingId} listings={listings} canSet={data?.canSet ?? false} nameOf={words.clinicName} onListing={onListing} />
+            <ClinicAppointmentTabs me={me} listingId={listingId} listings={listings} canSet={data?.canSet ?? false} nameOf={words.clinicName} onListing={onListing} />
             <header className="ap-head">
                 <h1>{t('appointments.clinic.title')}</h1>
                 <p className="ap-sub">{words.clinicName(listingId)}</p>

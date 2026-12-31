@@ -207,7 +207,14 @@
 /* Whose Google calendar is which. */
 .ap-google li { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 18rem); align-items: center; gap: 0.4rem 1rem; padding: 0.55rem 0; font-size: 0.93rem; overflow-wrap: anywhere; }
 .ap-google li + li { border-top: 1px solid var(--border); }
-.ap-google li > span { font-weight: 700; }
+.ap-google li b { display: block; }
+.ap-google-is { display: block; color: var(--gray-400); font-size: 0.85rem; line-height: 1.45; }
+.ap-google-is.is-own, .ap-google-is.is-clinic { color: var(--accent); }
+.ap-ticks { display: flex; flex-direction: column; gap: 0.2rem; margin: 0; padding: 0; border: 0; min-width: 0; }
+.ap-ticks legend { padding: 0; margin-bottom: 0.3rem; font-weight: 700; }
+.ap-ticks .ap-check span { min-width: 0; overflow-wrap: anywhere; }
+.ap-facts { display: flex; flex-direction: column; gap: 0.5rem; margin: 0; padding-left: 1.1rem; list-style: disc; color: var(--gray-400); font-size: 0.92rem; line-height: 1.5; }
+.ap-facts a { color: var(--accent); font-weight: 700; text-decoration: underline; }
 .ap-google-on { margin-left: 0.6rem; vertical-align: middle; }
 .ap-set[id] { scroll-margin-top: 84px; }
 @media (max-width: 560px) { .ap-google li { grid-template-columns: minmax(0, 1fr); } }

@@ -1,12 +1,12 @@
-// A clinic's Google Calendar (ADR 0026), asked for two things only: the names of its calendars,
-// so the clinic can say whose each one is, and when they are busy. Google's free/busy answer
+// Google Calendar, a clinic's or a doctor's own (ADR 0026), asked for two things only: the names of
+// its calendars, so whoever connected it can say which count, and when they are busy. Google's free/busy answer
 // holds start and end times and nothing else. Nothing of ours is ever sent: no patient, no
 // appointment, no doctor; only which calendars, and between which dates.
 //
 // What is kept is the connection Google gives us (a refresh token), sealed here before it goes
 // to the database. No error or log line from this file holds a token, a code, a calendar's id
 // (often someone's e-mail address) or its name.
-import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
+import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes } from 'node:crypto';
 import { DAYS, addDays, dayIn, momentIn, type Day } from './slots.js';
 
 /** The least that does it: "see the availability on calendars you have access to" and "see the list of your calendars". */
@@ -18,13 +18,18 @@ export class CalendarError extends Error {
 }
 
 export type Span = [from: number, to: number];
-export interface CalendarName { id: string; name: string }
+/** `main`: the one Google made with the account. */
+export interface CalendarName { id: string; name: string; main?: boolean }
+/** Whose connection it is: a clinic's, or (`own`) a doctor's, by their listing. */
+export interface Holder { own: boolean; id: string }
+/** What a connection is sealed for: one doctor's never opens as a clinic's, even for the same listing. */
+export const sealedFor = (h: Holder): string => (h.own ? `doctor:${h.id}` : h.id);
 /** Where busy times come from: Google, or the demo's invented calendars. */
 export interface CalendarSource {
     /** The demo: made-up calendars, and nobody asked Google anything. */
     invented: boolean;
     /** Where to send the browser so its owner can agree. */
-    connectUrl(state: string, challenge: string): string;
+    connectUrl(state: string, challenge: string, own?: boolean): string;
     /** What Google gave back for the one-time code: the connection to keep. */
     connect(code: string, verifier: string): Promise<string>;
     calendars(token: string): Promise<CalendarName[]>;
@@ -55,25 +60,34 @@ export function unseal(key: Buffer, sealed: string, about: string): string | nul
     } catch { return null; }
 }
 
+/**
+ * A fingerprint of the Google account behind a connection, by its main calendar: enough to tell the same account from
+ * another, and nothing without the key. Null when Google didn't say which calendar that is.
+ */
+export function accountOf(key: Buffer, names: readonly CalendarName[] | null): string | null {
+    const main = names?.find((c) => c.main);
+    return main ? createHmac('sha256', key).update(`google-account:${main.id}`).digest('hex') : null;
+}
+
 /** How long someone has to agree at Google before starting over. */
 const CONNECT_MS = 15 * 60_000;
 /**
- * What goes to Google and comes back with its answer: who started, for which clinic, and the
+ * What goes to Google and comes back with its answer: who started, for which clinic or doctor, and the
  * secret half of the one-time check (PKCE). Sealed, so only this server can read or make one.
  */
-export function startState(key: Buffer, listingId: string, userId: string, now = Date.now()): { state: string; challenge: string } {
+export function startState(key: Buffer, holder: Holder, userId: string, now = Date.now()): { state: string; challenge: string } {
     const verifier = randomBytes(48).toString('base64url');
     return {
-        state: seal(key, JSON.stringify({ listingId, userId, verifier, until: now + CONNECT_MS }), 'google-connect'),
+        state: seal(key, JSON.stringify({ own: holder.own, id: holder.id, userId, verifier, until: now + CONNECT_MS }), 'google-connect'),
         challenge: createHash('sha256').update(verifier).digest('base64url'),
     };
 }
 /** Null unless this same person started it, not long ago. */
-export function readState(key: Buffer, state: string, userId: string, now = Date.now()): { listingId: string; verifier: string } | null {
+export function readState(key: Buffer, state: string, userId: string, now = Date.now()): { holder: Holder; verifier: string } | null {
     const text = unseal(key, state, 'google-connect');
     if (!text) return null;
-    const s = JSON.parse(text) as { listingId: string; userId: string; verifier: string; until: number };
-    return s.userId === userId && s.until > now ? { listingId: s.listingId, verifier: s.verifier } : null;
+    const s = JSON.parse(text) as Holder & { userId: string; verifier: string; until: number };
+    return s.userId === userId && s.until > now ? { holder: { own: s.own, id: s.id }, verifier: s.verifier } : null;
 }
 
 // ---------------------------------------------------------------- Google
@@ -150,12 +164,12 @@ export function googleCalendar(opts: { clientId: string; clientSecret: string; r
             const out: CalendarName[] = [];
             let page: string | null = null;
             do {
-                const q = new URLSearchParams({ maxResults: '250', minAccessRole: 'freeBusyReader', fields: 'nextPageToken,items(id,summary,summaryOverride)', ...(page ? { pageToken: page } : {}) });
+                const q = new URLSearchParams({ maxResults: '250', minAccessRole: 'freeBusyReader', fields: 'nextPageToken,items(id,summary,summaryOverride,primary)', ...(page ? { pageToken: page } : {}) });
                 const body = await api(token, `/users/me/calendarList?${q}`, 'listing calendars');
                 for (const c of Array.isArray(body.items) ? body.items as Record<string, unknown>[] : []) {
                     if (typeof c.id !== 'string' || !c.id || c.id.length > 320) continue;
                     const name = [c.summaryOverride, c.summary, c.id].find((x) => typeof x === 'string' && x.trim()) as string;
-                    out.push({ id: c.id, name: name.trim().slice(0, 200) });
+                    out.push({ id: c.id, name: name.trim().slice(0, 200), ...(c.primary === true ? { main: true } : {}) });
                 }
                 page = typeof body.nextPageToken === 'string' && body.nextPageToken ? body.nextPageToken : null;
             } while (page && out.length < MAX_CALENDARS);
@@ -203,14 +217,19 @@ const INVENTED: (CalendarName & { week: Partial<Record<Day, [string, string]>> }
     { id: 'ruiz@calendar-demo.example', name: 'Dra. Ruiz (demo)', week: { wed: ['09:00', '14:00'], fri: ['10:00', '12:00'] } },
     { id: 'clinic@calendar-demo.example', name: 'Clínica (demo)', week: { mon: ['12:00', '13:00'] } },
 ];
+/** What a doctor who connects their own finds. */
+const INVENTED_OWN: typeof INVENTED = [
+    { id: 'work@calendar-demo.example', name: 'Trabajo (demo)', main: true, week: { wed: ['09:00', '14:00'] } },
+    { id: 'personal@calendar-demo.example', name: 'Personal (demo)', week: { mon: ['16:00', '18:00'], fri: ['10:00', '12:00'] } },
+];
 export function demoCalendar(returnUrl: string): CalendarSource {
     return {
         invented: true,
-        connectUrl: (state) => `${returnUrl}?${new URLSearchParams({ state, code: 'demo' })}`,
-        connect: async (code) => { if (code !== 'demo') throw new CalendarError('refused', 'not the demo'); return 'demo-connection'; },
-        calendars: async () => INVENTED.map(({ id, name }) => ({ id, name })),
+        connectUrl: (state, _challenge, own) => `${returnUrl}?${new URLSearchParams({ state, code: own ? 'demo-own' : 'demo' })}`,
+        connect: async (code) => { if (code !== 'demo' && code !== 'demo-own') throw new CalendarError('refused', 'not the demo'); return `${code}-connection`; },
+        calendars: async (token) => (token === 'demo-own-connection' ? INVENTED_OWN : INVENTED).map(({ id, name, main }) => ({ id, name, ...(main ? { main } : {}) })),
         busy: async (_token, ids, from, to) => new Map(ids.map((id) => {
-            const week = INVENTED.find((c) => c.id === id)?.week;
+            const week = [...INVENTED, ...INVENTED_OWN].find((c) => c.id === id)?.week;
             if (!week) return [id, null];
             const out: Span[] = [];
             const zone = 'America/Denver';

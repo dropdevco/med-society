@@ -46,6 +46,7 @@ const MessagingPrivacyPage = lazy(() => import('./pages/MessagingPrivacyPage').t
 const BookAppointmentPage = lazy(() => import('./pages/BookAppointmentPage').then((m) => ({ default: m.BookAppointmentPage })));
 const MyAppointmentsPage = lazy(() => import('./pages/MyAppointmentsPage').then((m) => ({ default: m.MyAppointmentsPage })));
 const ClinicAppointmentsPage = lazy(() => import('./pages/ClinicAppointmentsPage').then((m) => ({ default: m.ClinicAppointmentsPage })));
+const MyCalendarPage = lazy(() => import('./pages/MyCalendarPage').then((m) => ({ default: m.MyCalendarPage })));
 const GoogleCalendarReturnPage = lazy(() => import('./pages/GoogleCalendarReturnPage').then((m) => ({ default: m.GoogleCalendarReturnPage })));
 const AppointmentSettingsPage = lazy(() => import('./pages/AppointmentSettingsPage').then((m) => ({ default: m.AppointmentSettingsPage })));
 const IdleSignOut = lazy(() => import('./components/messages/IdleSignOut').then((m) => ({ default: m.IdleSignOut })));
@@ -62,6 +63,7 @@ import { hostSite } from './utils/hostSite';
 import { AgentBridge } from './components/AgentBridge';
 import { FeedbackWidget } from './components/feedback/FeedbackWidget';
 import { FormNotices } from './components/form/FormNotices';
+import './hooks/useLeaveGuard'; // from the start: it has to hear the Back button before the router does
 import './index.css';
 
 /**
@@ -124,6 +126,7 @@ function AppRoutes() {
         {MESSAGING_ON && <Route path="/appointments/book/:listingId" element={<Suspense fallback={null}><MessagingGate><BookAppointmentPage /></MessagingGate></Suspense>} />}
         {MESSAGING_ON && <Route path="/appointments/clinic" element={<Suspense fallback={null}><MessagingGate><ClinicAppointmentsPage /></MessagingGate></Suspense>} />}
         {MESSAGING_ON && <Route path="/appointments/clinic/settings" element={<Suspense fallback={null}><MessagingGate><AppointmentSettingsPage /></MessagingGate></Suspense>} />}
+        {MESSAGING_ON && <Route path="/appointments/calendar" element={<Suspense fallback={null}><MessagingGate><MyCalendarPage /></MessagingGate></Suspense>} />}
         {MESSAGING_ON && <Route path="/appointments/google" element={<Suspense fallback={null}><MessagingGate><GoogleCalendarReturnPage /></MessagingGate></Suspense>} />}
         {TRIPS_ON && <Route path="/trips" element={<Suspense fallback={null}><TripsPage /></Suspense>} />}
         {TRIPS_ON && <Route path="/trips/join/:token" element={<Suspense fallback={null}><JoinTripPage /></Suspense>} />}

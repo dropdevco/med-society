@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import { MessagingError, messagingApi, type Me } from '../lib/messaging';
+import { MessagingError, messagingApi, ownDoctorIds, type Me } from '../lib/messaging';
 import { errorKey } from '../lib/appointments';
 import { AppointmentPage } from '../components/appointments/AppointmentPage';
 
 /**
  * /appointments/google: where Google sends someone back after "Connect Google Calendar". Hands
- * its one-time code to our server and goes on to the settings. The code leaves the address bar
+ * its one-time code to our server and goes on to where they began: the clinic's settings, or a doctor's
+ * own calendar. The code leaves the address bar
  * before anything else, so it isn't kept in the history.
  */
 export function GoogleCalendarReturnPage() {
@@ -24,7 +25,7 @@ export function GoogleCalendarReturnPage() {
     );
 }
 
-function Finish({ came }: { me: Me; came: { state: string | null; code: string | null; declined: boolean } }) {
+function Finish({ me, came }: { me: Me; came: { state: string | null; code: string | null; declined: boolean } }) {
     const { t } = useTranslation();
     const navigate = useNavigate();
     const [wrong, setWrong] = useState<string | null>(came.declined ? 'appointments.settings.google.declined' : came.state && came.code ? null : 'appointments.settings.google.startOver');
@@ -33,8 +34,8 @@ function Finish({ came }: { me: Me; came: { state: string | null; code: string |
     useEffect(() => {
         if (wrong || sent.current) return;
         sent.current = true;
-        messagingApi<{ listingId: string }>('POST', '/google-calendar/finish', { state: came.state, code: came.code })
-            .then(({ listingId }) => navigate(`/appointments/clinic/settings?at=${listingId}#google-calendar`, { replace: true, state: { connected: true } }))
+        messagingApi<{ listingId: string; own: boolean }>('POST', '/google-calendar/finish', { state: came.state, code: came.code })
+            .then(({ listingId, own }) => navigate(own ? `/appointments/calendar?at=${listingId}` : `/appointments/clinic/settings?at=${listingId}#google-calendar`, { replace: true, state: { connected: true } }))
             .catch((err: unknown) => {
                 const code = err instanceof MessagingError ? err.code : undefined;
                 // There is no form here to check: an address that isn't as Google wrote it means starting over.
@@ -45,7 +46,13 @@ function Finish({ came }: { me: Me; came: { state: string | null; code: string |
         <>
             <h1>{t('appointments.settings.google.title')}</h1>
             {wrong ? <p className="ap-note" role="alert">{t(wrong)}</p> : <p className="ap-sub" role="status">{t('appointments.settings.google.finishing')}</p>}
-            {wrong && <p className="ap-actions"><Link className="ms-mytrips-primary msg-signin" to="/appointments/clinic/settings">{t('appointments.settings.google.back')}</Link></p>}
+            {wrong && (
+                // Which of the two they began isn't known once it went wrong: a doctor with a listing of their own may have been at either.
+                <p className="ap-actions">
+                    {ownDoctorIds(me).length > 0 && <Link className="ms-mytrips-primary msg-signin" to="/appointments/calendar">{t('appointments.myCalendar.title')}</Link>}
+                    {(me.listings.length > 0 || ownDoctorIds(me).length === 0) && <Link className="ms-mytrips-ghost" to="/appointments/clinic/settings">{t('appointments.settings.google.back')}</Link>}
+                </p>
+            )}
         </>
     );
 }
