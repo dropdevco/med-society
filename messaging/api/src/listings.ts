@@ -8,7 +8,7 @@
 // never who.
 import { DEMO_LISTINGS, DEMO_LISTING_CONTACTS, DEMO_LISTING_PLACES, DEMO_PEOPLE } from './demo.js';
 import { unavailable } from './errors.js';
-import { parseHours, type Hours, type TimeZone } from './slots.js';
+import { listingHours, type Hours, type TimeZone } from './slots.js';
 import { askSupabase, deadline } from './supabase.js';
 
 export type ListingCheck = 'ok' | 'missing' | 'not_messageable';
@@ -35,7 +35,7 @@ export function demoListings(): ListingDirectory {
         async claimed(id) { return DEMO_PEOPLE.some((p) => p.providerIds.includes(id) || p.doctorLinks.some((l) => l.split(':')[1] === id)); },
         async place(id) {
             const p = DEMO_LISTING_PLACES[id];
-            return { timeZone: p?.timeZone ?? 'America/Denver', hours: parseHours(p?.hours) };
+            return { timeZone: p?.timeZone ?? 'America/Denver', hours: listingHours(p?.hours) };
         },
     };
 }
@@ -79,7 +79,7 @@ export function supabaseListings(opts: { url: string; anonKey: string; fetch?: t
             // As shared/region.ts: the region stored, else which side of 111° W the listing is on.
             const stored = row?.region === 'sandiego-tijuana' || row?.region === 'elpaso-juarez';
             const west = stored ? row.region === 'sandiego-tijuana' : typeof row?.lng === 'number' && row.lng < -110;
-            const place: ListingPlace = { timeZone: west ? 'America/Tijuana' : 'America/Denver', hours: parseHours(row?.hours), ...(stored || typeof row?.lng === 'number' ? {} : { guessed: true as const }) };
+            const place: ListingPlace = { timeZone: west ? 'America/Tijuana' : 'America/Denver', hours: listingHours(row?.hours), ...(stored || typeof row?.lng === 'number' ? {} : { guessed: true as const }) };
             placeCache.set(id, { place, expires: Date.now() + Math.min(ttlMs, 60_000) });
             if (placeCache.size > 20_000) placeCache.clear();
             return place;

@@ -1,6 +1,7 @@
-// Self-test for two things only a browser shows, on the real pages: a link to a message still ends
+// Self-test for things only a browser shows, on the real pages: a link to a message still ends
 // at that message once the patient's appointments load after it, and unsaved appointment settings
-// aren't lost by a link in the site or the Back button. The site runs here with the messaging demo
+// aren't lost by a link in the site or the Back button; and someone who agreed to an earlier privacy
+// notice is shown what changed and asked to agree again. The site runs here with the messaging demo
 // on; the messaging API is answered from this file (invented people) and nothing else is reached.
 // Needs Chrome, or Playwright's Chromium (npx playwright install chromium).
 //   npx tsx scripts/appointments-pages-selftest.ts
@@ -10,6 +11,8 @@ import { fileURLToPath } from 'node:url';
 import { chromium, type Browser, type Page } from 'playwright';
 import { createServer } from 'vite';
 import en from '../src/i18n/locales/en.json';
+import es from '../src/i18n/locales/es.json';
+import { NOTICE } from '../src/lib/messagingNotice';
 
 Object.assign(process.env, { VITE_MESSAGING: 'on', VITE_MESSAGING_DEMO: 'on', VITE_MESSAGING_API_URL: '' });
 const [CLINIC, DOCTOR, DESK, ANA, THREAD] = ['c1000000-0000-4000-8000-000000000001', 'd1000000-0000-4000-8000-000000000001', 'f1000000-0000-4000-8000-000000000001', 'b1000000-0000-4000-8000-000000000001', 'a0000000-0000-4000-8000-000000000001'];
@@ -43,7 +46,20 @@ const settings = {
 };
 /** The appointments beside a conversation wait here until a check lets them through. */
 let cards: Promise<void> = Promise.resolve();
-async function answer(path: string): Promise<unknown> {
+/** The patient, for the checks of the privacy notice: which one she last agreed to, and what the page sent to agree. */
+const patient = { on: false, agreedTo: '2026-12-08' as string | null, sent: [] as unknown[] };
+const consent = () => ({ noticeVersion: NOTICE.version, state: patient.agreedTo === NOTICE.version ? 'agreed' : patient.agreedTo ? 'outdated' : 'none', since: null, agreedTo: patient.agreedTo });
+async function answer(path: string, body: unknown): Promise<unknown> {
+    if (path === '/consent') {
+        if (body) { patient.sent.push(body); patient.agreedTo = (body as { version: string }).version; }
+        return consent();
+    }
+    if (patient.on) {
+        if (path === '/me') return { userId: ANA, source: 'demo', googleCalendar: true, listings: [], doctorAt: [], demo: { name: 'Ana Prueba', role: 'Patient' } };
+        if (path === '/unread') return { threads: 0, appointments: { clinic: false, mine: true, toAnswer: 0 } };
+        if (path === '/me/appointments') return { appointments: [] };
+        if (path === '/me/erasure') return { erasure: null };
+    }
     if (path === '/me') return { userId: DESK, source: 'demo', googleCalendar: true, listings: [CLINIC], doctorAt: [], demo: { name: 'Front desk', role: 'Front desk' } };
     if (path === '/unread') return { threads: 0, appointments: { clinic: true, mine: false, toAnswer: 0 } };
     if (path === '/demo/people') return { people: [{ token: `demo:${DESK}`, userId: DESK, name: 'Front desk', role: 'Front desk' }] };
@@ -69,7 +85,7 @@ try {
     await context.addInitScript((who) => localStorage.setItem('ms-messaging-demo-person', who), `demo:${DESK}`);
     await context.route((url) => url.origin !== site, (route) => route.abort());
     await context.route('**/messaging-api/v1/**', async (route) => {
-        const json = await answer(new URL(route.request().url()).pathname.replace('/messaging-api/v1', ''));
+        const json = await answer(new URL(route.request().url()).pathname.replace('/messaging-api/v1', ''), route.request().postDataJSON());
         await route.fulfill(json ? { json } : { status: 404, json: { error: 'not_found' } }).catch(() => undefined);
     });
     const check = async (label: string, fn: (page: Page) => Promise<void>) => {
@@ -174,6 +190,46 @@ try {
         await page.evaluate(() => window.history.back());
         await taking.waitFor({ state: 'detached' });
         assert.deepEqual([path(page), await dialog(page).count()], ['/appointments/clinic', 0]);
+    });
+
+    const asked = en.messaging.consent;
+    const agreement = (page: Page) => page.locator('dialog.ms-consent');
+    for (const [where, address] of [['Messages', '/messages'], ['My appointments', '/appointments']] as const) await check(`the privacy notice changed: ${where} says so, shows what changed, and asks her to agree again`, async (page) => {
+        Object.assign(patient, { on: true, agreedTo: '2026-12-08', sent: [] });
+        try {
+            await page.goto(`${site}${address}`);
+            const note = page.locator('.msg-consent-update');
+            await note.getByText(asked.ui.updatedTitle).waitFor();
+            await note.getByRole('button', { name: asked.ui.review }).click();
+            const box = agreement(page);
+            await box.getByText(asked.ui.updatedIntro).waitFor();
+            assert.deepEqual(await box.locator('li').allTextContents(), asked.updates['2026-12-30']);
+            const [tick, agree] = [box.getByRole('checkbox'), box.locator('.ms-confirm-yes')];
+            assert.deepEqual([await tick.isChecked(), await agree.isDisabled(), await box.locator('a').getAttribute('href')], [false, true, '/messages/privacy']);
+            // Not now: nothing is recorded, and it goes on saying so.
+            await box.locator('.ms-confirm-no').click();
+            await box.waitFor({ state: 'detached' });
+            assert.deepEqual([patient.sent.length, await note.count()], [0, 1]);
+            await note.getByRole('button').click();
+            await tick.check();
+            await agree.click();
+            await note.waitFor({ state: 'detached' });
+            assert.deepEqual(patient.sent, [{ version: NOTICE.version, language: 'en' }]);
+        } finally { patient.on = false; }
+    });
+    await check('the privacy notice: nothing to review for someone who agreed to this one, nor for someone who never agreed; its page says what changed', async (page) => {
+        try {
+            for (const agreedTo of [NOTICE.version, null]) {
+                Object.assign(patient, { on: true, agreedTo });
+                await page.goto(`${site}/messages`);
+                await page.locator('.msg-consent-line:not(.msg-rights)').waitFor();
+                assert.equal(await page.locator('.msg-consent-update').count(), 0, String(agreedTo));
+            }
+            await page.evaluate(() => localStorage.setItem('medsociety-language', 'es'));
+            await page.goto(`${site}/messages/privacy`);
+            await page.getByRole('heading', { name: es.messaging.consent.ui.whatChanged }).waitFor();
+            assert.deepEqual(await page.locator('.msg-notice-changes li').allTextContents(), es.messaging.consent.updates['2026-12-30']);
+        } finally { patient.on = false; await page.evaluate(() => localStorage.setItem('medsociety-language', 'en')); }
     });
 } finally {
     await browser?.close();

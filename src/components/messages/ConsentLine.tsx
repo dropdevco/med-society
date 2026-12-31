@@ -1,18 +1,19 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import { consentChanged, messagingApi, useConsent } from '../../lib/messaging';
+import { consentChanged, messagingApi } from '../../lib/messaging';
+import type { Consent } from '../../lib/messagingNotice';
 import { confirmDialog } from '../form/confirm';
 import { ensureConsent } from './consent';
 
 /**
  * Under a patient's conversations: where they stand with the privacy notice for
  * messages, a link to read it, and the way to take their agreement back (or give it
- * again). Taking it back stops new messages; nothing already sent is touched.
+ * again). Taking it back stops new messages; nothing already sent is touched. That the notice
+ * has changed is said above the list (ConsentUpdate), not here.
  */
-export function ConsentLine() {
+export function ConsentLine({ consent }: { consent: Consent | null }) {
     const { t, i18n } = useTranslation();
-    const consent = useConsent(true);
     const [failed, setFailed] = useState(false);
     if (!consent) return null;
 
@@ -32,9 +33,8 @@ export function ConsentLine() {
         <p className="msg-consent-line">
             {consent.state === 'agreed' && <span>{t('messaging.consent.ui.lineAgreed', { date })}</span>}
             {consent.state === 'withdrawn' && <span>{t('messaging.consent.ui.lineWithdrawn', { date })}</span>}
-            {consent.state === 'outdated' && <span>{t('messaging.consent.ui.lineOutdated')}</span>}
             <span className="msg-consent-links">
-                <Link to="/messages/privacy">{t(consent.state === 'none' ? 'messaging.consent.ui.read' : 'messaging.consent.ui.readShort')}</Link>
+                <Link to="/messages/privacy">{t(consent.since ? 'messaging.consent.ui.readShort' : 'messaging.consent.ui.read')}</Link>
                 {consent.state === 'agreed' && (
                     <button type="button" className="inq-link inq-link-inline" onClick={() => void withdraw()}>{t('messaging.consent.ui.withdraw')}</button>
                 )}

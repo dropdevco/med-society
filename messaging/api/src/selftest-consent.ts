@@ -28,7 +28,8 @@ export async function consentChecks(db: Db, check: Check): Promise<void> {
             assert.match(ana.json.noticeVersion, /^\d{4}-\d{2}-\d{2}$/);
             assert.ok(Date.parse(ana.json.since) < Date.now());
             notice = ana.json.noticeVersion;
-            assert.deepEqual((await call('GET', '/v1/consent', P.marta)).json, { noticeVersion: notice, state: 'none', since: null });
+            assert.deepEqual((await call('GET', '/v1/consent', P.marta)).json, { noticeVersion: notice, state: 'none', since: null, agreedTo: null });
+            assert.equal(ana.json.agreedTo, notice);
         });
 
         await check('consent: a first message without agreeing is refused, and nothing is kept', async () => {
@@ -63,7 +64,7 @@ export async function consentChecks(db: Db, check: Check): Promise<void> {
 
         await check('consent: taking it back stops her writing; she still reads, and the clinic may still answer', async () => {
             const res = await call('POST', '/v1/consent/withdraw', P.marta);
-            assert.deepEqual([res.status, res.json.state], [200, 'withdrawn']);
+            assert.deepEqual([res.status, res.json.state, res.json.agreedTo], [200, 'withdrawn', notice], 'what they last agreed to is still told, so a later change can be shown');
             assert.ok(res.json.since);
             assert.equal((await call('POST', '/v1/consent/withdraw', P.marta)).json.state, 'withdrawn');
             const more = await call('POST', `/v1/threads/${thread}/messages`, P.marta, { body: 'One more thing', clientId: randomUUID() });
@@ -100,7 +101,7 @@ export async function consentChecks(db: Db, check: Check): Promise<void> {
         await check('consent: a new wording of the notice asks everyone again before their next message', async () => {
             await admin.query(`insert into messaging.privacy_notices (version) values ('2099-01-01')`);
             try {
-                assert.deepEqual((await call('GET', '/v1/consent', P.ana)).json, { noticeVersion: '2099-01-01', state: 'outdated', since: null });
+                assert.deepEqual((await call('GET', '/v1/consent', P.ana)).json, { noticeVersion: '2099-01-01', state: 'outdated', since: null, agreedTo: notice });
                 const hers = (await call('GET', '/v1/threads?view=all', P.ana)).json.threads[0].id;
                 const res = await call('POST', `/v1/threads/${hers}/messages`, P.ana, { body: 'Still there?', clientId: randomUUID() });
                 assert.deepEqual([res.status, res.json.error], [403, 'consent_needed']);
@@ -133,7 +134,7 @@ export async function consentChecks(db: Db, check: Check): Promise<void> {
                 assert.deepEqual([(await book()).json.error], ['consent_needed'], 'an appointment needs the notice that speaks of them');
                 // The new site: it says which notice it carries, and asks her for that one.
                 const seen = (await call('GET', `/v1/consent?notice=${newer}`, P.marta)).json;
-                assert.deepEqual([seen.noticeVersion, seen.state], [newer, 'outdated']);
+                assert.deepEqual([seen.noticeVersion, seen.state, seen.agreedTo], [newer, 'outdated', older], 'and since which one she has to be told what changed');
                 assert.equal((await call('POST', '/v1/consent', P.marta, { version: newer, language: 'es' })).json.state, 'agreed');
                 assert.equal((await rows(P.marta)).at(-1)!.notice_version, newer);
                 assert.notEqual((await book()).json.error, 'consent_needed');

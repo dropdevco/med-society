@@ -29,7 +29,8 @@ check('every setting the API reads is passed on by the AWS server, set by it, or
     assert.ok(!known.some((n) => local.includes(n)), 'the demo can\'t be turned on there');
 });
 
-/** The scripts in a folder of their own, with a stand-in `aws` that keeps settings as files and runs what is sent to the server on a copy of run.sh. */
+const [ID, SECRET] = ['123-abc.apps.googleusercontent.com', 'invented-secret-0123456789'];
+/** The scripts in a folder of their own, with stand-ins for Google and for an `aws` that keeps settings as files and runs what is sent to the server on a copy of run.sh. */
 function setup(saved: Record<string, string> = {}) {
     const dir = mkdtempSync(join(tmpdir(), 'infra-'));
     const [infra, bin, store] = [join(dir, 'repo/messaging/infra'), join(dir, 'bin'), join(dir, 'store')];
@@ -60,6 +61,21 @@ else if (has('send-command')) {
     fs.writeFileSync(dir + '/said', (r.status ? 'Failed' : 'Success') + ' ' + r.stdout + r.stderr); console.log('c-1');
 } else if (has('get-command-invocation')) console.log(fs.readFileSync(dir + '/said', 'utf8'));
 `);
+    // Google, as it answered on 30 Dec 2026: the client and its secret, then the address people come back to.
+    writeFileSync(join(bin, 'curl'), `#!${process.execPath}
+const fs = require('fs'), a = process.argv.slice(2), url = a.at(-1), how = process.env.GOOGLE || '';
+fs.appendFileSync(${JSON.stringify(join(dir, 'asked'))}, a.join(' ') + '\\n');
+if (how === 'down') { console.error('no connection'); process.exit(28); }
+if (url === 'https://oauth2.googleapis.com/token') {
+    const q = new URLSearchParams(fs.readFileSync(0, 'utf8'));
+    const known = q.get('client_id') === ${JSON.stringify(ID)} && q.get('client_secret').startsWith(${JSON.stringify(SECRET)});
+    console.log(JSON.stringify(how === 'odd' ? { error: 'server_error' } : known ? { error: 'invalid_grant', error_description: 'Malformed auth code.' } : { error: 'invalid_client' }));
+} else {
+    const u = new URL(url), listed = u.host === 'accounts.google.com' && u.searchParams.get('client_id') === ${JSON.stringify(ID)} && u.searchParams.get('redirect_uri') === 'https://site.test/appointments/google';
+    process.stdout.write('https://accounts.google.com/' + (listed ? 'v3/signin/identifier' : 'signin/oauth/error?authError=x'));
+}
+`);
+    chmodSync(join(bin, 'curl'), 0o755);
     chmodSync(join(bin, 'aws'), 0o755);
     return {
         run: (arg: string, answers: string[] = [], env: Record<string, string> = {}, script = 'google-calendar.sh') => {
@@ -69,11 +85,11 @@ else if (has('send-command')) {
         saved: () => Object.fromEntries(readdirSync(store).sort().map((k) => [k, readFileSync(join(store, k), 'utf8')])),
         log: () => (existsSync(join(dir, 'log')) ? readFileSync(join(dir, 'log'), 'utf8').trim().split('\n') : []),
         serverKnows: () => JSON.parse(/known='(.*)'/.exec(readFileSync(join(dir, 'run.sh'), 'utf8'))![1]!) as string[],
+        asked: () => (existsSync(join(dir, 'asked')) ? readFileSync(join(dir, 'asked'), 'utf8') : ''),
         done: () => rmSync(dir, { recursive: true, force: true }),
     };
 }
 const SITE = { MESSAGING_SITE_URL: 'https://site.test' };
-const [ID, SECRET] = ['123-abc.apps.googleusercontent.com', 'invented-secret-0123456789'];
 
 check('turned on: the four settings are saved, the secret and the key encrypted, and an older server learns to pass them on', () => {
     const s = setup(SITE);
@@ -86,6 +102,7 @@ check('turned on: the four settings are saved, the secret and the key encrypted,
         assert.deepEqual(s.log(), ['put MESSAGING_GOOGLE_KEY SecureString', 'put MESSAGING_GOOGLE_RETURN_URL String', 'put MESSAGING_GOOGLE_CLIENT_SECRET SecureString', 'put MESSAGING_GOOGLE_CLIENT_ID String']);
         assert.deepEqual([...s.serverKnows()].sort(), [...known].sort());
         assert.ok(!r.said.includes(SECRET) && !r.said.includes(now.MESSAGING_GOOGLE_KEY!), 'neither is printed');
+        assert.ok(s.asked().includes('oauth2.googleapis.com/token') && s.asked().includes('accounts.google.com') && !s.asked().includes(SECRET), 'Google is asked, and the secret is never an argument other programs can see');
         // Again, with a new secret: clinics stay connected, and the server isn't told twice.
         assert.ok(s.run('on', [ID, `${SECRET}-new`]).ok);
         assert.deepEqual([s.saved().MESSAGING_GOOGLE_KEY, s.saved().MESSAGING_GOOGLE_CLIENT_SECRET, s.serverKnows().length], [now.MESSAGING_GOOGLE_KEY, `${SECRET}-new`, known.length]);
@@ -106,6 +123,20 @@ check('a wrong answer, no site address or a server that is stopped changes nothi
     }
     const s = setup(SITE);
     try { assert.ok(!s.run('').ok); assert.deepEqual(s.saved(), SITE); } finally { s.done(); }
+});
+check('Google is asked first: a wrong secret, an address it doesn\'t list or no answer changes nothing, and says which', () => {
+    const www = { MESSAGING_SITE_URL: 'https://www.site.test' };
+    for (const [saved, answers, env, why] of [
+        [SITE, [ID, 'another-secret-0123456789'], {}, /doesn't accept this client ID and secret/], [SITE, ['999-x.apps.googleusercontent.com', SECRET], {}, /doesn't accept this client ID and secret/],
+        [www, [ID, SECRET], {}, /doesn't list that redirect address/], [SITE, [ID, SECRET], { GOOGLE: 'down' }, /Couldn't check the client/], [SITE, [ID, SECRET], { GOOGLE: 'odd' }, /Couldn't check the client/],
+    ] as const) {
+        const s = setup(saved);
+        try {
+            const r = s.run('on', [...answers], env);
+            assert.ok(!r.ok && why.test(r.said) && r.said.includes('Nothing was changed'), r.said);
+            assert.deepEqual([s.saved(), s.serverKnows().some((n) => GOOGLE.includes(n))], [saved, false]);
+        } finally { s.done(); }
+    }
 });
 check('stopped between the secret and the client\'s id, it says the API may not start', () => {
     const s = setup(SITE);

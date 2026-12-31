@@ -1,11 +1,12 @@
 import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import { ago, initials, useMenuCounts, type Me, type Scope, type Thread } from '../../lib/messaging';
+import { ago, initials, useConsent, useMenuCounts, type Me, type Scope, type Thread } from '../../lib/messaging';
 import { threadTitle } from './threadTitle';
 import { IconArrowRight, IconChevronDown, IconClose, IconSearch } from '../icons/Icons';
 import { Menu } from './Menu';
 import { ClinicTabs } from './ClinicTabs';
 import { ConsentLine } from './ConsentLine';
+import { ConsentUpdate } from './ConsentUpdate';
 import { DataRights } from './DataRights';
 import { mineStatus, statusTone, whenLabel, type Appointment } from '../../lib/appointments';
 import { useAppointmentWords } from '../appointments/words';
@@ -43,6 +44,7 @@ export function ThreadList({ me, threads, names, view, onView, selected, loading
 }) {
     const { t, i18n } = useTranslation();
     const clinicSide = me.listings.length > 0 || me.doctorAt.length > 0;
+    const consent = useConsent(!clinicSide);
     // Two views in plain sight; the rarely opened ones under "More".
     const views: View[] = clinicSide ? ['all', 'needs_reply'] : [];
     const searching = search.trim().length > 0;
@@ -94,6 +96,8 @@ export function ThreadList({ me, threads, names, view, onView, selected, loading
                 </div>
             )}
             {searching && <p className="msg-search-note">{t('messaging.searchAll')}</p>}
+
+            {!clinicSide && <ConsentUpdate consent={consent} />}
 
             {clinicSide && toAnswer > 0 && !searching && (
                 <Link className="msg-appointments press" to="/appointments/clinic">{t('appointments.toAnswer', { count: toAnswer })} <IconArrowRight size={14} /></Link>
@@ -229,7 +233,7 @@ export function ThreadList({ me, threads, names, view, onView, selected, loading
                 <p className="msg-search-note">{clinicSide ? t('messaging.showMoreFull', { count: threads.length }) : t('messaging.showMoreFullPatient', { count: threads.length })}</p>
             )}
             {/* A patient's agreement to the privacy notice: when, the notice itself, and taking it back. */}
-            {!clinicSide && <ConsentLine />}
+            {!clinicSide && <ConsentLine consent={consent} />}
             {!clinicSide && <DataRights onChanged={onAppointments} />}
         </section>
     );

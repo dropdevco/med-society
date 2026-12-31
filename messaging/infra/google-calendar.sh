@@ -30,6 +30,23 @@ read -r -p "Client ID (ends in .apps.googleusercontent.com): " id
 [[ "$id" =~ ^[A-Za-z0-9_-]+\.apps\.googleusercontent\.com$ ]] || { say "That isn't a client ID. Nothing was changed."; exit 1; }
 read -r -s -p "Client secret: " secret; say ""
 [[ "$secret" =~ ^[A-Za-z0-9_-]{16,}$ ]] || { say "That isn't a client secret. Nothing was changed."; exit 1; }
+# Google is asked before anything is saved: a wrong secret or an address it doesn't list would
+# otherwise show only when the first doctor tries to connect. The made-up code is never good, so
+# "invalid_grant" means the client itself is. The secret goes in on stdin, never as an argument.
+answer=$(printf 'client_id=%s&client_secret=%s&redirect_uri=%s&grant_type=authorization_code&code=check' "$id" "$secret" "$back" \
+    | curl -sS --max-time 15 --data @- https://oauth2.googleapis.com/token 2>/dev/null) || answer=""
+case "$answer" in
+    *invalid_client*) say "Google doesn't accept this client ID and secret together. Copy both again from the web client. Nothing was changed."; exit 1 ;;
+    *invalid_grant*) ;;
+    *) say "Couldn't check the client with Google. Try again in a moment. Nothing was changed."; exit 1 ;;
+esac
+leads=$(curl -sS --max-time 15 -o /dev/null -w '%{redirect_url}' "https://accounts.google.com/o/oauth2/v2/auth?client_id=$id&redirect_uri=$back&response_type=code&scope=https://www.googleapis.com/auth/calendar.events.freebusy" 2>/dev/null) || leads=""
+case "$leads" in
+    *accounts.google.com/signin/oauth/error*) say "Google doesn't list that redirect address for this client yet. Add it exactly as above (www or not matters), wait a few minutes and run this again. Nothing was changed."; exit 1 ;;
+    https://accounts.google.com/*) ;;
+    *) say "Couldn't check the redirect address with Google. Try again in a moment. Nothing was changed."; exit 1 ;;
+esac
+say "  Google accepts the client and the address"
 # The key seals every connection: a new one would make every clinic connect again, so it is made once.
 kept=$(aws_ ssm get-parameters --names /medsociety/messaging/MESSAGING_GOOGLE_KEY --query 'length(Parameters)' --output text) \
     || { say "Couldn't check whether there is a key already. Nothing was changed."; exit 1; }

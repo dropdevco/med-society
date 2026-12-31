@@ -12,6 +12,8 @@ import { compareNames, nameMatches } from '../src/utils/nameSearch';
 import { bodyOf, draftOf, isOff, lengthChoices, problemsOf, withExtraDays, withoutCalendar } from '../src/lib/bookingDraft';
 import { REGION_TIME_ZONE } from '../src/lib/workingHours';
 import { addMonths, monthCells } from '../src/utils/monthGrid';
+import { hoursOf } from '../src/utils/openingHours';
+import { listingHours } from '../messaging/api/src/slots';
 import en from '../src/i18n/locales/en.json';
 import es from '../src/i18n/locales/es.json';
 
@@ -119,6 +121,14 @@ check('the site, the API, the database and both languages name the same types an
         for (const code of ['appointment_changed', 'appointment_passed', 'time_taken', 'time_not_open', 'too_many_waiting', 'settings_changed', 'own_listing', 'rate_limited', 'network', 'invalid_request', 'not_messageable', 'not_claimed', 'anything'])
             assert.ok((words.appointments.error as Record<string, string>)[errorKey(code).split('.').at(-1)!], code);
     }
+});
+check('a listing\'s opening hours are the same to patients on its page and to the API that offers times', () => {
+    const week = { mon: [['09:00', '14:00'], ['16:00', '19:00']], sat: [['08:00', '24:00']], sun: [] };
+    assert.deepEqual(listingHours(week), week);
+    for (const raw of [week, { mon: '9:00-17:00', tue: '9:00-14:00, 16:00-19:00' }, { mon: '9:00–17:00', tue: 'by appointment' }, { mon: [['9:00', '17:00'], ['x', 'y']] }, { mon: [['16:00', '19:00'], ['09:00', '14:00']] },
+        { mon: [['18:00', '09:00']] }, { mon: [['25:00', '26:00']] }, { mon: [['09:60', '10:00']] }, { mon: [[null, {}]] }, { mon: [] }, {}, [], 'x', null, undefined]) assert.deepEqual(listingHours(raw), hoursOf(raw), JSON.stringify(raw));
+    // The one difference: shifts that overlap or touch are one, so no time is offered twice.
+    assert.deepEqual(listingHours({ mon: '9:00-13:00, 12:00-17:00', tue: '9:00-14:00, 14:00-18:00' }), { mon: [['09:00', '17:00']], tue: [['09:00', '18:00']] });
 });
 check('long lists: a name is found by any part of it, whatever its accents, and doctors go by name, not by title', () => {
     assert.ok(nameMatches('Dra. María Peña Ruiz', 'pena maria') && nameMatches('Dr. López', '') && nameMatches('Dr. López', 'LÓP'));

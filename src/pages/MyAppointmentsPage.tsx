@@ -1,11 +1,12 @@
 import { useCallback, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import { MessagingError, messagingApi, refreshUnread, useMessagingGet, useVisibleInterval, type Me } from '../lib/messaging';
+import { MessagingError, messagingApi, refreshUnread, useConsent, useMessagingGet, useVisibleInterval, type Me } from '../lib/messaging';
 import { appointmentFile, errorKey, isLate, mineStatus, shelfOf, statusTone, whenLabel, type Appointment, type Shelf } from '../lib/appointments';
 import { REGION_TIME_ZONE } from '../lib/workingHours';
 import { REGIONS } from '../utils/region';
 import { confirmDialog } from '../components/form/confirm';
+import { ConsentUpdate } from '../components/messages/ConsentUpdate';
 import { AppointmentPage } from '../components/appointments/AppointmentPage';
 import { Fold } from '../components/appointments/Fold';
 import { useAppointmentWords } from '../components/appointments/words';
@@ -28,6 +29,7 @@ export function MyAppointmentsPage() {
 function Mine({ me }: { me: Me }) {
     const { t } = useTranslation();
     const asked = Boolean((useLocation().state as { asked?: boolean } | null)?.asked);
+    const consent = useConsent(true);
     const list = useMessagingGet<{ appointments: Appointment[] }>(`/me/appointments?u=${me.userId}`);
     const reload = list.reload;
     const [now, setNow] = useState(() => Date.now());
@@ -69,6 +71,7 @@ function Mine({ me }: { me: Me }) {
             <header className="ap-head">
                 <h1>{t('appointments.mine.title')}</h1>
             </header>
+            <ConsentUpdate consent={consent} />
             {asked && <p className="ap-note is-good" role="status">{t('appointments.mine.asked')}</p>}
             {list.error && !list.data && <p className="ap-note">{t(errorKey(list.error.code))}</p>}
             {!list.data && !list.error && <p className="msg-empty">{t('messaging.loading')}</p>}

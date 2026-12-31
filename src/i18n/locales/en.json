@@ -2847,8 +2847,17 @@
         },
         "s6": {
           "title": "Changes",
-          "body": "If this notice changes, we show you the new one and ask you to agree again before your next message or appointment request."
+          "body": "If this notice changes, we show you what changed and ask you to review it and agree again before your next message or appointment request."
         }
+      },
+      "updates": {
+        "2026-12-30": [
+          "It now covers appointments as well as messages. We keep what each appointment is for, who it is with, the times you ask for and how the clinic answers.",
+          "The clinic's team and all its doctors see your appointments there. Other patients can see which times are free, never who has booked the others.",
+          "We email you when there is news about an appointment. That email never includes the details.",
+          "If you ask us to delete your information, your upcoming appointments are cancelled as soon as you ask. We keep a record that you asked.",
+          "If you take back your agreement, you can't ask for new appointments. The ones you already asked for still stand, and you can cancel them."
+        ]
       },
       "ui": {
         "version": "Version of {{date}}",
@@ -2856,6 +2865,12 @@
         "backToMessages": "Back to Messages",
         "read": "Read the privacy notice for messages and appointments",
         "readShort": "Read it",
+        "updatedTitle": "Our privacy notice has changed",
+        "updatedWhy": "Review what changed and agree again to keep sending messages and asking for appointments.",
+        "updatedIntro": "This is what changed since you last agreed. Please review it and agree again to keep sending messages and asking for appointments.",
+        "review": "Review changes",
+        "readFull": "Read the full privacy notice",
+        "whatChanged": "What changed in this version",
         "agreeSend": "Agree and send",
         "agreeOnly": "Agree",
         "notNow": "Not now",
@@ -2865,7 +2880,6 @@
         "reload": "Reload",
         "lineAgreed": "You agreed to the privacy notice for messages and appointments on {{date}}.",
         "lineWithdrawn": "You took back your agreement on {{date}}. You can read your conversations and see or cancel your appointments, but not send messages or ask for new appointments.",
-        "lineOutdated": "The privacy notice for messages and appointments has changed. You'll be asked to agree again before your next message or appointment request.",
         "withdraw": "Take back my agreement",
         "agreeAgain": "Agree again",
         "confirmWithdraw": "Take back your agreement? You won't be able to send messages or ask for appointments until you agree again. What you already sent stays with the clinics you wrote to. Appointments you already asked for still stand.",

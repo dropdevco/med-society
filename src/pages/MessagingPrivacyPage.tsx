@@ -29,6 +29,12 @@ export function MessagingPrivacyPage() {
         <main id="main-content" className="ms-book msg-notice">
             <h1>{title}</h1>
             <p className="ms-book-sub">{t('messaging.consent.ui.version', { date })}</p>
+            {(NOTICE.updates as readonly string[]).includes(NOTICE.version) && (
+                <section className="msg-notice-changes">
+                    <h2>{t('messaging.consent.ui.whatChanged')}</h2>
+                    <ul>{(t(`messaging.consent.updates.${NOTICE.version}`, { returnObjects: true }) as string[]).map((c) => <li key={c}>{c}</li>)}</ul>
+                </section>
+            )}
             {SECTIONS.map((s) => (
                 <section key={s}>
                     <h2>{t(`messaging.consent.notice.${s}.title`)}</h2>

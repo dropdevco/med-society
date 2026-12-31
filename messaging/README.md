@@ -249,10 +249,22 @@ A patient agrees to the privacy notice for messages and appointments before thei
 - **The record.** `messaging.consents`, append-only: who, when, which notice and the language it was read in; taking it back adds a row. `give_consent()` and `withdraw_consent()` are the only way in. A person reads their own rows; the clinic reads nobody's.
 - **Enforced in the database.** `has_consent()` is part of the rules for opening a conversation and for a patient's message, so neither happens without an agreement to the notice in force. The clinic side needs none to answer.
 - **On screen.** Pressing Send as a patient opens the agreement (`src/components/messages/consent.ts`) when there is none; the notice is at `/messages/privacy`; a patient's Messages page shows when they agreed and lets them take it back.
-- **Changing the words.** A notice is named by its date (`messaging.privacy_notices`; the site's copy is `src/lib/messagingNotice.ts`). New wording is a new date in both places, and everyone is asked again before their next message. While it goes out, the earlier one still counts for messages until the new one's `only_from` (a week), so nobody is stopped from writing; the site names the notice it carries (`GET /v1/consent?notice=`) and asks for that one. Appointments need the notice of 30 December or newer (`has_booking_consent()`). `npx tsx scripts/messaging-consent-selftest.ts` fails if the words change under the same date.
-- **The wording is a draft** until counsel approves it ([open question M13](../docs/open-questions.md)).
+- **When the terms change,** everyone who agreed before sees "Our privacy notice has changed" on Messages and My appointments (`ConsentUpdate.tsx`). "Review changes" lists what changed since the notice they last agreed to, over several updates if they missed some, with the full notice and a box to tick. The same opens when they press Send or ask for an appointment, which waits until they agree. They can always read, and cancel appointments. Someone agreeing for the first time sees the usual dialog.
+- **Changing the words.** A notice is named by its date (`messaging.privacy_notices`; the site's copy is `src/lib/messagingNotice.ts`). New wording is a new date in both places ([steps](#updating-the-terms)). While it goes out, the earlier one still counts for messages until the new one's `only_from` (a week), so nobody is stopped from writing; the site names the notice it carries (`GET /v1/consent?notice=`) and asks for that one. Appointments need the notice of 30 December or newer (`has_booking_consent()`). `npx tsx scripts/messaging-consent-selftest.ts` fails if the words change under the same date, or if an update doesn't say what changed in both languages.
+- **Edits from counsel go out as an update** (decided 30 Dec 2026, [open question M13](../docs/open-questions.md)).
 
 In the demo, Marta Nueva has an account and has never written: her first message shows the step.
+
+### Updating the terms
+
+1. Change the words in both translation files (`messaging.consent.dialog` and `.notice`).
+2. In `src/lib/messagingNotice.ts`, set `version` to the new date and add the same date at the end of `updates`.
+3. Say what changed, in plain words, under `messaging.consent.updates.<date>` in both files: one line per change, the same number in each.
+4. Add the date to the database in a new migration: `insert into messaging.privacy_notices (version, only_from) values ('<date>', now() + interval '7 days') on conflict do nothing;`. The week lets people keep writing until the new site is out.
+5. Run `npx tsx scripts/messaging-consent-selftest.ts`. It prints the `textHash` to set, and fails until all of the above is done.
+6. Release in this order: `migrate.sh`, `release.sh` if the API changed, then merge. People are asked from the moment the new site is out.
+
+A typo fixed after release is an update too: what people agreed to must stay as it was.
 
 ## Signing out after inactivity
 

@@ -86,7 +86,7 @@ Messaging is on for the public and stays on. Merging the appointments branch put
 **The privacy notice changes with it.** The new one covers appointments too. For a week after `migrate.sh`, the old one still counts for messages, so patients can write on the old site until the new one is out. The new site asks everyone for the new notice, and an appointment needs it from the start ([ADR 0019](../../docs/adr/0019-messaging-consent.md)).
 
 **Before the day**
-- The lawyer has approved the notice ([M33](../../docs/open-questions.md)), and any edits are in the branch (`npx tsx scripts/messaging-consent-selftest.ts` passes). **Nobody merges before that: merging publishes it.**
+- The notice's words are final: `npx tsx scripts/messaging-consent-selftest.ts` passes. Merging publishes them; any later edit is an update that everyone is asked to review ([how](../README.md#updating-the-terms)).
 - The AWS Business Associate Addendum is accepted.
 - The pull request is reviewed, its checks pass and it is up to date with `main`.
 - `bash messaging/infra/autostop.sh off`.
@@ -97,7 +97,7 @@ Messaging is on for the public and stays on. Merging the appointments branch put
 3. `bash messaging/infra/release.sh`. The API restarts, which takes a few seconds.
 4. Merge the pull request, and wait until Vercel's production deployment is ready.
 5. `bash messaging/infra/status.sh`: the API answers 200.
-6. On the live site, with the demo clinic and two test accounts: the patient is asked to agree to the new notice and sends a message; the clinic sets up its appointments; the patient asks for one; the clinic confirms it; the patient cancels it. Admin → Message alerts shows each alert as sent.
+6. On the live site, with the demo clinic and two test accounts: a patient who agreed before sees what changed in the notice, agrees again and sends a message; the clinic sets up its appointments; the patient asks for one; the clinic confirms it; the patient cancels it. Admin → Message alerts shows each alert as sent.
 7. Hide the demo clinic again.
 
 **If something goes wrong**
@@ -112,7 +112,7 @@ Off until you turn it on ([ADR 0026](../../docs/adr/0026-google-calendar-busy-ti
 
 **The live site has a Google project of its own**, not the one used for testing: [Google's rules](https://developers.google.com/identity/protocols/oauth2/production-readiness/policy-compliance) ask for separate projects, and a live client can't list `localhost`. Make it under a company account, turn on the Google Calendar API, set the consent screen to External with the site's home page and privacy policy, and give its web client only the live redirect address. While it is in Testing, only the accounts on its list can connect (up to 100) and [each connects again every seven days](https://support.google.com/cloud/answer/15549945). To open it to every clinic, publish it; its scopes page shows whether Google counts our two permissions as sensitive. If so, Google checks the app, which [can take up to 10 days](https://developers.google.com/identity/protocols/oauth2/production-readiness/sensitive-scope-verification). Calendars connected through the test project don't carry over.
 
-- **On:** `bash messaging/infra/google-calendar.sh on`, with the server running. It asks for the client's ID and secret (hidden, saved encrypted), makes the key that seals clinics' connections the first time and keeps it from then on, and works the return address out from the site's. A server made before this feature is taught to pass the four settings on, since a stack update doesn't run its setup script again. Then `release.sh --restart`.
+- **On:** `bash messaging/infra/google-calendar.sh on`, with the server running. It shows the redirect address to add at Google (now `https://medsociety.one/appointments/google`, without `www`: the site's address in `settings.sh`; the live site then sends people on to `www` with Google's answer intact), and asks for the client's ID and secret (hidden, saved encrypted). It checks both, and the address, with Google before saving anything. Then it makes the key that seals clinics' connections the first time and keeps it from then on, and works the return address out from the site's. A server made before this feature is taught to pass the four settings on, since a stack update doesn't run its setup script again. Then `release.sh --restart`.
 - **Off:** `bash messaging/infra/google-calendar.sh off`, then `release.sh --restart`. Clinics' connections stay, sealed, for when it is on again.
 - `status.sh` says whether it is on. The API refuses to start with only one of the ID and the secret, so if the script stops part-way, run it again before a restart.
 - **Checks:** `npx tsx scripts/messaging-infra-selftest.ts` (no AWS, no network).

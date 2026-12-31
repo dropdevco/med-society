@@ -1,6 +1,6 @@
 import i18n from '../../i18n';
 import { CONSENT_PATH, MessagingError, consentChanged, messagingApi } from '../../lib/messaging';
-import { NOTICE, type Consent } from '../../lib/messagingNotice';
+import { NOTICE, updatesSince, type Consent } from '../../lib/messagingNotice';
 import { confirmDialog } from '../form/confirm';
 
 /**
@@ -11,7 +11,8 @@ import { confirmDialog } from '../form/confirm';
  *
  * Resolves true when the message may go (they had agreed, or just did), false when they
  * chose not to. The dialog shows what happens to what they write, links to the full
- * notice, and has a box they must tick themselves: nothing is ticked for them.
+ * notice, and has a box they must tick themselves: nothing is ticked for them. Someone who
+ * agreed to an earlier notice is shown what changed since then instead.
  *
  * `sending`: the button says "Agree and send" (the message follows) or just "Agree".
  */
@@ -29,7 +30,7 @@ export async function ensureConsent(opts: { sending?: boolean } = {}): Promise<b
         await askReload();
         return false;
     }
-    const agreed = await consentDialog(opts.sending ?? true);
+    const agreed = await consentDialog(opts.sending ?? true, updatesSince(consent.agreedTo));
     if (agreed) consentChanged();
     return agreed;
 }
@@ -39,8 +40,11 @@ async function askReload(): Promise<void> {
     if (ok) window.location.reload();
 }
 
-function consentDialog(sending: boolean): Promise<boolean> {
+/** `updates`: the changes to show, by the date of each notice; none for someone agreeing for the first time. */
+function consentDialog(sending: boolean, updates: string[]): Promise<boolean> {
     const t = (key: string) => i18n.t(`messaging.consent.${key}`);
+    const changes = updates.flatMap((date) => i18n.t(`messaging.consent.updates.${date}`, { returnObjects: true }) as string[]);
+    const again = changes.length > 0;
     return new Promise((resolve) => {
         const dialog = document.createElement('dialog');
         dialog.className = 'ms-confirm ms-consent';
@@ -49,13 +53,13 @@ function consentDialog(sending: boolean): Promise<boolean> {
 
         const title = document.createElement('h2');
         title.id = titleId;
-        title.textContent = t('dialog.title');
+        title.textContent = t(again ? 'ui.updatedTitle' : 'dialog.title');
         const intro = document.createElement('p');
-        intro.textContent = t('dialog.intro');
+        intro.textContent = t(again ? 'ui.updatedIntro' : 'dialog.intro');
         const points = document.createElement('ul');
-        for (const key of ['p1', 'p2', 'p3', 'p4']) {
+        for (const words of again ? changes : ['p1', 'p2', 'p3', 'p4'].map((key) => t(`dialog.${key}`))) {
             const li = document.createElement('li');
-            li.textContent = t(`dialog.${key}`);
+            li.textContent = words;
             points.appendChild(li);
         }
         // In a new tab, so the message being written stays where it is.
@@ -63,7 +67,7 @@ function consentDialog(sending: boolean): Promise<boolean> {
         notice.href = '/messages/privacy';
         notice.target = '_blank';
         notice.rel = 'noopener';
-        notice.textContent = t('ui.read');
+        notice.textContent = t(again ? 'ui.readFull' : 'ui.read');
 
         const agree = document.createElement('label');
         agree.className = 'ms-consent-agree';

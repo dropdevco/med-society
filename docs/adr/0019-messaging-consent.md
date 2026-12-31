@@ -1,6 +1,6 @@
 # 0019. A patient agrees to a privacy notice, on record, before their first message
 
-Status: Accepted for development (the notice's wording is a draft until counsel approves it) · Owner: Isaac · 8 Dec 2026 · Design: [messaging/README.md](../../messaging/README.md#consent), [API reference](../../messaging/api/README.md#consent)
+Status: Accepted · Owner: Isaac · 8 Dec 2026 · Design: [messaging/README.md](../../messaging/README.md#consent), [API reference](../../messaging/api/README.md#consent)
 
 ## Context
 
@@ -18,10 +18,11 @@ The site's general privacy policy cannot serve as that notice: it is in English 
 - **One agreement per account,** not per clinic: it covers the clinics the patient chooses to write to.
 - **The earlier wording counts for a week more, for messages only** (added 30 Dec 2026, proposed). Messaging is on for the public, and the database gets a new notice before the site that shows it is out. Without this, no patient could write in between. The new site asks for the new wording at once, whatever they agreed to before. An appointment always needs a notice that speaks of appointments.
 - **New wording is a new notice.** A notice is named by its date, and a self-test fails if the words change under the same date. When a new notice is in force, everyone is asked again before their next message.
+- **People are shown what changed** (added 30 Dec 2026). Each new notice carries a short list of its changes, in both languages. Whoever agreed to an earlier one is told on Messages and My appointments, reviews every change since then, and agrees again with the same unticked box. A self-test fails if an update has no list.
 
 ## Consequences
 
 - A stale page cannot record agreement to words that have since changed: the API refuses a notice that no longer counts.
 - Giving and withdrawing are in the audit log under the person they concern.
-- The wording is a draft. Before release counsel must approve it, and the points in [M13](../open-questions.md) that the notice touches (who answers privacy requests, removal on request, what else a withdrawal should do) need answers.
+- This record first said counsel must approve the wording before release. On 30 Dec 2026 Isaac decided not to wait: edits from counsel go out as an update, which everyone is asked to review. The points in [M13](../open-questions.md) that the notice touches (who answers privacy requests, removal on request, what else a withdrawal should do) still need answers.
 - Not covered here: an age check, and consent for anything other than messages and appointments.

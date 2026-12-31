@@ -2,7 +2,7 @@
 // the times already taken. Pure functions, no database and no network, so they can be
 // checked on their own (selftest-appointments.ts).
 //
-// Hours are kept as the listing's own opening hours are (providers.hours in Supabase):
+// Hours are kept as a listing's own opening hours are saved (providers.hours in Supabase):
 // {"mon": [["09:00","14:00"],["16:00","19:00"]], "sun": []}. A day that isn't named is closed.
 
 export const DAYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'] as const;
@@ -32,10 +32,46 @@ export function parseSpans(raw: unknown): [string, string][] | null {
     return clean;
 }
 
+/** "9:00" as "09:00"; null when it isn't a time of day. */
+function timeOf(raw: unknown): string | null {
+    const m = typeof raw === 'string' ? /^\s*(\d{1,2}):([0-5]\d)\s*$/.exec(raw) : null;
+    const total = m ? Number(m[1]) * 60 + Number(m[2]) : Infinity;
+    return total <= 1440 ? clock(total) : null;
+}
+
 /**
- * A week's hours as given, or null if they aren't hours. A week with no open day says nothing on
- * a listing, so it is null too; from a clinic's own settings (`closedIsFine`) it means "only on
- * the extra days it opens".
+ * The opening hours on a listing's page, read as that page reads them (hoursOf() in the site's
+ * src/utils/openingHours.ts; scripts/appointments-selftest.ts compares the two): the older
+ * "9:00-14:00, 16:00-19:00" too, and a day that can't be read is left out, not the whole week.
+ * Null when no day is open. Shifts that overlap or touch are put together, so no time is offered twice.
+ */
+export function listingHours(raw: unknown): Hours | null {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+    const out: Hours = {};
+    for (const day of DAYS) {
+        const given = (raw as Record<string, unknown>)[day];
+        const list: unknown[] | null = typeof given === 'string' ? given.split(',').map((s) => s.split(/[-–—]/)) : Array.isArray(given) ? given : null;
+        if (!list) continue;
+        const spans = list.flatMap((pair): [string, string][] => {
+            const [from, to] = Array.isArray(pair) && pair.length === 2 ? [timeOf(pair[0]), timeOf(pair[1])] : [null, null];
+            return from && to && minutesOf(to) > minutesOf(from) ? [[from, to]] : [];
+        }).sort((a, b) => minutesOf(a[0]) - minutesOf(b[0]));
+        if (list.length && !spans.length) continue;
+        const joined: [string, string][] = [];
+        for (const [from, to] of spans) {
+            const last = joined.at(-1);
+            if (!last || minutesOf(from) > minutesOf(last[1])) joined.push([from, to]);
+            else if (minutesOf(to) > minutesOf(last[1])) last[1] = to;
+        }
+        out[day] = joined;
+    }
+    return DAYS.some((d) => out[d]?.length) ? out : null;
+}
+
+/**
+ * A week's hours as given, or null if they aren't hours. A week with no open day is
+ * null too, except from a clinic's own settings (`closedIsFine`), where it means "only on the
+ * extra days it opens". Strict, for what we save ourselves; a listing's page is read by listingHours().
  */
 export function parseHours(raw: unknown, closedIsFine = false): Hours | null {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;

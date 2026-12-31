@@ -2847,8 +2847,17 @@
         },
         "s6": {
           "title": "Cambios",
-          "body": "Si este aviso cambia, te mostramos el nuevo y te pedimos aceptar de nuevo antes de tu siguiente mensaje o solicitud de cita."
+          "body": "Si este aviso cambia, te mostramos qué cambió y te pedimos revisarlo y aceptar de nuevo antes de tu siguiente mensaje o solicitud de cita."
         }
+      },
+      "updates": {
+        "2026-12-30": [
+          "Ahora cubre las citas además de los mensajes. Guardamos para qué es cada cita, con quién, los horarios que pides y cómo responde la clínica.",
+          "El equipo de la clínica y todos sus médicos ven tus citas ahí. Otros pacientes pueden ver qué horarios están libres, nunca quién reservó los demás.",
+          "Te avisamos por correo cuando hay novedades de una cita. Ese correo nunca incluye los detalles.",
+          "Si pides que eliminemos tu información, tus próximas citas se cancelan en cuanto lo pides. Guardamos un registro de que lo pediste.",
+          "Si retiras tu consentimiento, no puedes pedir citas nuevas. Las que ya pediste siguen en pie, y puedes cancelarlas."
+        ]
       },
       "ui": {
         "version": "Versión del {{date}}",
@@ -2856,6 +2865,12 @@
         "backToMessages": "Volver a Mensajes",
         "read": "Leer el aviso de privacidad para mensajes y citas",
         "readShort": "Leerlo",
+        "updatedTitle": "Nuestro aviso de privacidad cambió",
+        "updatedWhy": "Revisa qué cambió y acepta de nuevo para seguir enviando mensajes y pidiendo citas.",
+        "updatedIntro": "Esto es lo que cambió desde la última vez que aceptaste. Revísalo y acepta de nuevo para seguir enviando mensajes y pidiendo citas.",
+        "review": "Revisar los cambios",
+        "readFull": "Leer el aviso de privacidad completo",
+        "whatChanged": "Qué cambió en esta versión",
         "agreeSend": "Aceptar y enviar",
         "agreeOnly": "Aceptar",
         "notNow": "Ahora no",
@@ -2865,7 +2880,6 @@
         "reload": "Recargar",
         "lineAgreed": "Aceptaste el aviso de privacidad para mensajes y citas el {{date}}.",
         "lineWithdrawn": "Retiraste tu consentimiento el {{date}}. Puedes leer tus conversaciones y ver o cancelar tus citas, pero no enviar mensajes ni pedir citas nuevas.",
-        "lineOutdated": "El aviso de privacidad para mensajes y citas cambió. Te pediremos aceptar de nuevo antes de tu siguiente mensaje o solicitud de cita.",
         "withdraw": "Retirar mi consentimiento",
         "agreeAgain": "Aceptar de nuevo",
         "confirmWithdraw": "¿Retirar tu consentimiento? No podrás enviar mensajes ni pedir citas hasta que vuelvas a aceptar. Lo que ya enviaste permanece con las clínicas a las que escribiste. Las citas que ya pediste siguen en pie.",

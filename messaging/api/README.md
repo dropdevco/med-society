@@ -580,8 +580,10 @@ curl -s -H 'authorization: Bearer demo:b1000000-0000-4000-8000-000000000003' htt
 ```
 
 ```json
-{ "noticeVersion": "2026-12-30", "state": "none", "since": null }
+{ "noticeVersion": "2026-12-30", "state": "none", "since": null, "agreedTo": null }
 ```
+
+`agreedTo` is the notice they last agreed to, by its date, even if it has changed since or they took it back. The site uses it to show what changed.
 
 | `state` | Meaning |
 | --- | --- |

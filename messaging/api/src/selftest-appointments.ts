@@ -139,6 +139,11 @@ export async function slotChecks(check: Check): Promise<void> {
         assert.ok(!/phone|email|\*/.test(asked[0]!), 'no contact details');
         assert.deepEqual(await dir({ region: null, lng: -117, hours: 'junk' }).place(L.tijuana), { timeZone: 'America/Tijuana', hours: null });
         assert.equal((await dir({ region: 'elpaso-juarez' }).place(L.juarez)).timeZone, 'America/Denver');
+        // Written the older way, as some live listings are: read as their page shows them, never as "no hours stated".
+        const older = await dir({ region: 'elpaso-juarez', hours: { mon: '9:00-17:00', fri: '9:00-14:00, 16:00-19:00', sat: 'by appointment' } }).place(L.juarez);
+        assert.deepEqual(older.hours, { mon: [['09:00', '17:00']], fri: [['09:00', '14:00'], ['16:00', '19:00']] });
+        const open = (day: string) => openTimes({ day, calendars: [{ ref: 'a', hours: older.hours!, capacity: 1 }], closures: [], taken: [], minutes: 60, zone: JZ, after: 0 }).map((t) => clockOf(t));
+        assert.deepEqual([open('2027-01-11').at(0), open('2027-01-11').at(-1), open('2027-01-16'), open('2027-01-17')], ['09:00', '16:00', [], []], 'Monday 9 to 5; not Saturday or Sunday');
         assert.equal((await dir({ region: null, lng: -106.4 }).place(L.juarez)).guessed, undefined);
         for (const row of [{ region: null }, { region: 'other', lng: null }]) assert.equal((await dir(row).place(L.juarez)).guessed, true, 'nothing says where it is');
     });

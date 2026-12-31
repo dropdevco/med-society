@@ -386,6 +386,10 @@ a.msg-pp-row:hover { background: var(--surface-hover); }
 
 
 /* A patient's agreement to the privacy notice, under their conversations. */
+.msg-consent-update { display: grid; gap: 0.7rem; justify-items: start; margin: 0 0 1rem; padding: 0.85rem 1rem; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--accent-dim); }
+.msg-consent-update p { margin: 0; font-size: 0.9rem; line-height: 1.5; }
+.msg-consent-update strong { display: block; }
+.msg-notice-changes ul { margin: 0; padding-left: 1.1rem; display: grid; gap: 0.45rem; line-height: 1.55; }
 .msg-consent-line { display: flex; flex-direction: column; gap: 0.3rem; margin: 0.6rem 0.6rem 0; padding-top: 0.8rem; border-top: 1px solid var(--border); font-size: 0.76rem; line-height: 1.45; color: var(--gray-500); }
 .msg-consent-links { display: flex; flex-wrap: wrap; gap: 0.2rem 1rem; }
 .msg-consent-links a, .msg-consent-links .inq-link { padding: 0; text-decoration: underline; font-size: inherit; font-weight: 700; color: var(--accent); text-underline-offset: 3px; white-space: normal; text-align: left; }
