@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import {
     appointmentNews, clinicStatus, mineStatus, type Appointment,
-    CLOCK_NAME, TYPE_KINDS, appointmentFile, dayIn, dayLabel, errorKey, firstDays, isGoogleAddress, groupByDay, isLate, personCalendar, planLines, shelfOf, toggleTime, whenLabel, type BookingSettings, type ClinicAppointment,
+    CLOCK_NAME, TYPE_KINDS, appointmentFile, dayIn, dayLabel, errorKey, isGoogleAddress, groupByDay, isLate, personCalendar, planLines, shelfOf, toggleTime, whenLabel, type BookingSettings, type ClinicAppointment,
 } from '../src/lib/appointments';
 import { compareNames, nameMatches } from '../src/utils/nameSearch';
 import { bodyOf, draftOf, isOff, lengthChoices, problemsOf, withExtraDays, withoutCalendar } from '../src/lib/bookingDraft';
@@ -186,12 +186,11 @@ check('in a conversation: the patient reads their own at that clinic; the clinic
     const off = { status: 'cancelled' as const, times: ['2027-01-20T17:00:00Z'], startsAt: '2027-01-20T17:00:00Z', minutes: 30 };
     assert.deepEqual([clinicStatus({ ...off, cancelledBy: 'patient' }, at), clinicStatus({ ...off, cancelledBy: 'clinic' }, at), clinicStatus({ ...off, status: 'confirmed', cancelledBy: null }, at)], ['cancelledPatient', 'cancelled', 'upcoming']);
 });
-check('the clinic\'s list: by day on its own clock, a few days at a time, and never part of a day', () => {
+check('the clinic\'s list: by day on its own clock', () => {
     const at = (startsAt: string) => ({ startsAt, timeZone: JUAREZ });
     // 5 January 03:00 UTC is still the 4th in Juárez.
     const days = groupByDay([at('2027-01-04T17:00:00Z'), at('2027-01-05T03:00:00Z'), at('2027-01-05T17:00:00Z'), at('2027-01-09T17:00:00Z')]);
     assert.deepEqual([...days].map(([d, items]) => [d, items.length]), [['2027-01-04', 2], ['2027-01-05', 1], ['2027-01-09', 1]]);
-    assert.deepEqual([1, 2, 3, 99].map((n) => firstDays(days, n).length), [1, 1, 2, 3]);
 });
 check('one person\'s day reads in order; before the rest is known, what is booked stands alone', () => {
     const at = (h: string) => `2027-01-04T${h}:00.000Z`;
@@ -205,7 +204,7 @@ check('a line that closes keeps what was chosen in it; the view kept on the devi
     const fold = read('src/components/appointments/Fold.tsx');
     assert.match(fold, /\{seen && <div [^>]*hidden=\{!open\}/);
     const page = read('src/pages/ClinicAppointmentsPage.tsx');
-    assert.match(page, /\{data\.requests\.map\(\(r\) => \(\s*<RequestRow [^>]*off=\{!inSight\(r\)\}/, 'one out of sight is hidden, not taken out');
+    assert.match(page, /\{waiting\.map\(\(r\) => \(\s*<RequestRow [^>]*off=\{!inSight\(r\)\}/, 'one out of sight is hidden, not taken out');
     assert.deepEqual([...page.matchAll(/localStorage\.setItem\(([^)]*)\)/g)].map((m) => m[1]), ['VIEW_KEY, v']);
 });
 check('the calendar file holds the time and the title, and nothing can be slipped into it', () => {

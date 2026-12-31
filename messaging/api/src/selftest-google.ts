@@ -158,6 +158,7 @@ export async function googleChecks(db: Db, check: Check): Promise<void> {
     const times = async (m = month, calendar = L.lopez) => (await call('GET', `/v1/listings/${L.juarez}/booking/times?type=${CHECKUP}&month=${m}&calendar=${calendar}`, P.ana)).json as { days: { day: string; times: string[] }[] };
     const ask = (time: string, calendar: string | null = L.lopez) => call('POST', `/v1/listings/${L.juarez}/appointments`, P.ana, { displayName: 'Ana Prueba', clientId: randomUUID(), typeId: CHECKUP, calendar, times: [time] });
     const clinic = async () => (await call('GET', `/v1/listings/${L.juarez}/appointments`, P.desk)).json;
+    const opened = async (id: string) => (await call('GET', `/v1/listings/${L.juarez}/appointments/request?id=${id}`, P.desk)).json.request;
     const later = (iso: string, minutes: number) => new Date(Date.parse(iso) + minutes * 60_000).toISOString();
     try {
         await check('Google Calendar: only who keeps the clinic\'s settings sees or connects it', async () => {
@@ -219,20 +220,22 @@ export async function googleChecks(db: Db, check: Check): Promise<void> {
             assert.ok(!/google|mail\.example|Consulta López/i.test(seen), 'nothing about Google reaches the patient');
         });
         await check('Google Calendar: the clinic is told a request falls in a busy time, and can confirm it all the same', async () => {
-            const mine = (await clinic()).requests.find((x: { patient: { userId: string } }) => x.patient.userId === P.ana);
+            const mine = await opened((await clinic()).requests.find((x: { patient: { userId: string } }) => x.patient.userId === P.ana).id);
             const time = mine.times[0] as string;
             assert.deepEqual([(await clinic()).googleCalendar, mine.googleBusy[time]], ['ok', []]);
             // The front desk keeps the time in Google for this patient. Connected again, so the last answer isn't used.
             g.busy[LOPEZ_CAL] = [[time, later(time, 30)]];
             await connect();
-            const now = (await clinic()).requests.find((x: { id: string }) => x.id === mine.id);
+            const now = await opened(mine.id);
             assert.deepEqual([now.googleBusy[time], now.free[time]], [[L.lopez], [L.lopez]]);
+            const card = (await call('GET', `/v1/listings/${L.juarez}/appointments?patient=${P.ana}`, P.desk)).json.requests.find((x: { id: string }) => x.id === mine.id);
+            assert.deepEqual(card.googleBusy[time], [L.lopez], 'beside their conversation too');
             assert.equal((await call('POST', `/v1/appointments/${mine.id}/confirm`, P.desk, { time, calendar: L.lopez })).json.appointment.status, 'confirmed');
         });
         const plan = async (who: string | undefined, q: { ref?: string; day: string; listing?: string }) => call('GET', `/v1/listings/${q.listing ?? L.juarez}/appointments/day?calendar=${q.ref ?? L.lopez}&day=${q.day}`, who);
         const dayOf = (t: string) => dayIn(Date.parse(t), JZ);
         await check('one doctor\'s day: what is booked, busy and free, for the clinic and its doctors only', async () => {
-            const mine = (await clinic()).booked.find((x: { patient: { userId: string }; startsAt: string }) => x.patient.userId === P.ana && dayOf(x.startsAt) === dayOf(kept))!;
+            const mine = (await call('GET', `/v1/listings/${L.juarez}/appointments/booked`, P.desk)).json.booked.find((x: { patient: { userId: string }; startsAt: string }) => x.patient.userId === P.ana && dayOf(x.startsAt) === dayOf(kept))!;
             const from = mine.startsAt as string;
             const end = later(from, mine.minutes);
             // Written in Google for that same visit, then forty minutes of something else.

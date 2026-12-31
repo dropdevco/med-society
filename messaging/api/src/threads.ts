@@ -11,6 +11,7 @@ import { audit, auditList } from './audit.js';
 import { requireConsent } from './consent.js';
 import { isRefusal, type Tx } from './db.js';
 import { HttpError, forbidden, invalid, notFound } from './errors.js';
+import { fold, foldedSql, likeText } from './name-search.js';
 import type { Presence } from './presence.js';
 
 // ---------------------------------------------------------------- shapes
@@ -96,11 +97,6 @@ export function quietOf(row: Pick<ThreadRow, 'status' | 'last_sender_side' | 'la
     const days = Math.floor((now - new Date(row.last_clinic_message_at).getTime()) / DAY_MS);
     return { since: iso(row.last_clinic_message_at), days, followUp: days >= FOLLOW_UP_DAYS, noResponse: days >= NO_RESPONSE_DAYS };
 }
-
-/** Accents and case don't matter in a name search: "lopez" finds "López", "PRUEBA" finds "Prúeba". */
-export const fold = (text: string) => text.normalize('NFD').replace(/\p{M}/gu, '').toLocaleLowerCase('es');
-/** The same folding in SQL, for a column: split accents off the letters, drop them, lower-case. */
-const foldedSql = (column: string) => `lower(regexp_replace(normalize(${column}, NFD), '[\\u0300-\\u036f]', '', 'g'))`;
 
 /**
  * The doctor (their listing) this person writes as here: the listing itself when it is their
@@ -430,7 +426,7 @@ export async function listThreads(
         ? `select * from (${threadQuery(pick)}) c where ${NEEDS_ME} ${order} limit $3`
         : threadQuery(`${pick} ${order} limit $3`, order);
     const rows = (await tx.query<ThreadRow>(sql,
-        [q.listingId, q.before, q.limit + 1, q.search ? fold(q.search).replace(/[\\%_]/g, (c) => `\\${c}`) : null],
+        [q.listingId, q.before, q.limit + 1, q.search ? likeText(fold(q.search)) : null],
     )).rows;
     const page = rows.slice(0, q.limit);
     await audit(tx, ctx, requestId, 'conversation.list', { providerId: q.listingId });

@@ -55,7 +55,11 @@ The API sits between the web app and the messaging database, a separate Postgres
 | `GET /v1/listings/:id/booking/times` | Yes | One month's open times |
 | `GET /v1/listings/:id/booking/settings` | Yes | The clinic's appointment settings, to change them |
 | `POST /v1/listings/:id/booking/settings` | Yes | Save them all |
-| `GET /v1/listings/:id/appointments` | Yes | The clinic's appointments: to answer, booked, and the last ones over |
+| `GET /v1/listings/:id/appointments` | Yes | The clinic's appointments: to answer, how many are booked, and the last ones over |
+| `GET /v1/listings/:id/appointments/booked` | Yes | The next days of what is booked |
+| `GET /v1/listings/:id/appointments/month` | Yes | How many are booked each day of a month, and one day's own |
+| `GET /v1/listings/:id/appointments/request` | Yes | One request as it is opened: who can take it, and when |
+| `GET /v1/listings/:id/appointments/find` | Yes | Every appointment there of the patients a name finds |
 | `GET /v1/listings/:id/appointments/day` | Yes | One person's day there: hours, busy in Google, free |
 | `POST /v1/listings/:id/appointments` | Yes | A patient asks for an appointment, or for another time |
 | `POST /v1/appointments/:id/confirm` | Yes | The clinic confirms one of the times |
@@ -82,7 +86,7 @@ MESSAGING_DEMO=1 npm run dev
 
 The first line starts the messaging database and loads the invented demo data. The last line starts the API in demo mode, which needs no Supabase.
 
-`npm run selftest` runs the API's 464 automated checks. It resets the demo data before and after, because the checks send messages. `npm run selftest:offline` runs only the 87 that need no database. The database's own access rules have their checks too: `bash messaging/db/test/run.sh` (661 checks that hold, and 395 attempts that must be refused and are).
+`npm run selftest` runs the API's 469 automated checks. It resets the demo data before and after, because the checks send messages. `npm run selftest:offline` runs only the 87 that need no database. The database's own access rules have their checks too: `bash messaging/db/test/run.sh` (662 checks that hold, and 395 attempts that must be refused and are).
 
 The code is in `src/`: [`server.ts`](src/server.ts) (endpoints), [`appointment-routes.ts`](src/appointment-routes.ts) (those for appointments and Google Calendar), [`routing.ts`](src/routing.ts) (what every endpoint shares), [`threads.ts`](src/threads.ts) (conversations, messages, team notes, mentions, taking back, the care team, status and urgent flags), [`patients.ts`](src/patients.ts) (the patients list, one patient's overview and activity), [`alerts.ts`](src/alerts.ts) and [`alert-sender.ts`](src/alert-sender.ts) (who is told, and sending), [`presence.ts`](src/presence.ts) (who has a conversation open, who is typing), [`consent.ts`](src/consent.ts) (the privacy notice), [`doctors.ts`](src/doctors.ts) (a clinic's doctors), [`summary.ts`](src/summary.ts) (patient summary), [`context.ts`](src/context.ts) (sign-in and access), [`db.ts`](src/db.ts) (database transactions), [`audit.ts`](src/audit.ts) (audit log), [`http.ts`](src/http.ts) (reading requests), [`limits.ts`](src/limits.ts) (rate limit), [`listings.ts`](src/listings.ts) (listing check), [`appointments.ts`](src/appointments.ts) and [`slots.ts`](src/slots.ts) (appointments, a clinic's settings for them, and its open times), [`busy.ts`](src/busy.ts) and [`google-calendar.ts`](src/google-calendar.ts) (when people are busy in Google Calendar, and connecting one), [`demo.ts`](src/demo.ts) (demo people).
 
@@ -1558,7 +1562,14 @@ Appointments are apart from conversations ([ADR 0025](../../docs/adr/0025-appoin
 | `displayName` | The patient's name, as the clinic will see it |
 | `clientId` | A UUID made by the screen; the same one again returns the first request (200, not 201) |
 
-**`GET /v1/listings/:id/appointments`** (the clinic's team and its doctors): `requests` (with `choices`, who does what it is for, and `free`: for each of its times, which of them could take it. With no preference that means in then and with room; with someone the patient chose, with room. An empty list: that time can't be confirmed), `booked` (the next 500; `bookedTo` is when the last of them starts if there are more, else null), `over` (the last 50), `people` (everyone who takes appointments there, booked or not), `accepting` (false: it hasn't set its appointments up, or stopped taking requests), `timeZone` and `canSet`. `?patient=` keeps it to one patient, for their conversation, and marks only that patient's alerts as opened.
+**`GET /v1/listings/:id/appointments`** (the clinic's team and its doctors, like the ones below): `requests` (up to 200, oldest first), `booked` (how many are booked and not over, counted up to 50), `over` (the last 50), `people` (everyone who takes appointments there, booked or not, and those who left with some still ahead), `accepting` (false: it hasn't set its appointments up, or stopped taking requests), `timeZone` and `canSet`. What is booked is read by day, so a clinic with thousands ahead loads as fast as any other:
+
+- **`…/booked?calendar=&count=`**: `booked`, the next days, whole, until they hold `count` (1 to 500; 30 if left out), and `later` (there are more after them). A day is only cut in two when it is a very full one (over 200). To show more, ask again with more than came. `calendar`: only with that person.
+- **`…/month?month=&day=&calendar=`** (`YYYY-MM` and `YYYY-MM-DD`): `days` (how many each day of that month, never whose), `booked` (that day's own, 200 at most; `more` if there are others) and `next` (the next day with any, or null).
+- **`…/request?id=`**: `request`, null once it is answered. With `choices` (who does what it is for), `free` (for each of its times, which of them could take it. With no preference that means in then and with room; with someone the patient chose, with room. An empty list: that time can't be confirmed) and `dayHas` (how many each person has booked on the day of each time).
+- **`…/find`** with part of a patient's name in the `X-Search` header, as the inbox does: `requests`, `booked` and `over`, whenever they are or were; the 200 latest, and `more` if there are others.
+
+`?patient=` on the first answers one patient's `requests` (with `choices` and `free`), `booked` and `over`, for their conversation, and marks only that patient's alerts as opened; without it, the clinic's are marked. The others mark none. Each appointment shown is recorded in the audit log.
 
 **`GET /v1/listings/:id/appointments/day?calendar=&day=`** (the clinic's team and its doctors): the rest of one person's day (`YYYY-MM-DD`, from today to 13 months on), as `{from, to}` pairs. `hours`: when they are in (null: nobody has said; empty: not that day). `busy`: busy in Google Calendar inside those hours, less what is booked here; never what with. `free`: what is left, in gaps of 15 minutes or more, or null when it isn't known (no hours, several patients at once, or `googleUnread`: their calendar couldn't be read). `409 appointment_changed` for someone who isn't there.
 
@@ -1576,7 +1587,7 @@ Read for busy times only ([ADR 0026](../../docs/adr/0026-google-calendar-busy-ti
 - **`POST …/match`** with `ref` and `googleId` (null for none). Only a calendar in `calendars`, and only for one who sees one patient at a time. 403 `not_yours` unless this person made the connection.
 - **`…/doctors/:id/google-calendar`** answers `listingId` (the doctor's), `status`, `mine`, `calendars`, `invented` and `chosen` (the ids that count as busy). `choose` takes `googleId` and `on` (true or false). The main calendar counts from the first connection; connecting again keeps what was chosen. `mine` is false only if the listing changed hands: then no names, and it can be ended or replaced.
 
-Elsewhere: a busy time is left out of `booking/times` and refused with `time_not_open`, without saying why. `GET /v1/listings/:id/appointments` adds `googleCalendar` (`none`, `ok`, or `unchecked` when it couldn't be read) and, for each request, `googleBusy`: by time, who is busy then. It never stops a confirmation.
+Elsewhere: a busy time is left out of `booking/times` and refused with `time_not_open`, without saying why. `GET /v1/listings/:id/appointments` adds `googleCalendar` (`none`, `ok`, or `unchecked` when it couldn't be read); a request as it is opened, and `?patient=`, add `googleBusy`: by time, who is busy then. It never stops a confirmation.
 
 ## Errors
 

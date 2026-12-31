@@ -1,6 +1,7 @@
 // Self-test for things only a browser shows, on the real pages: a link to a message still ends
 // at that message once the patient's appointments load after it, and unsaved appointment settings
-// aren't lost by a link in the site or the Back button; and someone who agreed to an earlier privacy
+// aren't lost by a link in the site or the Back button; the clinic's list loads by day, and an answer
+// half written stays while it does; and someone who agreed to an earlier privacy
 // notice is shown what changed and asked to agree again. The site runs here with the messaging demo
 // on; the messaging API is answered from this file (invented people) and nothing else is reached.
 // Needs Chrome, or Playwright's Chromium (npx playwright install chromium).
@@ -32,12 +33,12 @@ const messages = Array.from({ length: 40 }, (_, i) => ({
 }));
 const doctor = { ref: DOCTOR, kind: 'doctor', name: 'Dr. Demo López' };
 const appointments = {
-    canSet: true, accepting: true, timeZone: 'America/Denver', people: [doctor], bookedTo: null, requests: [], over: [], googleCalendar: 'none',
-    booked: [{
+    canSet: true, accepting: true, timeZone: 'America/Denver', people: [doctor], booked: 1, requests: [] as object[], over: [], googleCalendar: 'none',
+};
+const booked = [{
         id: 'af000000-0000-4000-8000-000000000002', listingId: CLINIC, status: 'confirmed', typeId: TYPE, type: { kind: 'checkup', name: null }, minutes: 30, note: null, with: doctor, times: ['2027-03-19T16:00:00.000Z'],
         startsAt: '2027-03-19T16:00:00.000Z', timeZone: 'America/Denver', cancelledBy: null, moves: null, moveAsked: false, threadId: THREAD, createdAt: at(60), updatedAt: at(60), patient: thread.patient,
-    }],
-};
+}];
 const hours = { mon: [['09:00', '14:00']], tue: [], wed: [], thu: [], fri: [], sat: [], sun: [] };
 const settings = {
     version: 1, accepting: true, noticeDays: 1, monthsAhead: 12, closures: [], openings: [], listingId: CLINIC, timeZone: 'America/Denver', listingHours: hours, doctors: [{ ref: DOCTOR, name: doctor.name }],
@@ -49,7 +50,37 @@ let cards: Promise<void> = Promise.resolve();
 /** The patient, for the checks of the privacy notice: which one she last agreed to, and what the page sent to agree. */
 const patient = { on: false, agreedTo: '2026-12-08' as string | null, sent: [] as unknown[] };
 const consent = () => ({ noticeVersion: NOTICE.version, state: patient.agreedTo === NOTICE.version ? 'agreed' : patient.agreedTo ? 'outdated' : 'none', since: null, agreedTo: patient.agreedTo });
-async function answer(path: string, body: unknown): Promise<unknown> {
+/** A busy clinic, for the checks of its list: two doctors, a request nobody chose a doctor for, and 90 booked, three a day. `asked`: what the page asked for. */
+const DOCTOR2 = 'd1000000-0000-4000-8000-000000000002';
+const busy = { on: false, asked: [] as { path: string; query: URLSearchParams; search: string | null }[] };
+const doctor2 = { ...doctor, ref: DOCTOR2, name: 'Dra. Demo Ruiz' };
+const many = Array.from({ length: 90 }, (_, i) => {
+    const startsAt = new Date(Date.parse('2027-03-01T16:00:00Z') + Math.floor(i / 3) * 86_400_000 + (i % 3) * 3_600_000).toISOString();
+    return { ...booked[0]!, id: `af000000-0000-4000-8000-${String(1000 + i).padStart(12, '0')}`, startsAt, times: [startsAt], with: i % 2 ? doctor2 : doctor, patient: { userId: ANA, name: `Paciente ${i + 1}` } };
+});
+const asking = { ...booked[0]!, id: 'af000000-0000-4000-8000-000000000900', status: 'requested', startsAt: null, with: null, threadId: null, times: ['2027-03-02T17:00:00.000Z', '2027-03-03T17:00:00.000Z'], patient: { userId: ANA, name: 'Ana Prueba' }, createdAt: at(0) };
+function busyAnswer(path: string, query: URLSearchParams, search: string | null): unknown {
+    busy.asked.push({ path, query, search });
+    const theirs = many.filter((v) => !query.get('calendar') || v.with.ref === query.get('calendar'));
+    if (path === '') return { ...appointments, people: [doctor, doctor2], booked: 50, requests: [asking] };
+    if (path === '/booked') { const n = Math.ceil(Number(query.get('count')) / 3) * 3; return { booked: theirs.slice(0, n), later: theirs.length > n }; }
+    if (path === '/month') {
+        const day = query.get('day')!;
+        const days = [...new Set(theirs.map((v) => v.startsAt.slice(0, 10)))];
+        return {
+            month: query.get('month'), day, calendar: query.get('calendar') || null, more: false, next: days.find((d) => d > day) ?? null, booked: theirs.filter((v) => v.startsAt.startsWith(day)),
+            days: days.filter((d) => d.startsWith(query.get('month')!)).map((d) => ({ day: d, n: theirs.filter((v) => v.startsAt.startsWith(d)).length })),
+        };
+    }
+    if (path === '/find') return { more: false, requests: [], booked: [], over: [{ ...booked[0]!, id: 'af000000-0000-4000-8000-000000000901', startsAt: '2024-05-06T16:00:00.000Z', patient: { userId: ANA, name: 'María Ñúñez' } }] };
+    if (path === '/request') return { request: { ...asking, choices: [doctor, doctor2], free: Object.fromEntries(asking.times.map((t) => [t, [DOCTOR, DOCTOR2]])), googleBusy: {}, dayHas: { [asking.times[0]!]: { [DOCTOR]: 2 } } } };
+    if (path === '/day') return { day: query.get('day'), timeZone: 'America/Denver', hours: null, busy: [], free: null, googleUnread: false };
+    return null;
+}
+async function answer(path: string, body: unknown, query: URLSearchParams, search: string | null): Promise<unknown> {
+    const at = `/listings/${CLINIC}/appointments`;
+    if (busy.on && path.startsWith(at)) return busyAnswer(path.slice(at.length), query, search);
+
     if (path === '/consent') {
         if (body) { patient.sent.push(body); patient.agreedTo = (body as { version: string }).version; }
         return consent();
@@ -62,12 +93,13 @@ async function answer(path: string, body: unknown): Promise<unknown> {
     }
     if (path === '/me') return { userId: DESK, source: 'demo', googleCalendar: true, listings: [CLINIC], doctorAt: [], demo: { name: 'Front desk', role: 'Front desk' } };
     if (path === '/unread') return { threads: 0, appointments: { clinic: true, mine: false, toAnswer: 0 } };
-    if (path === '/demo/people') return { people: [{ token: `demo:${DESK}`, userId: DESK, name: 'Front desk', role: 'Front desk' }] };
+    if (path === '/demo/people') return { listings: { [CLINIC]: 'Clínica Demo', [DOCTOR]: doctor.name, [DOCTOR2]: doctor2.name }, people: [{ token: `demo:${DESK}`, userId: DESK, name: 'Front desk', role: 'Front desk' }] };
     if (path === '/threads') return { threads: [thread], hasMore: false };
     if (path === `/threads/${THREAD}`) return { thread, messages, events: [], hasMore: false };
     if (path === `/threads/${THREAD}/messages`) return { thread, messages: [], events: [], typing: [] };
     if (path === `/threads/${THREAD}/read`) return { thread };
-    if (path === `/listings/${CLINIC}/appointments`) { await cards; return appointments; }
+    if (path === at) { await cards; return query.has('patient') ? { requests: [], booked, over: [] } : appointments; }
+    if (path === `${at}/booked`) return { booked, later: false };
     if (path === `/listings/${CLINIC}/booking/settings`) return settings;
     if (path === `/listings/${CLINIC}/google-calendar`) return { listingId: CLINIC, invented: false, mine: false, matches: {}, chosen: [], own: {}, status: 'off', calendars: null };
     return null;
@@ -85,7 +117,8 @@ try {
     await context.addInitScript((who) => localStorage.setItem('ms-messaging-demo-person', who), `demo:${DESK}`);
     await context.route((url) => url.origin !== site, (route) => route.abort());
     await context.route('**/messaging-api/v1/**', async (route) => {
-        const json = await answer(new URL(route.request().url()).pathname.replace('/messaging-api/v1', ''), route.request().postDataJSON());
+        const url = new URL(route.request().url());
+        const json = await answer(url.pathname.replace('/messaging-api/v1', ''), route.request().postDataJSON(), url.searchParams, route.request().headers()['x-search'] ?? null);
         await route.fulfill(json ? { json } : { status: 404, json: { error: 'not_found' } }).catch(() => undefined);
     });
     const check = async (label: string, fn: (page: Page) => Promise<void>) => {
@@ -190,6 +223,75 @@ try {
         await page.evaluate(() => window.history.back());
         await taking.waitFor({ state: 'detached' });
         assert.deepEqual([path(page), await dialog(page).count()], ['/appointments/clinic', 0]);
+    });
+
+    const list = en.appointments.clinic;
+    /** The busy clinic's page, with its request opened and the second time and doctor chosen: an answer half written. */
+    const openBusy = async (page: Page, view: 'list' | 'calendar') => {
+        Object.assign(busy, { on: true, asked: [] });
+        await page.addInitScript((v) => localStorage.setItem('ms-appointments-view', v), view);
+        await page.goto(`${site}/appointments/clinic`);
+        await page.locator('.ap-ask .ap-line').waitFor();
+        assert.ok(!busy.asked.some((a) => a.path === '/request'), 'who can take it is only asked for once it is opened');
+        await page.locator('.ap-ask .ap-line').click();
+        await page.getByText(list.dayHas_other.replace('{{who}}', doctor.name).replace('{{count}}', '2')).waitFor();
+        await page.locator('.ap-choice').nth(1).click();
+        return async () => {
+            assert.deepEqual(await page.locator('.ap-choice input').evaluateAll((all) => all.map((x) => (x as HTMLInputElement).checked)), [false, true]);
+            assert.equal(new Set(busy.asked.filter((a) => a.path === '/request').map((a) => a.query.get('id'))).size, 1);
+        };
+    };
+    const choose = async (page: Page, name: string) => {
+        await page.getByLabel(list.withWhom, { exact: true }).last().click();
+        await page.getByRole('option', { name }).click();
+    };
+    const lines = (page: Page) => page.locator('.ap-shelf .ap-fold .ap-line').count();
+    await check('the clinic\'s list: the first days, more when asked, one doctor\'s; an answer half written stays as it was', async (page) => {
+        try {
+            const kept = await openBusy(page, 'list');
+            await page.getByText('Paciente 30', { exact: true }).waitFor();
+            assert.equal(await lines(page), 30);
+            for (const n of [60, 90]) {
+                await page.getByRole('button', { name: list.showLater }).click();
+                await page.getByText(`Paciente ${n}`, { exact: true }).waitFor();
+                assert.equal(await lines(page), n);
+            }
+            assert.equal(await page.getByRole('button', { name: list.showLater }).count(), 0, 'that is all of them');
+            await choose(page, doctor2.name);
+            await page.getByText('Paciente 1', { exact: true }).waitFor({ state: 'detached' });
+            await page.getByText('Paciente 2', { exact: true }).waitFor();
+            const last = busy.asked.filter((a) => a.path === '/booked').at(-1)!;
+            assert.deepEqual([last.query.get('calendar'), last.query.get('count')], [DOCTOR2, '30'], 'hers, from the start');
+            await kept();
+        } finally { busy.on = false; }
+    });
+    await check('the clinic\'s calendar: how many each day, one day\'s own, the next that has any', async (page) => {
+        try {
+            const kept = await openBusy(page, 'calendar');
+            await page.getByRole('button', { name: /March 1/ }).last().click();
+            await page.locator('.ap-when').getByText('Paciente 3', { exact: true }).waitFor();
+            const day = (n: number) => page.locator('.ap-when .ms-cal-day').nth(n - 1).locator('small').textContent();
+            assert.deepEqual([await lines(page), await day(1), await day(30), await day(31)], [3, '3', '3', '']);
+            await page.locator('.ap-when .ms-cal-day').nth(30).click();
+            await page.locator('.ap-when').getByText(list.dayEmpty).waitFor();
+            await choose(page, doctor2.name);
+            await page.waitForFunction(() => document.querySelector('.ap-when .ms-cal-day small')?.textContent === '1');
+            await kept();
+        } finally { busy.on = false; }
+    });
+    await check('the clinic\'s search: finds one from years ago, sends the name in a header and never in an address', async (page) => {
+        try {
+            const kept = await openBusy(page, 'list');
+            const box = page.getByLabel(en.appointments.find.patient);
+            await box.fill('maria nunez');
+            await page.locator('.ap-over').getByText('María Ñúñez').waitFor();
+            assert.deepEqual([await lines(page), await page.locator('.ap-ask').isVisible()], [0, false], 'only what matches');
+            const found = busy.asked.filter((a) => a.path === '/find');
+            assert.deepEqual(found.map((a) => [decodeURIComponent(a.search!), /maria/i.test(a.query.toString())]), [['maria nunez', false]], 'asked once, after the typing');
+            await box.fill('');
+            await page.getByText('Paciente 1', { exact: true }).waitFor();
+            await kept();
+        } finally { busy.on = false; }
     });
 
     const asked = en.messaging.consent;

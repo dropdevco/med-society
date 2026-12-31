@@ -2,16 +2,16 @@
 // What they do is in appointments.ts and busy.ts; here is who may ask, at which listing.
 import { queueAppointmentAlert, queueDoctorAlert } from './alerts.js';
 import {
-    askAppointment, bookingInfo, cancelAppointment, clinicAppointments, clinicDay, confirmAppointment, declineAppointment, forgetOpen, monthTimes, myAppointments, openChoiceAt, openForBooking,
-    readSettings, runsAppointments, saveSettings, setsBooking, timesField,
+    BOOKED_LIMIT, askAppointment, bookingInfo, cancelAppointment, clinicAppointments, clinicBooked, clinicDay, clinicMonth, clinicRequest, confirmAppointment, declineAppointment, findAppointments, forgetOpen,
+    monthTimes, myAppointments, openChoiceAt, openForBooking, patientAppointments, readSettings, runsAppointments, saveSettings, setsBooking, timesField,
 } from './appointments.js';
 import { NO_CALENDAR, busyAt, busyIn, chooseOwn, disconnect, finishConnecting, matchCalendar, readConnection, readOwn, returning, startConnecting, type Asker } from './busy.js';
 import { requireBookingConsent } from './consent.js';
 import { isUuid, type RequestContext } from './context.js';
 import { withContext, type Tx } from './db.js';
 import { HttpError, forbidden, invalid } from './errors.js';
-import { nameField, optionalUuidField, readJson, textField, uuidField, uuidParam } from './http.js';
-import { mustTakeMessages, pathId, send, signedIn, type App, type Request, type Route } from './routing.js';
+import { intParam, nameField, optionalUuidField, readJson, textField, uuidField, uuidParam } from './http.js';
+import { mustTakeMessages, pathId, searchParam, send, signedIn, type App, type Request, type Route } from './routing.js';
 import { addDays, addMonths, dayIn, isDay } from './slots.js';
 
 /** A clinic's whole appointment settings: up to 40 types and 200 calendars with their hours, every type with any of them, and 2,000 days off. */
@@ -69,6 +69,12 @@ async function bookableNow(app: App, ids: readonly string[]): Promise<string[]> 
     return open.filter((_, i) => ok[i]);
 }
 
+/** Requests with who is busy in Google Calendar at each of their times. It is told, never decided on: the clinic may have put this same patient there. */
+async function withGoogle<T extends { times: string[]; minutes: number; choices: { ref: string }[] }>(app: App, ctx: RequestContext, id: string, at: Awaited<ReturnType<typeof hoursAndDoctors>>, requests: readonly T[]) {
+    const google = await busyIn(app, ctx, { id, zone: at.place.timeZone, there: at.there }, requests.flatMap((q) => q.times.map((t) => Date.parse(t))), { refs: requests.flatMap((q) => q.choices.map((c) => c.ref)) });
+    return { requests: requests.map((q) => ({ ...q, googleBusy: busyAt(google, q.times, q.choices.map((c) => c.ref), q.minutes) })) };
+}
+
 export const appointmentRoutes: Route[] = [
     // Appointments (ADR 0025): on their own, no conversation needed.
     ['GET', /^\/v1\/me\/appointments$/, async (app, r) => {
@@ -115,14 +121,46 @@ export const appointmentRoutes: Route[] = [
         const id = pathId(r);
         const patientId = uuidParam(r.url, 'patient');
         if (!runsAppointments(ctx, id)) throw forbidden('not_yours');
-        const { place, doctors, there } = await hoursAndDoctors(app, id);
-        const out = await withContext(app.db, ctx, (tx) => clinicAppointments(tx, ctx, r.requestId, id, place, doctors, patientId));
-        // Busy in Google is told, never decided on: the clinic may have put this same patient there.
-        const google = await busyIn(app, ctx, { id, zone: place.timeZone, there }, out.requests.flatMap((q) => q.times.map((t) => Date.parse(t))), { refs: out.requests.flatMap((q) => q.choices.map((c) => c.ref)) });
-        return send(r.res, 200, {
-            ...out, googleCalendar: google.state,
-            requests: out.requests.map((q) => ({ ...q, googleBusy: busyAt(google, q.times, q.choices.map((c) => c.ref), q.minutes) })),
-        });
+        const at = await hoursAndDoctors(app, id);
+        if (patientId) {
+            const theirs = await withContext(app.db, ctx, (tx) => patientAppointments(tx, ctx, r.requestId, id, at.place, at.doctors, patientId));
+            return send(r.res, 200, { ...theirs, requests: (await withGoogle(app, ctx, id, at, theirs.requests)).requests });
+        }
+        const { out, refs } = await withContext(app.db, ctx, (tx) => clinicAppointments(tx, ctx, r.requestId, id, at.place, at.doctors));
+        const google = await busyIn(app, ctx, { id, zone: at.place.timeZone, there: at.there }, out.requests.flatMap((v) => v.times.map((t) => Date.parse(t))), { refs });
+        return send(r.res, 200, { ...out, googleCalendar: google.state });
+    }],
+    // The next days of what is booked.
+    ['GET', /^\/v1\/listings\/([^/]+)\/appointments\/booked$/, async (app, r) => {
+        const ctx = await signedIn(app, r);
+        const q = { calendar: uuidParam(r.url, 'calendar'), count: intParam(r.url, 'count', 30, 1, BOOKED_LIMIT)! };
+        return send(r.res, 200, await withContext(app.db, ctx, (tx) => clinicBooked(tx, ctx, r.requestId, pathId(r), q)));
+    }],
+    // One request, as it is opened to answer.
+    ['GET', /^\/v1\/listings\/([^/]+)\/appointments\/request$/, async (app, r) => {
+        const ctx = await signedIn(app, r);
+        const [id, request] = [pathId(r), uuidParam(r.url, 'id')];
+        if (!request) throw invalid('id');
+        if (!runsAppointments(ctx, id)) throw forbidden('not_yours');
+        const at = await hoursAndDoctors(app, id);
+        const found = await withContext(app.db, ctx, (tx) => clinicRequest(tx, ctx, r.requestId, id, at.place, at.doctors, request));
+        return send(r.res, 200, { request: found && (await withGoogle(app, ctx, id, at, [found])).requests[0]! });
+    }],
+    // How many are booked each day of a month, and one day's own.
+    ['GET', /^\/v1\/listings\/([^/]+)\/appointments\/month$/, async (app, r) => {
+        const ctx = await signedIn(app, r);
+        const [month, day] = [r.url.searchParams.get('month') ?? '', r.url.searchParams.get('day')];
+        if (!isDay(`${month}-01`)) throw invalid('month');
+        if (!isDay(day)) throw invalid('day');
+        const q = { month, day, calendar: uuidParam(r.url, 'calendar') };
+        return send(r.res, 200, await withContext(app.db, ctx, (tx) => clinicMonth(tx, ctx, r.requestId, pathId(r), q)));
+    }],
+    // By part of a patient's name (searchParam: in a header), among all there are.
+    ['GET', /^\/v1\/listings\/([^/]+)\/appointments\/find$/, async (app, r) => {
+        const ctx = await signedIn(app, r);
+        const search = searchParam(r);
+        if (!search) throw invalid('q');
+        return send(r.res, 200, await withContext(app.db, ctx, (tx) => findAppointments(tx, ctx, r.requestId, pathId(r), search)));
     }],
     // The rest of one person's day: their hours, when they are busy in Google Calendar, and what is free.
     ['GET', /^\/v1\/listings\/([^/]+)\/appointments\/day$/, async (app, r) => {

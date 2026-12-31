@@ -3024,6 +3024,12 @@ select 'and none just before or after', :at_once :'ana_at'::timestamptz + interv
 insert into messaging.appointments (provider_id, patient_user_id, patient_name, type_id, kind, minutes, calendar, times, starts_at, time_zone, status, client_id, updated_by)
 select 'c1000000-0000-4000-8000-000000000001', 'b1000000-0000-4000-8000-000000000001', 'Ana Prueba', 'ce000000-0000-4000-8000-000000000004', 'xray', 60, 'ca000000-0000-4000-8000-000000000001',
        array[x], x, 'America/Denver', 'confirmed', gen_random_uuid(), 'b1000000-0000-4000-8000-000000000001' from (select :'ana_at'::timestamptz + interval '3 days 15 minutes' as x) y;
+insert into messaging.appointments (provider_id, patient_user_id, patient_name, type_id, kind, minutes, gap_minutes, calendar, times, starts_at, time_zone, status, client_id, updated_by)
+select 'c1000000-0000-4000-8000-000000000001', 'b1000000-0000-4000-8000-000000000001', 'Ana Prueba', 'ce000000-0000-4000-8000-000000000004', 'xray', 600, 120, 'ca000000-0000-4000-8000-000000000001',
+       array[x], x, 'America/Denver', 'confirmed', gen_random_uuid(), 'b1000000-0000-4000-8000-000000000001' from (select :'ana_at'::timestamptz + interval '6 days' as x) y;
+select 'the longest there can be counts to its last minute, and no longer',
+       :at_once :'ana_at'::timestamptz + interval '6 days 11 hours 59 minutes', :'ana_at'::timestamptz + interval '6 days 13 hours', null) = 1
+   and :at_once :'ana_at'::timestamptz + interval '6 days 12 hours', :'ana_at'::timestamptz + interval '6 days 13 hours', null) = 0;
 select 'one that runs beside them makes two', :at_once :'ana_at'::timestamptz + interval '3 days', :'ana_at'::timestamptz + interval '3 days 90 minutes', null) = 2;
 set role messaging_app;
 select pg_temp.act_as('f1000000-0000-4000-8000-000000000001', '{c1000000-0000-4000-8000-000000000001}') \g /dev/null

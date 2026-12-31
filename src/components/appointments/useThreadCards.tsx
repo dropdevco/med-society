@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { clinicsOf, useMessagingGet, useVisibleInterval, type Me, type Thread } from '../../lib/messaging';
-import type { Appointment, ClinicAppointments } from '../../lib/appointments';
+import type { Appointment, PatientAppointments } from '../../lib/appointments';
 import { AppointmentCard } from './AppointmentCard';
 import { ClinicAppointmentCard } from './ClinicAppointmentCard';
 import { useAppointmentWords } from './words';
@@ -18,7 +18,7 @@ export const cardAnchor = (id: string) => `ap-${id}`;
  */
 export function useThreadCards(me: Me | null, thread: Thread | null, own: readonly Appointment[], now: number, onChanged: () => void): { cards: ThreadCard[]; said: string } {
     const clinicSide = Boolean(me && thread && thread.me.role !== 'patient' && clinicsOf(me).includes(thread.listingId));
-    const list = useMessagingGet<ClinicAppointments>(clinicSide ? `/listings/${thread!.listingId}/appointments?patient=${thread!.patient.userId}&u=${me!.userId}` : null);
+    const list = useMessagingGet<PatientAppointments>(clinicSide ? `/listings/${thread!.listingId}/appointments?patient=${thread!.patient.userId}&u=${me!.userId}` : null);
     const { data, reload } = list;
     useVisibleInterval(reload, REFRESH_MS, clinicSide);
     const [said, setSaid] = useState('');

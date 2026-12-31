@@ -74,7 +74,7 @@ export type AppointmentRequest = ClinicAppointment & {
     /** Which of them Google Calendar shows as busy at each of its times: told, never a refusal. */
     googleBusy: Record<string, string[]>;
 };
-/** GET /listings/:id/appointments. */
+/** GET /listings/:id/appointments. What is booked is asked for by day: ClinicBooked and ClinicMonth. */
 export interface ClinicAppointments {
     canSet: boolean;
     /** false: it hasn't set its appointments up, or stopped taking requests. */
@@ -82,12 +82,22 @@ export interface ClinicAppointments {
     timeZone: string;
     /** Whether its Google Calendar could be read just now; `none`: it has none. */
     googleCalendar: 'none' | 'ok' | 'unchecked';
-    /** Everyone who takes appointments there, whether or not anything is booked with them. */
+    /** Everyone who takes appointments there, whether or not anything is booked with them, and those who left with some still ahead. */
     people: CalendarRef[];
-    /** Set when more are booked than are listed: when the last one listed starts. */
-    bookedTo: string | null;
-    requests: AppointmentRequest[]; booked: ClinicAppointment[]; over: ClinicAppointment[];
+    /** How many are booked and not over, counted up to 50. */
+    booked: number;
+    requests: ClinicAppointment[]; over: ClinicAppointment[];
 }
+/** GET /listings/:id/appointments/booked: the next days of what is booked. `later`: there are more after them. */
+export interface ClinicBooked { booked: ClinicAppointment[]; later: boolean }
+/** GET /listings/:id/appointments/month: how many each day, one day's own (`more`: not all of them), and the next day that has any. */
+export interface ClinicMonth { month: string; day: string; calendar: string | null; days: { day: string; n: number }[]; booked: ClinicAppointment[]; more: boolean; next: string | null }
+/** GET /listings/:id/appointments/request: one as it is opened to answer; null once it is answered. `dayHas`: how many each person has booked on the day of each of its times. */
+export interface OpenedRequest { request: (AppointmentRequest & { dayHas: Record<string, Record<string, number>> }) | null }
+/** GET /listings/:id/appointments/find: by the patient's name, whenever they are or were. `more`: only the latest are here. */
+export interface FoundAppointments { more: boolean; requests: ClinicAppointment[]; booked: ClinicAppointment[]; over: ClinicAppointment[] }
+/** GET /listings/:id/appointments?patient=: one patient's, for their conversation. */
+export interface PatientAppointments { requests: AppointmentRequest[]; booked: ClinicAppointment[]; over: ClinicAppointment[] }
 
 interface Stretch { from: string; to: string }
 /** GET /listings/:id/appointments/day: what is left of one person's day. */
@@ -183,17 +193,6 @@ export function groupByDay<T extends Pick<Appointment, 'startsAt' | 'timeZone'>>
         if (that) that.push(a); else days.set(day, [a]);
     }
     return days;
-}
-/** The first days that hold at least `atLeast` appointments between them: a day is never cut in two. */
-export function firstDays<T>(days: ReadonlyMap<string, T[]>, atLeast: number): [string, T[]][] {
-    const out: [string, T[]][] = [];
-    let n = 0;
-    for (const [day, items] of days) {
-        if (n >= atLeast) break;
-        out.push([day, items]);
-        n += items.length;
-    }
-    return out;
 }
 
 /** Where one of a patient's appointments belongs on their page. */

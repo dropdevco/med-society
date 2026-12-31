@@ -6,7 +6,7 @@ import type { Calendars } from './busy.js';
 import { isUuid, type ContextResolver, type RequestContext } from './context.js';
 import type { Db } from './db.js';
 import type { ClinicDoctors } from './doctors.js';
-import { HttpError, notFound } from './errors.js';
+import { HttpError, invalid, notFound } from './errors.js';
 import type { RateLimiter } from './limits.js';
 import type { ListingDirectory } from './listings.js';
 import type { Presence } from './presence.js';
@@ -87,4 +87,19 @@ export async function mustTakeMessages(app: App, id: string): Promise<void> {
     const listing = await app.listings.check(id);
     if (listing === 'missing') throw new HttpError(404, 'listing_not_found');
     if (listing === 'not_messageable') throw new HttpError(400, 'not_messageable');
+}
+
+/**
+ * A search by part of a patient's name, 1 to 100 characters after trimming; absent or blank
+ * is no search. The site sends it in the X-Search header (URL-encoded), so a name never
+ * sits in an address that a proxy or a server in front of the API might log; ?q= also works.
+ */
+export function searchParam(r: Request): string | null {
+    const header = r.req.headers['x-search'];
+    let fromHeader = '';
+    try { fromHeader = typeof header === 'string' ? decodeURIComponent(header) : ''; } catch { throw invalid('q'); }
+    const raw = (fromHeader || r.url.searchParams.get('q') || '').trim();
+    if (!raw) return null;
+    if ([...raw].length > 100) throw invalid('q');
+    return raw;
 }

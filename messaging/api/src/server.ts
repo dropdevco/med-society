@@ -42,7 +42,10 @@
 //   POST /v1/listings/:id/google-calendar/disconnect  forget the connection, here and at Google
 //   GET  /v1/doctors/:id/google-calendar              a doctor's own: connected or not, its calendars, and which count
 //   POST /v1/doctors/:id/google-calendar/connect, /choose, /disconnect   only that doctor
-//   GET  /v1/listings/:id/appointments      the clinic's: to answer, booked, and the last ones over
+//   GET  /v1/listings/:id/appointments      the clinic's: to answer, how many are booked, and the last ones over
+//   GET  /v1/listings/:id/appointments/booked, /month   what is booked: the next days, or one month and one of its days
+//   GET  /v1/listings/:id/appointments/request  one request as it is opened: who can take it, and when
+//   GET  /v1/listings/:id/appointments/find  every appointment of the patients a name finds
 //   GET  /v1/listings/:id/appointments/day  one person's day there: hours, busy in Google, free
 //   POST /v1/listings/:id/appointments      a patient asks for a time (or another time for one they have)
 //   POST /v1/appointments/:id/confirm       the clinic confirms one of the times asked for
@@ -75,7 +78,7 @@ import { appointmentRoutes } from './appointment-routes.js';
 import { appointmentCounts } from './appointments.js';
 import { demoCalendar, googleCalendar } from './google-calendar.js';
 import { createPresence } from './presence.js';
-import { mustTakeMessages, pathId, send, signedIn, type App, type Request, type Route } from './routing.js';
+import { mustTakeMessages, pathId, searchParam, send, signedIn, type App, type Request, type Route } from './routing.js';
 import { startSweeps } from './sweep.js';
 import { CONSENT_LANGUAGES, giveConsent, readConsent, requireConsent, withdrawConsent } from './consent.js';
 import { cancelErasure, exportData, readErasure, requestErasure } from './rights.js';
@@ -136,21 +139,6 @@ function teamOnlyField(body: Record<string, unknown>): boolean {
     if (body.teamOnly === undefined || body.teamOnly === null) return false;
     if (typeof body.teamOnly !== 'boolean') throw invalid('teamOnly');
     return body.teamOnly;
-}
-
-/**
- * A search by part of a patient's name, 1 to 100 characters after trimming; absent or blank
- * is no search. The site sends it in the X-Search header (URL-encoded), so a name never
- * sits in an address that a proxy or a server in front of the API might log; ?q= also works.
- */
-function searchParam(r: Request): string | null {
-    const header = r.req.headers['x-search'];
-    let fromHeader = '';
-    try { fromHeader = typeof header === 'string' ? decodeURIComponent(header) : ''; } catch { throw invalid('q'); }
-    const raw = (fromHeader || r.url.searchParams.get('q') || '').trim();
-    if (!raw) return null;
-    if ([...raw].length > 100) throw invalid('q');
-    return raw;
 }
 
 const threadId = (r: Request) => pathId(r, 0);

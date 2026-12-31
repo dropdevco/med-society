@@ -8,9 +8,9 @@ import type { useAppointmentWords } from './words';
 /**
  * The clinic's answer to one request: which of the patient's times, with whom, or none of them. The
  * same on the clinic's appointments page and in its conversation with the patient (`more`: other buttons).
- * `bookedOn`: how many somebody has booked on the day of a time, where that is known.
+ * `bookedOn`: how many somebody has booked on the day of a time, where that is said.
  */
-export function RequestAnswer({ r, words, onDone, onStale, more, bookedOn }: { r: AppointmentRequest; words: ReturnType<typeof useAppointmentWords>; onDone: (said: string, confirmed?: string) => void; onStale: () => void; more?: ReactNode; bookedOn?: (ref: string, at: string) => number | null }) {
+export function RequestAnswer({ r, words, onDone, onStale, more, bookedOn }: { r: AppointmentRequest; words: ReturnType<typeof useAppointmentWords>; onDone: (said: string, confirmed?: string) => void; onStale: () => void; more?: ReactNode; bookedOn?: (ref: string, at: string) => number }) {
     const { t, i18n } = useTranslation();
     const lang = i18n.language;
     const label = (iso: string) => whenLabel(iso, r.timeZone, lang);

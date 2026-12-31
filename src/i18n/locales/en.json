@@ -3219,7 +3219,7 @@
       "calendar": "Calendar",
       "everyone": "Everyone",
       "today": "Today · {{day}}",
-      "showLater": "Show later days",
+      "showLater": "Show later ones",
       "plan": {
         "none": "Nothing booked",
         "off": "no hours this day",
@@ -3243,7 +3243,9 @@
       "dayHas_zero": "{{who}} has nothing booked that day",
       "dayHas_one": "{{who}} has {{count}} booked that day",
       "dayHas_other": "{{who}} has {{count}} booked that day",
-      "upTo": "These are the next {{count}} appointments, up to {{day}}. Later ones show as these pass.",
+      "listFull": "These are the next {{count}}. For later ones, use the calendar or search by name.",
+      "dayMore": "These are the first {{count}} of the day. To see the rest, choose with whom or search by name.",
+      "findMore": "Only the latest matches are shown. Type more of the name to narrow it down.",
       "saidConfirmed": "Confirmed: {{name}}, {{when}}. We're letting them know.",
       "saidDeclined": "We're telling {{name}} to pick other times.",
       "saidCancelled": "Cancelled. We're letting {{name}} know."

@@ -207,6 +207,10 @@ create table if not exists messaging.appointments (
     constraint appointments_cancelled_by check ((status = 'cancelled') = (cancelled_by is not null))
 );
 create index if not exists appointments_provider_idx on messaging.appointments (provider_id, status, starts_at);
+-- What is over at a clinic, latest first: the last 50 without reading all the rest.
+create index if not exists appointments_over_idx on messaging.appointments (provider_id, coalesce(starts_at, updated_at) desc) where status <> 'replaced';
+-- One person's: their day, month and what is next, and whether there is still room.
+create index if not exists appointments_calendar_idx on messaging.appointments (provider_id, calendar, starts_at) where status = 'confirmed';
 create index if not exists appointments_patient_idx on messaging.appointments (patient_user_id, created_at desc);
 create index if not exists appointments_moves_idx on messaging.appointments (moves_id) where moves_id is not null;
 create index if not exists appointments_type_idx on messaging.appointments (type_id);
@@ -447,7 +451,8 @@ $$;
 
 -- The most appointments a calendar has at any one moment between two, the time left free after each
 -- included: two short ones in a row are one at a time, not two. The API counts the same way (isFull()
--- in slots.ts). p_except: the one being moved.
+-- in slots.ts). p_except: the one being moved. None keeps a calendar busy for more than 12 hours (10, and
+-- 2 left free), so what began earlier is never read, however long the clinic has been here.
 create or replace function messaging.booked_at_once(p_provider uuid, p_ref uuid, p_from timestamptz, p_to timestamptz, p_except uuid)
 returns integer language sql stable security definer set search_path = messaging, pg_temp
 as $$
@@ -455,7 +460,7 @@ as $$
         select greatest(o.starts_at, p_from) as since, o.starts_at + make_interval(mins => o.minutes + o.gap_minutes) as until
           from messaging.appointments o
          where o.provider_id = p_provider and o.calendar = p_ref and o.status = 'confirmed' and o.id is distinct from p_except
-           and o.starts_at < p_to and o.starts_at + make_interval(mins => o.minutes + o.gap_minutes) > p_from)
+           and o.starts_at < p_to and o.starts_at > p_from - interval '12 hours' and o.starts_at + make_interval(mins => o.minutes + o.gap_minutes) > p_from)
     -- It is fullest as one of them starts.
     select coalesce(max((select count(*) from there y where y.since <= x.since and y.until > x.since)), 0)::integer from there x;
 $$;

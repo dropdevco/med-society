@@ -154,6 +154,16 @@ export interface Opening { ref: string | null; day: string; spans: [string, stri
  */
 export interface Taken { ref: string; at: number; minutes: number }
 
+/** The same, by whose they are: to look at each calendar's without going through everybody's. */
+export function byCalendar(taken: readonly Taken[]): Map<string, Taken[]> {
+    const out = new Map<string, Taken[]>();
+    for (const t of taken) {
+        const its = out.get(t.ref);
+        if (its) its.push(t); else out.set(t.ref, [t]);
+    }
+    return out;
+}
+
 /**
  * Whether a calendar has no room left at that moment for an appointment that keeps it busy that long: at some
  * moment of it, as many are there already as it sees at once. Two short ones in a row are one at a time, not two.
@@ -192,12 +202,7 @@ export function openTimes(q: { day: string; calendars: readonly Calendar[]; clos
     const open = new Set<number>();
     // What touches that day, by calendar, so a clinic with a hundred full calendars stays quick.
     const day = Date.parse(`${q.day}T00:00:00Z`);
-    const near = new Map<string, Taken[]>();
-    for (const t of q.taken) {
-        if (t.at >= day + 3 * 86_400_000 || t.at + t.minutes * 60_000 <= day - 86_400_000) continue;
-        const its = near.get(t.ref);
-        if (its) its.push(t); else near.set(t.ref, [t]);
-    }
+    const near = byCalendar(q.taken.filter((t) => t.at < day + 3 * 86_400_000 && t.at + t.minutes * 60_000 > day - 86_400_000));
     // Reading a clock is slow, and a hundred calendars share the same times: each is read once.
     const moments = new Map<number, number | null>();
     const momentOf = (m: number): number | null => {

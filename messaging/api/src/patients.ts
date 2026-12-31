@@ -7,7 +7,8 @@ import type { RequestContext } from './context.js';
 import { audit, auditList } from './audit.js';
 import type { Tx } from './db.js';
 import { forbidden, notFound } from './errors.js';
-import { fold, iso, loadEvents, quietOf, threadJson, threadQuery, viewOf, type ThreadRow } from './threads.js';
+import { fold } from './name-search.js';
+import { iso, loadEvents, quietOf, threadJson, threadQuery, viewOf, type ThreadRow } from './threads.js';
 
 /** Where a patient stands, in words a front desk would use. */
 export type Stage =

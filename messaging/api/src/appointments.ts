@@ -16,8 +16,9 @@ import type { ClinicDoctor } from './doctors.js';
 import { HttpError, forbidden, invalid, notFound } from './errors.js';
 import { nameField, textField } from './http.js';
 import type { ListingPlace } from './listings.js';
+import { fold, foldedSql, likeText } from './name-search.js';
 import {
-    ANY_HOURS, addDays, addMonths, dayIn, dayPlan, isDay, isFull, isIn, openTimes, parseHours, parseSpans, type Calendar, type Closure, type Hours, type Opening, type Taken, type WallTime, wallTime,
+    ANY_HOURS, addDays, addMonths, byCalendar, dayIn, dayPlan, isDay, isFull, isIn, openTimes, parseHours, parseSpans, type Calendar, type Closure, type Hours, type Opening, type Taken, type WallTime, wallTime,
 } from './slots.js';
 
 export const TYPE_KINDS = ['consultation', 'checkup', 'followup', 'xray', 'ultrasound', 'lab', 'cleaning', 'vaccine', 'procedure', 'surgery', 'other'] as const;
@@ -344,43 +345,145 @@ export async function myAppointments(tx: Tx, requestId: string) {
     return { appointments: rows.map(appointmentJson) };
 }
 
+/** SQL, of an appointment (`v`) at a clinic ($1). Someone there who is also its patient: their own is on their My appointments, not here. */
+const HERE = 'v.provider_id = $1 and v.patient_user_id <> messaging.app_user()';
+const WAITING = `v.status = 'requested' and ${TIME_AHEAD}`;
+/** Booked and not over. None takes more than 10 hours: without the first limit, everything the clinic ever booked would be read. */
+const BOOKED = `v.status = 'confirmed' and v.starts_at > now() - interval '12 hours' and v.starts_at + make_interval(mins => v.minutes) > now()`;
+const OVER = `v.status <> 'replaced' and not (${WAITING}) and not (v.status = 'confirmed' and v.starts_at + make_interval(mins => v.minutes) > now())`;
+const LAST_FIRST = 'coalesce(v.starts_at, v.updated_at) desc';
+/** SQL: with one person ($2), or with anyone. */
+const WITH = '($2::uuid is null or v.calendar = $2)';
+/** SQL: the day it is on, on its clinic's clock. */
+const ITS_DAY = '(v.starts_at at time zone v.time_zone)::date';
+/** At a clinic ($1), those that are `which`, in that order; `params` from $2 on. */
+const atClinic = async (tx: Tx, listingId: string, which: string, order: string, limit: number, ...params: unknown[]) =>
+    (await tx.query<Row>(`select ${COLUMNS} where ${HERE} and ${which} order by ${order} limit ${limit}`, [listingId, ...params])).rows;
+const clinicJson = (r: Row) => ({ ...appointmentJson(r), patient: { userId: r.patient_user_id, name: r.patient_name } });
+/** Each one the clinic is shown is recorded. */
+const recordShown = async (tx: Tx, requestId: string, rows: readonly Row[]) => {
+    if (rows.length) await tx.query('select messaging.audit_appointments($1::uuid[], $2)', [rows.map((r) => r.id), requestId]);
+};
+
 /**
- * A clinic's: requests to answer (oldest first), what is booked from today on, and the last 50 that are over.
- * `patientId`: only that patient's, for their conversation; the alerts about other patients keep waiting.
- * `bookedTo`: more than BOOKED_LIMIT are booked, and this is when the last one listed starts; else null.
+ * A clinic's: requests to answer (oldest first), how many are booked, and the last 50 that are over. What is booked
+ * is read by day (clinicBooked, clinicMonth), and who can take a request as it is opened (clinicRequest).
  */
+export async function clinicAppointments(tx: Tx, ctx: RequestContext, requestId: string, listingId: string, place: ListingPlace, doctors: readonly ClinicDoctor[]) {
+    if (!runsAppointments(ctx, listingId)) throw forbidden('not_yours');
+    const setup = await readSetup(tx, listingId, place, doctors);
+    const requests = await atClinic(tx, listingId, WAITING, 'v.created_at', 200);
+    const over = await atClinic(tx, listingId, OVER, LAST_FIRST, 50);
+    // Everyone who takes appointments here, to look at one's day whether or not anything is booked; and those who left with some still ahead.
+    const people = setup.calendars.filter((c) => setup.types.some((t) => t.needsAppointment && t.calendars.includes(c.ref))).map(calendarJson);
+    people.push(...(await tx.query<{ ref: string; kind: CalendarKind; name: string | null }>(
+        `select c.ref, c.kind, c.name from messaging.booking_calendars c
+          where c.provider_id = $1 and c.ref <> all($2::uuid[]) and (c.ref = any($3::uuid[]) or exists (select 1 from messaging.appointments v where ${HERE} and v.calendar = c.ref and ${BOOKED}))`,
+        [listingId, people.map((c) => c.ref), requests.flatMap((r) => r.calendar ?? [])])).rows.map(calendarJson));
+    const booked = (await tx.query<{ n: number }>(`select count(*)::int as n from (select 1 from messaging.appointments v where ${HERE} and ${BOOKED} limit 50) x`, [listingId])).rows[0]!.n;
+    await tx.query('select messaging.clear_appointment_alerts($1, null)', [listingId]);
+    await recordShown(tx, requestId, [...requests, ...over]);
+    const does = await whoDoes(tx, listingId, setup, requests);
+    return {
+        out: {
+            canSet: setsBooking(ctx, listingId),
+            /** false: it hasn't set its appointments up, or stopped taking requests. */
+            accepting: setup.accepting,
+            timeZone: setup.zone,
+            people,
+            /** How many are booked and not over, counted up to 50. */
+            booked,
+            requests: requests.map(clinicJson), over: over.map(clinicJson),
+        },
+        /** Whoever could be asked to take one of them, to look for in Google Calendar. */
+        refs: [...new Set([...does.values()].flat().map((c) => c.ref))],
+    };
+}
+
+/** The most booked ones listed at once, and as many of a full day as come with fewer asked for. */
 export const BOOKED_LIMIT = 500;
-export async function clinicAppointments(
-    tx: Tx, ctx: RequestContext, requestId: string, listingId: string, place: ListingPlace, doctors: readonly ClinicDoctor[], patientId: string | null = null,
+export const DAY_LIMIT = 200;
+/**
+ * The next days of what is booked, whole, until they hold `count` at least: a day is only cut in two when it is
+ * a very full one. `later`: there are more after them. `calendar`: only with that one.
+ */
+export async function clinicBooked(tx: Tx, ctx: RequestContext, requestId: string, listingId: string, q: { calendar: string | null; count: number }) {
+    if (!runsAppointments(ctx, listingId)) throw forbidden('not_yours');
+    const most = Math.max(q.count, DAY_LIMIT);
+    const found = await atClinic(tx, listingId, `${BOOKED} and ${WITH}`, 'v.starts_at, v.id', most + 1, q.calendar);
+    const day = (i: number) => dayIn(found[i]!.starts_at!.getTime(), found[i]!.time_zone);
+    let n = Math.min(q.count, found.length);
+    while (n > 0 && n < Math.min(found.length, most) && day(n) === day(n - 1)) n += 1;
+    const booked = found.slice(0, n);
+    await recordShown(tx, requestId, booked);
+    return { booked: booked.map(clinicJson), later: found.length > n };
+}
+
+/** One patient's at a clinic, for their conversation, with who can take each request. The alerts about other patients keep waiting. */
+export async function patientAppointments(
+    tx: Tx, ctx: RequestContext, requestId: string, listingId: string, place: ListingPlace, doctors: readonly ClinicDoctor[], patientId: string,
 ) {
     if (!runsAppointments(ctx, listingId)) throw forbidden('not_yours');
-    // Someone at the clinic who is also its patient: their own is on their My appointments, not here.
-    const at = `where v.provider_id = $1 and v.patient_user_id <> messaging.app_user() and ($2::uuid is null or v.patient_user_id = $2)`;
-    const ask = async (rest: string) => (await tx.query<Row>(`select ${COLUMNS} ${at} ${rest}`, [listingId, patientId])).rows;
-    const requests = await ask(`and v.status = 'requested' and ${TIME_AHEAD} order by v.created_at limit 200`);
-    const booked = await ask(`and v.status = 'confirmed' and v.starts_at + make_interval(mins => v.minutes) > now() order by v.starts_at, v.id limit ${BOOKED_LIMIT + 1}`);
-    const more = booked.length > BOOKED_LIMIT;
-    if (more) booked.pop();
-    const over = await ask(`and v.status <> 'replaced' and not (v.status = 'requested' and ${TIME_AHEAD})
-        and not (v.status = 'confirmed' and v.starts_at + make_interval(mins => v.minutes) > now()) order by coalesce(v.starts_at, v.updated_at) desc limit 50`);
-    const setup = await readSetup(tx, listingId, place, doctors);
-    const able = await whoCanTake(tx, listingId, place, setup, requests);
-    const all = [...requests, ...booked, ...over];
+    const theirs = (which: string, order: string, limit: number) => atClinic(tx, listingId, `v.patient_user_id = $2 and ${which}`, order, limit, patientId);
+    const requests = await theirs(WAITING, 'v.created_at', 200);
+    const [booked, over] = [await theirs(BOOKED, 'v.starts_at, v.id', DAY_LIMIT), await theirs(OVER, LAST_FIRST, 50)];
+    const able = await whoCanTake(tx, listingId, place, await readSetup(tx, listingId, place, doctors), requests);
     await tx.query('select messaging.clear_appointment_alerts($1, $2)', [listingId, patientId]);
-    if (all.length) await tx.query('select messaging.audit_appointments($1::uuid[], $2)', [all.map((r) => r.id), requestId]);
-    const json = (r: Row) => ({ ...appointmentJson(r), patient: { userId: r.patient_user_id, name: r.patient_name } });
-    return {
-        canSet: setsBooking(ctx, listingId),
-        /** false: it hasn't set its appointments up, or stopped taking requests. */
-        accepting: setup.accepting,
-        timeZone: setup.zone,
-        /** Everyone who takes appointments here, to look at one's day whether or not anything is booked. */
-        people: setup.calendars.filter((c) => setup.types.some((t) => t.needsAppointment && t.calendars.includes(c.ref))).map(calendarJson),
-        bookedTo: more ? booked.at(-1)!.starts_at!.toISOString() : null,
-        requests: requests.map((r) => ({ ...json(r), ...able.get(r.id)! })),
-        booked: booked.map(json),
-        over: over.map(json),
-    };
+    await recordShown(tx, requestId, [...requests, ...booked, ...over]);
+    return { requests: requests.map((r) => ({ ...clinicJson(r), ...able.get(r.id)! })), booked: booked.map(clinicJson), over: over.map(clinicJson) };
+}
+
+/**
+ * One request as it is opened to answer: who can take it, and how many each of them has booked (`dayHas`) on the
+ * day of each of its times. Null once it is answered, or its times have passed.
+ */
+export async function clinicRequest(
+    tx: Tx, ctx: RequestContext, requestId: string, listingId: string, place: ListingPlace, doctors: readonly ClinicDoctor[], id: string,
+) {
+    if (!runsAppointments(ctx, listingId)) throw forbidden('not_yours');
+    const [r] = await atClinic(tx, listingId, `v.id = $2 and ${WAITING}`, 'v.id', 1, id);
+    if (!r) return null;
+    const able = (await whoCanTake(tx, listingId, place, await readSetup(tx, listingId, place, doctors), [r])).get(r.id)!;
+    const dayHas: Record<string, Record<string, number>> = Object.fromEntries(r.times.map((t) => [t.toISOString(), {}]));
+    for (const n of (await tx.query<{ at: Date; ref: string; n: number }>(
+        `select t.at, v.calendar as ref, count(*)::int as n from unnest($2::timestamptz[]) t(at)
+           join messaging.appointments v on ${HERE} and ${BOOKED} and v.starts_at between t.at - interval '25 hours' and t.at + interval '25 hours'
+            and ${ITS_DAY} = (t.at at time zone $3)::date
+          group by 1, 2`, [listingId, r.times, r.time_zone])).rows) dayHas[n.at.toISOString()]![n.ref] = n.n;
+    await recordShown(tx, requestId, [r]);
+    return { ...clinicJson(r), ...able, dayHas };
+}
+
+/** A month of what is booked, as how many each day (never whose), with one day's own list and the next day that has any. `calendar`: only with that one. */
+export async function clinicMonth(tx: Tx, ctx: RequestContext, requestId: string, listingId: string, q: { month: string; day: string; calendar: string | null }) {
+    if (!runsAppointments(ctx, listingId)) throw forbidden('not_yours');
+    // A day either side, whatever the clock; which day each is on is then asked exactly.
+    const near = (from: string, to: string) => `${BOOKED} and ${WITH} and v.starts_at > ${from}::date - interval '1 day' and v.starts_at < ${to}::date + interval '2 days'`;
+    const first = `${q.month}-01`;
+    const days = (await tx.query<{ day: string; n: number }>(
+        `select ${ITS_DAY}::text as day, count(*)::int as n from messaging.appointments v
+          where ${HERE} and ${near('$3', '$4')} and ${ITS_DAY} between $3::date and $4::date group by 1 order by 1`, [listingId, q.calendar, first, addDays(addMonths(first, 1), -1)])).rows;
+    const booked = await atClinic(tx, listingId, `${near('$3', '$3')} and ${ITS_DAY} = $3::date`, 'v.starts_at, v.id', DAY_LIMIT + 1, q.calendar, q.day);
+    const [next] = await atClinic(tx, listingId, `${BOOKED} and ${WITH} and v.starts_at > $3::date - interval '1 day' and ${ITS_DAY} > $3::date`, 'v.starts_at', 1, q.calendar, q.day);
+    const more = booked.length > DAY_LIMIT;
+    if (more) booked.pop();
+    await recordShown(tx, requestId, booked);
+    return { ...q, days, booked: booked.map(clinicJson), more, next: next ? dayIn(next.starts_at!.getTime(), next.time_zone) : null };
+}
+
+/** Every appointment of the clinic's, whenever it is or was, of the patients that name finds: the 200 latest. */
+export async function findAppointments(tx: Tx, ctx: RequestContext, requestId: string, listingId: string, search: string) {
+    if (!runsAppointments(ctx, listingId)) throw forbidden('not_yours');
+    // Every word of it, in any order. The names are gone through once, whatever they turn out to be.
+    const ids = (await tx.query<{ id: string }>(
+        `select v.id from messaging.appointments v where ${HERE} and v.status <> 'replaced' and ${foldedSql('v.patient_name')} like all($2::text[])
+          order by ${LAST_FIRST} limit ${DAY_LIMIT + 1}`, [listingId, fold(search).split(/\s+/).map((w) => `%${likeText(w)}%`)])).rows.map((r) => r.id);
+    const more = ids.length > DAY_LIMIT;
+    if (more) ids.pop();
+    const those = (which: string, order: string) => atClinic(tx, listingId, `v.id = any($2::uuid[]) and ${which}`, order, DAY_LIMIT, ids);
+    const [requests, booked, over] = [await those(WAITING, 'v.created_at'), await those(BOOKED, 'v.starts_at, v.id'), await those(OVER, LAST_FIRST)];
+    await recordShown(tx, requestId, [...requests, ...booked, ...over]);
+    return { more, requests: requests.map(clinicJson), booked: booked.map(clinicJson), over: over.map(clinicJson) };
 }
 
 /**
@@ -409,6 +512,18 @@ export async function clinicDay(
     };
 }
 
+/** For each request: who does what it is for, or whom the patient chose. */
+async function whoDoes(tx: Tx, listingId: string, setup: Setup, requests: readonly Row[]) {
+    if (!requests.length) return new Map<string, never[]>();
+    // Those who left or were taken off are still here for a request made with them.
+    const calendars = new Map((await tx.query<{ ref: string; kind: CalendarKind; name: string | null; capacity: number }>(
+        'select ref, kind, name, capacity from messaging.booking_calendars where provider_id = $1', [listingId])).rows.map((c) => [c.ref, c]));
+    const does = new Map((await tx.query<{ id: string; calendars: string[] }>(
+        'select id, calendars::text[] as calendars from messaging.booking_types where provider_id = $1', [listingId])).rows.map((t) => [t.id, t.calendars]));
+    const live = new Set(setup.calendars.map((c) => c.ref));
+    return new Map(requests.map((r) => [r.id, (r.calendar ? [r.calendar] : (does.get(r.type_id) ?? []).filter((ref) => live.has(ref)))
+        .map((ref) => calendars.get(ref)).filter((c) => c !== undefined)]));
+}
 /**
  * For each request: who does what it is for (`choices`), and who of them could take each of its times (`free`).
  * With no preference, only those who are in then (their hours, days off and extra days, as they are now) and have room.
@@ -417,20 +532,16 @@ export async function clinicDay(
 async function whoCanTake(tx: Tx, listingId: string, place: ListingPlace, setup: Setup, requests: readonly Row[]) {
     const out = new Map<string, { choices: ReturnType<typeof calendarJson>[]; free: Record<string, string[]> }>();
     if (!requests.length) return out;
-    // Those who left or were taken off are still here for a request made with them.
-    const calendars = new Map((await tx.query<{ ref: string; kind: CalendarKind; name: string | null; capacity: number }>(
-        'select ref, kind, name, capacity from messaging.booking_calendars where provider_id = $1', [listingId])).rows.map((c) => [c.ref, c]));
-    const does = new Map((await tx.query<{ id: string; calendars: string[] }>(
-        'select id, calendars::text[] as calendars from messaging.booking_types where provider_id = $1', [listingId])).rows.map((t) => [t.id, t.calendars]));
-    const live = new Set(setup.calendars.map((c) => c.ref));
+    const does = await whoDoes(tx, listingId, setup, requests);
     const asked = requests.flatMap((r) => r.times.map((t) => t.getTime()));
-    const taken = await readTaken(tx, listingId, Math.min(...asked), Math.max(...asked) + 86_400_000, null);
+    const taken = byCalendar(await readTaken(tx, listingId, Math.min(...asked), Math.max(...asked) + 86_400_000, null));
     for (const r of requests) {
-        const able = (r.calendar ? [r.calendar] : (does.get(r.type_id) ?? []).filter((ref) => live.has(ref))).map((ref) => calendars.get(ref)).filter((c) => c !== undefined);
+        const able = does.get(r.id)!;
         // The one it is to move leaves its own place, so it doesn't count against it.
-        const others = r.moves_at && r.moves_calendar && r.moves_status === 'confirmed'
-            ? withoutOne(taken, { ref: r.moves_calendar, at: r.moves_at.getTime(), minutes: r.moves_busy! }) : taken;
-        const canTake = (c: (typeof able)[number], at: number, then: WallTime) => !isFull(c, at, r.minutes + r.gap_minutes, others)
+        const moved = r.moves_at && r.moves_calendar && r.moves_status === 'confirmed'
+            ? { ref: r.moves_calendar, at: r.moves_at.getTime(), minutes: r.moves_busy! } : null;
+        const others = (ref: string) => (moved?.ref === ref ? withoutOne(taken.get(ref) ?? [], moved) : taken.get(ref) ?? []);
+        const canTake = (c: (typeof able)[number], at: number, then: WallTime) => !isFull(c, at, r.minutes + r.gap_minutes, others(c.ref))
             && (r.calendar !== null || isIn({ ref: c.ref, hours: hoursOf(setup, listingId, c.ref, place) ?? ANY_HOURS }, then, r.minutes, setup.closures, setup.openings));
         out.set(r.id, {
             choices: able.map(calendarJson),
@@ -442,9 +553,9 @@ async function whoCanTake(tx: Tx, listingId: string, place: ListingPlace, setup:
     }
     return out;
 }
-/** Less that one, by whose, when and how long: any other just like it leaves the same room. */
+/** One calendar's, less that one, by when and how long: any other just like it leaves the same room. */
 function withoutOne(taken: Taken[], one: Taken): Taken[] {
-    const i = taken.findIndex((t) => t.ref === one.ref && t.at === one.at && t.minutes === one.minutes);
+    const i = taken.findIndex((t) => t.at === one.at && t.minutes === one.minutes);
     return i < 0 ? taken : taken.filter((_, n) => n !== i);
 }
 

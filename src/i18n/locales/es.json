@@ -3219,7 +3219,7 @@
       "calendar": "Calendario",
       "everyone": "Todos",
       "today": "Hoy · {{day}}",
-      "showLater": "Mostrar días posteriores",
+      "showLater": "Mostrar las siguientes",
       "plan": {
         "none": "Nada agendado",
         "off": "sin horario este día",
@@ -3243,7 +3243,9 @@
       "dayHas_zero": "{{who}} no tiene citas ese día",
       "dayHas_one": "{{who}} tiene {{count}} cita ese día",
       "dayHas_other": "{{who}} tiene {{count}} citas ese día",
-      "upTo": "Estas son las próximas {{count}} citas, hasta: {{day}}. Las siguientes aparecen conforme pasan estas.",
+      "listFull": "Estas son las próximas {{count}} citas. Para ver las siguientes, usa el calendario o busca por nombre.",
+      "dayMore": "Estas son las primeras {{count}} citas del día. Para ver las demás, elige con quién o busca por nombre.",
+      "findMore": "Solo se muestran las coincidencias más recientes. Escribe más del nombre para afinar la búsqueda.",
       "saidConfirmed": "Confirmada: {{name}}, {{when}}. Le estamos avisando.",
       "saidDeclined": "Le estamos diciendo a {{name}} que elija otros horarios.",
       "saidCancelled": "Cancelada. Le estamos avisando a {{name}}."

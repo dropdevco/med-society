@@ -6,14 +6,15 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import pg from 'pg';
 import { alertEmail, teamAlertEmail, type AlertSender, type AlertToSend } from './alert-sender.js';
-import { BOOKED_LIMIT } from './appointments.js';
-import type { Db } from './db.js';
+import { BOOKED_LIMIT, DAY_LIMIT } from './appointments.js';
+import { loadConfig } from './config.js';
+import { createDb, type Db } from './db.js';
 import { unavailable } from './errors.js';
 import { rateLimiter } from './limits.js';
 import { demoListings, supabaseListings } from './listings.js';
 import { demoResolver } from './context.js';
 import { L, P, startApp, type Check } from './selftest-helpers.js';
-import { ANY_HOURS, addMonths, dayIn, dayPlan, isDay, isFull, isIn, momentIn, openTimes, parseHours, type Closure, type Hours, type Opening, wallTime } from './slots.js';
+import { ANY_HOURS, addDays, addMonths, dayIn, dayPlan, isDay, isFull, isIn, momentIn, openTimes, parseHours, type Closure, type Hours, type Opening, wallTime } from './slots.js';
 
 const JZ = 'America/Denver';
 const IMAGING = 'ca000000-0000-4000-8000-000000000001';
@@ -186,6 +187,9 @@ export async function appointmentChecks(db: Db, check: Check): Promise<void> {
         call('POST', `/v1/listings/${listing}/appointments`, who, { displayName: 'Ana Prueba', clientId: randomUUID(), typeId: TYPE.checkup, ...body });
     const act = (who: string | undefined, id: string, what: string, body: unknown = {}) => call('POST', `/v1/appointments/${id}/${what}`, who, body);
     const clinic = async (who = P.desk, listing = L.juarez) => (await call('GET', `/v1/listings/${listing}/appointments`, who)).json;
+    /** What is booked, and one request as it is opened. */
+    const booked = async (who = P.desk) => (await call('GET', `/v1/listings/${L.juarez}/appointments/booked`, who)).json.booked;
+    const opened = async (id: string, who = P.desk) => (await call('GET', `/v1/listings/${L.juarez}/appointments/request?id=${id}`, who)).json.request;
     const mine = async (who: string) => (await call('GET', '/v1/me/appointments', who)).json.appointments;
     const settings = async (who = P.desk, listing = L.juarez) => (await call('GET', `/v1/listings/${listing}/booking/settings`, who)).json;
     const save = (who: string | undefined, body: unknown, listing = L.juarez) => call('POST', `/v1/listings/${listing}/booking/settings`, who, body);
@@ -339,9 +343,15 @@ export async function appointmentChecks(db: Db, check: Check): Promise<void> {
             const list = await clinic();
             assert.deepEqual(list.requests.map((v: { id: string }) => v.id), [SEED.luis, id], 'oldest first');
             assert.equal(list.requests[1].patient.name, 'Ana Prueba');
-            assert.deepEqual([list.requests[1].choices.map((c: { ref: string }) => c.ref), list.requests[1].free], [[L.lopez], { [first]: [L.lopez], [second]: [L.lopez] }]);
+            const full = await opened(id);
+            assert.deepEqual([full.patient.name, full.choices.map((c: { ref: string }) => c.ref), full.free], ['Ana Prueba', [L.lopez], { [first]: [L.lopez], [second]: [L.lopez] }]);
             assert.deepEqual([list.canSet, (await clinic(P.ruiz)).canSet, (await clinic(P.ruiz)).requests.length], [true, false, 2]);
-            for (const who of [P.tijuana, P.luis, P.soto]) assert.equal((await call('GET', `/v1/listings/${L.juarez}/appointments`, who)).status, 403);
+            const today0 = dayIn(Date.now(), JZ);
+            for (const part of ['', '/booked', `/request?id=${id}`, `/month?month=${month}&day=${today0}`, '/find?q=ana', `?patient=${P.ana}`]) {
+                const status = async (who: string | undefined) => (await call('GET', `/v1/listings/${L.juarez}/appointments${part}`, who)).status;
+                assert.deepEqual(await Promise.all([P.tijuana, P.luis, P.ana, P.soto, undefined, P.ruiz].map(status)), [403, 403, 403, 403, 401, 200], part);
+            }
+            assert.equal((await call('GET', `/v1/listings/${L.tijuana}/appointments/request?id=${id}`, P.tijuana)).json.request, null, 'another clinic\'s isn\'t there');
             assert.deepEqual((await mine(P.marta)), []);
             assert.ok(!(await mine(P.luis)).some((v: { id: string }) => v.id === id));
             assert.deepEqual((await call('GET', '/v1/unread', P.desk)).json.appointments, { clinic: true, mine: false, toAnswer: 2 });
@@ -372,7 +382,9 @@ export async function appointmentChecks(db: Db, check: Check): Promise<void> {
             assert.equal((await act(P.owner, id, 'confirm', { time: second })).status, 200, 'the same answer twice is fine');
             assert.deepEqual(sent.map((a) => [a.reason, a.to]), [['appointment_clinic', 'ana.prueba@pacientes-demo.example'], ['appointment_doctor', 'dr.lopez@clinica-demo.example']]);
             assert.equal((await act(P.desk, id, 'decline')).json.error, 'appointment_changed');
-            assert.equal((await clinic()).booked[0].startsAt <= (await clinic()).booked[1].startsAt, true);
+            const list = await booked();
+            assert.ok(list.some((v: { id: string }) => v.id === id) && list[0].startsAt <= list[1].startsAt);
+            assert.equal(await opened(id), null, 'nothing left to answer');
         });
         await check('appointments: a confirmed time is no longer offered, and isn\'t given twice', async () => {
             const lopez = async (who: string, extra = '') => (await times(who, TYPE.checkup, `&calendar=${L.lopez}${extra}`)).days.flatMap((d) => d.times);
@@ -405,7 +417,7 @@ export async function appointmentChecks(db: Db, check: Check): Promise<void> {
             const time = (await times(P.luis, TYPE.checkup, `&calendar=${L.ruiz}`)).days[0]!.times[0]!;
             const r = (await ask(P.luis, { times: [time] })).json.appointment;
             assert.equal(r.with, null);
-            assert.deepEqual((await clinic()).requests.find((v: { id: string }) => v.id === r.id).choices.map((c: { ref: string }) => c.ref), [L.lopez, L.ruiz]);
+            assert.deepEqual((await opened(r.id)).choices.map((c: { ref: string }) => c.ref), [L.lopez, L.ruiz]);
             assert.equal((await act(P.desk, r.id, 'confirm', { time, calendar: IMAGING })).status, 400);
             assert.equal((await act(P.desk, r.id, 'confirm', { time, calendar: L.ruiz })).json.appointment.with.ref, L.ruiz);
         });
@@ -417,14 +429,16 @@ export async function appointmentChecks(db: Db, check: Check): Promise<void> {
             const alone = ruiz.find((d) => !lopezDays.has(d.day))!;
             const shared = lopez[0]!;
             const ends = ruiz.find((d) => d.day === shared.day)!.times.at(-1)!;
-            const request = async (who: string, id: string) => (await clinic(who)).requests.find((v: { id: string }) => v.id === id);
+            const request = (who: string, id: string) => opened(id, who);
             const r = (await ask(P.luis, { times: [alone.times[0], shared.times[0], ends] })).json.appointment;
             assert.deepEqual((await request(P.desk, r.id)).free, { [alone.times[0]!]: [L.ruiz], [shared.times[0]!]: [L.lopez, L.ruiz], [ends]: [L.ruiz] }, 'Dr. López is off that day, and gone by the evening');
             assert.deepEqual((await act(P.desk, r.id, 'confirm', { time: alone.times[0], calendar: L.lopez })).json, { error: 'time_taken' });
             // Someone else takes Dr. López at the time they share.
             const other = (await ask(P.ana, { calendar: L.lopez, times: [shared.times[0]] })).json.appointment;
             await act(P.desk, other.id, 'confirm', { time: shared.times[0] });
-            assert.deepEqual((await request(P.ruiz, r.id)).free[shared.times[0]!], [L.ruiz], 'a doctor there reads the same');
+            const now = await request(P.ruiz, r.id);
+            assert.deepEqual(now.free[shared.times[0]!], [L.ruiz], 'a doctor there reads the same');
+            assert.deepEqual([now.dayHas[shared.times[0]!], now.dayHas[alone.times[0]!]], [{ [L.lopez]: 1 }, {}], 'and how many each has that day');
             assert.equal((await act(P.desk, r.id, 'confirm', { time: shared.times[0], calendar: L.lopez })).json.error, 'time_taken');
             // Dra. Ruiz takes that day off: nobody is left, and nobody is given it.
             const s = await settings();
@@ -528,16 +542,9 @@ export async function appointmentChecks(db: Db, check: Check): Promise<void> {
                 assert.equal((await few.call('POST', `/v1/listings/${L.juarez}/appointments`, P.luis, body())).status, 429);
             } finally { few.close(); }
         });
-        await check('appointments: the clinic is told the clock, and when more is booked than is listed', async () => {
-            assert.deepEqual([(await clinic()).timeZone, (await clinic()).bookedTo], ['America/Denver', null]);
-            await admin.query(`insert into messaging.appointments (provider_id, patient_user_id, patient_name, type_id, kind, minutes, calendar, times, starts_at, time_zone, status, client_id, updated_by)
-                select $1, $2, 'Relleno ' || n, $3, 'checkup', 30, $4, array[x.at], x.at, 'America/Denver', 'confirmed', gen_random_uuid(), $2
-                  from generate_series(1, $5::int) n cross join lateral (select date_trunc('day', now()) + interval '2 years' + n * interval '1 hour' as at) x`, [L.juarez, P.luis, TYPE.checkup, L.lopez, BOOKED_LIMIT]);
-            try {
-                const list = await clinic();
-                assert.equal(list.booked.length, BOOKED_LIMIT);
-                assert.equal(list.bookedTo, list.booked.at(-1).startsAt);
-            } finally { await admin.query(`delete from messaging.appointments where patient_name like 'Relleno %'`); }
+        await check('appointments: the clinic is told the clock, and how many are booked', async () => {
+            const list = await clinic();
+            assert.deepEqual([list.timeZone, list.booked], ['America/Denver', (await booked()).length]);
         });
         await check('appointments: they are in the patient\'s copy of their data; the clinic\'s alert list says why', async () => {
             const copy = (await call('GET', '/v1/me/export', P.luis)).json;
@@ -655,6 +662,8 @@ export async function busyClinicChecks(db: Db, check: Check): Promise<void> {
         return id;
     };
     const offered = async (typeId: string, day: number) => ((await call('GET', `/v1/listings/${L.tijuana}/booking/times?type=${typeId}&month=${month}`, P.ana)).json.days as { day: string; times: string[] }[]).find((d) => d.day === `${month}-${String(day).padStart(2, '0')}`)?.times ?? [];
+    /** What the clinic is answered under /appointments/. */
+    const read = async (what: string) => { const r = await call('GET', `/v1/listings/${L.tijuana}/appointments/${what}`, P.tijuana); assert.equal(r.status, 200, `${what} ${JSON.stringify(r.json)}`); return r.json; };
     const statusOf = async (id: string) => (await admin.query<{ status: string }>('select status from messaging.appointments where id = $1', [id])).rows[0]!.status;
     /** Both calls while the clinic's bookings are held, so each has started before either can finish. */
     const together = async (first: () => Promise<unknown>, second: () => Promise<unknown>) => {
@@ -685,8 +694,7 @@ export async function busyClinicChecks(db: Db, check: Check): Promise<void> {
             await booked(P.luis, visit.id, at(5, '10:00'), a.ref);
             const hers = await booked(P.ana, visit.id, at(5, '10:00'), b.ref);
             const move = await ask(P.ana, visit.id, [at(5, '11:00')], { movesId: hers });
-            const seen = (await call('GET', `/v1/listings/${L.tijuana}/appointments`, P.tijuana)).json.requests.find((r: { id: string }) => r.id === move);
-            assert.deepEqual(seen.free, { [at(5, '11:00')]: [b.ref] });
+            assert.deepEqual((await read(`request?id=${move}`)).request.free, { [at(5, '11:00')]: [b.ref] });
             assert.equal((await confirm(move, at(5, '11:00'), b.ref)).status, 200);
             assert.equal(await statusOf(hers), 'replaced');
         });
@@ -725,6 +733,180 @@ export async function busyClinicChecks(db: Db, check: Check): Promise<void> {
             assert.deepEqual((await decline()).map((c) => c.ref), [null, null, null], 'everyone: the clinic is closed those days');
             await setUp([...all, other], [visit, type([other], 30)]);
             assert.equal((await decline()).length, 300, 'one that still takes patients stays open');
+        });
+        /** Straight into the database: `n` at this clinic, the i-th (from 0) at `at`, with `calendar` or nobody yet. */
+        const fill = (n: number, at: string, calendar: string, typeId: string, status: 'confirmed' | 'requested', minutes = 30, name = 'Relleno') => admin.query(
+            `insert into messaging.appointments (provider_id, patient_user_id, patient_name, type_id, kind, minutes, calendar, times, starts_at, time_zone, status, client_id, created_at, updated_at, updated_by)
+             select $1, $2, 'Relleno ' || case when $7 = 'Relleno' then i::text else $7 end, $3, 'other', $4, x.ref, array[x.at], case when $5 = 'confirmed' then x.at end, 'America/Tijuana', $5, gen_random_uuid(), least(x.at, now()), least(x.at, now()), $2
+               from generate_series(0, $6::int - 1) i cross join lateral (select (${at})::timestamptz as at, (${calendar})::uuid as ref) x`, [L.tijuana, P.luis, typeId, minutes, status, n, name]);
+        /** What earlier checks left at this clinic (invented, and reset after) goes, so the numbers below are only their own. */
+        const calm = () => admin.query('delete from messaging.appointments where provider_id = $1', [L.tijuana]);
+        const emptied = async () => { await admin.query(`delete from messaging.appointments where patient_name like 'Relleno %'`); await admin.query('analyze messaging.appointments'); };
+        await check('appointments: a clinic with years behind it opens each part of its page and confirms without reading them all', async () => {
+            const [room, other] = [dept(5), dept(6)];
+            const visit = type([room], 30);
+            await setUp([room, other], [visit, type([other], 45)]);
+            await calm();
+            const id = await ask(P.ana, visit.id, [at(20, '09:00')]);
+            const HISTORY = 4_000;
+            /** How many appointments the database read for this: on connections of its own, which report it as they close. */
+            const rowsRead = async (work: (on: typeof call) => Promise<{ status: number }>) => {
+                const count = async () => Number((await admin.query<{ n: string }>(`select idx_tup_fetch + seq_tup_read as n from pg_stat_user_tables where relid = 'messaging.appointments'::regclass`)).rows[0]!.n);
+                // What filling the clinic read is reported now, not in the middle of this.
+                for (const c of await Promise.all([admin.connect(), admin.connect()])) { await c.query('select pg_stat_force_next_flush()'); c.release(); }
+                const own = createDb(loadConfig({ MESSAGING_DEMO: '1' }).databaseUrl);
+                const app = await startApp(own, { writeLimiter: many() });
+                const before = await count();
+                try { assert.equal((await work(app.call)).status, 200); } finally { app.close(); await own.end(); }
+                // It may have read none, so what tells is that the number stands still.
+                let last = before;
+                for (let still = 0; still < 8;) {
+                    await new Promise((ok) => setTimeout(ok, 50));
+                    const now = await count();
+                    still = now === last ? still + 1 : 0;
+                    last = now;
+                }
+                return last - before;
+            };
+            try {
+                await fill(HISTORY, `now() - interval '1 day' - i * interval '1 hour'`, `'${room.ref}'`, visit.id, 'confirmed');
+                await fill(1, `now() - interval '9 hours 50 minutes'`, `'${room.ref}'`, visit.id, 'confirmed', 600);
+                await admin.query('analyze messaging.appointments');
+                const get = async (what: string) => {
+                    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+                    let json: any;
+                    const n = await rowsRead(async (on) => { const r = await on('GET', `/v1/listings/${L.tijuana}/appointments${what}`, P.tijuana); json = r.json; return r; });
+                    assert.ok(n < HISTORY / 4, `${what || 'the page'} read ${n}`);
+                    return json;
+                };
+                const list = await get('');
+                assert.equal(list.booked, 1, 'a ten-hour one still under way counts');
+                const over = list.over.map((a: { startsAt: string }) => a.startsAt);
+                assert.equal(over.length, 50);
+                assert.deepEqual(over, [...over].sort().reverse(), 'the latest first');
+                assert.deepEqual((await get('/booked')).booked.map((a: { minutes: number }) => a.minutes), [600]);
+                assert.equal((await get(`/month?month=${month}&day=${month}-20`)).booked.length, 0);
+                assert.equal((await get(`/request?id=${id}`)).request.id, id);
+                // As many again still ahead, all with one person: another's page has nothing to go through.
+                await fill(HISTORY, `now() + interval '1 day' + i * interval '1 hour'`, `'${room.ref}'`, visit.id, 'confirmed');
+                await admin.query('analyze messaging.appointments');
+                assert.deepEqual(await get(`/booked?calendar=${other.ref}`), { booked: [], later: false });
+                assert.equal((await get(`/month?calendar=${other.ref}&month=${month}&day=${month}-20`)).next, null);
+                await admin.query(`delete from messaging.appointments where patient_name like 'Relleno %' and starts_at > now()`);
+                await admin.query('analyze messaging.appointments');
+                const forAnswer = await rowsRead((on) => on('POST', `/v1/appointments/${id}/confirm`, P.tijuana, { time: at(20, '09:00'), calendar: room.ref }));
+                assert.ok(forAnswer < HISTORY / 4, `confirming read ${forAnswer}`);
+            } finally { await emptied(); }
+        });
+        await check('appointments: what is booked is listed in whole days, and "show later" always brings more, up to the most there is', async () => {
+            const [a, b] = [dept(7), dept(8)];
+            const visit = type([a, b], 30);
+            await setUp([a, b], [visit]);
+            await calm();
+            const first = `'${at(2, '09:00')}'::timestamptz`;
+            const daysOf = (list: { startsAt: string }[]) => list.map((v) => dayIn(Date.parse(v.startsAt), 'America/Tijuana')).reduce<Record<string, number>>((n, d) => ({ ...n, [d.slice(8)]: (n[d.slice(8)] ?? 0) + 1 }), {});
+            try {
+                // 20 a day for four days, then a day of 450, then one more. Every other one with each.
+                await fill(80, `${first} + (i / 20) * interval '1 day' + (i % 20) * interval '20 minutes'`, `case when i % 2 = 0 then '${a.ref}' else '${b.ref}' end`, visit.id, 'confirmed');
+                await fill(450, `${first} + interval '4 days' + i * interval '1 minute'`, `'${a.ref}'`, visit.id, 'confirmed');
+                await fill(1, `${first} + interval '5 days'`, `'${b.ref}'`, visit.id, 'confirmed');
+                const page = await read('booked');
+                assert.deepEqual([daysOf(page.booked), page.later], [{ '02': 20, '03': 20 }, true], 'thirty at least, and the rest of that day');
+                assert.deepEqual([page.booked[0].patient.name, (await read('booked?count=1')).booked.length, (await read('booked?count=40')).booked.length], ['Relleno 0', 20, 40]);
+                const sizes = [page.booked.length];
+                for (let r = page; r.later && r.booked.length < BOOKED_LIMIT;) {
+                    r = await read(`booked?count=${Math.min(BOOKED_LIMIT, r.booked.length + 30)}`);
+                    assert.ok(r.booked.length > sizes.at(-1)!, `stuck at ${r.booked.length}`);
+                    sizes.push(r.booked.length);
+                }
+                assert.deepEqual([sizes[1], sizes[2], sizes.at(-1)], [80, DAY_LIMIT, BOOKED_LIMIT], 'only a very full day is cut');
+                const hers = await read(`booked?calendar=${b.ref}`);
+                assert.deepEqual([daysOf(hers.booked), hers.later], [{ '02': 10, '03': 10, '04': 10 }, true]);
+                const all = await read(`booked?calendar=${b.ref}&count=41`);
+                assert.deepEqual([all.booked.length, all.later], [41, false]);
+                assert.equal((await call('GET', `/v1/listings/${L.tijuana}/appointments`, P.tijuana)).json.booked, 50, 'counted no further');
+                for (const bad of ['count=0', 'count=501', 'count=x', 'calendar=x']) assert.equal((await call('GET', `/v1/listings/${L.tijuana}/appointments/booked?${bad}`, P.tijuana)).status, 400, bad);
+                // The month: how many each day, that day's own, and the next that has any.
+                const of = (day: string, extra = '') => read(`month?month=${month}&day=${month}-${day}${extra}`);
+                const m = await of('03');
+                assert.deepEqual([m.days.map((d: { day: string; n: number }) => [d.day.slice(8), d.n]), m.booked.length, m.more, m.next], [[['02', 20], ['03', 20], ['04', 20], ['05', 20], ['06', 450], ['07', 1]], 20, false, `${month}-04`]);
+                const full = await of('06');
+                assert.deepEqual([full.booked.length, full.more], [DAY_LIMIT, true]);
+                const his = await of('05', `&calendar=${b.ref}`);
+                assert.deepEqual([his.days.length, his.booked.length, his.next, his.calendar], [5, 10, `${month}-07`, b.ref], 'nothing with that one on the full day');
+                assert.deepEqual([(await of('07')).next, (await of('20')).booked], [null, []]);
+                for (const bad of ['month=2027-13&day=2027-01-01', 'month=2027-01', 'day=2027-01-01', `month=2027-01&day=2027-02-30`]) assert.equal((await call('GET', `/v1/listings/${L.tijuana}/appointments/month?${bad}`, P.tijuana)).status, 400, bad);
+            } finally { await emptied(); }
+        });
+        await check('appointments: a day is the clinic\'s own, at either end of it and of the month', async () => {
+            const room = dept(9);
+            const visit = type([room], 30);
+            await setUp([room], [visit]);
+            await calm();
+            const last = addDays(addMonths(`${month}-01`, 1), -1);
+            try {
+                // 23:30 in Tijuana is the next day in UTC; 00:00 is the same one.
+                for (const [d, time] of [[`${month}-01`, '00:00'], [`${month}-15`, '23:30'], [`${month}-16`, '00:00'], [last, '23:30'], [addDays(last, 1), '00:00']] as const) {
+                    await fill(1, `'${new Date(momentIn(d, time, 'America/Tijuana')!).toISOString()}'`, `'${room.ref}'`, visit.id, 'confirmed');
+                }
+                const m = await read(`month?month=${month}&day=${month}-15`);
+                assert.deepEqual([m.days.map((d: { day: string; n: number }) => [d.day, d.n]), m.booked.length, m.next], [[[`${month}-01`, 1], [`${month}-15`, 1], [`${month}-16`, 1], [last, 1]], 1, `${month}-16`]);
+                assert.deepEqual([(await read(`month?month=${month}&day=${last}`)).next, (await read('booked?count=2')).booked.length], [addDays(last, 1), 2]);
+                const id = await ask(P.ana, visit.id, [at(15, '16:00')]);
+                assert.deepEqual((await read(`request?id=${id}`)).request.dayHas, { [at(15, '16:00')]: { [room.ref]: 1 } });
+                await call('POST', `/v1/appointments/${id}/cancel`, P.ana, {});
+            } finally { await emptied(); }
+        });
+        await check('appointments: a search by name goes through every one there is, however old or far off, and each one shown is recorded', async () => {
+            const room = dept(10);
+            const visit = type([room], 30);
+            await setUp([room], [visit]);
+            const find = async (name: string, who = P.tijuana) => (await call('GET', `/v1/listings/${L.tijuana}/appointments/find`, who, undefined, { 'x-search': encodeURIComponent(name) }));
+            const seen = async () => Number((await admin.query<{ n: string }>(`select count(*) n from messaging.audit_log l where l.action = 'appointment.list' and l.actor_user_id = $1 and exists (select 1 from messaging.appointments v where v.id = l.appointment_id and v.patient_name like 'Relleno %')`, [P.tijuana])).rows[0]!.n);
+            try {
+                // Far beyond what the page itself lists, on both sides.
+                await fill(300, `now() - interval '1 day' - i * interval '1 day'`, `'${room.ref}'`, visit.id, 'confirmed');
+                await fill(520, `now() + interval '1 day' + i * interval '1 hour'`, `'${room.ref}'`, visit.id, 'confirmed');
+                await fill(1, `now() - interval '900 days'`, `'${room.ref}'`, visit.id, 'confirmed', 30, 'María Ñúñez 100%');
+                await fill(1, `now() + interval '300 days'`, `'${room.ref}'`, visit.id, 'confirmed', 30, 'María Ñúñez 100%');
+                await fill(1, `now() + interval '200 days'`, 'null', visit.id, 'requested', 30, 'María Ñúñez 100%');
+                const before = await seen();
+                for (const name of ['maria nunez', 'NÚÑEZ mar', '100%']) {
+                    const r = (await find(name)).json;
+                    assert.deepEqual([r.requests.length, r.booked.length, r.over.length, r.more], [1, 1, 1, false], name);
+                }
+                assert.equal(await seen() - before, 3, 'once each');
+                await read(`month?month=${month}&day=${addDays(addMonths(`${month}-01`, 12), 3)}`);
+                assert.equal(await seen() - before, 3, 'a month\'s numbers name nobody');
+                for (const name of ['maria lopez', '1%0', '_']) assert.deepEqual((await find(name)).json, { more: false, requests: [], booked: [], over: [] }, name);
+                const many = (await find('relleno')).json;
+                assert.deepEqual([many.requests.length + many.booked.length + many.over.length, many.more], [DAY_LIMIT, true]);
+                assert.deepEqual([(await find('  ')).status, (await find('x'.repeat(101))).status, (await find('maria', P.desk)).status], [400, 400, 403]);
+            } finally { await emptied(); }
+        });
+        await check('appointments: with a hundred doctors, who could take each request is worked out from each one\'s own appointments', async () => {
+            const all = Array.from({ length: 100 }, (_, i) => dept(300 + i));
+            const visit = type(all, 30);
+            await setUp(all, [visit]);
+            const nine = at(21, '09:00');
+            const ref = (i: string) => `('cb000000-0000-4000-8000-' || lpad((300 + ${i})::text, 12, '0'))`;
+            const [BOOKED, REQUESTS] = [400, 20];
+            const real = Array.prototype.filter;
+            let looked = 0;
+            try {
+                // Half of them have four that day, the first at 9:00.
+                await fill(BOOKED / 2, `'${nine}'::timestamptz + (i / 50) * interval '30 minutes'`, ref('i % 50'), visit.id, 'confirmed');
+                await fill(BOOKED / 2, `'${nine}'::timestamptz + interval '3 hours' + (i / 50) * interval '30 minutes'`, ref('50 + i % 50'), visit.id, 'confirmed');
+                await fill(REQUESTS, `'${nine}'::timestamptz`, 'null', visit.id, 'requested');
+                Array.prototype.filter = function (this: unknown[], ...a: Parameters<typeof real>) { looked += this.length; return real.apply(this, a); } as typeof real;
+                const r = await call('GET', `/v1/listings/${L.tijuana}/appointments?patient=${P.luis}`, P.tijuana);
+                Array.prototype.filter = real;
+                const mine = r.json.requests.filter((q: { times: string[] }) => q.times[0] === nine);
+                assert.equal(mine.length, REQUESTS);
+                for (const q of mine) assert.deepEqual([...q.free[nine]].sort(), all.slice(50).map((c) => c.ref));
+                // Going through everybody's for each doctor and request would be 800,000.
+                assert.ok(looked < REQUESTS * all.length * BOOKED / 10, `looked at ${looked}`);
+            } finally { Array.prototype.filter = real; await emptied(); }
         });
         await check('appointments: when a listing\'s place is corrected its hours are read on the new clock; what is booked keeps its moment, and a guess changes nothing', async () => {
             const room = dept(5);
