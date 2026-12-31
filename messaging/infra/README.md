@@ -79,9 +79,38 @@ When the month's actual spending in the account passes the budget (`MonthlyBudge
 - **The alarms stay on,** unlike with `stop.sh`, so expect their e-mails (the server, the outside health check) after an automatic stop.
 - **Checks:** `python3 messaging/infra/autostop-selftest.py` (no AWS, no network).
 
+## Releasing appointments (once)
+
+Messaging is on for the public and stays on. Merging the appointments branch puts its pages on the live site at once, so the database and the API go first.
+
+**The privacy notice changes with it.** The new one covers appointments too. For a week after `migrate.sh`, the old one still counts for messages, so patients can write on the old site until the new one is out. The new site asks everyone for the new notice, and an appointment needs it from the start ([ADR 0019](../../docs/adr/0019-messaging-consent.md)).
+
+**Before the day**
+- The lawyer has approved the notice ([M33](../../docs/open-questions.md)), and any edits are in the branch (`npx tsx scripts/messaging-consent-selftest.ts` passes). **Nobody merges before that: merging publishes it.**
+- The AWS Business Associate Addendum is accepted.
+- The pull request is reviewed, its checks pass and it is up to date with `main`.
+- `bash messaging/infra/autostop.sh off`.
+
+**On the day,** from the branch, with nothing uncommitted:
+1. `bash messaging/infra/status.sh`: everything is running and no alarm is going off.
+2. `bash messaging/infra/migrate.sh`. It says the commit isn't on `origin/main` yet; type `yes`. If it warns that `0001` or `0004` changed, stop and look.
+3. `bash messaging/infra/release.sh`. The API restarts, which takes a few seconds.
+4. Merge the pull request, and wait until Vercel's production deployment is ready.
+5. `bash messaging/infra/status.sh`: the API answers 200.
+6. On the live site, with the demo clinic and two test accounts: the patient is asked to agree to the new notice and sends a message; the clinic sets up its appointments; the patient asks for one; the clinic confirms it; the patient cancels it. Admin → Message alerts shows each alert as sent.
+7. Hide the demo clinic again.
+
+**If something goes wrong**
+- `migrate.sh` fails: the database is as it was, and nothing was released.
+- Later: the old API and the old site both work with the new database, so you can stop at any step or go back. Finish within the week; after it, the old site can no longer record an agreement.
+
+Google Calendar can stay off through all of this and be turned on any day after (below).
+
 ## Google Calendar
 
 Off until you turn it on ([ADR 0026](../../docs/adr/0026-google-calendar-busy-times.md)). It costs nothing in AWS. You need the Google project's web client ([steps](../README.md#google-calendar)), with `https://<the site>/appointments/google` as an authorized redirect address, and migration `0003_google_calendar.sql` applied (`migrate.sh`).
+
+**The live site has a Google project of its own**, not the one used for testing: [Google's rules](https://developers.google.com/identity/protocols/oauth2/production-readiness/policy-compliance) ask for separate projects, and a live client can't list `localhost`. Make it under a company account, turn on the Google Calendar API, set the consent screen to External with the site's home page and privacy policy, and give its web client only the live redirect address. While it is in Testing, only the accounts on its list can connect (up to 100) and [each connects again every seven days](https://support.google.com/cloud/answer/15549945). To open it to every clinic, publish it; its scopes page shows whether Google counts our two permissions as sensitive. If so, Google checks the app, which [can take up to 10 days](https://developers.google.com/identity/protocols/oauth2/production-readiness/sensitive-scope-verification). Calendars connected through the test project don't carry over.
 
 - **On:** `bash messaging/infra/google-calendar.sh on`, with the server running. It asks for the client's ID and secret (hidden, saved encrypted), makes the key that seals clinics' connections the first time and keeps it from then on, and works the return address out from the site's. A server made before this feature is taught to pass the four settings on, since a stack update doesn't run its setup script again. Then `release.sh --restart`.
 - **Off:** `bash messaging/infra/google-calendar.sh off`, then `release.sh --restart`. Clinics' connections stay, sealed, for when it is on again.

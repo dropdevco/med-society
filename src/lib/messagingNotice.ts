@@ -8,16 +8,16 @@
  * Changing those words is a new notice: give it a new date here, add that date to
  * `privacy_notices` in the migration, and set `textHash` to what the self-test prints.
  * Everyone is then asked to agree again before their next message.
- * Until messaging is released nobody real has agreed to anything, so the draft is still
- * corrected under its first date; after release, never.
+ * DRAFT: the notice of 30 Dec 2026 (messages and appointments) waits for the lawyer. Until it is
+ * released nobody has agreed to it, so it is still corrected under this date; after that, never.
  *   npx tsx scripts/messaging-consent-selftest.ts
  *
  * No imports: the self-test reads this file outside the site.
  */
 export const NOTICE = {
-    version: '2026-12-08',
+    version: '2026-12-30',
     /** SHA-256 of the notice's words in both languages, so they can't change without a new date. */
-    textHash: '9b5d4cab1adf36867a8119a1d2991db3ef7edf7448d66f15baef10da168070f2',
+    textHash: '9cd399bdb780ac790404399d3e4b5abe131ebb505e282f1870931689a00d93d0',
 } as const;
 
 /** The site's general privacy policy, which names the contact for privacy requests. */

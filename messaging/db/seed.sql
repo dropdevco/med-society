@@ -24,11 +24,14 @@ truncate messaging.consents, messaging.alerts, messaging.alert_contacts, messagi
          messaging.read_markers, messaging.taken_back_messages, messaging.messages, messaging.conversation_events, messaging.care_team,
          messaging.conversations, messaging.audit_log, messaging.appointments, messaging.booking_settings restart identity cascade;
 
+-- No switch from one notice to the next going on here: only the newest counts.
+update messaging.privacy_notices set only_from = '-infinity';
+
 -- Ana and Luis agreed to the privacy notice before their first message (Ana read it in
 -- English, Luis in Spanish). Marta has not: her first message asks her first.
 insert into messaging.consents (user_id, kind, notice_version, language, at) values
-    ('b1000000-0000-4000-8000-000000000001', 'given', '2026-12-08', 'en', now() - interval '3 days' - interval '2 minutes'),
-    ('b1000000-0000-4000-8000-000000000002', 'given', '2026-12-08', 'es', now() - interval '5 hours' - interval '2 minutes');
+    ('b1000000-0000-4000-8000-000000000001', 'given', '2026-12-30', 'en', now() - interval '3 days' - interval '2 minutes'),
+    ('b1000000-0000-4000-8000-000000000002', 'given', '2026-12-30', 'es', now() - interval '5 hours' - interval '2 minutes');
 
 -- Conversations, one per patient and listing
 --   a..01  Ana  · Clínica Demo Juárez (the front desk added Dr. López to her care team)

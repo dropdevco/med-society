@@ -114,6 +114,48 @@ export async function consentChecks(db: Db, check: Check): Promise<void> {
             }
             assert.equal((await call('GET', '/v1/consent', P.ana)).json.state, 'agreed');
         });
+
+        // The database gets the new wording before the site that shows it is out. Nobody may be stopped from writing in between.
+        await check('consent: while the wording changes, the old site keeps working for messages, the new one asks for the new wording, and appointments need it', async () => {
+            const [older, newer] = ['2026-12-08', '2026-12-30'];
+            await admin.query(`update messaging.privacy_notices set only_from = now() + interval '1 day' where version = $1`, [newer]);
+            const kept = (await admin.query('select id from messaging.consents where user_id = $1 order by id desc limit 1', [P.marta])).rows[0].id;
+            const book = () => call('POST', `/v1/listings/${L.juarez}/appointments`, P.marta,
+                { typeId: randomUUID(), calendar: null, times: [new Date(Date.now() + 7 * 86_400_000).toISOString()], movesId: null, displayName: 'Marta Nueva', clientId: randomUUID() });
+            const write = () => call('POST', `/v1/threads/${thread}/messages`, P.marta, { body: 'During the change', clientId: randomUUID() });
+            try {
+                await call('POST', '/v1/consent/withdraw', P.marta);
+                // The site before: it names no notice, and agrees to the one it carries.
+                assert.deepEqual((await call('GET', '/v1/consent', P.marta)).json.noticeVersion, older);
+                const old = await call('POST', '/v1/consent', P.marta, { version: older, language: 'es' });
+                assert.deepEqual([old.status, old.json.state], [200, 'agreed']);
+                assert.equal((await write()).status, 201, 'the old site stopped her from writing');
+                assert.deepEqual([(await book()).json.error], ['consent_needed'], 'an appointment needs the notice that speaks of them');
+                // The new site: it says which notice it carries, and asks her for that one.
+                const seen = (await call('GET', `/v1/consent?notice=${newer}`, P.marta)).json;
+                assert.deepEqual([seen.noticeVersion, seen.state], [newer, 'outdated']);
+                assert.equal((await call('POST', '/v1/consent', P.marta, { version: newer, language: 'es' })).json.state, 'agreed');
+                assert.equal((await rows(P.marta)).at(-1)!.notice_version, newer);
+                assert.notEqual((await book()).json.error, 'consent_needed');
+                // An old page still open: she is already past it, so nothing is asked or changed.
+                assert.equal((await call('GET', '/v1/consent', P.marta)).json.state, 'agreed');
+                const count = (await rows(P.marta)).length;
+                await call('POST', '/v1/consent', P.marta, { version: older, language: 'es' });
+                assert.equal((await rows(P.marta)).length, count);
+                // A notice nobody knows is answered with the one in force.
+                assert.equal((await call('GET', '/v1/consent?notice=2099-01-01', P.marta)).json.noticeVersion, older);
+                // The day is over: the old wording no longer counts.
+                await admin.query(`delete from messaging.consents where user_id = $1 and notice_version = $2 and kind = 'given' and id > $3`, [P.marta, newer, kept]);
+                assert.equal((await write()).status, 201);
+                await admin.query(`update messaging.privacy_notices set only_from = now() where version = $1`, [newer]);
+                assert.deepEqual([(await write()).json.error], ['consent_needed']);
+                assert.equal((await call('POST', '/v1/consent', P.marta, { version: older, language: 'es' })).status, 409);
+            } finally {
+                await admin.query('delete from messaging.consents where user_id = $1 and id > $2', [P.marta, kept]);
+                await admin.query(`update messaging.privacy_notices set only_from = '-infinity' where version = $1`, [newer]);
+            }
+            assert.equal((await call('GET', '/v1/consent', P.marta)).json.state, 'agreed');
+        });
     } finally {
         await admin.end();
         close();

@@ -2,7 +2,7 @@
 //   GET  /v1/health                     the database answers (503 "paused" while messaging is paused)
 //   GET  /v1/me                         the signed-in person and the access the database will apply
 //   GET  /v1/demo/people                LOCAL DEMO ONLY: the invented people for the "Sign in as" picker
-//   GET  /v1/consent                    where you stand with the privacy notice, and which notice is in force
+//   GET  /v1/consent                    where you stand with the privacy notice, and which notice is in force (?notice=: the one your page carries)
 //   POST /v1/consent                    record that you agreed to the notice you were shown
 //   POST /v1/consent/withdraw           take your agreement back (you then can't write as a patient)
 //   GET  /v1/me/export                  a copy of everything messaging holds about you as a patient (JSON)
@@ -80,7 +80,7 @@ import { demoCalendar, googleCalendar } from './google-calendar.js';
 import { addDays, addMonths, dayIn, isDay } from './slots.js';
 import { createPresence, type Presence } from './presence.js';
 import { startSweeps } from './sweep.js';
-import { CONSENT_LANGUAGES, giveConsent, readConsent, requireConsent, withdrawConsent } from './consent.js';
+import { CONSENT_LANGUAGES, giveConsent, readConsent, requireBookingConsent, requireConsent, withdrawConsent } from './consent.js';
 import { cancelErasure, exportData, readErasure, requestErasure } from './rights.js';
 import { PATIENT_FILTERS, PATIENT_SORTS, listPatients, patientOverview } from './patients.js';
 import {
@@ -321,7 +321,7 @@ const routes: [method: string, pattern: RegExp, handler: Handler][] = [
 
     ['GET', /^\/v1\/consent$/, async (app, r) => {
         const ctx = await signedIn(app, r);
-        return send(r.res, 200, await withContext(app.db, ctx, (tx) => readConsent(tx)));
+        return send(r.res, 200, await withContext(app.db, ctx, (tx) => readConsent(tx, r.url.searchParams.get('notice'))));
     }],
 
     ['POST', /^\/v1\/consent$/, async (app, r) => {
@@ -733,7 +733,7 @@ const routes: [method: string, pattern: RegExp, handler: Handler][] = [
         const { id, place, doctors } = await claimedOnly(app, r);
         if (runsAppointments(ctx, id)) throw new HttpError(400, 'own_listing');
         // Asked first, so a request refused for want of the agreement uses up none of the person's allowance.
-        await withContext(app.db, ctx, (tx) => requireConsent(tx));
+        await withContext(app.db, ctx, (tx) => requireBookingConsent(tx));
         app.askLimiter.take(ctx.userId);
         const google = await busyIn(app, ctx, { id, zone: place.timeZone, doctors }, input.times.map((t) => Date.parse(t)), { ...(input.calendar ? { refs: [input.calendar] } : { typeId: input.typeId }), deciding: true });
         const out = await withContext(app.db, ctx, (tx) => askAppointment(tx, ctx, r.requestId, id, place, doctors, input, google.taken));

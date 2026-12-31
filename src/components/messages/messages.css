@@ -395,6 +395,8 @@ a.msg-pp-row:hover { background: var(--surface-hover); }
 
 /* /messages/privacy: the notice itself. */
 .msg-notice section p { margin: 0; line-height: 1.6; color: var(--gray-300); }
+.msg-notice section p + p { margin-top: 0.8rem; }
+.msg-notice section strong { color: inherit; font-weight: 700; }
 .msg-notice-links { display: flex; flex-wrap: wrap; gap: 0.6rem 1.4rem; margin-top: 2rem; padding-top: 1.2rem; border-top: 1px solid var(--border); font-size: 0.9rem; font-weight: 700; }
 .msg-notice-links a { color: var(--accent); text-underline-offset: 3px; }
 

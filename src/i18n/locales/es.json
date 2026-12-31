@@ -2799,45 +2799,62 @@
     "consent": {
       "dialog": {
         "title": "Antes de enviar: tu privacidad",
-        "intro": "Lo que escribes a una clínica puede incluir información sobre tu salud. La ley pide tu consentimiento expreso antes de que la guardemos.",
-        "p1": "MedSociety guarda tus mensajes y los entrega a la clínica a la que escribes. Los leen su recepción y sus médicos.",
+        "intro": "Lo que escribes a una clínica, y las citas que pides ahí, pueden incluir información sobre tu salud. La ley pide tu consentimiento expreso antes de que la guardemos.",
+        "p1": "MedSociety guarda tus mensajes y tus citas y los entrega a la clínica a la que van dirigidos. Los ven su recepción y sus médicos.",
         "p2": "Se usan para responderte y organizar tu atención. No se usan para publicidad y nunca se venden.",
-        "p3": "Te avisamos por correo cuando una respuesta te espera. Ese correo nunca incluye la respuesta.",
+        "p3": "Te avisamos por correo cuando una respuesta te espera o hay novedades de una cita. Ese correo nunca incluye los detalles.",
         "p4": "Puedes retirar tu consentimiento en cualquier momento desde tu página de Mensajes.",
-        "agree": "Leí el aviso de privacidad para mensajes y acepto que MedSociety guarde lo que escribo, incluida información sobre mi salud, y lo comparta con las clínicas a las que escribo y sus médicos."
+        "agree": "Leí el aviso de privacidad para mensajes y citas y acepto que MedSociety guarde lo que escribo y las citas que pido, incluida información sobre mi salud, y comparta todo esto con las clínicas a las que escribo o en las que pido cita y con sus médicos."
       },
       "notice": {
-        "title": "Aviso de privacidad para mensajes",
+        "title": "Aviso de privacidad para mensajes y citas",
         "s1": {
           "title": "Quién es responsable",
-          "body": "DROPDEV LLC, que opera como MedSociety, con domicilio en 619 E Nevada Ave, El Paso, TX 79902, Estados Unidos, es responsable de la información que aquí se describe. Este aviso cubre los mensajes entre tú y las clínicas y médicos en MedSociety. Nuestra Política de Privacidad general cubre el resto del sitio."
+          "body": "DROPDEV LLC, que opera como MedSociety, con domicilio en 619 E Nevada Ave, El Paso, TX 79902, Estados Unidos, es responsable de la información que aquí se describe. Este aviso cubre los mensajes entre tú y las clínicas y médicos en MedSociety, y las citas que les pides aquí. Nuestra Política de Privacidad general cubre el resto del sitio."
         },
         "s2": {
           "title": "Qué guardamos",
-          "body": "El nombre que nos das, el correo de tu cuenta, los mensajes que envías y recibes, el resumen que la clínica lleva de tu caso (por qué escribiste, síntomas, antecedentes, medicamentos, alergias, la valoración de un médico y datos de viaje o de cita) y un registro de quién abrió o cambió algo de esto. Parte de esta información es sobre tu salud, que la ley considera sensible."
+          "body": "El nombre que nos das, el correo de tu cuenta y los mensajes que envías y recibes. Las citas que pides: para qué es cada una, con quién, los horarios que pediste, el horario confirmado y si se confirmó, se rechazó, se cambió o se canceló. El resumen que la clínica lleva de tu caso: por qué escribiste, síntomas, antecedentes, medicamentos, alergias, la valoración de un médico y datos de viaje o de cita. Y un registro de quién abrió o cambió algo de esto. Parte de esta información es sobre tu salud, que la ley considera sensible."
         },
         "s3": {
           "title": "Para qué se usa",
-          "body": "Para llevar tus mensajes a la clínica y sus respuestas a ti, de modo que la clínica y sus médicos puedan responderte y organizar tu atención; para avisarte por correo que una respuesta te espera; y para mantener seguro el servicio. No se usa para publicidad y nunca se vende."
+          "body": "Para llevar tus mensajes y solicitudes de cita a la clínica y sus respuestas a ti, de modo que la clínica y sus médicos puedan responderte, organizar tus citas y atenderte; para avisarte por correo que una respuesta te espera o que hay novedades de una cita; y para mantener seguro el servicio. No se usa para publicidad y nunca se vende."
         },
         "s4": {
           "title": "Quién la recibe",
-          "body": "El equipo de la clínica a la que escribes y los médicos de esa clínica. Todos leen la misma conversación contigo y el resumen de tu caso; solo los médicos ven la valoración de un médico. El equipo de la clínica también puede escribirse notas sobre tu atención que tú no ves. Las empresas que alojan el servicio y envían nuestros correos, siguiendo nuestras instrucciones: la empresa de correo recibe tu dirección, nunca tus mensajes. MedSociety está en Estados Unidos y las clínicas en México, por lo que tu información se guarda y se transfiere entre ambos países."
+          "body": "El equipo de la clínica a la que escribes o en la que pides cita, y los médicos de esa clínica. Todos leen la misma conversación contigo y el resumen de tu caso, y todos ven tus citas ahí, no solo el médico con quien es la cita. Solo los médicos ven la valoración de un médico. El equipo de la clínica también puede escribirse notas sobre tu atención que tú no ves. Otros pacientes pueden ver qué horarios están libres, nunca quién reservó los demás.",
+          "companies": "También la reciben las empresas que alojan el servicio y envían nuestros correos, siguiendo nuestras instrucciones. La empresa de correo recibe tu dirección, nunca tus mensajes ni los detalles de tus citas. MedSociety está en Estados Unidos y las clínicas en México, por lo que tu información se guarda y se transfiere entre ambos países."
         },
         "s5": {
           "title": "Tus derechos",
-          "body": "Puedes pedir ver la información que tenemos sobre ti, que se corrija o se elimine, y oponerte a cómo se usa (en México, tus derechos ARCO). Desde tu página de Mensajes puedes descargar una copia de tus mensajes y resúmenes, y pedir que se eliminen: se eliminan 7 días después de que lo pidas, y puedes cancelarlo hasta entonces. Solo conservamos el registro de lo que aceptaste, un registro de quién abrió o cambió tu información y, si te avisamos por correo que una clínica respondió, tu dirección de correo en el servicio que envía esos avisos. Las copias de seguridad guardan la información eliminada hasta 7 días más. Si retiras un mensaje, la clínica deja de verlo, pero sus palabras se guardan para el registro de la clínica; aparecen en tu copia, y eliminar tus mensajes las borra. Puedes retirar tu consentimiento en cualquier momento desde tu página de Mensajes: a partir de entonces no podrás enviar mensajes nuevos hasta que vuelvas a aceptar, y lo que ya enviaste permanece con las clínicas a las que escribiste salvo que pidas que se elimine. Para cualquier otra solicitud, escribe al contacto que aparece en nuestra Política de Privacidad."
+          "body": "Puedes pedir ver la información que tenemos sobre ti, que se corrija o se elimine, y oponerte a cómo se usa (en México, tus derechos ARCO). Para cualquier solicitud que no puedas hacer desde tu página de Mensajes, escribe al contacto que aparece en nuestra Política de Privacidad.",
+          "copy": {
+            "title": "Una copia.",
+            "body": "Desde tu página de Mensajes puedes descargar una copia de tus mensajes, resúmenes y citas."
+          },
+          "erase": {
+            "title": "Eliminarla.",
+            "body": "Desde la misma página puedes pedir que se eliminen. Se eliminan 7 días después de que lo pidas, y puedes cancelarlo hasta entonces. Tus próximas citas y solicitudes se cancelan en cuanto lo pides, y avisamos a las clínicas donde había una confirmada. Cancelar la eliminación no las recupera, y no puedes pedir citas nuevas mientras esté programada. Solo conservamos el registro de lo que aceptaste y de tu solicitud, un registro de quién abrió o cambió tu información y, si te avisamos por correo de una respuesta o de una cita, tu dirección de correo en el servicio que envía esos avisos. Las copias de seguridad guardan la información eliminada hasta 7 días más."
+          },
+          "message": {
+            "title": "Retirar un mensaje.",
+            "body": "La clínica deja de verlo, pero sus palabras se guardan para el registro de la clínica. Aparecen en tu copia, y eliminar tus mensajes las borra."
+          },
+          "withdraw": {
+            "title": "Retirar tu consentimiento.",
+            "body": "Puedes hacerlo en cualquier momento desde tu página de Mensajes. A partir de entonces no podrás enviar mensajes ni pedir citas hasta que vuelvas a aceptar. Lo que ya enviaste permanece con las clínicas a las que escribiste salvo que pidas que se elimine. Las citas que ya pediste siguen en pie, y puedes cancelarlas."
+          }
         },
         "s6": {
           "title": "Cambios",
-          "body": "Si este aviso cambia, te mostramos el nuevo y te pedimos aceptar de nuevo antes de tu siguiente mensaje."
+          "body": "Si este aviso cambia, te mostramos el nuevo y te pedimos aceptar de nuevo antes de tu siguiente mensaje o solicitud de cita."
         }
       },
       "ui": {
         "version": "Versión del {{date}}",
         "policy": "Política de Privacidad general de MedSociety",
         "backToMessages": "Volver a Mensajes",
-        "read": "Leer el aviso de privacidad para mensajes",
+        "read": "Leer el aviso de privacidad para mensajes y citas",
         "readShort": "Leerlo",
         "agreeSend": "Aceptar y enviar",
         "agreeOnly": "Aceptar",
@@ -2846,12 +2863,12 @@
         "failed": "No se pudo registrar tu consentimiento. Inténtalo de nuevo.",
         "changed": "El aviso de privacidad cambió desde que se abrió esta página. Recarga la página para leer el actual.",
         "reload": "Recargar",
-        "lineAgreed": "Aceptaste el aviso de privacidad para mensajes el {{date}}.",
-        "lineWithdrawn": "Retiraste tu consentimiento el {{date}}. Puedes leer tus conversaciones, pero no enviar mensajes.",
-        "lineOutdated": "El aviso de privacidad para mensajes cambió. Te pediremos aceptar de nuevo antes de tu siguiente mensaje.",
+        "lineAgreed": "Aceptaste el aviso de privacidad para mensajes y citas el {{date}}.",
+        "lineWithdrawn": "Retiraste tu consentimiento el {{date}}. Puedes leer tus conversaciones y ver o cancelar tus citas, pero no enviar mensajes ni pedir citas nuevas.",
+        "lineOutdated": "El aviso de privacidad para mensajes y citas cambió. Te pediremos aceptar de nuevo antes de tu siguiente mensaje o solicitud de cita.",
         "withdraw": "Retirar mi consentimiento",
         "agreeAgain": "Aceptar de nuevo",
-        "confirmWithdraw": "¿Retirar tu consentimiento? No podrás enviar mensajes hasta que vuelvas a aceptar. Lo que ya enviaste permanece con las clínicas a las que escribiste.",
+        "confirmWithdraw": "¿Retirar tu consentimiento? No podrás enviar mensajes ni pedir citas hasta que vuelvas a aceptar. Lo que ya enviaste permanece con las clínicas a las que escribiste. Las citas que ya pediste siguen en pie.",
         "withdrawFailed": "No se pudo registrar. Inténtalo de nuevo."
       }
     },

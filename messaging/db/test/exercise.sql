@@ -1889,6 +1889,22 @@ select pg_temp.refused('so she cannot write until she agrees to the new one',
        values ('a0000000-0000-4000-8000-0000000000c1', 'b1000000-0000-4000-8000-000000000003', 'patient', 'New notice (test)')$q$);
 select messaging.give_consent('2099-01-01', 'es') \g /dev/null
 select 'agreeing to the new wording does', messaging.has_consent();
+-- While a wording changes, the one before it still counts for messages until `only_from`; appointments need the new one.
+reset role;
+delete from messaging.consents where notice_version = '2099-01-01';
+delete from messaging.privacy_notices where version = '2099-01-01';
+update messaging.privacy_notices set only_from = now() + interval '1 day' where version = '2026-12-30';
+set role messaging_app;
+select 'until then the earlier wording is the one in force', messaging.current_notice() = '2026-12-08';
+select messaging.withdraw_consent() \g /dev/null
+select messaging.give_consent('2026-12-08', 'es') \g /dev/null
+select 'agreeing to it lets her write', messaging.has_consent();
+select 'but not ask for an appointment', not messaging.has_booking_consent();
+select pg_temp.refused('and the database refuses the request itself',
+    $q$select messaging.ask_appointment('c1000000-0000-4000-8000-000000000001', gen_random_uuid(), null, array[now() + interval '7 days'], null, 'Marta Nueva', gen_random_uuid())$q$);
+select messaging.give_consent('2026-12-30', 'es') \g /dev/null
+select 'agreeing to the new wording covers both', messaging.has_consent() and messaging.has_booking_consent();
+select pg_temp.refused_with('nobody agrees to a wording that does not exist', $q$select messaging.give_consent('2027-01-31', 'es')$q$, '22023');
 -- Nobody signed in.
 select pg_temp.act_as('') \g /dev/null
 select pg_temp.refused('nobody agrees without being signed in', $q$select messaging.give_consent(messaging.current_notice(), 'en')$q$);

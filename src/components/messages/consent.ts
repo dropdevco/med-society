@@ -1,5 +1,5 @@
 import i18n from '../../i18n';
-import { MessagingError, consentChanged, messagingApi } from '../../lib/messaging';
+import { CONSENT_PATH, MessagingError, consentChanged, messagingApi } from '../../lib/messaging';
 import { NOTICE, type Consent } from '../../lib/messagingNotice';
 import { confirmDialog } from '../form/confirm';
 
@@ -18,7 +18,7 @@ import { confirmDialog } from '../form/confirm';
 export async function ensureConsent(opts: { sending?: boolean } = {}): Promise<boolean> {
     let consent: Consent;
     try {
-        consent = await messagingApi<Consent>('GET', '/consent');
+        consent = await messagingApi<Consent>('GET', CONSENT_PATH);
     } catch {
         // Not reachable, or not signed in: the send itself will say what is wrong.
         return true;

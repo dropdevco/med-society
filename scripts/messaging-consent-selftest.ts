@@ -48,7 +48,7 @@ check('the notice is named by a date', () => {
 check('the site carries the newest notice the messaging database knows', () => {
     const dir = join(root, 'messaging/db/migrations');
     const versions = readdirSync(dir).filter((f) => f.endsWith('.sql')).flatMap((f) =>
-        [...readFileSync(join(dir, f), 'utf8').matchAll(/insert into messaging\.privacy_notices \(version\) values \('(\d{4}-\d{2}-\d{2})'\)/g)].map((m) => m[1]!));
+        [...readFileSync(join(dir, f), 'utf8').matchAll(/insert into messaging\.privacy_notices \(version[^)]*\) values \('(\d{4}-\d{2}-\d{2})'/g)].map((m) => m[1]!));
     assert.ok(versions.length > 0, 'no notice in the migrations');
     assert.equal(NOTICE.version, versions.sort().at(-1), 'the site and the database name different notices');
 });
@@ -75,11 +75,16 @@ check('the agreement names what is agreed to: keeping health information and sha
     assert.match(String(es.dialog.agree), /médicos/i);
 });
 
+check('the notice and the agreement cover appointments as well as messages', () => {
+    for (const words of [en.dialog.agree, (en.notice as Words).title]) assert.match(String(words), /messages and appointments/i);
+    for (const words of [es.dialog.agree, (es.notice as Words).title]) assert.match(String(words), /mensajes y citas/i);
+});
+
 check('the notice says who is responsible, the rights a person has and how to take the agreement back', () => {
     const all = (w: Words) => flat(w).map(([, text]) => text).join(' ');
     assert.match(all(en.notice), /responsible/i);
     assert.match(all(en.notice), /corrected or removed/i);
-    assert.match(all(en.notice), /take your agreement back/i);
+    assert.match(all(en.notice), /taking back your agreement/i);
     assert.match(all(es.notice), /responsable/i);
     assert.match(all(es.notice), /ARCO/);
     assert.match(all(es.notice), /retirar tu consentimiento/i);

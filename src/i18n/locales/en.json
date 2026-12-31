@@ -2799,45 +2799,62 @@
     "consent": {
       "dialog": {
         "title": "Before you send: your privacy",
-        "intro": "What you write to a clinic can include information about your health. The law asks for your clear agreement before we keep it.",
-        "p1": "MedSociety keeps your messages and passes them to the clinic you write to. Its front desk and its doctors read them.",
+        "intro": "What you write to a clinic, and what you book there, can include information about your health. The law asks for your clear agreement before we keep it.",
+        "p1": "MedSociety keeps your messages and appointments and passes them to the clinic they are for. Its front desk and its doctors see them.",
         "p2": "They are used to answer you and arrange your care. They are not used for advertising and are never sold.",
-        "p3": "We email you when a reply is waiting. That email never includes the reply.",
+        "p3": "We email you when a reply is waiting or there is news about an appointment. That email never includes the details.",
         "p4": "You can take your agreement back at any time from your Messages page.",
-        "agree": "I have read the privacy notice for messages and I agree that MedSociety keeps what I write, health information included, and shares it with the clinics I write to and their doctors."
+        "agree": "I have read the privacy notice for messages and appointments and I agree that MedSociety keeps what I write and the appointments I ask for, health information included, and shares them with the clinics I write to or book with and their doctors."
       },
       "notice": {
-        "title": "Privacy notice for messages",
+        "title": "Privacy notice for messages and appointments",
         "s1": {
           "title": "Who is responsible",
-          "body": "DROPDEV LLC, doing business as MedSociety, 619 E Nevada Ave, El Paso, TX 79902, United States, is responsible for the information described here. This notice covers the messages between you and the clinics and doctors on MedSociety. Our general Privacy Policy covers the rest of the site."
+          "body": "DROPDEV LLC, doing business as MedSociety, 619 E Nevada Ave, El Paso, TX 79902, United States, is responsible for the information described here. This notice covers the messages between you and the clinics and doctors on MedSociety, and the appointments you ask them for here. Our general Privacy Policy covers the rest of the site."
         },
         "s2": {
           "title": "What we keep",
-          "body": "The name you give, the email address of your account, the messages you send and receive, the summary a clinic keeps of your case (why you wrote, symptoms, history, medication, allergies, a doctor's assessment, and travel or booking details), and a record of who opened or changed any of it. Some of this is information about your health, which the law treats as sensitive."
+          "body": "The name you give, the email address of your account, and the messages you send and receive. The appointments you ask for: what each one is for, who it is with, the times you asked for, the time confirmed, and whether it was confirmed, declined, changed or cancelled. The summary a clinic keeps of your case: why you wrote, symptoms, history, medication, allergies, a doctor's assessment, and travel or booking details. And a record of who opened or changed any of it. Some of this is information about your health, which the law treats as sensitive."
         },
         "s3": {
           "title": "What it is used for",
-          "body": "To carry your messages to the clinic and its answers back to you, so the clinic and its doctors can answer you and arrange your care; to tell you by email that a reply is waiting; and to keep the service secure. It is not used for advertising, and it is never sold."
+          "body": "To carry your messages and appointment requests to the clinic and its answers back to you, so the clinic and its doctors can answer you, arrange your appointments and care for you; to tell you by email that a reply is waiting or that there is news about an appointment; and to keep the service secure. It is not used for advertising, and it is never sold."
         },
         "s4": {
           "title": "Who receives it",
-          "body": "The team of the clinic you write to, and that clinic's doctors. They all read the same conversation with you and the summary of your case; only the doctors see a doctor's assessment. The clinic's team can also write notes to each other about your care, which you don't see. The companies that host the service and send our emails, working on our instructions: the email company receives your address, never your messages. MedSociety is in the United States and the clinics are in Mexico, so your information is kept and passed between the two countries."
+          "body": "The team of the clinic you write to or book with, and that clinic's doctors. They all read the same conversation with you and the summary of your case, and they all see your appointments there, not only the doctor you book with. Only the doctors see a doctor's assessment. The clinic's team can also write notes to each other about your care, which you don't see. Other patients can see which times are free, never who has booked the others.",
+          "companies": "The companies that host the service and send our emails also receive it, working on our instructions. The email company receives your address, never your messages or the details of your appointments. MedSociety is in the United States and the clinics are in Mexico, so your information is kept and passed between the two countries."
         },
         "s5": {
           "title": "Your rights",
-          "body": "You can ask to see the information we hold about you, to have it corrected or removed, and to object to how it is used (in Mexico, your ARCO rights). From your Messages page you can download a copy of your messages and summaries, and have them deleted: they are deleted 7 days after you ask, and you can cancel until then. We keep only the record of what you agreed to, a log of who opened or changed your information, and, if we e-mailed you that a clinic answered, your e-mail address in the service that sends those e-mails. Backups hold deleted information for up to 7 more days. If you take a message back, the clinic no longer sees it, but its words are kept for the clinic's record; they are in your copy, and deleting your messages removes them. You can take your agreement back at any time from your Messages page: you then cannot send new messages until you agree again, and what you already sent stays with the clinics you wrote to unless you have it deleted. For any other request, write to the contact in our Privacy Policy."
+          "body": "You can ask to see the information we hold about you, to have it corrected or removed, and to object to how it is used (in Mexico, your ARCO rights). For any request you can't make from your Messages page, write to the contact in our Privacy Policy.",
+          "copy": {
+            "title": "A copy.",
+            "body": "From your Messages page you can download a copy of your messages, summaries and appointments."
+          },
+          "erase": {
+            "title": "Deleting it.",
+            "body": "From the same page you can have them deleted. They are deleted 7 days after you ask, and you can cancel until then. Your upcoming appointments and requests are cancelled as soon as you ask, and we tell the clinics where one was confirmed. Cancelling the deletion doesn't bring them back, and you can't ask for new ones while it is scheduled. We keep only the record of what you agreed to and of your request, a log of who opened or changed your information, and, if we emailed you about a reply or an appointment, your email address in the service that sends those emails. Backups hold deleted information for up to 7 more days."
+          },
+          "message": {
+            "title": "Taking back a message.",
+            "body": "The clinic no longer sees it, but its words are kept for the clinic's record. They are in your copy, and deleting your messages removes them."
+          },
+          "withdraw": {
+            "title": "Taking back your agreement.",
+            "body": "You can do this at any time from your Messages page. You then cannot send messages or ask for appointments until you agree again. What you already sent stays with the clinics you wrote to unless you have it deleted. Appointments you already asked for still stand, and you can cancel them."
+          }
         },
         "s6": {
           "title": "Changes",
-          "body": "If this notice changes, we show you the new one and ask you to agree again before your next message."
+          "body": "If this notice changes, we show you the new one and ask you to agree again before your next message or appointment request."
         }
       },
       "ui": {
         "version": "Version of {{date}}",
         "policy": "MedSociety's general Privacy Policy",
         "backToMessages": "Back to Messages",
-        "read": "Read the privacy notice for messages",
+        "read": "Read the privacy notice for messages and appointments",
         "readShort": "Read it",
         "agreeSend": "Agree and send",
         "agreeOnly": "Agree",
@@ -2846,12 +2863,12 @@
         "failed": "Your agreement couldn't be recorded. Try again.",
         "changed": "The privacy notice has changed since this page was opened. Reload the page to read the current one.",
         "reload": "Reload",
-        "lineAgreed": "You agreed to the privacy notice for messages on {{date}}.",
-        "lineWithdrawn": "You took back your agreement on {{date}}. You can read your conversations, but not send messages.",
-        "lineOutdated": "The privacy notice for messages has changed. You'll be asked to agree again before your next message.",
+        "lineAgreed": "You agreed to the privacy notice for messages and appointments on {{date}}.",
+        "lineWithdrawn": "You took back your agreement on {{date}}. You can read your conversations and see or cancel your appointments, but not send messages or ask for new appointments.",
+        "lineOutdated": "The privacy notice for messages and appointments has changed. You'll be asked to agree again before your next message or appointment request.",
         "withdraw": "Take back my agreement",
         "agreeAgain": "Agree again",
-        "confirmWithdraw": "Take back your agreement? You won't be able to send messages until you agree again. What you already sent stays with the clinics you wrote to.",
+        "confirmWithdraw": "Take back your agreement? You won't be able to send messages or ask for appointments until you agree again. What you already sent stays with the clinics you wrote to. Appointments you already asked for still stand.",
         "withdrawFailed": "That couldn't be recorded. Try again."
       }
     },

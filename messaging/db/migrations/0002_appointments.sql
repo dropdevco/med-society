@@ -20,6 +20,61 @@
 --
 -- Safe to run twice. Needs 0001_messaging.sql.
 
+-- ---------------------------------------------------------------- the privacy notice
+
+-- The notice of 30 Dec covers appointments as well as messages. Messaging is on for the public
+-- while this is released, and the site that shows the new words comes a little after this
+-- database. So an earlier wording still counts for messages until the newer one's `only_from`:
+-- a week after this file is first applied, so a release that is put off or undone stops nobody
+-- from writing. Appointments need the new one from the start.
+alter table messaging.privacy_notices add column if not exists only_from timestamptz not null default '-infinity';
+insert into messaging.privacy_notices (version, only_from) values ('2026-12-30', now() + interval '7 days') on conflict do nothing;
+
+-- The notice in force: the oldest wording that still counts.
+create or replace function messaging.current_notice()
+returns text language sql stable security definer set search_path = messaging, pg_temp
+as $$
+    select version from messaging.privacy_notices where only_from <= now() order by version desc limit 1;
+$$;
+
+-- This person agreed to that wording or a newer one, which still counts, and has not withdrawn since.
+create or replace function messaging.agreed_to(p_version text)
+returns boolean language sql stable security definer set search_path = messaging, pg_temp
+as $$
+    select coalesce((select c.kind = 'given' and c.notice_version >= greatest(p_version, messaging.current_notice())
+                       from messaging.consents c
+                      where c.user_id = messaging.app_user()
+                      order by c.id desc limit 1), false);
+$$;
+create or replace function messaging.has_consent()
+returns boolean language sql stable security definer set search_path = messaging, pg_temp
+as $$ select messaging.agreed_to(messaging.current_notice()) $$;
+-- The first notice that speaks of appointments, or a newer one.
+create or replace function messaging.has_booking_consent()
+returns boolean language sql stable security definer set search_path = messaging, pg_temp
+as $$ select messaging.agreed_to('2026-12-30') $$;
+
+-- As in 0001, for any wording that counts now. Someone who agreed to an earlier one agrees to the
+-- newer one on top; agreeing to one they are already past keeps what is there.
+create or replace function messaging.give_consent(p_version text, p_language text)
+returns void language plpgsql security definer set search_path = messaging, pg_temp
+as $$
+declare
+    me uuid := messaging.app_user();
+begin
+    if me is null then
+        raise exception 'not allowed' using errcode = '42501';
+    end if;
+    if p_language is null or p_language not in ('en', 'es')
+       or not exists (select 1 from messaging.privacy_notices where version = p_version and version >= messaging.current_notice()) then
+        raise exception 'not the notice in force' using errcode = '22023';
+    end if;
+    if messaging.agreed_to(p_version) then
+        return;
+    end if;
+    insert into messaging.consents (user_id, kind, notice_version, language) values (me, 'given', p_version, p_language);
+end $$;
+
 -- ---------------------------------------------------------------- who may do what
 
 -- Sees and answers a clinic's appointments: its team and every doctor there (as ADR 0022).
@@ -421,7 +476,7 @@ declare
     prior uuid;
     vid   uuid;
 begin
-    if me is null or not messaging.has_consent() or messaging.runs_appointments(p_provider) then
+    if me is null or not messaging.has_booking_consent() or messaging.runs_appointments(p_provider) then
         raise exception 'not allowed' using errcode = '42501';
     end if;
     -- A person's requests one after the other: a double tap, or two tabs, can't both count.
@@ -807,6 +862,7 @@ grant select on messaging.booking_settings, messaging.booking_calendars, messagi
 grant insert (appointment_id) on messaging.audit_log to messaging_app;
 
 revoke all on function
+    messaging.agreed_to(text), messaging.has_booking_consent(),
     messaging.runs_appointments(uuid), messaging.sets_booking(uuid), messaging.erase_appointments(), messaging.cancel_for_erasure(), messaging.audit_appointments(uuid[], text),
     messaging.booking_ready(uuid, text, uuid[]), messaging.save_booking(uuid, integer, jsonb), messaging.booking_open(),
     messaging.booking_taken(uuid, timestamptz, timestamptz, uuid), messaging.booked_at_once(uuid, uuid, timestamptz, timestamptz, uuid),
@@ -817,6 +873,7 @@ revoke all on function
     from public;
 -- booked_at_once(), clinic_appointment(), appointment_step(), tell_appointment(), erase_appointments() and cancel_for_erasure() are for the functions above only.
 grant execute on function
+    messaging.agreed_to(text), messaging.has_booking_consent(),
     messaging.runs_appointments(uuid), messaging.sets_booking(uuid), messaging.audit_appointments(uuid[], text),
     messaging.booking_ready(uuid, text, uuid[]), messaging.save_booking(uuid, integer, jsonb), messaging.booking_open(),
     messaging.booking_taken(uuid, timestamptz, timestamptz, uuid),

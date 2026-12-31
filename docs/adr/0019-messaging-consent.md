@@ -16,11 +16,12 @@ The site's general privacy policy cannot serve as that notice: it is in English 
 - **The database enforces it,** not only the screen: a patient cannot open a conversation or write without an agreement to the notice in force. The clinic side needs none to answer.
 - **A patient can take their agreement back** from their Messages page. They keep reading their conversations and can no longer write until they agree again. What they already sent is not touched (removal is a separate request: M13).
 - **One agreement per account,** not per clinic: it covers the clinics the patient chooses to write to.
+- **The earlier wording counts for a week more, for messages only** (added 30 Dec 2026, proposed). Messaging is on for the public, and the database gets a new notice before the site that shows it is out. Without this, no patient could write in between. The new site asks for the new wording at once, whatever they agreed to before. An appointment always needs a notice that speaks of appointments.
 - **New wording is a new notice.** A notice is named by its date, and a self-test fails if the words change under the same date. When a new notice is in force, everyone is asked again before their next message.
 
 ## Consequences
 
-- A stale page cannot record agreement to words that have since changed: the API refuses a notice that is not in force.
+- A stale page cannot record agreement to words that have since changed: the API refuses a notice that no longer counts.
 - Giving and withdrawing are in the audit log under the person they concern.
 - The wording is a draft. Before release counsel must approve it, and the points in [M13](../open-questions.md) that the notice touches (who answers privacy requests, removal on request, what else a withdrawal should do) need answers.
-- Not covered here: an age check, and consent for anything other than messages.
+- Not covered here: an age check, and consent for anything other than messages and appointments.

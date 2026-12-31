@@ -9,7 +9,7 @@
 // Which times are open is worked out here (slots.ts); who may do what, and that no time is
 // given twice, are the database's rules (0002_appointments.sql).
 import { audit } from './audit.js';
-import { requireConsent } from './consent.js';
+import { requireBookingConsent } from './consent.js';
 import { isUuid, type RequestContext } from './context.js';
 import { doctorClinics, isRefusal, type Db, type Tx } from './db.js';
 import type { ClinicDoctor } from './doctors.js';
@@ -466,7 +466,7 @@ export function timesField(body: Record<string, unknown>): string[] {
 export async function askAppointment(
     tx: Tx, ctx: RequestContext, requestId: string, listingId: string, place: ListingPlace, doctors: readonly ClinicDoctor[], input: Ask, google: readonly Taken[] = [],
 ) {
-    await requireConsent(tx);
+    await requireBookingConsent(tx);
     const repeat = (await tx.query<{ id: string }>(
         'select id from messaging.appointments where patient_user_id = messaging.app_user() and client_id = $1', [input.clientId])).rows[0];
     if (repeat) return { created: false, appointment: await one(tx, repeat.id) };

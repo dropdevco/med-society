@@ -569,18 +569,18 @@ curl -s -H 'authorization: Bearer demo:b1000000-0000-4000-8000-000000000001' 'ht
 
 ## Consent
 
-A patient agrees to the privacy notice for messages before their first message ([ADR 0019](../../docs/adr/0019-messaging-consent.md)). Without an agreement to the notice in force, `POST /v1/threads` and a patient's `POST /v1/threads/:id/messages` answer 403 `consent_needed`, and the database refuses the message too. The clinic side needs none to answer. A notice is named by its date.
+A patient agrees to the privacy notice for messages before their first message ([ADR 0019](../../docs/adr/0019-messaging-consent.md)). Asking for an appointment needs an agreement to the notice of 30 December 2026, which covers them, or a newer one. Without an agreement to the notice in force, `POST /v1/threads` and a patient's `POST /v1/threads/:id/messages` answer 403 `consent_needed`, and the database refuses the message too. The clinic side needs none to answer. A notice is named by its date.
 
 ### GET /v1/consent
 
-**What it does.** Says where the signed-in person stands and which notice is in force.
+**What it does.** Says where the signed-in person stands and which notice is in force. `?notice=` names the notice your page carries: while the wording changes, the earlier one still counts for messages for a week, and the answer is about yours. An unknown one, or none, is answered with the notice in force.
 
 ```bash
 curl -s -H 'authorization: Bearer demo:b1000000-0000-4000-8000-000000000003' http://127.0.0.1:5190/v1/consent
 ```
 
 ```json
-{ "noticeVersion": "2026-12-08", "state": "none", "since": null }
+{ "noticeVersion": "2026-12-30", "state": "none", "since": null }
 ```
 
 | `state` | Meaning |

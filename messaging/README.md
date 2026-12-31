@@ -244,12 +244,12 @@ On AWS, `bash messaging/infra/google-calendar.sh on` saves all four ([how](infra
 
 ## Consent
 
-A patient agrees to the privacy notice for messages before their first message, and the agreement is on record ([ADR 0019](../docs/adr/0019-messaging-consent.md)). What they write can be about their health, which Mexican law treats as sensitive.
+A patient agrees to the privacy notice for messages and appointments before their first message or request, and the agreement is on record ([ADR 0019](../docs/adr/0019-messaging-consent.md)). What they write can be about their health, which Mexican law treats as sensitive.
 
 - **The record.** `messaging.consents`, append-only: who, when, which notice and the language it was read in; taking it back adds a row. `give_consent()` and `withdraw_consent()` are the only way in. A person reads their own rows; the clinic reads nobody's.
 - **Enforced in the database.** `has_consent()` is part of the rules for opening a conversation and for a patient's message, so neither happens without an agreement to the notice in force. The clinic side needs none to answer.
 - **On screen.** Pressing Send as a patient opens the agreement (`src/components/messages/consent.ts`) when there is none; the notice is at `/messages/privacy`; a patient's Messages page shows when they agreed and lets them take it back.
-- **Changing the words.** A notice is named by its date (`messaging.privacy_notices`; the site's copy is `src/lib/messagingNotice.ts`). New wording is a new date in both places, and everyone is asked again before their next message. `npx tsx scripts/messaging-consent-selftest.ts` fails if the words change under the same date.
+- **Changing the words.** A notice is named by its date (`messaging.privacy_notices`; the site's copy is `src/lib/messagingNotice.ts`). New wording is a new date in both places, and everyone is asked again before their next message. While it goes out, the earlier one still counts for messages until the new one's `only_from` (a week), so nobody is stopped from writing; the site names the notice it carries (`GET /v1/consent?notice=`) and asks for that one. Appointments need the notice of 30 December or newer (`has_booking_consent()`). `npx tsx scripts/messaging-consent-selftest.ts` fails if the words change under the same date.
 - **The wording is a draft** until counsel approves it ([open question M13](../docs/open-questions.md)).
 
 In the demo, Marta Nueva has an account and has never written: her first message shows the step.

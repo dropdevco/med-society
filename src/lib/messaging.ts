@@ -21,7 +21,7 @@
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import { supabase } from './supabase';
 import { messagingApiBase } from './messagingApiBase';
-import type { Consent } from './messagingNotice';
+import { NOTICE, type Consent } from './messagingNotice';
 
 export const MESSAGING_ON = import.meta.env.VITE_MESSAGING === 'on';
 export const MESSAGING_DEMO = MESSAGING_ON && import.meta.env.VITE_MESSAGING_DEMO === 'on';
@@ -677,6 +677,9 @@ export function useMenuCounts(enabled: boolean): MenuCounts {
     return enabled && state?.who === who ? state.counts : NO_COUNTS;
 }
 
+/** Where the person stands with the notice this page carries: while the wording changes, two count for a week. */
+export const CONSENT_PATH = `/consent?notice=${NOTICE.version}`;
+
 const CONSENT_EVENT = 'ms-messaging-consent';
 
 /** Agreement to the privacy notice was given or taken back: everything showing it asks again. */
@@ -707,7 +710,7 @@ export function useConsent(enabled: boolean): Consent | null {
     useEffect(() => {
         if (!enabled) return;
         let live = true;
-        messagingApi<Consent>('GET', '/consent')
+        messagingApi<Consent>('GET', CONSENT_PATH)
             .then((consent) => { if (live) setState({ who, consent }); })
             .catch(() => { if (live) setState({ who, consent: null }); });
         return () => { live = false; };

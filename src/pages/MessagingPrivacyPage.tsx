@@ -5,10 +5,12 @@ import { NOTICE, PRIVACY_POLICY_URL } from '../lib/messagingNotice';
 import '../components/messages/messages.css';
 
 const SECTIONS = ['s1', 's2', 's3', 's4', 's5', 's6'] as const;
+/** The parts of "Your rights", each with its name in bold. */
+const RIGHTS = ['copy', 'erase', 'message', 'withdraw'] as const;
 
 /**
- * /messages/privacy: the privacy notice for messages, in the reader's language. It is
- * what a patient agrees to before their first message (the dialog links here), and it
+ * /messages/privacy: the privacy notice for messages and appointments, in the reader's language. It is
+ * what a patient agrees to before their first message or request (the dialog links here), and it
  * stays readable afterwards from the Messages page. Open to anyone, signed in or not.
  */
 export function MessagingPrivacyPage() {
@@ -31,6 +33,10 @@ export function MessagingPrivacyPage() {
                 <section key={s}>
                     <h2>{t(`messaging.consent.notice.${s}.title`)}</h2>
                     <p>{t(`messaging.consent.notice.${s}.body`)}</p>
+                    {s === 's4' && <p>{t('messaging.consent.notice.s4.companies')}</p>}
+                    {s === 's5' && RIGHTS.map((r) => (
+                        <p key={r}><strong>{t(`messaging.consent.notice.s5.${r}.title`)}</strong> {t(`messaging.consent.notice.s5.${r}.body`)}</p>
+                    ))}
                 </section>
             ))}
             <p className="msg-notice-links">
