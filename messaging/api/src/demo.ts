@@ -55,6 +55,12 @@ export const DEMO_LISTING_PLACES: Readonly<Record<string, { timeZone: 'America/D
     [SOTO]: { timeZone: 'America/Tijuana' },
 };
 
+/** Where each invented listing says it is; the rest say only the city. */
+export const DEMO_ADDRESSES: Readonly<Record<string, { address: string; city: string }>> = {
+    [JUAREZ]: { address: 'Av. Ejemplo 100', city: 'Ciudad Juárez' },
+    [TIJUANA]: { address: 'Blvd. Ejemplo 200', city: 'Tijuana' },
+};
+
 export const DEMO_PEOPLE: readonly DemoPerson[] = [
     { userId: 'b1000000-0000-4000-8000-000000000001', name: 'Ana Prueba', role: 'Patient', providerIds: [], doctorLinks: [], email: 'ana.prueba@pacientes-demo.example' },
     { userId: 'b1000000-0000-4000-8000-000000000002', name: 'Luis Ejemplo', role: 'Patient', providerIds: [], doctorLinks: [], email: 'luis.ejemplo@pacientes-demo.example' },

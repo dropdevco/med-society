@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { TYPE_KINDS, isTypeKind, type SettingsType, type TypeKind } from '../../../lib/appointments';
-import { lengthChoices, type CalendarDraft } from '../../../lib/bookingDraft';
+import { lengthChoices, onlyExtra, weekFor, type BookingDraft, type CalendarDraft } from '../../../lib/bookingDraft';
+import { hoursText, type OpeningHours } from '../../../utils/openingHours';
 import { LONG_LIST, nameMatches } from '../../../utils/nameSearch';
 import { Select } from '../../form/Select';
 import { FindBox } from '../FindBox';
@@ -11,7 +12,9 @@ import { plus, type PartProps } from './parts';
 const GAPS = [0, 5, 10, 15, 20, 30, 45, 60, 90, 120];
 
 /** What patients can come for: each one a line, opened to change it. */
-export function TypesSection({ d, words, problems, change }: PartProps) {
+export function TypesSection({ d, listingHours, seeHours, words, problems, change }: PartProps & {
+    listingHours: OpeningHours | null; /** Goes to where somebody's hours for one of these are set. */ seeHours: (ref: string, type: string) => void;
+}) {
     const { t } = useTranslation();
     const [open, setOpen] = useState<string | null>(null);
     const set = (id: string, next: Partial<SettingsType>) => change({ types: d.types.map((x) => (x.id === id ? { ...x, ...next } : x)) });
@@ -81,7 +84,7 @@ export function TypesSection({ d, words, problems, change }: PartProps) {
                                             </label>
                                         </div>
                                     )}
-                                    <Whom all={d.calendars} chosen={x.calendars} words={words} onChange={(calendars) => set(x.id, { calendars })} />
+                                    <Whom d={d} type={x} listingHours={listingHours} seeHours={(ref) => seeHours(ref, x.id)} words={words} onChange={(calendars) => set(x.id, { calendars })} />
                                     {bad.some((p) => p.key === 'who') && <p className="acct-msg acct-msg--error">{t('appointments.settings.err.who')}</p>}
                                     <label className="ap-field">
                                         <span>{t('appointments.settings.note')}</span>
@@ -100,9 +103,16 @@ export function TypesSection({ d, words, problems, change }: PartProps) {
     );
 }
 
-/** Who does it, among all the clinic has: searchable once there are many, with those chosen counted. */
-function Whom({ all, chosen, words, onChange }: { all: CalendarDraft[]; chosen: string[]; words: AppointmentWords; onChange: (refs: string[]) => void }) {
-    const { t } = useTranslation();
+/** Who does it, among all the clinic has, and when each of them does: searchable once there are many, with those chosen counted. */
+function Whom({ d, type, listingHours, seeHours, words, onChange }: {
+    d: BookingDraft; type: SettingsType; listingHours: OpeningHours | null; seeHours: (ref: string) => void; words: AppointmentWords; onChange: (refs: string[]) => void;
+}) {
+    const { t, i18n } = useTranslation();
+    const [all, chosen] = [d.calendars, type.calendars];
+    function when(c: CalendarDraft): string {
+        if (onlyExtra(d, c)) return t('appointments.settings.onlyExtra');
+        return hoursText(weekFor(d, c, type.id, listingHours), i18n.language) || t(c.byType[type.id]?.on ? 'appointments.hours.kinds.never' : 'appointments.settings.noHoursYet');
+    }
     const [find, setFind] = useState('');
     const nameOf = (c: CalendarDraft) => words.withName(c) || t('appointments.settings.newDepartment');
     const shown = words.inOrder(all).filter((c) => nameMatches(nameOf(c), find.trim()));
@@ -121,10 +131,18 @@ function Whom({ all, chosen, words, onChange }: { all: CalendarDraft[]; chosen: 
             )}
             <div className="ap-who-list">
                 {shown.map((c) => (
-                    <label key={c.ref} className="ap-check">
-                        <input type="checkbox" checked={chosen.includes(c.ref)} onChange={() => onChange(chosen.includes(c.ref) ? chosen.filter((r) => r !== c.ref) : [...chosen, c.ref])} />
-                        {nameOf(c)}
-                    </label>
+                    <div key={c.ref}>
+                        <label className="ap-check">
+                            <input type="checkbox" checked={chosen.includes(c.ref)} onChange={() => onChange(chosen.includes(c.ref) ? chosen.filter((r) => r !== c.ref) : [...chosen, c.ref])} />
+                            {nameOf(c)}
+                        </label>
+                        {chosen.includes(c.ref) && (
+                            <p className="ap-who-when">
+                                {when(c)}{' '}
+                                <button type="button" className="inq-link inq-link-inline" aria-label={`${t('appointments.settings.changeHours')}: ${nameOf(c)}`} onClick={() => seeHours(c.ref)}>{t('appointments.settings.changeHours')}</button>
+                            </p>
+                        )}
+                    </div>
                 ))}
                 {shown.length === 0 && <p className="ap-sub">{words.search.none(find.trim())}</p>}
             </div>

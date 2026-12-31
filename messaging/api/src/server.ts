@@ -35,6 +35,8 @@
 //   GET  /v1/listings/:id/booking/times     one month's open times (?type, ?calendar, ?month=YYYY-MM, ?moves)
 //   GET  /v1/listings/:id/booking/settings  the same as the clinic set it up, to change it
 //   POST /v1/listings/:id/booking/settings  save it all (refused if someone saved since)
+//   GET  /v1/doctors/:id/hours              a doctor's own hours, days off and extra days at one clinic (?clinic); only that doctor
+//   POST /v1/doctors/:id/hours              save them (refused if theirs changed since)
 //   GET  /v1/listings/:id/google-calendar             whether the clinic's Google Calendar is connected, its calendars, and whose each is
 //   POST /v1/listings/:id/google-calendar/connect     where to go to agree at Google
 //   POST /v1/google-calendar/finish                   back from Google with its one-time code

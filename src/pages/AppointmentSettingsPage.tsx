@@ -1,8 +1,9 @@
 import { useMemo, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import { MessagingError, clinicsOf, messagingApi, useMessagingGet, type Me } from '../lib/messaging';
-import { errorKey, type BookingSettings } from '../lib/appointments';
+import { MessagingError, clinicsOf, doctorPlaces, messagingApi, useMessagingGet, type Me } from '../lib/messaging';
+import { errorKey, type BookingSettings, type HoursChange } from '../lib/appointments';
 import { bodyOf, draftOf, problemsOf, type BookingDraft } from '../lib/bookingDraft';
 import { Select } from '../components/form/Select';
 import { confirmDialog } from '../components/form/confirm';
@@ -12,7 +13,7 @@ import { GoogleCalendarBox } from '../components/appointments/GoogleCalendarBox'
 import { CalendarsSection } from '../components/appointments/settings/CalendarsSection';
 import { DaysOffSection, ExtraDaysSection } from '../components/appointments/settings/DaysSections';
 import { TypesSection } from '../components/appointments/settings/TypesSection';
-import { plus } from '../components/appointments/settings/parts';
+import { hoursId, plus, type HoursAt } from '../components/appointments/settings/parts';
 import { useAppointmentWords } from '../components/appointments/words';
 import { useLeaveGuard } from '../hooks/useLeaveGuard';
 
@@ -40,22 +41,22 @@ function Settings({ me }: { me: Me }) {
     const listings = clinicsOf(me);
     const listingId = listings.find((id) => id === params.get('at')) ?? listings[0] ?? null;
     const saved = useMessagingGet<BookingSettings>(listingId ? `/listings/${listingId}/booking/settings?u=${me.userId}` : null);
-    const [draft, setDraft] = useState<{ of: string; d: BookingDraft; from: BookingDraft } | null>(null);
+    const [draft, setDraft] = useState<{ of: string; d: BookingDraft; from: BookingDraft; changes: HoursChange[] } | null>(null);
+    /** The form as these settings are. */
+    const start = (s: BookingSettings) => { const d = draftOf(s); setDraft({ of: s.listingId, d, from: d, changes: s.changes ?? [] }); };
     const [checked, setChecked] = useState(false);
     const [busy, setBusy] = useState(false);
+    const [at, setAt] = useState<HoursAt | null>(null);
     const [note, setNote] = useState<{ good: boolean; text: string; stale?: boolean } | null>(null);
     const words = useAppointmentWords([...new Set([...listings, ...(saved.data?.doctors ?? []).map((d) => d.ref)])]);
 
     // The form starts from the first answer, and from a new one only when asked: a refresh never takes what someone typed.
-    if (saved.data && draft?.of !== saved.data.listingId) {
-        const d = draftOf(saved.data);
-        setDraft({ of: saved.data.listingId, d, from: d });
-    }
+    if (saved.data && draft?.of !== saved.data.listingId) start(saved.data);
     const dirty = useMemo(() => Boolean(draft) && JSON.stringify(bodyOf(draft!.d)) !== JSON.stringify(bodyOf(draft!.from)), [draft]);
     useLeaveGuard(dirty, t('appointments.settings.leave'), t('appointments.settings.discard'));
 
     const tabs = listingId && (
-        <ClinicAppointmentTabs me={me} listingId={listingId} listings={listings} canSet nameOf={words.clinicName}
+        <ClinicAppointmentTabs me={me} listingId={listingId} listings={listings} nameOf={words.clinicName}
             onListing={(id) => { void (async () => {
                 if (dirty && !(await confirmDialog(t('appointments.settings.leave'), { confirm: t('appointments.settings.discard'), danger: true }))) return;
                 setNote(null);
@@ -64,7 +65,8 @@ function Settings({ me }: { me: Me }) {
             })(); }} />
     );
     if (!listingId || saved.error?.code === 'not_yours') {
-        return <>{tabs}<h1>{t('appointments.settings.title')}</h1><p className="ap-sub">{t('appointments.settings.teamOnly')}</p><Link className="ms-mytrips-primary msg-signin" to="/appointments/clinic">{t('appointments.clinic.title')}</Link></>;
+        const doctor = doctorPlaces(me).length > 0;
+        return <>{tabs}<h1>{t('appointments.settings.title')}</h1><p className="ap-sub">{t(doctor ? 'appointments.settings.doctorOnly' : 'appointments.settings.teamOnly')}</p><Link className="ms-mytrips-primary msg-signin" to={doctor ? '/appointments/hours' : '/appointments/clinic'}>{t(doctor ? 'appointments.hours.title' : 'appointments.clinic.title')}</Link></>;
     }
     if (!draft || draft.of !== listingId || !saved.data) {
         return <>{tabs}<h1>{t('appointments.settings.title')}</h1><p className="msg-empty">{saved.error ? t(errorKey(saved.error.code)) : t('messaging.loading')}</p></>;
@@ -76,6 +78,14 @@ function Settings({ me }: { me: Me }) {
     const problems = checked ? problemsOf(d) : [];
     const change = (next: Partial<BookingDraft>) => { setDraft({ ...draft, d: { ...d, ...next } }); setNote(null); };
 
+    /** From one thing patients can come for, to somebody's hours for it. Whoever does only that one has their usual week there. */
+    function seeHours(ref: string, type: string) {
+        flushSync(() => setAt({ ref, type }));
+        const there = document.getElementById(hoursId(ref, type)) ?? document.getElementById(hoursId(ref));
+        there?.scrollIntoView();
+        there?.querySelector('button')?.focus({ preventScroll: true });
+    }
+
     /** `later`: a clinic still setting up keeps what it has so far, and stays closed. */
     async function save(later = false) {
         setChecked(true);
@@ -83,8 +93,8 @@ function Settings({ me }: { me: Me }) {
         setBusy(true);
         setNote(null);
         try {
-            const next = draftOf(await messagingApi<BookingSettings>('POST', `/listings/${listingId}/booking/settings`, { ...bodyOf(d), accepting: d.accepting && !later }));
-            setDraft({ of: listingId!, d: next, from: next });
+            const next = await messagingApi<BookingSettings>('POST', `/listings/${listingId}/booking/settings`, { ...bodyOf(d), accepting: d.accepting && !later });
+            start(next);
             setChecked(false);
             setNote({ good: true, text: t(starting && next.accepting ? 'appointments.settings.started' : next.accepting ? 'appointments.settings.saved' : 'appointments.settings.savedClosed') });
         } catch (err) {
@@ -94,8 +104,7 @@ function Settings({ me }: { me: Me }) {
     }
     async function loadLatest() {
         try {
-            const next = draftOf(await messagingApi<BookingSettings>('GET', `/listings/${listingId}/booking/settings`));
-            setDraft({ of: listingId!, d: next, from: next });
+            start(await messagingApi<BookingSettings>('GET', `/listings/${listingId}/booking/settings`));
             setNote(null);
         } catch (err) { setNote({ good: false, text: t(errorKey(err instanceof MessagingError ? err.code : undefined)), stale: true }); }
     }
@@ -134,8 +143,8 @@ function Settings({ me }: { me: Me }) {
                 </div>
             </section>
 
-            <TypesSection d={d} words={words} problems={problems} change={change} />
-            <CalendarsSection d={d} settings={saved.data} words={words} problems={problems} change={change} />
+            <TypesSection d={d} listingHours={saved.data.listingHours} seeHours={seeHours} words={words} problems={problems} change={change} />
+            <CalendarsSection d={d} settings={saved.data} changes={draft.changes} at={at} setAt={setAt} words={words} problems={problems} change={change} />
             <GoogleCalendarBox key={listingId} listingId={listingId} userId={me.userId} dirty={dirty} words={words}
                 people={draft.from.calendars.filter((c) => draft.from.types.some((x) => x.needsAppointment && x.calendars.includes(c.ref)))} />
             <ExtraDaysSection d={d} zone={saved.data.timeZone} words={words} change={change} />

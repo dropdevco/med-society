@@ -1,7 +1,8 @@
 // Alerts: telling someone that something is waiting for them, and where to tell them.
 //
 // An alert never carries a message, a summary, a name or who wrote: only that something
-// is waiting, on a phone number or an e-mail address (ADR 0017). Who is told (ADR 0020):
+// is waiting, on a phone number or an e-mail address (ADR 0017). One has more to say: the patient's when
+// the clinic confirms their appointment, if they agreed to that (confirmation.ts). Who is told (ADR 0020):
 // the front desk when a patient writes without asking for anyone; whoever is mentioned; a
 // doctor when they are added to a patient; the patient when the clinic answers (not for a
 // team note); the clinic's urgent contacts, at once, when a patient message is flagged urgent
@@ -22,6 +23,7 @@ import { audit } from './audit.js';
 import { isRefusal, withContext, type Db, type Tx } from './db.js';
 import { HttpError, forbidden, invalid, notFound } from './errors.js';
 import type { AlertSender, AlertToSend } from './alert-sender.js';
+import type { Confirmation } from './confirmation.js';
 import type { ClinicDoctors } from './doctors.js';
 import type { ListingContact, ListingDirectory } from './listings.js';
 import type { Presence } from './presence.js';
@@ -213,7 +215,7 @@ interface Queued {
     limited?: boolean;
 }
 
-type AlertApp = { db: Db; listings: ListingDirectory; doctors?: ClinicDoctors; presence: Presence; sender?: AlertSender | null; sendInline?: boolean };
+export type AlertApp = { db: Db; listings: ListingDirectory; doctors?: ClinicDoctors; presence: Presence; sender?: AlertSender | null; sendInline?: boolean };
 
 /**
  * Record an alert for what just happened in a conversation, as the person who did it.
@@ -265,10 +267,13 @@ export async function queueAlert(
 /**
  * Tell the other side about the step this person just took with an appointment: the clinic's
  * front desk about the patient's, the patient about the clinic's. Best effort, as queueAlert().
+ * `details`: what a confirmation may say, asked for only if it is sent; without it, or if that fails, it says only that there is news.
  */
-export async function queueAppointmentAlert(app: AlertApp, ctx: RequestContext, requestId: string, appointmentId: string, byPatient: boolean): Promise<Queued['status'] | 'failed'> {
+export async function queueAppointmentAlert(
+    app: AlertApp, ctx: RequestContext, requestId: string, appointmentId: string, byPatient: boolean, details?: () => Promise<Confirmation | null>,
+): Promise<Queued['status'] | 'failed'> {
     try {
-        return await tellStep(app, ctx, requestId, 'queue_appointment_alert', appointmentId, byPatient ? app.sender?.team ?? null : null, !byPatient);
+        return await tellStep(app, ctx, requestId, 'queue_appointment_alert', appointmentId, byPatient ? app.sender?.team ?? null : null, !byPatient, details);
     } catch (err) {
         console.error(`[messaging] ${requestId} alert not recorded:`, err instanceof Error ? err.message : 'unknown error');
         return 'failed';
@@ -295,7 +300,7 @@ export async function queueDoctorAlert(app: AlertApp, ctx: RequestContext, reque
     }
 }
 
-async function tellStep(app: AlertApp, ctx: RequestContext, requestId: string, fn: 'queue_appointment_alert' | 'queue_doctor_alert', appointmentId: string, team: string | null, toPatient: boolean) {
+async function tellStep(app: AlertApp, ctx: RequestContext, requestId: string, fn: 'queue_appointment_alert' | 'queue_doctor_alert', appointmentId: string, team: string | null, toPatient: boolean, details?: () => Promise<Confirmation | null>) {
     const ask = (onListing: ListingContact[] | null) => withContext(app.db, ctx, async (tx) => (await tx.query<{ r: Queued }>(
         `select messaging.${fn}($1, $2::jsonb, $3) as r`, [appointmentId, onListing ? JSON.stringify(onListing) : null, team],
     )).rows[0]!.r);
@@ -308,12 +313,12 @@ async function tellStep(app: AlertApp, ctx: RequestContext, requestId: string, f
         }
         out = await ask(onListing);
     }
-    await deliver(app, ctx, requestId, out, team, toPatient);
+    await deliver(app, ctx, requestId, out, team, toPatient, details);
     return out.status;
 }
 
 /** Say in the log what was held back, and send what was recorded. `toPatient`: it is for the patient, not the clinic's side. */
-async function deliver(app: AlertApp, ctx: RequestContext, requestId: string, out: Queued, team: string | null, toPatient: boolean): Promise<void> {
+async function deliver(app: AlertApp, ctx: RequestContext, requestId: string, out: Queued, team: string | null, toPatient: boolean, details?: () => Promise<Confirmation | null>): Promise<void> {
     // Held back by the hourly ceiling: said in the log (by request id only), so it is never silent.
     if (out.status === 'capped') console.warn(`[messaging] ${requestId} alert held back: 60 an hour already went to that recipient`);
     if (out.limited) {
@@ -325,7 +330,7 @@ async function deliver(app: AlertApp, ctx: RequestContext, requestId: string, ou
     if (out.status === 'queued' && app.sender && out.alerts?.length) {
         const alerts = team ? out.alerts.map((a) => ({ ...a, teamAbout: out.clinicId })) : out.alerts;
         const about = `to=${toPatient ? 'patient' : team ? 'team' : 'clinic'} clinic=${out.clinicId ?? 'unknown'}`;
-        const sending = sendAlerts(app.db, app.sender, ctx, requestId, alerts, about);
+        const sending = sendAlerts(app.db, app.sender, ctx, requestId, alerts, about, details);
         if (app.sendInline) await sending;
     }
 }
@@ -363,11 +368,15 @@ export async function alertForMessage(
 }
 
 /** Send each alert just recorded, and write down what became of it (in the database, and in the log by id). Never throws: an alert is best effort. */
-async function sendAlerts(db: Db, sender: AlertSender, ctx: RequestContext, requestId: string, alerts: AlertToSend[], about: string): Promise<void> {
+async function sendAlerts(db: Db, sender: AlertSender, ctx: RequestContext, requestId: string, alerts: AlertToSend[], about: string, details?: () => Promise<Confirmation | null>): Promise<void> {
+    const confirmation = await details?.().catch((err: unknown) => {
+        console.error(`[messaging] ${requestId} confirmation sent without its details:`, err instanceof Error ? err.message : 'unknown error');
+        return null;
+    });
     for (const alert of alerts) {
         const what = `alert=${alert.id} reason=${alert.reason} channel=${alert.channel} ${about}`;
         try {
-            const result = await sender.deliver(alert);
+            const result = await sender.deliver(confirmation ? { ...alert, confirmation } : alert);
             // The track of every alert, for messaging/infra/alerts.sh: which one, why, whom it was for
             // (a kind, never an address) and what became of it. "alert not sent" sets off the alarm;
             // a kind we can't send yet (no WhatsApp template, no test recipient) is only skipped.

@@ -55,11 +55,13 @@ The API sits between the web app and the messaging database, a separate Postgres
 | `GET /v1/listings/:id/booking/times` | Yes | One month's open times |
 | `GET /v1/listings/:id/booking/settings` | Yes | The clinic's appointment settings, to change them |
 | `POST /v1/listings/:id/booking/settings` | Yes | Save them all |
+| `GET /v1/doctors/:id/hours?clinic=` | Yes, that doctor | Their own hours, days off and extra days at one clinic |
+| `POST /v1/doctors/:id/hours?clinic=` | Yes, that doctor | Save them |
 | `GET /v1/listings/:id/appointments` | Yes | The clinic's appointments: to answer, how many are booked, and the last ones over |
 | `GET /v1/listings/:id/appointments/booked` | Yes | The next days of what is booked |
 | `GET /v1/listings/:id/appointments/month` | Yes | How many are booked each day of a month, and one day's own |
 | `GET /v1/listings/:id/appointments/request` | Yes | One request as it is opened: who can take it, and when |
-| `GET /v1/listings/:id/appointments/find` | Yes | Every appointment there of the patients a name finds |
+| `GET /v1/listings/:id/appointments/find` | Yes | Every appointment there that a patient's name or a confirmation number finds |
 | `GET /v1/listings/:id/appointments/day` | Yes | One person's day there: hours, busy in Google, free |
 | `POST /v1/listings/:id/appointments` | Yes | A patient asks for an appointment, or for another time |
 | `POST /v1/appointments/:id/confirm` | Yes | The clinic confirms one of the times |
@@ -584,7 +586,7 @@ curl -s -H 'authorization: Bearer demo:b1000000-0000-4000-8000-000000000003' htt
 ```
 
 ```json
-{ "noticeVersion": "2026-12-30", "state": "none", "since": null, "agreedTo": null }
+{ "noticeVersion": "2026-12-31", "state": "none", "since": null, "agreedTo": null }
 ```
 
 `agreedTo` is the notice they last agreed to, by its date, even if it has changed since or they took it back. The site uses it to show what changed.
@@ -1401,7 +1403,7 @@ Says that you are typing a reply, so a colleague about to answer the same patien
 
 An alert tells someone that something is waiting for them. It never carries a message, a summary, a name or who wrote: only that something is waiting (or, for an urgent alert, that a message was marked urgent), on a phone number or an e-mail address. Alerts are always recorded. **They are sent only when sending is switched on** (below); otherwise `sending` is false and `sentAt` stays null.
 
-**Sending** goes through GHL, the same account and calls the site uses for its e-mails ([`src/alert-sender.ts`](src/alert-sender.ts)), after the request has been answered. An e-mail alert is two fixed sentences in English and Spanish, one pair per `reason` (for `urgent`: "A patient message was marked urgent on MedSociety. Please look at it now."), and a link to the inbox (never to one conversation, so what GHL keeps holds no id). GHL is given the address or number and nothing that says what the notice is for. A phone alert is a WhatsApp template (WhatsApp only sends approved templates), so it waits until a template id is set. Each alert records what became of it: `sentAt`, or `sendError` (a short reason such as `no_whatsapp_template` or `ghl_contact_401`), and `sentTest` when it went to the test recipient. A failed alert is not retried.
+**Sending** goes through GHL, the same account and calls the site uses for its e-mails ([`src/alert-sender.ts`](src/alert-sender.ts)), after the request has been answered. An e-mail alert is two fixed sentences in English and Spanish, one pair per `reason` (for `urgent`: "A patient message was marked urgent on MedSociety. Please look at it now."), and a link to the inbox (never to one conversation, so what GHL keeps holds no id). The one with details is a patient's confirmed appointment ([`src/confirmation.ts`](src/confirmation.ts)): place, time, doctor and confirmation number, in one language, only if they agreed to the notice of 2026-12-31 (`confirmation_language()`); if anything it needs can't be read, the two fixed sentences go instead. Otherwise GHL is given the address or number and nothing that says what the notice is for. A phone alert is a WhatsApp template (WhatsApp only sends approved templates), so it waits until a template id is set. Each alert records what became of it: `sentAt`, or `sendError` (a short reason such as `no_whatsapp_template` or `ghl_contact_401`), and `sentTest` when it went to the test recipient. A failed alert is not retried.
 
 | Setting | What it does |
 | --- | --- |
@@ -1545,11 +1547,13 @@ Appointments are apart from conversations ([ADR 0025](../../docs/adr/0025-appoin
 
 **`GET /v1/booking/open?ids=a,b`** (no sign-in; up to 20 listing ids): `open`, those of them that are claimed, in Mexico, set their appointments up, take requests and have something to come for. A clinic's public page shows the booking button by it. It says nothing else about a listing, and answers 503 when Supabase can't say whether one is claimed. Who set theirs up is read from the database at most every 30 seconds, and again after any clinic saves its settings.
 
-**`GET /v1/listings/:id/booking`** (any signed-in person): `accepting`, `timeZone`, `from` and `to` (the first and last day a patient can ask for), `types` (`id`, `kind`, `name`, `minutes`, `needsAppointment`, `note`, `calendars`), `calendars` (`ref`, `kind`, `name`, `hours`), `closures` and `openings` as in the settings, `own` when you work there and can't book, and `deleting` while your data is waiting to be deleted, when nothing new can be asked for.
+**`GET /v1/listings/:id/booking`** (any signed-in person): `accepting`, `timeZone`, `from` and `to` (the first and last day a patient can ask for), `types` (`id`, `kind`, `name`, `minutes`, `needsAppointment`, `note`, `calendars`, and `hours`: by `ref`, when it is offered with whoever doesn't offer it in all of theirs), `calendars` (`ref`, `kind`, `name`, `hours`), `closures` and `openings` as in the settings, `own` when you work there and can't book, and `deleting` while your data is waiting to be deleted, when nothing new can be asked for.
 
 **`GET /v1/listings/:id/booking/times?type=&month=YYYY-MM`** (any signed-in person): `days`, each with its open `times`, and `hoursKnown`. `calendar` narrows it to one; `moves` is your own appointment you are choosing another time for, so its place counts as free.
 
-**`GET` and `POST /v1/listings/:id/booking/settings`** (the clinic's team, or the doctor whose listing it is): `version` (0: never set up, so nobody can ask for anything until the first save; `accepting` is false until then), `accepting`, `noticeDays` (0 to 60), `monthsAhead` (1 to 12), `calendars` (`ref`, `kind`, `name`, `hours`, `capacity`), `types` (as above, with `gapMinutes`, 0 to 120, left free after each one), `closures` (`ref` or null for everyone, `from`, `to`) and `openings` (`ref` or null, `day`, `spans`: that day's hours, in place of the usual ones). A calendar's `hours` are null for the clinic's, or `{}` for none in a usual week, only on its `openings`. Send all of it, with the `version` you read.
+**`GET` and `POST /v1/listings/:id/booking/settings`** (the clinic's team, or the doctor whose listing it is): `version` (0: never set up, so nobody can ask for anything until the first save; `accepting` is false until then), `accepting`, `noticeDays` (0 to 60), `monthsAhead` (1 to 12), `calendars` (`ref`, `kind`, `name`, `hours`, `capacity`, `typeHours`), `types` (as above, with `gapMinutes`, 0 to 120, left free after each one), `closures` (`ref` or null for everyone, `from`, `to`) and `openings` (`ref` or null, `day`, `spans`: that day's hours, in place of the usual ones). A calendar's `hours` are null for the clinic's, or `{}` for none in a usual week, only on its `openings`. Its `typeHours` are, by a type's id, the hours that type is offered at, only ever inside `hours`; a type that isn't there is offered in all of them. Leave `typeHours` out and the ones there stay. Send all of it, with the `version` you read (`409 settings_changed` if it isn't the latest). The answer adds `changes`: the last three of each doctor's hours, latest first, as `ref`, `what` (`hours`, `types`, `off`, `extra`), `byDoctor` (else somebody at the clinic; never who) and `at`.
+
+**`GET` and `POST /v1/doctors/:id/hours?clinic=`** (that doctor, at a clinic they work at; 403 `not_yours` for anyone else, and for their own listing, which has its settings): `clinicId`, `ref` (the doctor's listing), `stamp`, `timeZone`, `ready` (the clinic has set its appointments up; until then nothing can be saved), `types` (all the clinic offers, each with `hours`, theirs for it or null for all of theirs, and `onlyTheirs`, when nobody else does it), `does` (which of them patients can come to them for), `hours` (as a calendar's above), `clinicHours`, `closures` and `openings` (theirs, and with `ref` null the whole clinic's), `changes` (theirs only) and `bookedOutside` (how many confirmed with them are outside these hours, or for something they no longer do; they stay). Send `stamp` as you read it, `does`, `hours`, `typeHours` (as above, for any of `types`), `closures` and `openings`. Days with `ref` null are ignored, and another person's are refused (400). `409 settings_changed` if any of theirs changed since, if `does` or `typeHours` names something the clinic doesn't offer, or if `does` leaves out an `onlyTheirs`; a change to anything else at the clinic doesn't matter. The clinic holds up to 200 calendars, 2,000 days off and 2,000 extra days in all.
 
 **`POST /v1/listings/:id/appointments`** (a patient who agreed to the privacy notice):
 

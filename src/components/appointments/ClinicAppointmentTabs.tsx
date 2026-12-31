@@ -1,23 +1,26 @@
 import { Link, useLocation } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import { ownDoctorIds, type Me } from '../../lib/messaging';
+import { doctorPlaces, ownDoctorIds, setsAppointments, type Me } from '../../lib/messaging';
 import { Select } from '../form/Select';
 
-/** Appointments | Settings for a clinic, and which clinic when the person answers for several. A doctor also has My calendar, the same at every clinic. */
-export function ClinicAppointmentTabs({ me, listingId, listings, canSet, nameOf, onListing }: {
-    me: Me; listingId: string; listings: string[]; canSet: boolean; nameOf: (id: string) => string; /** Not on My calendar: it isn't one clinic's. */ onListing?: (id: string) => void;
+/** Appointments | Settings for a clinic, and which clinic when the person answers for several. A doctor also has My hours, at each clinic they work at, and My calendar, the same at all of them. */
+export function ClinicAppointmentTabs({ me, listingId, listings, nameOf, onListing }: {
+    me: Me; listingId: string; listings: string[]; nameOf: (id: string) => string; /** Not on a doctor's own pages: My calendar isn't one clinic's, and My hours has its own choice. */ onListing?: (id: string) => void;
 }) {
     const { t } = useTranslation();
-    const { pathname } = useLocation();
+    const { pathname, search } = useLocation();
     const onSettings = pathname.startsWith('/appointments/clinic/settings');
     const onCalendar = pathname.startsWith('/appointments/calendar');
-    const onList = !onSettings && !onCalendar;
+    const onHours = pathname.startsWith('/appointments/hours');
+    const onList = !onSettings && !onCalendar && !onHours;
     const at = listings.length > 1 ? `?at=${listingId}` : '';
     return (
         <div className="ap-bar">
             <nav className="ms-mytrips-tabs msg-switch" aria-label={t('appointments.clinic.title')}>
                 <Link to={`/appointments/clinic${at}`} className={onList ? 'is-on' : ''} aria-current={onList ? 'page' : undefined}>{t('appointments.clinic.tab')}</Link>
-                {canSet && <Link to={`/appointments/clinic/settings${at}`} className={onSettings ? 'is-on' : ''} aria-current={onSettings ? 'page' : undefined}>{t('appointments.settings.tab')}</Link>}
+                {setsAppointments(me, listingId) && <Link to={`/appointments/clinic/settings${at}`} className={onSettings ? 'is-on' : ''} aria-current={onSettings ? 'page' : undefined}>{t('appointments.settings.tab')}</Link>}
+                {/* On My hours it leads to what is open: somebody can be two doctors at one clinic, and what they typed stays. */}
+                {doctorPlaces(me).length > 0 && <Link to={`/appointments/hours${onHours ? search : at}`} className={onHours ? 'is-on' : ''} aria-current={onHours ? 'page' : undefined}>{t('appointments.hours.title')}</Link>}
                 {me.googleCalendar && ownDoctorIds(me).length > 0 && <Link to="/appointments/calendar" className={onCalendar ? 'is-on' : ''} aria-current={onCalendar ? 'page' : undefined}>{t('appointments.myCalendar.title')}</Link>}
             </nav>
             {onListing && listings.length > 1 && (

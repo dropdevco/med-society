@@ -23,7 +23,7 @@ import { alertChecks, alertUnitChecks } from './selftest-alerts.js';
 import { summaryChecks } from './selftest-summary.js';
 import { consentChecks } from './selftest-consent.js';
 import { hardeningChecks } from './selftest-hardening.js';
-import { appointmentChecks, busyClinicChecks, doctorAlertChecks, slotChecks } from './selftest-appointments.js';
+import { appointmentChecks, busyClinicChecks, doctorAlertChecks, confirmationChecks, slotChecks } from './selftest-appointments.js';
 import { doctorCalendarChecks, googleChecks, googleUnitChecks } from './selftest-google.js';
 import { rightsChecks } from './selftest-rights.js';
 import { threadChecks } from './selftest-threads.js';
@@ -641,6 +641,7 @@ async function databaseChecks(): Promise<void> {
         // Last: it deletes Ana's conversations.
         await appointmentChecks(db, check);
         await doctorAlertChecks(db, check);
+        await confirmationChecks(db, check);
         await busyClinicChecks(db, check);
         await googleChecks(db, check);
         await doctorCalendarChecks(db, check);

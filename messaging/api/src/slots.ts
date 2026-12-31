@@ -86,6 +86,19 @@ export function parseHours(raw: unknown, closedIsFine = false): Hours | null {
     return closedIsFine || DAYS.some((d) => out[d]?.length) ? out : null;
 }
 
+/**
+ * When one kind of appointment is offered in somebody's usual week: its own hours, only where they are in at all, so
+ * a day they stop coming is gone from everything they do. `week` null: nobody has said when they are in, so its own hours count
+ * as they are. `own` missing: any time of theirs.
+ */
+export function typeWeek(week: Hours | null, own: Hours | undefined): Hours | null {
+    if (!own || !week) return own ?? week;
+    return Object.fromEntries(DAYS.map((d) => [d, (week[d] ?? []).flatMap(([a, b]) => (own[d] ?? []).flatMap(([c, e]): [string, string][] => {
+        const [from, to] = [a > c ? a : c, b < e ? b : e];
+        return from < to ? [[from, to]] : [];
+    }))]));
+}
+
 const formats = new Map<string, Intl.DateTimeFormat>();
 function parts(at: number, zone: string): Record<string, string> {
     let f = formats.get(zone);

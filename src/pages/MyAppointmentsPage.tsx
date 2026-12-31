@@ -9,6 +9,7 @@ import { downloadIcs } from '../utils/calendarFile';
 import { confirmDialog } from '../components/form/confirm';
 import { ConsentUpdate } from '../components/messages/ConsentUpdate';
 import { AppointmentPage } from '../components/appointments/AppointmentPage';
+import { ConfirmationNumber } from '../components/appointments/ConfirmationNumber';
 import { Fold } from '../components/appointments/Fold';
 import { useAppointmentWords } from '../components/appointments/words';
 
@@ -160,6 +161,7 @@ function MyDetails({ a, shelf, now, words, problem, onCancel }: OneOfMine) {
                 {a.with && a.with.kind !== 'clinic' && <> · {t('appointments.with', { who: words.withName(a.with) })}</>}
                 {shelf !== 'past' && <small>{words.clock(a.timeZone)}</small>}
             </p>
+            <ConfirmationNumber a={a} />
             {shelf !== 'past' && a.note && <p className="ap-note">{a.note}</p>}
             {shelf === 'upcoming' && a.moveAsked && <p className="ap-note">{t('appointments.mine.moveAsked')}</p>}
             {shelf === 'waiting' && a.moves?.status === 'confirmed' && <p className="ap-note">{t('appointments.mine.moves', { when: label(a.moves.startsAt) })}</p>}

@@ -150,7 +150,7 @@ Checked on 7 Dec against HIPAA's safeguards and Mexico's LFPDPPP. In place: each
    - **Correction** is done by the clinic (a new entry replaces the old); the patient can't change an entry. Is asking the clinic in the conversation enough?
    - **Requests by other means** (e-mail, a clinic passing one on): who answers them?
    - **Backups** keep deleted data until they expire (7 days). The notice now says so: is that acceptable?
-   - **GHL keeps the patient's e-mail.** Sending an alert makes a GHL contact for the address, in the same GHL account used for marketing, and GHL keeps its record of the alerts sent (no message text). Deletion doesn't reach it; the notice now says the address is kept. Should deletion also remove the GHL contact, even if the same person is a marketing contact there? (Ties to point 4.)
+   - **GHL keeps the patient's e-mail.** Sending an alert makes a GHL contact for the address, in the same GHL account used for marketing, and GHL keeps its record of the alerts sent (no message text; since the notice of 31 Dec, the place, time, doctor and number of confirmed appointments). Deletion doesn't reach it; the notice now says the address is kept. Should deletion also remove the GHL contact, even if the same person is a marketing contact there? (Ties to point 4.)
 3. **Signing out after inactivity.** *Built on 8 Dec:* a clinic's team or doctor is signed out of that browser after 15 minutes without activity, with a minute's warning, on every page of the site. Patients are not. Still open: is 15 minutes right, and should patients be signed out too (after longer)?
 4. **Agreements with the companies that handle the data** (AWS, Supabase, GHL): who signs them? Alerts currently create contacts in the same GHL account used for marketing: should alerts use a separate one?
 5. **A named privacy contact and a plan for a breach.**
@@ -290,7 +290,7 @@ Patients can now have confirmed appointments ([ADR 0025](adr/0025-appointments.m
 **Answer:** 
 
 ### M32 · One calendar for each doctor
-Clinics set each doctor's hours and days off for appointments here ([ADR 0025](adr/0025-appointments.md), proposed), and the medical record being built had a doctor's calendar too. Which one holds the doctor's time?
+Each doctor's hours and days off for appointments are kept here, set by the clinic or by the doctor in My hours (Isaac, 31 Dec; [ADR 0025](adr/0025-appointments.md), proposed), and the medical record being built had a doctor's calendar too. Which one holds the doctor's time?
 
 **Answer (29 Dec 2026, the team):** this one. Appointments and scheduling live in MedSociety, on AWS, and Isaac builds them; the medical record has no calendar of its own and is only told the day of a consultation or a surgery.
 
@@ -306,7 +306,7 @@ Open since 30 Dec: a doctor's Google Calendar now counts at every clinic they ar
 
 ### M33 · The privacy notice for messages and appointments
 A patient who asks for an appointment agrees to the privacy notice for messages first, because what they book is health information too. The notice and the agreement talk about "what I write" and "messages", not appointments. Should they name appointments before this is released? A change of wording needs a new date, and everyone who agreed to the old one is asked again.
-**30 Dec, draft for the lawyer:** one notice and one agreement for messages and appointments, written in both languages with the questions for the lawyer (Isaac has it). It is in the appointments branch under the date 2026-12-30, so merging that branch publishes it ([release steps](../messaging/infra/README.md#releasing-appointments-once)). **30 Dec, decision (Isaac):** the release doesn't wait for the lawyer. Everyone who agreed to the earlier notice is shown what changed and asked to agree again, and the lawyer's edits go out the same way, as [an update](../messaging/README.md#updating-the-terms). Still open: the lawyer's review, and whether appointment details go to a separate medical record system during the pilot, which would need an update first.
+**30 Dec, draft for the lawyer:** one notice and one agreement for messages and appointments, written in both languages with the questions for the lawyer (Isaac has it). It is in the appointments branch under the date 2026-12-30, so merging that branch publishes it ([release steps](../messaging/infra/README.md#releasing-appointments-once)). **30 Dec, decision (Isaac):** the release doesn't wait for the lawyer. Everyone who agreed to the earlier notice is shown what changed and asked to agree again, and the lawyer's edits go out the same way, as [an update](../messaging/README.md#updating-the-terms). Still open: the lawyer's review, and whether appointment details go to a separate medical record system during the pilot, which would need an update first. **31 Dec, a second notice (Isaac):** dated 2026-12-31, it says that the e-mail about a confirmed appointment has its place, time, doctor and number, and that the e-mail company receives and keeps them. The lawyer's review covers this one too, and so does point 4 of M13 (who signs with GHL).
 *Why it matters:* the agreement should cover what we keep. For whoever answers M13. *Since 26 Dec.*
 
 **Answer:** 

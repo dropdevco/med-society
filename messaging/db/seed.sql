@@ -30,8 +30,8 @@ update messaging.privacy_notices set only_from = '-infinity';
 -- Ana and Luis agreed to the privacy notice before their first message (Ana read it in
 -- English, Luis in Spanish). Marta has not: her first message asks her first.
 insert into messaging.consents (user_id, kind, notice_version, language, at) values
-    ('b1000000-0000-4000-8000-000000000001', 'given', '2026-12-30', 'en', now() - interval '3 days' - interval '2 minutes'),
-    ('b1000000-0000-4000-8000-000000000002', 'given', '2026-12-30', 'es', now() - interval '5 hours' - interval '2 minutes');
+    ('b1000000-0000-4000-8000-000000000001', 'given', '2026-12-31', 'en', now() - interval '3 days' - interval '2 minutes'),
+    ('b1000000-0000-4000-8000-000000000002', 'given', '2026-12-31', 'es', now() - interval '5 hours' - interval '2 minutes');
 
 -- Conversations, one per patient and listing
 --   a..01  Ana  · Clínica Demo Juárez (the front desk added Dr. López to her care team)
@@ -152,6 +152,10 @@ insert into messaging.booking_types (id, provider_id, kind, name, minutes, needs
     ('ce000000-0000-4000-8000-000000000004', 'c1000000-0000-4000-8000-000000000001', 'xray', null, 20, true, null, '{ca000000-0000-4000-8000-000000000001}', 3),
     ('ce000000-0000-4000-8000-000000000005', 'c1000000-0000-4000-8000-000000000001', 'lab', null, 15, false, 'Come without eating for 8 hours. (Test data.)',
      '{ca000000-0000-4000-8000-000000000002}', 4);
+
+-- Where its doctors' hours stand (0005), as after a save of its own: the next change is told from these.
+insert into messaging.booking_hours_kept (provider_id, ref, does, hours, types, closures, openings)
+select 'c1000000-0000-4000-8000-000000000001', h.* from messaging.doctors_hours('c1000000-0000-4000-8000-000000000001') h;
 
 -- Luis asked for a check-up with Dr. López three days ago (always a working day or more, so it shows as late); Ana has a confirmed X-ray. On weekdays two and three
 -- weeks from now, on the clinic's clock.

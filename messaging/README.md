@@ -11,9 +11,9 @@ Messages and summaries are patient health information, so they are **not** in Su
 | Threads, messages, summaries, audit log | Postgres 17 in Docker (`messaging-db`) | AWS RDS Postgres 17, us-west-2 ([`infra/`](infra/README.md), ADR 0023; always on since the release, 30 Dec: [pause](infra/README.md#day-to-day) it, never stop it) |
 | The API | `npm run dev` on 5190, through the site's dev proxy | One EC2 server behind Caddy (HTTPS), at its own address; the site calls it directly |
 | Sign-in | Supabase | Supabase |
-| Alerts | GHL, content-free | GHL, content-free |
+| Alerts | GHL, content-free but for [confirmed appointments](#appointments) | the same |
 
-Message and summary text never goes to GHL, PostHog or any other outside service. Alerts say only that a new message is waiting.
+Message and summary text never goes to GHL, PostHog or any other outside service. Alerts say only that something is waiting; the patient's e-mail about a confirmed appointment also has its place, time, doctor and number.
 
 The messaging database stores Supabase IDs as plain uuids (`patient_user_id`, `provider_id`, `practitioner_id`); it has no foreign keys into Supabase.
 
@@ -136,6 +136,7 @@ npm run selftest                 # needs the local database (reset.sh above)
 | `GET /v1/listings/:id/booking`, `GET …/booking/times` | What a clinic takes appointments for, and one month's open times |
 | `GET` and `POST /v1/listings/:id/booking/settings` | The clinic's appointment settings |
 | `GET` and `POST /v1/listings/:id/appointments` | The clinic's appointments; a patient asks for one |
+| `GET` and `POST /v1/doctors/:id/hours?clinic=` | A doctor's own hours, days off and extra days at one clinic, for that doctor |
 | `GET /v1/listings/:id/appointments/day` | One person's day at the clinic: hours, busy in Google, free |
 | `POST /v1/appointments/:id/confirm`, `/decline`, `/cancel` | The clinic answers; either side calls it off |
 | `GET /v1/me/appointments` | Your own appointments, at every clinic |
@@ -185,7 +186,7 @@ The patient sees each clinic reply as "Front desk" or the doctor's name (`sender
 
 ## Appointments
 
-They stand on their own ([ADR 0025](../docs/adr/0025-appointments.md), proposed): no conversation is needed for one and none is made. They share messaging's switch, API, database and privacy rules. Tables and rules are in [`0002_appointments.sql`](db/migrations/0002_appointments.sql), the API in [`appointments.ts`](api/src/appointments.ts), and which times are open is worked out in [`slots.ts`](api/src/slots.ts).
+They stand on their own ([ADR 0025](../docs/adr/0025-appointments.md), proposed): no conversation is needed for one and none is made. They share messaging's switch, API, database and privacy rules. Tables and rules are in [`0002_appointments.sql`](db/migrations/0002_appointments.sql) (a doctor's own hours, in [`0005_doctor_hours.sql`](db/migrations/0005_doctor_hours.sql)), the API in [`appointments.ts`](api/src/appointments.ts) and [`doctor-hours.ts`](api/src/doctor-hours.ts), and which times are open is worked out in [`slots.ts`](api/src/slots.ts).
 
 | Page | Who | What |
 |---|---|---|
@@ -193,6 +194,7 @@ They stand on their own ([ADR 0025](../docs/adr/0025-appointments.md), proposed)
 | `/appointments` | Patient | The next one in full, every other a line that opens; add to calendar, ask for another time, cancel |
 | `/appointments/clinic` | The clinic's team and its doctors | Requests to answer on top; what is booked as a list by day or a month calendar |
 | `/appointments/clinic/settings` | The clinic's team (a doctor, for their own listing) | Types, who each is with, hours, Google Calendar, extra open days, days off |
+| `/appointments/hours` | A doctor, for themselves, at each clinic they work at | "My hours": which of the clinic's services they do, their usual week, hours for each kind of appointment, days off and extra days |
 | `/appointments/calendar` | A doctor, for themselves only | "My calendar": connect their own Google Calendar and tick which calendars count as busy |
 | `/appointments/google` | Whoever is connecting | Where Google sends them back; goes on to where they began |
 
@@ -205,6 +207,9 @@ They stand on their own ([ADR 0025](../docs/adr/0025-appointments.md), proposed)
 - **Another time.** The patient's confirmed appointment stands until the clinic confirms the new one.
 - **Whose hours.** A doctor's or department's own, else the clinic's, else the opening hours on the listing. With none, any day can be asked for. All on the clock of where the listing is; if our team corrects that, the settings follow at the next look, and what is booked keeps its moment and the clock it was told in.
 - **Leaving the settings** with something unsaved asks first: a link in the site, the Back button, another clinic or closing the tab (`src/hooks/useLeaveGuard.ts`).
+- **Hours for each kind of appointment.** Someone who does more than one thing can have some of them offered only at certain hours of their usual week (`booking_calendars.type_hours`): check-ups in the morning, X-rays in the evening. What is offered is where those hours and the week overlap (`typeWeek()` in `slots.ts`), for the times a patient sees, for asking, for who can take a request, and for what needs no appointment. A day off closes everything, and an extra day opens everything at that day's hours. The setting appears once someone does two things. In the clinic's settings, each item of "What patients can come for" shows those hours beside whoever it is with, and "Change hours" opens them there, or their usual week if they do nothing else. Hours for something they stop doing are kept while the clinic still offers it, in case they do it again.
+- **What a doctor does.** The clinic ticks who each service is with, and a doctor ticks their own on My hours (Isaac, 31 Dec). Either counts at once: ticked, patients can book it with them; unticked, they can't, and what is booked stays. A doctor changes only their own tick: not the service, nor who else does it. If nobody else does it the tick is fixed, and the database refuses it too, so no service is left with nobody.
+- **Who sets a doctor's hours.** The clinic's team, in Appointment settings, and the doctor, on My hours (Isaac, 31 Dec). Either counts at once. Whoever saves from a screen that is out of date is asked to load the latest: for the doctor, only if their own hours changed since; for the clinic, if anything did. The settings say "Changed by the doctor" on that doctor's line for 30 days, and opening it shows the last three changes, theirs or the clinic's; My hours shows the same to the doctor. It says what kind of change and when, never which person at the clinic. What is booked stays, and after saving the doctor is told how many are outside the new hours or for something they no longer do. One trigger in the database notes the changes, whichever way they are made.
 - **Extra open days** have hours of their own, for one doctor or department or for everyone, in place of the usual ones that day. A doctor can be in only on extra days. A day off wins over an extra day.
 - **Time left free** after each appointment is set per type. Patients aren't shown it; the next time on offer starts after it.
 - **Late.** After 8 working hours without an answer (as for messages), the clinic sees the request marked Late, and the patient that the clinic hasn't answered yet. Nothing is sent.
@@ -213,8 +218,10 @@ They stand on their own ([ADR 0025](../docs/adr/0025-appointments.md), proposed)
 - **One person's day.** With one person chosen, today in the list and any day of the month show what is booked, "Busy in Google Calendar" and the free time between, in order (`DayPlan.tsx`, from `GET …/appointments/day`). Only inside their hours; what is booked isn't said twice when it is also in Google; under 15 minutes isn't called free. No free time is shown when it isn't known: Google can't be read, nobody has said their hours, or they see several patients at once.
 - **In the patient's Messages.** A card in the conversation with that clinic says what, when and how it stands, placed where it last changed, and the list names the latest one beside the clinic. Booked without ever writing, the clinic gets a line in the list that opens My appointments; no conversation is made. The patient's card is only to read.
 - **In the clinic's inbox.** The same card, for the team and the clinic's doctors, with the buttons of the clinic's appointments page: confirm, not available, cancel. A row says "Appointment to answer", a bar in the conversation points to a request that newer messages have pushed up, and a line above the list counts every request, those of patients who never wrote included. Cards on both sides are read again every 30 seconds while the page is in view.
-- **Walk-ins.** A type that needs no appointment is shown with its hours, its next extra days and its next days off, and can't be booked.
-- **Alerts** say only that something is waiting, to the clinic when the patient acts and to the patient when the clinic does. A request taken back before it was answered sends none. A doctor is told when somebody else books, moves or cancels an appointment with them, at their own alert contacts, else their listing's: one at a time until they look, or an hour has passed. Not one who has left the clinic, nor one whose listing nobody has claimed. While alerts go to MedSociety's team (`MESSAGING_ALERTS_TO=team`), these do too.
+- **Walk-ins.** A type that needs no appointment is shown with its hours, its next extra days and its next days off, and can't be booked. Whoever is in on no day for it, because its hours no longer meet their usual week, is left out; with nobody left it says "Not offered right now". "Ask the clinic for its hours" is only for hours nobody has stated.
+- **Confirmation number.** Given when the clinic confirms (`0006_confirmation_numbers.sql`, by a trigger, so nothing is confirmed without one), and kept when the appointment is moved. The patient sees it in My appointments, in Messages and in their e-mail; the clinic on the opened appointment, and its search finds it by the first four characters or more, with or without the dash. It opens nothing by itself.
+- **The confirmation e-mail** (`api/src/confirmation.ts`) has the clinic, its address with a map link, the day and time on its clock, the doctor and the number, in the language the patient agreed to the notice in. Never what the appointment is for, a department's name, or the clinic's note (only that there is one). Only for a patient who agreed to the notice of 2026-12-31; anyone else, and everyone when the address can't be read, gets the short alert. The map link searches for the written address, never the pin: some listings only have the middle of their city.
+- **Alerts** otherwise say only that something is waiting, to the clinic when the patient acts and to the patient when the clinic does. A request taken back before it was answered sends none. A doctor is told when somebody else books, moves or cancels an appointment with them, at their own alert contacts, else their listing's: one at a time until they look, or an hour has passed. Not one who has left the clinic, nor one whose listing nobody has claimed. While alerts go to MedSociety's team (`MESSAGING_ALERTS_TO=team`), these do too.
 - **Limits.** Five unanswered requests per patient at one clinic.
 
 ### Google Calendar
@@ -281,7 +288,7 @@ Every read and write of a patient's information adds a row to `messaging.audit_l
 
 ## Alerts
 
-An alert says that something is waiting, never what: no message, summary, name or sender. Alerts are recorded in `messaging.alerts`, and sent through GHL only when `MESSAGING_ALERTS_SEND=on` (off by default; while trying it out, every alert goes to a test recipient instead of where it was meant for; see the [API reference](api/README.md#alerts)). `npm run messaging:alert-test -- email` (or `-- phone`) sends one test alert and reports the result; phone alerts go by WhatsApp and wait for a template id. `queue_alert()` records one as the person who just acted; opening the conversation (a read marker) clears it, and until then the same wait is not announced twice.
+An alert says that something is waiting, never what: no message, summary, name or sender. The one that says more is the patient's [confirmation e-mail](#appointments). Alerts are recorded in `messaging.alerts`, and sent through GHL only when `MESSAGING_ALERTS_SEND=on` (off by default; while trying it out, every alert goes to a test recipient instead of where it was meant for; see the [API reference](api/README.md#alerts)). `npm run messaging:alert-test -- email` (or `-- phone`) sends one test alert and reports the result; phone alerts go by WhatsApp and wait for a template id. `queue_alert()` records one as the person who just acted; opening the conversation (a read marker) clears it, and until then the same wait is not announced twice.
 
 - **Who is told.** When the patient writes: whoever they mentioned, or the front desk when they mentioned nobody (on a doctor's own listing, that is the doctor). When the clinic side writes: the patient, at their account's e-mail (not for a team note), and anyone the writer mentioned other than themself. When a doctor is added to the patient, or added again: that doctor. Nobody else is told.
 - **Where.** `messaging.alert_contacts`: a clinic's team keeps the front desk's list (several numbers and addresses), a doctor keeps their own, on `/messages/alerts`. A listing with none, claimed or not, is told on the phone and e-mail of its public listing; a doctor with neither, through the clinic.

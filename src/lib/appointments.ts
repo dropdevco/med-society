@@ -7,6 +7,7 @@
  */
 import { icsText } from '../utils/calendarFile';
 import type { OpeningHours, Span } from '../utils/openingHours';
+import { nameMatches } from '../utils/nameSearch';
 import { waitedTooLong } from './workingHours';
 
 export const TYPE_KINDS = ['consultation', 'checkup', 'followup', 'xray', 'ultrasound', 'lab', 'cleaning', 'vaccine', 'procedure', 'surgery', 'other'] as const;
@@ -29,7 +30,7 @@ export interface ExtraDay { ref: string | null; day: string; spans: Span[] }
 
 /** GET /listings/:id/booking: what a patient can choose. */
 export interface BookingInfo {
-    listingId: string; accepting: boolean; timeZone: string; from: string; to: string; types: BookingType[];
+    listingId: string; accepting: boolean; timeZone: string; from: string; to: string; types: (BookingType & { hours?: Record<string, OpeningHours> })[];
     calendars: (CalendarRef & { hours: OpeningHours | null })[]; closures: DaysOff[]; openings: ExtraDay[];
     /** The person asking works here. */
     own: boolean;
@@ -50,13 +51,39 @@ export type SettingsType = BookingType & { gapMinutes: number };
 /** GET and POST /listings/:id/booking/settings. */
 export interface BookingSettings {
     listingId: string; version: number; accepting: boolean; noticeDays: number; monthsAhead: number; timeZone: string;
-    calendars: (CalendarRef & { hours: OpeningHours | null; capacity: number })[];
+    /** typeHours: of what they do, by its id, what is only offered at some of their hours (an older server doesn't say). */
+    calendars: (CalendarRef & { hours: OpeningHours | null; capacity: number; typeHours?: Record<string, OpeningHours> })[];
     types: SettingsType[]; closures: DaysOff[]; openings: ExtraDay[];
     listingHours: OpeningHours | null; doctors: { ref: string; name: string | null }[];
+    /** The last few changes of each doctor's hours, latest first (an older server doesn't say). */
+    changes?: HoursChange[];
+}
+/** One change of a doctor's hours: by the doctor, or by somebody else at the clinic. */
+export interface HoursChange { ref: string; what: ('does' | 'hours' | 'types' | 'off' | 'extra')[]; byDoctor: boolean; at: string }
+
+/** GET and POST /doctors/:id/hours?clinic=: a doctor's own at one clinic, for that doctor. */
+export interface DoctorHours {
+    /** ref: the doctor's listing. */
+    clinicId: string; ref: string; stamp: string; timeZone: string;
+    /** false: the clinic hasn't set its appointments up yet. */
+    ready: boolean;
+    /** Which of `types` patients can come to them for. */
+    does: string[];
+    /** null: the same as the clinic's. */
+    hours: OpeningHours | null; clinicHours: OpeningHours | null;
+    /** All the clinic offers. hours: theirs for it, null for all of their hours. onlyTheirs: nobody else does it, so they can't stop. */
+    types: (Pick<BookingType, 'id' | 'kind' | 'name' | 'minutes' | 'needsAppointment'> & { hours: OpeningHours | null; onlyTheirs: boolean })[];
+    /** Theirs, and (ref null) the whole clinic's, which only the clinic changes. */
+    closures: DaysOff[]; openings: ExtraDay[];
+    changes: HoursChange[];
+    /** How many booked with them are outside these hours, or for something they no longer do. They stay booked. */
+    bookedOutside: number;
 }
 
 export type AppointmentStatus = 'requested' | 'confirmed' | 'declined' | 'cancelled' | 'replaced';
 export interface Appointment {
+    /** The confirmation number, once it has been confirmed (an older server doesn't say). */
+    number?: string | null;
     id: string; listingId: string; status: AppointmentStatus; typeId: string; type: { kind: TypeKind; name: string | null };
     minutes: number; note: string | null;
     /** null: the patient has no preference. */
@@ -94,7 +121,7 @@ export interface ClinicBooked { booked: ClinicAppointment[]; later: boolean }
 export interface ClinicMonth { month: string; day: string; calendar: string | null; days: { day: string; n: number }[]; booked: ClinicAppointment[]; more: boolean; next: string | null }
 /** GET /listings/:id/appointments/request: one as it is opened to answer; null once it is answered. `dayHas`: how many each person has booked on the day of each of its times. */
 export interface OpenedRequest { request: (AppointmentRequest & { dayHas: Record<string, Record<string, number>> }) | null }
-/** GET /listings/:id/appointments/find: by the patient's name, whenever they are or were. `more`: only the latest are here. */
+/** GET /listings/:id/appointments/find: by the patient's name or the confirmation number, whenever they are or were. `more`: only the latest are here. */
 export interface FoundAppointments { more: boolean; requests: ClinicAppointment[]; booked: ClinicAppointment[]; over: ClinicAppointment[] }
 /** GET /listings/:id/appointments?patient=: one patient's, for their conversation. */
 export interface PatientAppointments { requests: AppointmentRequest[]; booked: ClinicAppointment[]; over: ClinicAppointment[] }
@@ -250,6 +277,12 @@ export function appointmentFile(a: { id: string; startsAt: string; minutes: numb
     return ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//MedSociety//Appointments//EN', 'BEGIN:VEVENT', `UID:appointment-${a.id}@medsociety.one`,
         `DTSTAMP:${stamp(now.getTime())}`, `DTSTART:${stamp(from)}`, `DTEND:${stamp(from + a.minutes * 60_000)}`, `SUMMARY:${icsText(title)}`,
         'END:VEVENT', 'END:VCALENDAR', ''].join('\r\n');
+}
+
+/** Whether a clinic's search finds it: by the patient's name, or its confirmation number, with or without the dash. */
+export function foundBy(a: Pick<ClinicAppointment, 'number' | 'patient'>, query: string): boolean {
+    const bare = (text: string) => text.replace(/[\s-]/g, '').toUpperCase();
+    return nameMatches(a.patient.name, query) || (bare(query).length >= 4 && bare(a.number ?? '').startsWith(bare(query)));
 }
 
 /** API error code → wording key under appointments.error. */

@@ -27,4 +27,6 @@ psql -f /messaging-db/test/activity.sql
 for m in "$db"/migrations/*.sql; do
     psql -f "/messaging-db/migrations/$(basename "$m")" || { echo "FAILED: $(basename "$m") can't be applied again once the database is in use"; exit 1; }
 done
+numbers="$(psql -At -c "select count(number) || ' ' || count(distinct number) from messaging.appointments where id in ('af000000-0000-4000-8000-000000000002', 'af000000-0000-4000-8000-0000000000e9')")"
+if [ "$numbers" != "2 1" ]; then echo "FAILED: appointments confirmed before there were numbers didn't get theirs ($numbers)"; exit 1; fi
 echo "all checks passed: $(echo "$out" | grep -cE ' \| t$') true, $(echo "$out" | grep -c 'NOTICE:  ok') refused"

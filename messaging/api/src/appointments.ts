@@ -18,7 +18,7 @@ import { nameField, textField } from './http.js';
 import type { ListingPlace } from './listings.js';
 import { fold, foldedSql, likeText } from './name-search.js';
 import {
-    ANY_HOURS, addDays, addMonths, byCalendar, dayIn, dayPlan, isDay, isFull, isIn, openTimes, parseHours, parseSpans, type Calendar, type Closure, type Hours, type Opening, type Taken, type WallTime, wallTime,
+    ANY_HOURS, addDays, addMonths, byCalendar, dayIn, dayPlan, isDay, isFull, isIn, openTimes, parseHours, parseSpans, typeWeek, type Calendar, type Closure, type Hours, type Opening, type Taken, type WallTime, wallTime,
 } from './slots.js';
 
 export const TYPE_KINDS = ['consultation', 'checkup', 'followup', 'xray', 'ultrasound', 'lab', 'cleaning', 'vaccine', 'procedure', 'surgery', 'other'] as const;
@@ -33,7 +33,7 @@ export const setsBooking = (ctx: RequestContext, listingId: string) =>
     ctx.providerIds.includes(listingId) || ctx.doctorLinks.includes(`${listingId}:${listingId}`);
 
 /** Turn the database's own refusals into answers. */
-function refusal(err: unknown): unknown {
+export function refusal(err: unknown): unknown {
     if (isRefusal(err)) return notFound();
     switch ((err as { code?: unknown })?.code) {
         case '55000': return new HttpError(409, 'appointment_changed');
@@ -53,7 +53,8 @@ async function step<T>(work: () => Promise<T>): Promise<T> {
 
 interface Setup {
     version: number; accepting: boolean; noticeDays: number; monthsAhead: number; zone: string;
-    calendars: { ref: string; kind: CalendarKind; name: string | null; hours: Hours | null; capacity: number }[];
+    /** typeHours: of what they do, by its id, what is only offered at some of their hours (typeHoursOf). */
+    calendars: { ref: string; kind: CalendarKind; name: string | null; hours: Hours | null; capacity: number; typeHours: Record<string, Hours> }[];
     types: { id: string; kind: TypeKind; name: string | null; minutes: number; gapMinutes: number; needsAppointment: boolean; note: string | null; calendars: string[] }[];
     closures: Closure[]; openings: Opening[];
 }
@@ -63,7 +64,7 @@ interface Setup {
  * longer works there is left out: nobody can book them, and the settings screen no longer lists them. Their clock
  * follows the listing's when our team corrects where it is, but never a guess.
  */
-async function readSetup(tx: Tx, listingId: string, place: ListingPlace, doctors: readonly ClinicDoctor[]): Promise<Setup> {
+export async function readSetup(tx: Tx, listingId: string, place: ListingPlace, doctors: readonly ClinicDoctor[]): Promise<Setup> {
     const read = async () => (await tx.query<{ version: number; accepting: boolean; notice_days: number; months_ahead: number; time_zone: string }>(
         'select version, accepting, notice_days, months_ahead, time_zone from messaging.booking_settings where provider_id = $1', [listingId])).rows[0];
     let s = await read();
@@ -77,16 +78,19 @@ async function readSetup(tx: Tx, listingId: string, place: ListingPlace, doctors
         await tx.query('select messaging.booking_ready($1, $2, $3::uuid[])', [listingId, zone, start]);
         s = (await read())!;
     }
-    const calendars = (await tx.query<{ ref: string; kind: CalendarKind; name: string | null; hours: unknown; capacity: number }>(
-        `select ref, kind, name, hours, capacity from messaging.booking_calendars where provider_id = $1 and archived_at is null
+    const found = (await tx.query<{ ref: string; kind: CalendarKind; name: string | null; hours: unknown; capacity: number; type_hours: Record<string, unknown> }>(
+        `select ref, kind, name, hours, capacity, type_hours from messaging.booking_calendars where provider_id = $1 and archived_at is null
           order by kind = 'department', kind = 'doctor', name, ref`, [listingId])).rows
-        .filter((c) => c.kind !== 'doctor' || there.has(c.ref))
-        .map((c) => ({ ...c, hours: parseHours(c.hours, true) }));
-    const live = new Set(calendars.map((c) => c.ref));
+        .filter((c) => c.kind !== 'doctor' || there.has(c.ref));
+    const live = new Set(found.map((c) => c.ref));
     const types = (await tx.query<{ id: string; kind: TypeKind; name: string | null; minutes: number; gap_minutes: number; needs_appointment: boolean; note: string | null; calendars: string[] }>(
         `select id, kind, name, minutes, gap_minutes, needs_appointment, note, calendars::text[] as calendars from messaging.booking_types
           where provider_id = $1 and archived_at is null order by position, id`, [listingId])).rows
         .map((t) => ({ id: t.id, kind: t.kind, name: t.name, minutes: t.minutes, gapMinutes: t.gap_minutes, needsAppointment: t.needs_appointment, note: t.note, calendars: t.calendars.filter((c) => live.has(c)) }));
+    const calendars = found.map(({ type_hours: own, hours, ...c }) => ({
+        ...c, hours: parseHours(hours, true),
+        typeHours: Object.fromEntries(types.flatMap((t) => { const h = parseHours(own[t.id], true); return h ? [[t.id, h]] : []; })),
+    }));
     // Days off that are over are left out: they no longer say anything.
     const closures = (await tx.query<{ ref: string | null; from: string; to: string }>(
         `select ref, from_day::text as "from", to_day::text as "to" from messaging.booking_closures
@@ -101,9 +105,13 @@ async function readSetup(tx: Tx, listingId: string, place: ListingPlace, doctors
 }
 
 /** The hours a calendar keeps: its own, else the clinic's, else the opening hours on the listing; null when nobody has said. */
-function hoursOf(setup: Setup, listingId: string, ref: string, place: ListingPlace): Hours | null {
+export function hoursOf(setup: Setup, listingId: string, ref: string, place: ListingPlace): Hours | null {
     return setup.calendars.find((c) => c.ref === ref)?.hours ?? setup.calendars.find((c) => c.ref === listingId)?.hours ?? place.hours;
 }
+
+/** When a calendar can be asked for one thing it does, in a usual week: all its hours, or the ones set for that. */
+export const typeHoursOf = (setup: Setup, listingId: string, ref: string, typeId: string, place: ListingPlace): Hours | null =>
+    typeWeek(hoursOf(setup, listingId, ref, place), setup.calendars.find((c) => c.ref === ref)?.typeHours[typeId]);
 
 /** The first and last day a patient can ask for. */
 function range(setup: Setup, now: number) {
@@ -156,7 +164,10 @@ export async function bookingInfo(tx: Tx, ctx: RequestContext, listingId: string
         timeZone: setup.zone,
         ...range(setup, Date.now()),
         // The time a clinic leaves free between patients is its own business.
-        types: types.map((t) => ({ id: t.id, kind: t.kind, name: t.name, minutes: t.minutes, needsAppointment: t.needsAppointment, note: t.note, calendars: t.calendars })),
+        types: types.map((t) => ({ id: t.id, kind: t.kind, name: t.name, minutes: t.minutes, needsAppointment: t.needsAppointment, note: t.note, calendars: t.calendars,
+            /** Only with whom it isn't offered in all of their hours. */
+            hours: Object.fromEntries(setup.calendars.filter((c) => t.calendars.includes(c.ref) && c.typeHours[t.id]).map((c) => [c.ref, typeHoursOf(setup, listingId, c.ref, t.id, place)])),
+        })),
         calendars: setup.calendars.filter((c) => used.has(c.ref)).map((c) => ({ ...calendarJson(c), hours: hoursOf(setup, listingId, c.ref, place) })),
         // For what needs no appointment: the days its hours aren't the usual ones.
         closures: setup.closures.filter((c) => c.ref === null || used.has(c.ref)),
@@ -181,7 +192,7 @@ function pick(setup: Setup, listingId: string, place: ListingPlace, typeId: stri
     if (!type || (calendar !== null && !type.calendars.includes(calendar))) throw new HttpError(409, 'appointment_changed');
     let hoursKnown = true;
     const calendars: Calendar[] = setup.calendars.filter((c) => (calendar ? c.ref === calendar : type.calendars.includes(c.ref))).map((c) => {
-        const hours = hoursOf(setup, listingId, c.ref, place);
+        const hours = typeHoursOf(setup, listingId, c.ref, type.id, place);
         if (!hours) hoursKnown = false;
         return { ref: c.ref, capacity: c.capacity, hours: hours ?? ANY_HOURS };
     });
@@ -216,10 +227,23 @@ export async function monthTimes(
 
 // ---------------------------------------------------------------- the clinic's settings
 
+export interface HoursChange { ref: string; what: ('does' | 'hours' | 'types' | 'off' | 'extra')[]; byDoctor: boolean; at: string }
+/** The last three changes of each doctor's hours at a clinic, or of one doctor's, latest first. Whoever may not see them gets none (row-level security). */
+export async function readChanges(tx: Tx, clinicId: string, doctorId: string | null = null): Promise<HoursChange[]> {
+    return (await tx.query<{ ref: string; what: HoursChange['what']; by_doctor: boolean; at: Date }>(
+        `select x.ref, x.what, x.by_doctor, x.at
+           from messaging.booking_calendars c
+          cross join lateral (select b.id, b.ref, b.what, b.by_doctor, b.at from messaging.booking_changes b
+                               where b.provider_id = c.provider_id and b.ref = c.ref order by b.id desc limit 3) x
+          where c.provider_id = $1 and c.kind = 'doctor' and c.archived_at is null and ($2::uuid is null or c.ref = $2)
+          order by x.id desc`, [clinicId, doctorId])).rows
+        .map((r) => ({ ref: r.ref, what: r.what, byDoctor: r.by_doctor, at: r.at.toISOString() }));
+}
+
 export async function readSettings(tx: Tx, ctx: RequestContext, listingId: string, place: ListingPlace, doctors: readonly ClinicDoctor[]) {
     if (!setsBooking(ctx, listingId)) throw forbidden('not_yours');
     const { zone, ...setup } = await readSetup(tx, listingId, place, doctors);
-    return { ...setup, listingId, timeZone: zone, listingHours: place.hours, doctors: doctors.map((d) => ({ ref: d.doctorId, name: d.name })) };
+    return { ...setup, listingId, timeZone: zone, listingHours: place.hours, doctors: doctors.map((d) => ({ ref: d.doctorId, name: d.name })), changes: await readChanges(tx, listingId) };
 }
 
 const int = (v: unknown, field: string, min: number, max: number): number => {
@@ -234,19 +258,62 @@ const list = (v: unknown, field: string, max: number): Record<string, unknown>[]
 const uuid = (v: unknown, field: string): string => { if (!isUuid(v)) throw invalid(field); return v.toLowerCase(); };
 const optionalText = (o: Record<string, unknown>, key: string, read: () => string) => (o[key] === undefined || o[key] === null || o[key] === '' ? null : read());
 
-/** Days off still ahead: as many as decline_appointment() ever leaves (0002_appointments.sql), so what a clinic has can always be saved. */
-const CLOSURES_MAX = 2_000;
+/** Days off still ahead, and extra days: as many as anything else ever leaves (decline_appointment() in 0002, save_doctor_hours() in 0005), so what a clinic has can always be saved. */
+const DAYS_MAX = 2_000;
+const furthest = () => addMonths(dayIn(Date.now(), 'UTC'), 36);
+/** Hours of their own, or null for the clinic's. */
+export function parseHoursField(v: unknown): Hours | null {
+    const hours = v === null || v === undefined ? null : parseHours(v, true);
+    if (hours === null && v) throw invalid('hours');
+    return hours;
+}
+/** Hours of one kind of appointment, by its id: some of these `types`, each with at least one open day. */
+export function parseTypeHours(v: unknown, field: string, types: ReadonlySet<string>): Record<string, Hours> {
+    if (!v || typeof v !== 'object' || Array.isArray(v)) throw invalid(field);
+    return Object.fromEntries(Object.entries(v).map(([id, raw]) => {
+        const hours = parseHours(raw);
+        if (!types.has(id) || !hours) throw invalid(field);
+        return [id, hours];
+    }));
+}
+const refField = (v: unknown, field: string, refs: ReadonlySet<string>): string | null => {
+    const ref = v === null || v === undefined ? null : uuid(v, field);
+    if (ref && !refs.has(ref)) throw invalid(field);
+    return ref;
+};
+/** Days off, of one of `refs` or (null) of everyone. */
+export function parseClosures(v: unknown, refs: ReadonlySet<string>): Closure[] {
+    const last = furthest();
+    return list(v, 'closures', DAYS_MAX).map((c) => {
+        const ref = refField(c.ref, 'closures', refs);
+        if (!isDay(c.from) || !isDay(c.to) || c.to < c.from || c.to > last) throw invalid('closures');
+        return { ref, from: c.from, to: c.to };
+    });
+}
+/** Extra days with their hours: one at most for each of `refs`, and for everyone (null), on any day. */
+export function parseOpenings(v: unknown, refs: ReadonlySet<string>): Opening[] {
+    const last = furthest();
+    const openings = list(v, 'openings', DAYS_MAX).map((o) => {
+        const ref = refField(o.ref, 'openings', refs);
+        const spans = parseSpans(o.spans);
+        if (!isDay(o.day) || o.day > last || !spans?.length) throw invalid('openings');
+        return { ref, day: o.day, spans };
+    });
+    if (new Set(openings.map((o) => `${o.ref} ${o.day}`)).size !== openings.length) throw invalid('openings');
+    return openings;
+}
 
 /** The settings as sent, checked: the clinic's own calendar, its doctors and departments, its types, days off and extra open days. */
 export function parseSettings(body: Record<string, unknown>, listingId: string, doctors: readonly ClinicDoctor[]) {
     const there = new Set(doctors.map((d) => d.doctorId));
+    const typeIds = new Set(list(body.types, 'types', 40).map((t) => uuid(t.id, 'types')));
     const calendars = list(body.calendars, 'calendars', 200).map((c) => {
         const ref = uuid(c.ref, 'calendars');
         const kind: CalendarKind = ref === listingId ? 'clinic' : there.has(ref) ? 'doctor' : 'department';
         if (c.kind !== kind) throw invalid('calendars');
-        const hours = c.hours === null || c.hours === undefined ? null : parseHours(c.hours, true);
-        if (hours === null && c.hours) throw invalid('hours');
-        return { ref, kind, name: kind === 'department' ? nameField(c, 'name', 1, 80) : null, hours, capacity: int(c.capacity, 'capacity', 1, 50) };
+        return { ref, kind, name: kind === 'department' ? nameField(c, 'name', 1, 80) : null, hours: parseHoursField(c.hours), capacity: int(c.capacity, 'capacity', 1, 50),
+            // Left out by a screen that doesn't know of them: the ones there stay (save_booking()).
+            ...(c.typeHours === undefined ? {} : { typeHours: parseTypeHours(c.typeHours, 'typeHours', typeIds) }) };
     });
     const refs = new Set(calendars.map((c) => c.ref));
     if (refs.size !== calendars.length || !refs.has(listingId)) throw invalid('calendars');
@@ -262,22 +329,9 @@ export function parseSettings(body: Record<string, unknown>, listingId: string, 
         };
     });
     if (new Set(types.map((t) => t.id)).size !== types.length) throw invalid('types');
-    const furthest = addMonths(dayIn(Date.now(), 'UTC'), 36);
-    const closures = list(body.closures, 'closures', CLOSURES_MAX).map((c) => {
-        const ref = c.ref === null || c.ref === undefined ? null : uuid(c.ref, 'closures');
-        if (!isDay(c.from) || !isDay(c.to) || c.to < c.from || c.to > furthest || (ref && !refs.has(ref))) throw invalid('closures');
-        return { ref, from: c.from, to: c.to };
-    });
-    const openings = list(body.openings ?? [], 'openings', 200).map((o) => {
-        const ref = o.ref === null || o.ref === undefined ? null : uuid(o.ref, 'openings');
-        const spans = parseSpans(o.spans);
-        if (!isDay(o.day) || o.day > furthest || !spans?.length || (ref && !refs.has(ref))) throw invalid('openings');
-        return { ref, day: o.day, spans };
-    });
-    if (new Set(openings.map((o) => `${o.ref} ${o.day}`)).size !== openings.length) throw invalid('openings');
     return {
         accepting: bool(body.accepting, 'accepting'), noticeDays: int(body.noticeDays, 'noticeDays', 0, 60), monthsAhead: int(body.monthsAhead, 'monthsAhead', 1, 12),
-        calendars, types, closures, openings,
+        calendars, types, closures: parseClosures(body.closures, refs), openings: parseOpenings(body.openings ?? [], refs),
     };
 }
 
@@ -300,12 +354,12 @@ export async function saveSettings(
 // ---------------------------------------------------------------- appointments
 
 interface Row {
-    id: string; provider_id: string; patient_user_id: string; patient_name: string; type_id: string; kind: TypeKind; type_name: string | null; minutes: number; gap_minutes: number; note: string | null;
+    id: string; number: string | null; provider_id: string; patient_user_id: string; patient_name: string; type_id: string; kind: TypeKind; type_name: string | null; minutes: number; gap_minutes: number; note: string | null;
     calendar: string | null; calendar_kind: CalendarKind | null; calendar_name: string | null; times: Date[]; starts_at: Date | null; time_zone: string;
     status: 'requested' | 'confirmed' | 'declined' | 'cancelled' | 'replaced'; cancelled_by: 'patient' | 'clinic' | null; created_at: Date; updated_at: Date;
     moves_id: string | null; moves_at: Date | null; moves_calendar: string | null; moves_busy: number | null; moves_status: Row['status'] | null; move_asked: boolean; thread_id: string | null;
 }
-const COLUMNS = `v.id, v.provider_id, v.patient_user_id, v.patient_name, v.type_id, v.kind, v.type_name, v.minutes, v.gap_minutes, v.note, v.calendar, c.kind as calendar_kind, c.name as calendar_name,
+const COLUMNS = `v.id, v.number, v.provider_id, v.patient_user_id, v.patient_name, v.type_id, v.kind, v.type_name, v.minutes, v.gap_minutes, v.note, v.calendar, c.kind as calendar_kind, c.name as calendar_name,
         v.times, v.starts_at, v.time_zone, v.status, v.cancelled_by, v.created_at, v.updated_at, v.moves_id, m.starts_at as moves_at, m.calendar as moves_calendar, m.minutes + m.gap_minutes as moves_busy, m.status as moves_status,
         exists (select 1 from messaging.appointments n where n.moves_id = v.id and n.status = 'requested') as move_asked,
         (select t.id from messaging.conversations t where t.provider_id = v.provider_id and t.patient_user_id = v.patient_user_id) as thread_id
@@ -313,8 +367,10 @@ const COLUMNS = `v.id, v.provider_id, v.patient_user_id, v.patient_name, v.type_
    left join messaging.booking_calendars c on c.provider_id = v.provider_id and c.ref = v.calendar
    left join messaging.appointments m on m.id = v.moves_id`;
 
-const appointmentJson = (v: Row) => ({
+export const appointmentJson = (v: Row) => ({
     id: v.id,
+    /** The confirmation number, from the first time it was confirmed; one moved to another time keeps it. */
+    number: v.number,
     listingId: v.provider_id,
     status: v.status,
     typeId: v.type_id,
@@ -471,13 +527,19 @@ export async function clinicMonth(tx: Tx, ctx: RequestContext, requestId: string
     return { ...q, days, booked: booked.map(clinicJson), more, next: next ? dayIn(next.starts_at!.getTime(), next.time_zone) : null };
 }
 
-/** Every appointment of the clinic's, whenever it is or was, of the patients that name finds: the 200 latest. */
+/** The start of a confirmation number (0006), however it was typed; null if it can't be one. */
+function numberLike(text: string): string | null {
+    const bare = text.replace(/[\s-]/g, '').toUpperCase();
+    return /^[2-9B-DF-HJKMNP-TV-Z]{4,8}$/.test(bare) ? `${bare.slice(0, 4)}-${bare.slice(4)}%` : null;
+}
+
+/** Every appointment of the clinic's, whenever it is or was, that a patient's name or a confirmation number finds: the 200 latest. */
 export async function findAppointments(tx: Tx, ctx: RequestContext, requestId: string, listingId: string, search: string) {
     if (!runsAppointments(ctx, listingId)) throw forbidden('not_yours');
     // Every word of it, in any order. The names are gone through once, whatever they turn out to be.
     const ids = (await tx.query<{ id: string }>(
-        `select v.id from messaging.appointments v where ${HERE} and v.status <> 'replaced' and ${foldedSql('v.patient_name')} like all($2::text[])
-          order by ${LAST_FIRST} limit ${DAY_LIMIT + 1}`, [listingId, fold(search).split(/\s+/).map((w) => `%${likeText(w)}%`)])).rows.map((r) => r.id);
+        `select v.id from messaging.appointments v where ${HERE} and v.status <> 'replaced' and (${foldedSql('v.patient_name')} like all($2::text[]) or v.number like $3)
+          order by ${LAST_FIRST} limit ${DAY_LIMIT + 1}`, [listingId, fold(search).split(/\s+/).map((w) => `%${likeText(w)}%`), numberLike(search)])).rows.map((r) => r.id);
     const more = ids.length > DAY_LIMIT;
     if (more) ids.pop();
     const those = (which: string, order: string) => atClinic(tx, listingId, `v.id = any($2::uuid[]) and ${which}`, order, DAY_LIMIT, ids);
@@ -542,7 +604,7 @@ async function whoCanTake(tx: Tx, listingId: string, place: ListingPlace, setup:
             ? { ref: r.moves_calendar, at: r.moves_at.getTime(), minutes: r.moves_busy! } : null;
         const others = (ref: string) => (moved?.ref === ref ? withoutOne(taken.get(ref) ?? [], moved) : taken.get(ref) ?? []);
         const canTake = (c: (typeof able)[number], at: number, then: WallTime) => !isFull(c, at, r.minutes + r.gap_minutes, others(c.ref))
-            && (r.calendar !== null || isIn({ ref: c.ref, hours: hoursOf(setup, listingId, c.ref, place) ?? ANY_HOURS }, then, r.minutes, setup.closures, setup.openings));
+            && (r.calendar !== null || isIn({ ref: c.ref, hours: typeHoursOf(setup, listingId, c.ref, r.type_id, place) ?? ANY_HOURS }, then, r.minutes, setup.closures, setup.openings));
         out.set(r.id, {
             choices: able.map(calendarJson),
             free: Object.fromEntries(r.times.map((t) => {
@@ -680,7 +742,7 @@ export async function exportAppointments(tx: Tx) {
     return rows.map((v) => {
         const a = appointmentJson(v);
         return {
-            id: a.id, listingId: a.listingId, yourName: v.patient_name, status: a.status, type: a.type, minutes: a.minutes, note: a.note, with: a.with,
+            id: a.id, confirmationNumber: a.number, listingId: a.listingId, yourName: v.patient_name, status: a.status, type: a.type, minutes: a.minutes, note: a.note, with: a.with,
             timesYouAskedFor: a.times, startsAt: a.startsAt, timeZone: a.timeZone, cancelledBy: a.cancelledBy, movesId: v.moves_id, askedAt: a.createdAt, lastChangedAt: a.updatedAt,
         };
     });

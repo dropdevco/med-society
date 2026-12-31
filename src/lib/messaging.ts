@@ -307,6 +307,13 @@ export const ownDoctorIds = (me: Me): string[] => [...new Set(me.doctorAt.map((d
 /** The clinics one of those listings takes appointments and patients at, besides its own page. */
 export const clinicsWith = (me: Me, ownId: string): string[] => me.doctorAt.filter((d) => d.doctorId === ownId && d.clinicId !== ownId).map((d) => d.clinicId);
 
+/** Every clinic this person works at as a doctor, with the listing they are there: where they keep hours of their own. */
+export const doctorPlaces = (me: Me): { clinicId: string; own: string }[] =>
+    me.doctorAt.filter((d) => d.clinicId !== d.doctorId).map((d) => ({ clinicId: d.clinicId, own: d.doctorId }));
+
+/** Whether they keep that listing's appointment settings: its team, or the doctor whose own listing it is. */
+export const setsAppointments = (me: Me, listingId: string): boolean => me.listings.includes(listingId) || me.doctorAt.some((d) => d.clinicId === listingId && d.doctorId === listingId);
+
 /** This person's doctor listings at a clinic (usually one), to say "you" instead of their name. */
 export const myDoctorIds = (me: Me, clinicId: string): string[] =>
     me.doctorAt.filter((d) => d.clinicId === clinicId).map((d) => d.doctorId);

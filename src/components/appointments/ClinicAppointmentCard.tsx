@@ -2,6 +2,7 @@ import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { clinicStatus, isLate, statusTone, whenLabel, type AppointmentRequest, type ClinicAppointment } from '../../lib/appointments';
 import { IconArrowRight } from '../icons/Icons';
+import { ConfirmationNumber } from './ConfirmationNumber';
 import { RequestAnswer } from './RequestAnswer';
 import { useCancelBooked } from './useCancelBooked';
 import type { AppointmentWords } from './words';
@@ -33,6 +34,7 @@ export function ClinicAppointmentCard({ a, request, now, words, onDone, onStale 
                 {words.length(a.minutes)}
                 {a.with ? a.with.kind !== 'clinic' && <> · {t('appointments.with', { who: words.withName(a.with) })}</> : request && <> · {t('appointments.noPreference')}</>}
             </small>
+            <ConfirmationNumber a={a} />
             {request?.moves?.status === 'confirmed' && <p className="ap-note">{t('appointments.clinic.moves', { when: whenLabel(request.moves.startsAt, a.timeZone, lang, now) })}</p>}
             {a.moveAsked && status === 'upcoming' && <p className="ap-note">{t('appointments.chat.moveAsked')}</p>}
             {request && <RequestAnswer r={request} words={words} onDone={onDone} onStale={onStale} />}

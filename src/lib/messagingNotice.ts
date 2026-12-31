@@ -19,11 +19,11 @@
  * No imports: the self-test reads this file outside the site.
  */
 export const NOTICE = {
-    version: '2026-12-30',
+    version: '2026-12-31',
     /** Every update since the first notice (2026-12-08), oldest first. */
-    updates: ['2026-12-30'],
+    updates: ['2026-12-30', '2026-12-31'],
     /** SHA-256 of the notice's words in both languages, so they can't change without a new date. */
-    textHash: 'cbc0724db7d8d4036e4a35854c3aeafbc4fb4de91a98517fc6c79dd4e3949bbc',
+    textHash: 'c15c2eda4fc4b1a12db8042eb3efbab112b6a887547bc12616f2025032141895',
 } as const;
 
 /** The updates someone hasn't seen: those after the notice they last agreed to, by its date. None for someone who never agreed. */
