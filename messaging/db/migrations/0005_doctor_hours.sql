@@ -1,11 +1,11 @@
 -- My hours (ADR 0025): a doctor changes their own hours, days off and extra days at each clinic they
--- work at. The clinic's team still changes everyone's, and each side sees who changed what. And
+-- work at, and which of the clinic's services they do. The clinic's team still changes everyone's, and each side sees who changed what. And
 -- hours for one kind of appointment: check-ups in the morning, X-rays in the evening.
 --
 --   booking_calendars.type_hours  when, in someone's usual week, one of the things they do is offered.
 --   save_booking()       the clinic's save, as in 0002, with those hours too.
---   save_doctor_hours()  the doctor's own save. Theirs alone: nobody else's hours, nor what the
---                        clinic takes appointments for, how soon, or how many patients at once.
+--   save_doctor_hours()  the doctor's own save. Theirs alone: nobody else's hours or services, nor
+--                        what the clinic offers, how soon, or how many patients at once.
 --   booking_changes      what was changed, when, and whether by the doctor or by the clinic.
 --   booking_hours_kept   each doctor's hours as they were after the last change, to tell what the
 --                        next one changes.
@@ -25,7 +25,7 @@ create table if not exists messaging.booking_changes (
     provider_id  uuid not null references messaging.booking_settings (provider_id) on delete cascade,
     -- Whose hours: the doctor's listing.
     ref          uuid not null,
-    what         text[] not null check (cardinality(what) between 1 and 4 and what <@ array['hours', 'types', 'off', 'extra']),
+    what         text[] not null check (cardinality(what) between 1 and 5 and what <@ array['does', 'hours', 'types', 'off', 'extra']),
     -- The doctor themself, or somebody else at the clinic.
     by_doctor    boolean not null,
     -- For us, if a clinic asks who it was. No screen shows it, and the API can't read it.
@@ -37,6 +37,8 @@ create index if not exists booking_changes_whose_idx on messaging.booking_change
 create table if not exists messaging.booking_hours_kept (
     provider_id  uuid not null references messaging.booking_settings (provider_id) on delete cascade,
     ref          uuid not null,
+    -- What they do there: booking_types ids.
+    does         uuid[] not null,
     hours        jsonb,
     types        jsonb not null,
     closures     jsonb not null,
@@ -49,12 +51,14 @@ create or replace function messaging.open_days(p_hours jsonb)
 returns jsonb language sql immutable set search_path = messaging, pg_temp
 as $$ select coalesce((select jsonb_object_agg(d.key, d.value) from jsonb_each(p_hours) d where d.value <> '[]'::jsonb), '{}') $$;
 
--- A clinic's doctors, each with their own hours, those of one kind of appointment, and their days
+-- A clinic's doctors, each with what they do there, their own hours, those of one kind of appointment, and their days
 -- off and extra days from today on. One taken out of use has no hours of their own left there.
 create or replace function messaging.doctors_hours(p_provider uuid)
-returns table (ref uuid, hours jsonb, types jsonb, closures jsonb, openings jsonb) language sql stable security definer set search_path = messaging, pg_temp
+returns table (ref uuid, does uuid[], hours jsonb, types jsonb, closures jsonb, openings jsonb) language sql stable security definer set search_path = messaging, pg_temp
 as $$
     select c.ref,
+           coalesce((select array_agg(x.id order by x.id) from messaging.booking_types x
+                      where x.provider_id = c.provider_id and x.archived_at is null and c.ref = any (x.calendars)), '{}'),
            case when c.archived_at is null and c.hours is not null then messaging.open_days(c.hours) end,
            coalesce((select jsonb_object_agg(x.id, messaging.open_days(c.type_hours->x.id::text)) from messaging.booking_types x
                       where c.archived_at is null and x.provider_id = c.provider_id and x.archived_at is null and c.type_hours ? x.id::text), '{}'),
@@ -74,6 +78,7 @@ returns table (ref uuid, what text[]) language sql stable security definer set s
 as $$
     select x.ref, x.what
       from (select h.ref, array_remove(array[
+                       case when h.does <> coalesce(k.does, '{}') then 'does' end,
                        case when h.hours is distinct from k.hours then 'hours' end,
                        case when h.types <> coalesce(k.types, '{}') then 'types' end,
                        case when h.closures <> coalesce((select jsonb_agg(c.v order by c.n) from jsonb_array_elements(k.closures) with ordinality c (v, n) where c.v->>'to' >= t.today), '[]') then 'off' end,
@@ -103,10 +108,10 @@ begin
         select new.provider_id, h.ref, h.what, messaging.is_linked_doctor(new.provider_id, h.ref), messaging.app_user()
           from messaging.hours_changed(new.provider_id) h;
     end if;
-    insert into messaging.booking_hours_kept as k (provider_id, ref, hours, types, closures, openings)
-    select new.provider_id, h.ref, h.hours, h.types, h.closures, h.openings from messaging.doctors_hours(new.provider_id) h
-    on conflict (provider_id, ref) do update set hours = excluded.hours, types = excluded.types, closures = excluded.closures, openings = excluded.openings
-     where (k.hours, k.types, k.closures, k.openings) is distinct from (excluded.hours, excluded.types, excluded.closures, excluded.openings);
+    insert into messaging.booking_hours_kept as k (provider_id, ref, does, hours, types, closures, openings)
+    select new.provider_id, h.ref, h.does, h.hours, h.types, h.closures, h.openings from messaging.doctors_hours(new.provider_id) h
+    on conflict (provider_id, ref) do update set does = excluded.does, hours = excluded.hours, types = excluded.types, closures = excluded.closures, openings = excluded.openings
+     where (k.does, k.hours, k.types, k.closures, k.openings) is distinct from (excluded.does, excluded.hours, excluded.types, excluded.closures, excluded.openings);
     return null;
 end $$;
 drop trigger if exists booking_settings_note_hours on messaging.booking_settings;
@@ -116,8 +121,8 @@ create trigger booking_settings_note_hours
     execute function messaging.note_hours_changed();
 
 -- Clinics already set up: where they stand now, so their next save isn't read as changing everything.
-insert into messaging.booking_hours_kept (provider_id, ref, hours, types, closures, openings)
-select s.provider_id, h.ref, h.hours, h.types, h.closures, h.openings
+insert into messaging.booking_hours_kept (provider_id, ref, does, hours, types, closures, openings)
+select s.provider_id, h.ref, h.does, h.hours, h.types, h.closures, h.openings
   from messaging.booking_settings s cross join lateral messaging.doctors_hours(s.provider_id) h
  where s.version > 0
 on conflict do nothing;
@@ -203,17 +208,19 @@ begin
     return s.version + 1;
 end $$;
 
--- A doctor saves their own at one clinic: {"hours": null | {...}, "types": {"<id>": {...}}, "closures":
--- [{"from","to"}], "openings": [{"day","spans"}]}. `types`: of what they do there, those with hours of
--- their own; the rest is offered in all of their hours. p_stamp: doctor_hours_stamp() as their screen got it. Only at a clinic that has set
--- its appointments up, and not for their own listing, whose settings are theirs already (save_booking()).
--- A clinic that doesn't take appointments with them yet keeps the hours for when it does; only it decides
--- that. False: nothing was different.
+-- A doctor saves their own at one clinic: {"does": ["<id>"], "hours": null | {...}, "types": {"<id>": {...}},
+-- "closures": [{"from","to"}], "openings": [{"day","spans"}]}. `does`: which of the clinic's services patients
+-- can come to them for. `types`: of those services, the ones with hours of their own; the rest is offered in all
+-- of their hours. p_stamp: doctor_hours_stamp() as their screen got it. Only at a clinic that has set its
+-- appointments up, and not for their own listing, whose settings are theirs already (save_booking()).
+-- What the services are stays the clinic's, and so does taking one away: the only one who does it can't leave
+-- it with nobody. False: nothing was different.
 create or replace function messaging.save_doctor_hours(p_provider uuid, p_doctor uuid, p_stamp text, p_config jsonb)
 returns boolean language plpgsql security definer set search_path = messaging, pg_temp
 as $$
 declare
-    does text[];
+    offered uuid[];
+    does    uuid[];
 begin
     if messaging.app_user() is null or p_provider = p_doctor or not messaging.is_linked_doctor(p_provider, p_doctor) then
         raise exception 'not allowed' using errcode = '42501';
@@ -222,17 +229,21 @@ begin
     if not found or p_stamp is distinct from messaging.doctor_hours_stamp(p_provider, p_doctor) then
         raise exception 'changed' using errcode = '55000';
     end if;
-    select coalesce(array_agg(x.id::text), '{}') into does from messaging.booking_types x
-     where x.provider_id = p_provider and x.archived_at is null and p_doctor = any (x.calendars);
-    -- Something the clinic has since stopped offering with them.
-    if exists (select 1 from jsonb_object_keys(p_config->'types') k where not k = any (does)) then
+    select coalesce(array_agg(x.id), '{}') into offered from messaging.booking_types x where x.provider_id = p_provider and x.archived_at is null;
+    select coalesce(array_agg(d::uuid), '{}') into does from jsonb_array_elements_text(p_config->'does') d;
+    -- Something the clinic has since stopped offering, or that somebody else has since stopped doing.
+    if not does <@ offered or exists (select 1 from jsonb_object_keys(p_config->'types') k where not k = any (offered::text[]))
+       or exists (select 1 from messaging.booking_types x where x.id = any (offered) and x.calendars <@ array[p_doctor] and not x.id = any (does)) then
         raise exception 'changed' using errcode = '55000';
     end if;
 
     insert into messaging.booking_calendars as b (provider_id, ref, kind, hours, type_hours)
-    values (p_provider, p_doctor, 'doctor', nullif(p_config->'hours', 'null'::jsonb), coalesce(p_config->'types', '{}'))
-    -- Hours for something they don't do now are kept, for if they do again.
-    on conflict (provider_id, ref) do update set hours = excluded.hours, type_hours = (b.type_hours - does) || excluded.type_hours, archived_at = null;
+    values (p_provider, p_doctor, 'doctor', nullif(p_config->'hours', 'null'::jsonb), p_config->'types')
+    on conflict (provider_id, ref) do update set hours = excluded.hours, type_hours = excluded.type_hours, archived_at = null;
+    -- Themself alone, added or taken out; who else does it stays.
+    update messaging.booking_types x
+       set calendars = case when x.id = any (does) then x.calendars || p_doctor else array_remove(x.calendars, p_doctor) end
+     where x.id = any (offered) and (x.id = any (does)) <> (p_doctor = any (x.calendars));
     delete from messaging.booking_closures where provider_id = p_provider and ref = p_doctor;
     insert into messaging.booking_closures (provider_id, ref, from_day, to_day)
     select p_provider, p_doctor, (c->>'from')::date, (c->>'to')::date from jsonb_array_elements(p_config->'closures') c;

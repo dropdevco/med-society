@@ -89,18 +89,18 @@ function busyAnswer(path: string, query: URLSearchParams, search: string | null)
 const CLINIC2 = 'c1000000-0000-4000-8000-000000000002';
 const everyoneOff = { ref: null, from: '2027-02-01', to: '2027-02-01' };
 const theirsAt = (clinicId: string) => ({
-    clinicId, ref: DOCTOR, stamp: 's1', timeZone: 'America/Denver', ready: true, bookable: true, hours: { mon: [['09:00', '14:00']] } as Record<string, string[][]> | null, clinicHours: hours,
-    types: [{ id: TYPE, kind: 'checkup', name: null, minutes: 30, needsAppointment: true, hours: null }] as { id: string; hours: unknown }[],
+    clinicId, ref: DOCTOR, stamp: 's1', timeZone: 'America/Denver', ready: true, does: [TYPE], hours: { mon: [['09:00', '14:00']] } as Record<string, string[][]> | null, clinicHours: hours,
+    types: [{ id: TYPE, kind: 'checkup', name: null, minutes: 30, needsAppointment: true, hours: null, onlyTheirs: false }] as { id: string; hours: unknown }[],
     closures: [everyoneOff] as object[], openings: [] as object[], changes: [] as object[], bookedOutside: 0,
 });
 const mine = { on: false, team: false, /** Two doctors' listings at the first clinic, both theirs. */ twice: false, at: {} as Record<string, ReturnType<typeof theirsAt>>, sent: [] as { clinic: string; body: Record<string, unknown> }[], outside: 0 };
 function hoursAnswer(clinic: string, body: unknown): unknown {
     const now = mine.at[clinic]!;
     if (!body) return now;
-    const b = body as { stamp: string; hours: typeof now.hours; typeHours: Record<string, unknown>; closures: object[]; openings: object[] };
+    const b = body as { stamp: string; does: string[]; hours: typeof now.hours; typeHours: Record<string, unknown>; closures: object[]; openings: object[] };
     mine.sent.push({ clinic, body: { ...b } });
     if (b.stamp !== now.stamp) return { error: 'settings_changed' };
-    return Object.assign(now, { stamp: `${now.stamp}+`, hours: b.hours, types: now.types.map((x) => ({ ...x, hours: b.typeHours[x.id] ?? null })), closures: [everyoneOff, ...b.closures], openings: b.openings, changes: [{ ref: DOCTOR, what: ['hours'], byDoctor: true, at: new Date().toISOString() }], bookedOutside: mine.outside });
+    return Object.assign(now, { stamp: `${now.stamp}+`, does: b.does, hours: b.hours, types: now.types.map((x) => ({ ...x, hours: b.typeHours[x.id] ?? null })), closures: [everyoneOff, ...b.closures], openings: b.openings, changes: [{ ref: DOCTOR, what: ['hours'], byDoctor: true, at: new Date().toISOString() }], bookedOutside: mine.outside });
 }
 async function answer(path: string, body: unknown, query: URLSearchParams, search: string | null): Promise<unknown> {
     const at = `/listings/${CLINIC}/appointments`;
@@ -347,7 +347,7 @@ try {
             await page.getByText(own.bookedOutside_other.replace('{{count}}', '2')).waitFor();
             await page.locator('.ap-changes').getByText('You changed the usual week').waitFor();
             const [{ clinic, body }] = mine.sent as [typeof mine.sent[number]];
-            assert.deepEqual([mine.sent.length, clinic, body.stamp, body.closures, body.openings, Object.keys(body).sort()], [1, CLINIC, 's1', [], [], ['closures', 'hours', 'openings', 'stamp', 'typeHours']]);
+            assert.deepEqual([mine.sent.length, clinic, body.stamp, body.closures, body.openings, Object.keys(body).sort()], [1, CLINIC, 's1', [], [], ['closures', 'does', 'hours', 'openings', 'stamp', 'typeHours']]);
             assert.equal(await page.getByRole('heading', { name: own.kinds.title }).count(), 0, 'one kind of appointment: their week says it all');
             assert.deepEqual([(body.hours as typeof hours).mon, (body.hours as typeof hours).tue.length], [[['09:00', '14:00']], 1]);
             assert.equal(await saveIt(page).isDisabled(), true, 'nothing left to save');
@@ -357,8 +357,8 @@ try {
         const XRAY = 'ce000000-0000-4000-8000-000000000004';
         const row = (name: string) => page.locator('.ap-kinds ~ .ap-lines > li').filter({ has: page.getByText(name, { exact: true }) });
         try {
-            const xray = { id: XRAY, kind: 'xray', name: null, minutes: 20, needsAppointment: true, hours: null };
-            await openHours(page, [CLINIC], { hours: { mon: [['09:00', '18:00']] }, types: [...theirsAt(CLINIC).types, xray] });
+            const xray = { id: XRAY, kind: 'xray', name: null, minutes: 20, needsAppointment: true, hours: null, onlyTheirs: false };
+            await openHours(page, [CLINIC], { hours: { mon: [['09:00', '18:00']] }, does: [TYPE, XRAY], types: [...theirsAt(CLINIC).types, xray] });
             const checkup = row(en.appointments.kind.checkup);
             await checkup.getByText(own.kinds.any).waitFor();
             await checkup.locator('.ap-line').click();
@@ -472,6 +472,34 @@ try {
             assert.deepEqual(mine.sent.map((s) => s.clinic), [CLINIC2]);
         } finally { mine.on = false; }
     });
+    await check('My hours: a doctor ticks what they do there, and what nobody else does stays ticked', async (page) => {
+        const [XRAY, LAB] = ['ce000000-0000-4000-8000-000000000004', 'ce000000-0000-4000-8000-000000000005'];
+        const service = (kind: string, id: string, more: object) => ({ id, kind, name: null, minutes: 20, needsAppointment: true, hours: null, onlyTheirs: false, ...more });
+        const box = (kind: keyof typeof en.appointments.kind) => page.locator('.ap-set', { has: page.getByRole('heading', { name: own.does.title }) }).getByRole('checkbox', { name: en.appointments.kind[kind], exact: true });
+        try {
+            await openHours(page, [CLINIC], { does: [], types: [service('checkup', TYPE, {}), service('xray', XRAY, {}), service('lab', LAB, { needsAppointment: false })] });
+            await page.getByText(own.notBookable).waitFor();
+            assert.equal(await page.getByRole('heading', { name: own.kinds.title }).count(), 0);
+            await box('checkup').check();
+            await box('lab').check();
+            assert.equal(await page.getByText(own.notBookable).count(), 0);
+            // Two things: each can have its own hours, before anything is saved.
+            await page.getByRole('heading', { name: own.kinds.title }).waitFor();
+            assert.equal(await page.locator('.ap-kinds ~ .ap-lines > li').count(), 2, 'only what they do');
+            await saveIt(page).click();
+            await page.locator('.ap-changes').waitFor();
+            assert.deepEqual(mine.sent.map((s) => s.body.does), [[TYPE, LAB]]);
+            assert.equal(await saveIt(page).isDisabled(), true);
+            await openHours(page, [CLINIC], { does: [TYPE, XRAY], types: [service('checkup', TYPE, { onlyTheirs: true }), service('xray', XRAY, {})], changes: [{ ref: DOCTOR, what: ['does'], byDoctor: true, at: new Date().toISOString() }] });
+            await page.locator('.ap-changes').getByText('You changed the services').waitFor();
+            assert.deepEqual([await box('checkup').isDisabled(), await box('checkup').isChecked(), await box('xray').isDisabled()], [true, true, false]);
+            await page.getByText(own.does.only).waitFor();
+            await box('xray').uncheck();
+            await saveIt(page).click();
+            await page.waitForFunction(() => !document.querySelector('.ap-savebar .ms-mytrips-ghost'));
+            assert.deepEqual(mine.sent.map((s) => s.body.does), [[TYPE]]);
+        } finally { mine.on = false; }
+    });
     await check('My hours: its own tab keeps what is unsaved, for somebody with two listings at one clinic too', async (page) => {
         mine.twice = true;
         try {
@@ -506,7 +534,7 @@ try {
             await openHours(page, [CLINIC], { ready: false });
             await page.getByText(own.notReady).waitFor();
             assert.equal(await page.locator('.ap-savebar').count(), 0);
-            await openHours(page, [CLINIC], { bookable: false });
+            await openHours(page, [CLINIC], { does: [] });
             await page.getByText(own.notBookable).waitFor();
             assert.equal(await dayOf(page, 'Monday').isEditable(), true, 'they can be set ahead');
         } finally { mine.on = false; }

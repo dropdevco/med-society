@@ -154,7 +154,7 @@ insert into messaging.booking_types (id, provider_id, kind, name, minutes, needs
      '{ca000000-0000-4000-8000-000000000002}', 4);
 
 -- Where its doctors' hours stand (0005), as after a save of its own: the next change is told from these.
-insert into messaging.booking_hours_kept (provider_id, ref, hours, types, closures, openings)
+insert into messaging.booking_hours_kept (provider_id, ref, does, hours, types, closures, openings)
 select 'c1000000-0000-4000-8000-000000000001', h.* from messaging.doctors_hours('c1000000-0000-4000-8000-000000000001') h;
 
 -- Luis asked for a check-up with Dr. López three days ago (always a working day or more, so it shows as late); Ana has a confirmed X-ray. On weekdays two and three

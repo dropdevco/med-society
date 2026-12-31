@@ -529,12 +529,13 @@ export async function appointmentChecks(db: Db, check: Check): Promise<void> {
             }
         });
         const hoursPath = (doctor: string, at = L.juarez) => `/v1/doctors/${doctor}/hours?clinic=${at}`;
+        const IMPLANT = 'ce000000-0000-4000-8000-000000000003';
         const hoursOf = async (who = P.lopez, doctor = L.lopez) => (await call('GET', hoursPath(doctor), who)).json;
         const saveHours = (who: string | undefined, body: unknown, doctor = L.lopez, at = L.juarez) => call('POST', hoursPath(doctor, at), who, body);
         await check('my hours: a doctor changes their own; patients are offered them at once, and the clinic sees what changed and that it was the doctor', async () => {
             const far = addMonths(today, 5).slice(0, 7);
             const [was, before] = [await hoursOf(), await settings()];
-            assert.deepEqual([was.ready, was.bookable, was.timeZone, was.ref, was.clinicId], [true, true, JZ, L.lopez, L.juarez]);
+            assert.deepEqual([was.ready, was.does.length > 0, was.timeZone, was.ref, was.clinicId], [true, true, JZ, L.lopez, L.juarez]);
             assert.deepEqual(was.hours, before.calendars.find((c: { ref: string }) => c.ref === L.lopez).hours);
             assert.ok(was.closures.every((c: { ref: string | null }) => c.ref === null || c.ref === L.lopez) && was.closures.some((c: { ref: string | null }) => c.ref === null), 'the clinic\'s days off are there, to read');
             // Wednesdays only, ten days off, and one Saturday.
@@ -594,6 +595,53 @@ export async function appointmentChecks(db: Db, check: Check): Promise<void> {
             assert.ok(now.changes.length <= 3);
             assert.ok((await hoursOf(P.ruiz, L.ruiz)).changes.every((c: { ref: string }) => c.ref === L.ruiz), 'another doctor\'s changes aren\'t shown to her');
         });
+        await check('my hours: a doctor adds themself to a service and patients can book it with them; taking themself out keeps what is booked, and never leaves it with nobody', async () => {
+            const mine = await hoursOf();
+            const of = (h: typeof mine, id: string) => h.types.find((t: { id: string }) => t.id === id);
+            const who = async (id: string) => (await call('GET', `/v1/listings/${L.juarez}/booking`, P.ana)).json.types.find((t: { id: string }) => t.id === id).calendars.sort();
+            const far = addMonths(today, 4).slice(0, 7);
+            const offered = async () => (await call('GET', `/v1/listings/${L.juarez}/booking/times?type=${TYPE.cleaning}&calendar=${L.lopez}&month=${far}`, P.ana)).json;
+            assert.deepEqual([mine.does.includes(TYPE.cleaning), of(mine, TYPE.cleaning).onlyTheirs, of(mine, IMPLANT).onlyTheirs, of(mine, TYPE.checkup).onlyTheirs], [false, false, true, false]);
+            assert.ok(!('calendars' in of(mine, TYPE.cleaning)), 'who else does it isn\'t told');
+            assert.deepEqual(await who(TYPE.cleaning), [L.ruiz]);
+            const r = await saveHours(P.lopez, { ...mine, hours: { mon: [['09:00', '14:00']] }, does: [...mine.does, TYPE.cleaning], typeHours: { [TYPE.cleaning]: { mon: [['10:00', '11:00']] } } });
+            try {
+                assert.deepEqual([r.status, r.json.does.includes(TYPE.cleaning), of(r.json, TYPE.cleaning).hours, r.json.changes[0].what[0], r.json.changes[0].byDoctor], [200, true, { mon: [['10:00', '11:00']] }, 'does', true], JSON.stringify(r.json));
+                assert.deepEqual(await who(TYPE.cleaning), [L.lopez, L.ruiz].sort());
+                const days = (await offered()).days as { day: string; times: string[] }[];
+                assert.ok(days.length > 0 && days.every((d) => d.times.length === 1), 'at the hours they set for it');
+                assert.ok((await settings()).types.find((t: { id: string }) => t.id === TYPE.cleaning).calendars.includes(L.lopez), 'and the clinic sees it');
+                // One booked for it stays, and the doctor is told once they stop.
+                const asked = await ask(P.ana, { typeId: TYPE.cleaning, calendar: L.lopez, times: [days[0]!.times[0]!] });
+                assert.equal(asked.status, 201, JSON.stringify(asked.json));
+                assert.equal((await act(P.desk, asked.json.appointment.id, 'confirm', { time: days[0]!.times[0]!, calendar: L.lopez })).status, 200);
+                const before = await hoursOf();
+                const out = await saveHours(P.lopez, { ...before, does: before.does.filter((id: string) => id !== TYPE.cleaning), typeHours: {} });
+                assert.deepEqual([out.status, out.json.bookedOutside - before.bookedOutside], [200, 1], JSON.stringify(out.json));
+                assert.deepEqual([await who(TYPE.cleaning), (await offered()).days ?? []], [[L.ruiz], []]);
+                assert.equal((await admin.query('select status from messaging.appointments where id = $1', [asked.json.appointment.id])).rows[0].status, 'confirmed');
+                assert.equal((await act(P.ana, asked.json.appointment.id, 'cancel')).status, 200);
+                assert.equal((await saveHours(P.lopez, { ...out.json, does: out.json.does.filter((id: string) => id !== IMPLANT) })).json.error, 'settings_changed', 'nobody else does it');
+                assert.equal((await saveHours(P.lopez, { ...out.json, does: [...out.json.does, randomUUID()] })).json.error, 'settings_changed', 'not something the clinic offers');
+                // Somebody who has left the clinic still stands in the service there: that isn't somebody to leave it to.
+                await admin.query('update messaging.booking_types set calendars = calendars || $2::uuid where id = $1', [IMPLANT, randomUUID()]);
+                try {
+                    const left = await hoursOf();
+                    assert.equal(of(left, IMPLANT).onlyTheirs, true);
+                    assert.equal((await saveHours(P.lopez, { ...left, does: left.does.filter((id: string) => id !== IMPLANT) })).json.error, 'settings_changed', 'who else did it has left');
+                    assert.equal((await saveHours(P.lopez, left)).status, 200, 'the rest can still be saved');
+                } finally {
+                    await admin.query('update messaging.booking_types set calendars = array[$2::uuid] where id = $1', [IMPLANT, L.lopez]);
+                }
+                for (const does of [undefined, null, 'x', ['x'], [null], Array.from({ length: 41 }, () => randomUUID())]) {
+                    const bad = await saveHours(P.lopez, { ...out.json, does });
+                    assert.deepEqual([bad.status, bad.json.field], [400, 'does'], JSON.stringify(does));
+                }
+            } finally {
+                const now = await hoursOf();
+                assert.equal((await saveHours(P.lopez, { ...now, hours: mine.hours, does: mine.does, typeHours: {} })).status, 200);
+            }
+        });
         await check('my hours: a day off that ends at midnight, with the page open, doesn\'t refuse what the doctor changed', async () => {
             const mine = await hoursOf();
             const now = dayIn(Date.now(), JZ);
@@ -624,15 +672,14 @@ export async function appointmentChecks(db: Db, check: Check): Promise<void> {
             await saveHours(P.lopez, { ...r.json, hours: was.lopez, closures: r.json.closures.filter((c: { ref: string | null }) => !c.ref), openings: [] });
         });
         await check('hours for each kind: check-ups in the morning and implants all day, wherever a time is offered, asked for or confirmed', async () => {
-            const IMPLANT = 'ce000000-0000-4000-8000-000000000003';
             const far = addMonths(today, 7).slice(0, 7);
             const [mine, before] = [await hoursOf(), await settings()];
-            assert.deepEqual(mine.types, [{ id: TYPE.checkup, kind: 'checkup', name: null, minutes: 30, needsAppointment: true, hours: null }, { id: IMPLANT, kind: 'other', name: 'Implant evaluation', minutes: 60, needsAppointment: true, hours: null }], 'what they do there, and no more');
+            assert.deepEqual([mine.does, mine.types.map((t: { id: string }) => t.id), mine.types[0]], [[TYPE.checkup, IMPLANT], before.types.map((t: { id: string }) => t.id), { id: TYPE.checkup, kind: 'checkup', name: null, minutes: 30, needsAppointment: true, onlyTheirs: false, hours: null }], 'what they do, of all the clinic offers');
             try {
                 const saturday = Array.from({ length: 7 }, (_, i) => `${far}-${String(i + 1).padStart(2, '0')}`).find((d) => new Date(`${d}T00:00:00Z`).getUTCDay() === 6)!;
                 const r = await saveHours(P.lopez, { ...mine, hours: { mon: [['09:00', '18:00']] }, typeHours: { [TYPE.checkup]: { mon: [['08:00', '12:00']], tue: [['09:00', '12:00']] } }, openings: [{ ref: L.lopez, day: saturday, spans: [['16:00', '17:00']] }] });
                 assert.equal(r.status, 200, JSON.stringify(r.json));
-                assert.deepEqual(r.json.types.map((t: { hours: unknown }) => t.hours), [{ mon: [['08:00', '12:00']], tue: [['09:00', '12:00']] }, null]);
+                assert.deepEqual(r.json.types.filter((t: { hours: unknown }) => t.hours).map((t: { id: string; hours: unknown }) => [t.id, t.hours]), [[TYPE.checkup, { mon: [['08:00', '12:00']], tue: [['09:00', '12:00']] }]]);
                 const offered = async (type: string) => (await times(P.ana, type, `&calendar=${L.lopez}`, far)).days;
                 const [checkups, implants] = [await offered(TYPE.checkup), await offered(IMPLANT)];
                 const usual = (all: typeof checkups) => all.find((d) => d.day !== saturday)!;
@@ -682,7 +729,7 @@ export async function appointmentChecks(db: Db, check: Check): Promise<void> {
                     const bad = await saveHours(P.lopez, { ...last, typeHours });
                     assert.deepEqual([bad.status, bad.json.field === 'typeHours' || bad.json.field === 'hours'], [400, true], JSON.stringify(typeHours));
                 }
-                assert.equal((await saveHours(P.lopez, { ...last, typeHours: { [TYPE.cleaning]: { mon: [['09:00', '10:00']] } } })).json.error, 'settings_changed', 'not something they do there');
+                assert.equal((await saveHours(P.lopez, { ...last, typeHours: { [randomUUID()]: { mon: [['09:00', '10:00']] } } })).json.error, 'settings_changed', 'not something the clinic offers');
                 const unknown = await save(P.desk, { ...lab.json, calendars: lab.json.calendars.map((c: object) => ({ ...c, typeHours: { [randomUUID()]: { mon: [['09:00', '10:00']] } } })) });
                 assert.deepEqual([unknown.status, unknown.json.field], [400, 'typeHours']);
             } finally {
@@ -698,7 +745,7 @@ export async function appointmentChecks(db: Db, check: Check): Promise<void> {
             await admin.query('update messaging.booking_settings set version = 0, accepting = false where provider_id = $1', [L.tijuana]);
             try {
                 const h = (await fresh.call('GET', hoursPath(L.lopez, L.tijuana), P.lopez)).json;
-                assert.deepEqual([h.ready, h.bookable], [false, false]);
+                assert.deepEqual([h.ready, h.does], [false, []]);
                 assert.equal((await fresh.call('POST', hoursPath(L.lopez, L.tijuana), P.lopez, h)).json.error, 'settings_changed');
             } finally {
                 fresh.close();
@@ -707,9 +754,9 @@ export async function appointmentChecks(db: Db, check: Check): Promise<void> {
             const extra = await startApp(db, { resolver: links([`${L.juarez}:${L.soto}`]), doctors: { async list() { return [L.lopez, L.ruiz, L.soto].map((doctorId) => ({ doctorId, name: null })); } } });
             try {
                 const h = (await extra.call('GET', hoursPath(L.soto), P.lopez)).json;
-                assert.deepEqual([h.ready, h.bookable, h.hours], [true, false, null]);
+                assert.deepEqual([h.ready, h.does, h.hours], [true, [], null]);
                 const r = await extra.call('POST', hoursPath(L.soto), P.lopez, { ...h, hours: { tue: [['09:00', '11:00']] } });
-                assert.deepEqual([r.status, r.json.bookable, r.json.hours], [200, false, { tue: [['09:00', '11:00']] }]);
+                assert.deepEqual([r.status, r.json.does, r.json.hours], [200, [], { tue: [['09:00', '11:00']] }]);
             } finally { extra.close(); }
         });
         await check('appointments: closing requests stops new ones; a doctor who left is no longer offered', async () => {

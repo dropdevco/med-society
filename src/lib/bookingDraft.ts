@@ -100,17 +100,17 @@ export function bodyOf(d: BookingDraft) {
     };
 }
 
-/** A doctor's My hours as the same form: the clinic, themself and what they do there. */
+/** A doctor's My hours as the same form: the clinic, themself and all the clinic offers. Whoever else does it stands as the clinic: a doctor isn't told who. */
 export const hoursDraftFrom = (h: DoctorHours): BookingDraft => draftOf({
     listingId: h.clinicId, version: 1, accepting: true, noticeDays: 0, monthsAhead: 12, timeZone: h.timeZone, closures: h.closures, openings: h.openings, listingHours: h.clinicHours, doctors: [],
-    types: h.types.map((x) => ({ id: x.id, kind: x.kind, name: x.name, minutes: x.minutes, needsAppointment: x.needsAppointment, gapMinutes: 0, note: null, calendars: [h.ref] })),
+    types: h.types.map((x) => ({ id: x.id, kind: x.kind, name: x.name, minutes: x.minutes, needsAppointment: x.needsAppointment, gapMinutes: 0, note: null, calendars: [...(x.onlyTheirs ? [] : [h.clinicId]), ...(h.does.includes(x.id) ? [h.ref] : [])] })),
     calendars: [{ ref: h.clinicId, kind: 'clinic', name: null, hours: h.clinicHours, capacity: 1 }, { ref: h.ref, kind: 'doctor', name: null, hours: h.hours, capacity: 1, typeHours: Object.fromEntries(h.types.flatMap((x) => (x.hours ? [[x.id, x.hours]] : []))) }],
 });
-/** What a doctor sends: their own hours and days, and which ones they started from. */
+/** What a doctor sends: what they do, their own hours and days, and which ones they started from. */
 export function hoursBodyOf(d: BookingDraft, { ref, stamp }: Pick<DoctorHours, 'ref' | 'stamp'>) {
     const theirs = <T extends { ref: string | null }>(all: T[]) => all.filter((x) => x.ref === ref);
     const c = d.calendars.find((x) => x.ref === ref)!;
-    return { stamp, hours: weekOf(c), typeHours: typeHoursIn(c, d), closures: theirs(d.closures), openings: theirs(d.openings) };
+    return { stamp, does: typesOf(d, ref).map((x) => x.id), hours: weekOf(c), typeHours: typeHoursIn(c, d), closures: theirs(d.closures), openings: theirs(d.openings) };
 }
 
 /** A department gone: nothing is with it any more, and its days off and extra days go too. */

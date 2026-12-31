@@ -58,7 +58,7 @@ export interface BookingSettings {
     changes?: HoursChange[];
 }
 /** One change of a doctor's hours: by the doctor, or by somebody else at the clinic. */
-export interface HoursChange { ref: string; what: ('hours' | 'types' | 'off' | 'extra')[]; byDoctor: boolean; at: string }
+export interface HoursChange { ref: string; what: ('does' | 'hours' | 'types' | 'off' | 'extra')[]; byDoctor: boolean; at: string }
 
 /** GET and POST /doctors/:id/hours?clinic=: a doctor's own at one clinic, for that doctor. */
 export interface DoctorHours {
@@ -66,16 +66,16 @@ export interface DoctorHours {
     clinicId: string; ref: string; stamp: string; timeZone: string;
     /** false: the clinic hasn't set its appointments up yet. */
     ready: boolean;
-    /** Whether patients can come to them for something there. */
-    bookable: boolean;
+    /** Which of `types` patients can come to them for. */
+    does: string[];
     /** null: the same as the clinic's. */
     hours: OpeningHours | null; clinicHours: OpeningHours | null;
-    /** What they do there, the clinic's to decide. hours null: offered in all of their hours. */
-    types: (Pick<BookingType, 'id' | 'kind' | 'name' | 'minutes' | 'needsAppointment'> & { hours: OpeningHours | null })[];
+    /** All the clinic offers. hours: theirs for it, null for all of their hours. onlyTheirs: nobody else does it, so they can't stop. */
+    types: (Pick<BookingType, 'id' | 'kind' | 'name' | 'minutes' | 'needsAppointment'> & { hours: OpeningHours | null; onlyTheirs: boolean })[];
     /** Theirs, and (ref null) the whole clinic's, which only the clinic changes. */
     closures: DaysOff[]; openings: ExtraDay[];
     changes: HoursChange[];
-    /** How many booked with them are outside these hours. They stay booked. */
+    /** How many booked with them are outside these hours, or for something they no longer do. They stay booked. */
     bookedOutside: number;
 }
 

@@ -227,7 +227,7 @@ export async function monthTimes(
 
 // ---------------------------------------------------------------- the clinic's settings
 
-export interface HoursChange { ref: string; what: ('hours' | 'types' | 'off' | 'extra')[]; byDoctor: boolean; at: string }
+export interface HoursChange { ref: string; what: ('does' | 'hours' | 'types' | 'off' | 'extra')[]; byDoctor: boolean; at: string }
 /** The last three changes of each doctor's hours at a clinic, or of one doctor's, latest first. Whoever may not see them gets none (row-level security). */
 export async function readChanges(tx: Tx, clinicId: string, doctorId: string | null = null): Promise<HoursChange[]> {
     return (await tx.query<{ ref: string; what: HoursChange['what']; by_doctor: boolean; at: Date }>(

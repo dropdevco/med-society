@@ -3339,7 +3339,7 @@
         "insteadAsk": "Connect your Google account in place of your colleague's? What they chose stays only for calendars you can see too. The rest has to be chosen again."
       },
       "people": "Hours of doctors and departments",
-      "peopleHint": "Patients are only offered times when the doctor or department is in. Each doctor can also change their own in “My hours”.",
+      "peopleHint": "Patients are only offered times when the doctor or department is in. Each doctor can also change theirs, and what they do, in “My hours”.",
       "addDepartment": "+ Add a department",
       "newDepartment": "New department",
       "departmentName": "Department name",
@@ -3418,7 +3418,13 @@
       "each": "You keep separate hours at each clinic.",
       "why": "Patients are offered only these times with you. Changes apply right away, the clinic can see and change them too, and what is already booked stays.",
       "notReady": "This clinic hasn't set up its appointments yet. Once it does, you can set your hours here.",
-      "notBookable": "Patients can't book with you at this clinic yet. The clinic decides who takes appointments, and your hours here will be ready.",
+      "notBookable": "Patients can't book with you at this clinic yet. Tick what you do here and save.",
+      "does": {
+        "title": "What I do here",
+        "hint": "Tick what patients can book with you. The clinic sees this and can change it too.",
+        "only": "Only you do this here, so it can't be left with nobody. If you stop, ask the clinic to change it.",
+        "none": "The clinic hasn't added anything patients can come for yet."
+      },
       "week": "Your usual week",
       "ownHours": "My own hours",
       "onlyExtraHint": "If you come now and then. Add the days below.",
@@ -3428,8 +3434,8 @@
       "extraHint": "Days outside your usual week. That day, these hours take the place of the usual ones.",
       "savedReady": "Saved.",
       "changedSince": "Your hours changed while you were here. Load the latest and make your change again.",
-      "bookedOutside_one": "{{count}} appointment is outside these hours. It stays booked: cancel it if you can't see the patient.",
-      "bookedOutside_other": "{{count}} appointments are outside these hours. They stay booked: cancel any you can't keep.",
+      "bookedOutside_one": "{{count}} appointment no longer fits what you set here. It stays booked: cancel it if you can't see the patient.",
+      "bookedOutside_other": "{{count}} appointments no longer fit what you set here. They stay booked: cancel any you can't keep.",
       "seeBooked": "See appointments",
       "changed": {
         "title": "Latest changes",
@@ -3453,6 +3459,7 @@
         "limited_other": "{{count}} kinds of appointment only at certain hours"
       },
       "what": {
+        "does": "the services",
         "hours": "the usual week",
         "types": "hours for each kind of appointment",
         "off": "days off",

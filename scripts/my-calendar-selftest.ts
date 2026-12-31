@@ -61,7 +61,7 @@ check('both pages are there, and everything they and the clinic\'s list say exis
         assert.ok(typeof at(key) === 'string' || typeof at(`${key}_other`) === 'string', `${name}: ${key}`);
     }
     // The ones put together from what the API says.
-    for (const words of [en, es]) assert.deepEqual([Object.keys(words.appointments.hours.changed).sort(), Object.keys(words.appointments.hours.what).sort()], [['clinic', 'doctor', 'short', 'title', 'you'], ['extra', 'hours', 'off', 'types']]);
+    for (const words of [en, es]) assert.deepEqual([Object.keys(words.appointments.hours.changed).sort(), Object.keys(words.appointments.hours.what).sort()], [['clinic', 'doctor', 'short', 'title', 'you'], ['does', 'extra', 'hours', 'off', 'types']]);
     assert.deepEqual(Object.keys(en.appointments.hours).sort(), Object.keys(es.appointments.hours).sort());
     assert.deepEqual(Object.keys(en.appointments.myCalendar).sort(), Object.keys(es.appointments.myCalendar).sort());
 });

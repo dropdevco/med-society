@@ -3,7 +3,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { MessagingError, clinicsOf, doctorPlaces, messagingApi, ownDoctorIds, useMessagingGet, type Me } from '../lib/messaging';
 import { errorKey, type DoctorHours } from '../lib/appointments';
-import { hoursBodyOf, hoursDraftFrom, onlyExtra, problemsOf, usualWeek, type BookingDraft, type CalendarDraft } from '../lib/bookingDraft';
+import { hoursBodyOf, hoursDraftFrom, onlyExtra, problemsOf, typesOf, usualWeek, type BookingDraft, type CalendarDraft } from '../lib/bookingDraft';
 import { compareNames, LONG_LIST } from '../utils/nameSearch';
 import { Select } from '../components/form/Select';
 import { confirmDialog } from '../components/form/confirm';
@@ -12,13 +12,14 @@ import { ClinicAppointmentTabs } from '../components/appointments/ClinicAppointm
 import { DaysOffSection, ExtraDaysSection } from '../components/appointments/settings/DaysSections';
 import { HoursChanges } from '../components/appointments/settings/HoursChanges';
 import { KindHours } from '../components/appointments/settings/KindHours';
+import { ServicesChoice } from '../components/appointments/settings/ServicesChoice';
 import { WeekChoice } from '../components/appointments/settings/WeekChoice';
 import { useAppointmentWords, type AppointmentWords } from '../components/appointments/words';
 import { useLeaveGuard } from '../hooks/useLeaveGuard';
 
 /**
- * /appointments/hours: a doctor's own hours, days off and extra days at each clinic they work at, for
- * them to change (ADR 0025). Patients see it at once, and the clinic sees what was changed. What is
+ * /appointments/hours: which of the clinic's services a doctor does, their hours, days off and extra days, at
+ * each clinic they work at, for them to change (ADR 0025). Patients see it at once, and the clinic sees what was changed. What is
  * booked stays. The clinic's team can still change them, in the clinic's settings.
  */
 export function MyHoursPage() {
@@ -85,6 +86,7 @@ function Hours({ clinicId, own, userId, words, onDirty }: { clinicId: string; /*
     if (!saved.ready) return <p className="ap-note">{t('appointments.hours.notReady')}</p>;
 
     const me = d.calendars.find((c) => c.ref === own)!;
+    const does = typesOf(d, own);
     const setMine = (next: Partial<CalendarDraft>) => change({ calendars: d.calendars.map((c) => (c.ref === own ? { ...c, ...next } : c)) });
     const problems = checked ? problemsOf(d) : [];
     const change = (next: Partial<BookingDraft>) => {
@@ -101,7 +103,7 @@ function Hours({ clinicId, own, userId, words, onDirty }: { clinicId: string; /*
         try {
             const next = await messagingApi<DoctorHours>('POST', path, hoursBodyOf(d, saved));
             start(next);
-            setNote({ good: true, text: t(next.bookable ? 'appointments.settings.saved' : 'appointments.hours.savedReady') });
+            setNote({ good: true, text: t(next.does.length > 0 ? 'appointments.settings.saved' : 'appointments.hours.savedReady') });
         } catch (err) {
             const code = err instanceof MessagingError ? err.code : undefined;
             setNote({ good: false, text: t(code === 'settings_changed' ? 'appointments.hours.changedSince' : errorKey(code)), stale: code === 'settings_changed' });
@@ -115,11 +117,12 @@ function Hours({ clinicId, own, userId, words, onDirty }: { clinicId: string; /*
     return (
         <>
             <p className="ap-sub">{t('appointments.hours.why')}</p>
-            {!saved.bookable && <p className="ap-note">{t('appointments.hours.notBookable')}</p>}
+            {d.types.length > 0 && does.length === 0 && <p className="ap-note">{t('appointments.hours.notBookable')}</p>}
+            <ServicesChoice types={d.types} own={own} words={words} onChange={(types) => change({ types })} />
             <section className="ap-set">
                 <h2>{t('appointments.hours.week')}</h2>
                 <WeekChoice c={me} name={words.withName(me)} inherited={saved.clinicHours} own bad={problems.some((p) => p.key === 'hours' && !p.type)} onChange={setMine} />
-                {!onlyExtra(d, me) && <KindHours c={me} types={d.types} week={usualWeek(d, me, saved.clinicHours)} open={kind} setOpen={setKind} words={words} problems={problems} onChange={(byType) => setMine({ byType })} />}
+                {!onlyExtra(d, me) && <KindHours c={me} types={does} week={usualWeek(d, me, saved.clinicHours)} open={kind} setOpen={setKind} words={words} problems={problems} onChange={(byType) => setMine({ byType })} />}
             </section>
             <DaysOffSection d={d} zone={saved.timeZone} words={words} change={change} own={own} />
             <ExtraDaysSection d={d} zone={saved.timeZone} words={words} change={change} own={own} />

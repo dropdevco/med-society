@@ -3339,7 +3339,7 @@
         "insteadAsk": "¿Conectar tu cuenta de Google en lugar de la de tu colega? Lo que eligió se conserva solo en los calendarios que tú también ves. Lo demás hay que elegirlo otra vez."
       },
       "people": "Horario de médicos y departamentos",
-      "peopleHint": "A los pacientes solo se les ofrecen horarios en que el médico o departamento atiende. Cada médico también puede cambiar el suyo en “Mi horario”.",
+      "peopleHint": "A los pacientes solo se les ofrecen horarios en que el médico o departamento atiende. Cada médico también puede cambiar el suyo, y lo que hace, en “Mi horario”.",
       "addDepartment": "+ Agregar un departamento",
       "newDepartment": "Nuevo departamento",
       "departmentName": "Nombre del departamento",
@@ -3418,7 +3418,13 @@
       "each": "Tienes un horario distinto en cada clínica.",
       "why": "A los pacientes solo se les ofrecen estos horarios contigo. Los cambios se aplican al momento, la clínica también puede verlos y cambiarlos, y lo que ya está agendado se conserva.",
       "notReady": "Esta clínica todavía no configura sus citas. Cuando lo haga, podrás definir tu horario aquí.",
-      "notBookable": "Los pacientes todavía no pueden agendar contigo en esta clínica. La clínica decide quién recibe citas, y tu horario ya estará listo.",
+      "notBookable": "Los pacientes todavía no pueden agendar contigo en esta clínica. Marca lo que haces aquí y guarda.",
+      "does": {
+        "title": "Lo que hago aquí",
+        "hint": "Marca lo que los pacientes pueden agendar contigo. La clínica lo ve y también puede cambiarlo.",
+        "only": "Solo tú haces esto aquí, así que no puede quedarse sin nadie. Si ya no lo haces, pide a la clínica que lo cambie.",
+        "none": "La clínica todavía no agrega nada para lo que puedan venir los pacientes."
+      },
       "week": "Tu semana habitual",
       "ownHours": "Mi propio horario",
       "onlyExtraHint": "Si vienes de vez en cuando. Agrega los días más abajo.",
@@ -3428,8 +3434,8 @@
       "extraHint": "Días fuera de tu semana habitual. Ese día, este horario reemplaza al habitual.",
       "savedReady": "Guardado.",
       "changedSince": "Tu horario cambió mientras estabas aquí. Carga lo más reciente y haz tu cambio otra vez.",
-      "bookedOutside_one": "{{count}} cita queda fuera de este horario. Sigue agendada: cancélala si no puedes atender al paciente.",
-      "bookedOutside_other": "{{count}} citas quedan fuera de este horario. Siguen agendadas: cancela las que no puedas atender.",
+      "bookedOutside_one": "{{count}} cita ya no coincide con lo que definiste aquí. Sigue agendada: cancélala si no puedes atender al paciente.",
+      "bookedOutside_other": "{{count}} citas ya no coinciden con lo que definiste aquí. Siguen agendadas: cancela las que no puedas atender.",
       "seeBooked": "Ver citas",
       "changed": {
         "title": "Últimos cambios",
@@ -3453,6 +3459,7 @@
         "limited_other": "{{count}} tipos de cita solo en ciertos horarios"
       },
       "what": {
+        "does": "los servicios",
         "hours": "la semana habitual",
         "types": "el horario de cada tipo de cita",
         "off": "los días libres",

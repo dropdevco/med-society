@@ -9,7 +9,7 @@ import {
     CLOCK_NAME, TYPE_KINDS, appointmentFile, dayIn, dayLabel, errorKey, isGoogleAddress, groupByDay, isLate, personCalendar, planLines, shelfOf, toggleTime, whenLabel, type BookingSettings, type ClinicAppointment, type DoctorHours,
 } from '../src/lib/appointments';
 import { compareNames, nameMatches } from '../src/utils/nameSearch';
-import { bodyOf, draftOf, hoursBodyOf, hoursDraftFrom, isOff, lengthChoices, problemsOf, weekFor, withExtraDays, withoutCalendar } from '../src/lib/bookingDraft';
+import { bodyOf, draftOf, hoursBodyOf, hoursDraftFrom, isOff, lengthChoices, problemsOf, typesOf, weekFor, withExtraDays, withoutCalendar } from '../src/lib/bookingDraft';
 import { REGION_TIME_ZONE } from '../src/lib/workingHours';
 import { addMonths, monthCells } from '../src/utils/monthGrid';
 import { halfOf, hoursDraftOf, hoursOf, isWithin, within, type OpeningHours } from '../src/utils/openingHours';
@@ -97,8 +97,9 @@ check('settings form: someone who is in only on extra days, and adding those day
 check('My hours: a doctor\'s form holds their week and everyone\'s days, and sends back only what is theirs', () => {
     const everyone = { ref: null, from: '2027-02-01', to: '2027-02-01' };
     const h: DoctorHours = {
-        clinicId: 'clinic', ref: 'lopez', stamp: 's1', timeZone: JUAREZ, ready: true, bookable: true, hours: { mon: [['10:00', '13:00']] }, clinicHours: { mon: [['09:00', '18:00']] },
-        types: [{ id: 't1', kind: 'checkup', name: null, minutes: 30, needsAppointment: true, hours: { mon: [['10:00', '12:00']] } }, { id: 't2', kind: 'xray', name: null, minutes: 20, needsAppointment: true, hours: null }],
+        clinicId: 'clinic', ref: 'lopez', stamp: 's1', timeZone: JUAREZ, ready: true, does: ['t1', 't2'], hours: { mon: [['10:00', '13:00']] }, clinicHours: { mon: [['09:00', '18:00']] },
+        types: [{ id: 't1', kind: 'checkup', name: null, minutes: 30, needsAppointment: true, hours: { mon: [['10:00', '12:00']] }, onlyTheirs: true }, { id: 't2', kind: 'xray', name: null, minutes: 20, needsAppointment: true, hours: null, onlyTheirs: false },
+            { id: 't3', kind: 'lab', name: null, minutes: 15, needsAppointment: false, hours: null, onlyTheirs: false }],
         closures: [everyone, { ref: 'lopez', from: '2027-01-04', to: '2027-01-08' }], openings: [{ ref: null, day: '2027-01-10', spans: [['09:00', '12:00']] }], changes: [], bookedOutside: 0,
     };
     const d = hoursDraftFrom(h);
@@ -106,6 +107,9 @@ check('My hours: a doctor\'s form holds their week and everyone\'s days, and sen
     const body = hoursBodyOf(d, h);
     assert.deepEqual([body.stamp, body.hours?.mon, body.closures, body.openings], ['s1', [['10:00', '13:00']], [h.closures[1]], []], 'never the days of the whole clinic');
     assert.deepEqual([Object.keys(body.typeHours), body.typeHours.t1!.mon], [['t1'], [['10:00', '12:00']]], 'and the hours of one kind of appointment');
+    assert.deepEqual([body.does, typesOf(d, 'lopez').map((x) => x.id), problemsOf(d)], [['t1', 't2'], ['t1', 't2'], []], 'what they do, of all the clinic offers; what others do isn\'t asked about');
+    const without = { ...d, types: d.types.map((x) => ({ ...x, calendars: x.calendars.filter((c) => c !== 'lopez') })) };
+    assert.deepEqual([hoursBodyOf(without, h).does, problemsOf(without)], [[], [{ at: 't1', key: 'who' }]], 'what only they do needs somebody');
     const sent = (hours: DoctorHours['hours']) => hoursBodyOf(hoursDraftFrom({ ...h, hours }), h).hours;
     assert.deepEqual([sent(null), sent({})], [null, {}], 'the same as the clinic\'s, and only on extra days, stay told apart');
     const wrong = { ...d, calendars: d.calendars.map((c) => (c.ref === 'lopez' ? { ...c, hours: hoursDraftFrom({ ...h, hours: { mon: [['13:00', '10:00']] } }).calendars[1]!.hours } : c)) };
