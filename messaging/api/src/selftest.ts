@@ -58,6 +58,8 @@ interface World {
     /** providers.status; a listing not named here is live. */
     statuses: Record<string, string>;
     links: { clinic_id: string; practitioner_id: string; status: 'active' | 'pending'; managed: boolean }[];
+    /** Who is_app_admin() says yes to. */
+    admins?: string[];
 }
 const world = (): World => ({
     owners: [
@@ -125,6 +127,8 @@ function fakeSupabase(w: World, mode: 'ok' | 'reject' | 'down' | 'error' = 'ok',
                 if (u.searchParams.get('managed') === 'eq.true') rows = rows.filter((l) => l.managed);
                 return json(rows);
             }
+            // Supabase's own answer to "is this an admin", for whoever's token was sent.
+            case '/rest/v1/rpc/is_app_admin': return json(w.admins?.includes(user) ?? false);
             default: return new Response('{}', { status: 404 });
         }
     }) as typeof globalThis.fetch;
@@ -140,6 +144,20 @@ const bearer = (t: string) => `Bearer ${t}`;
 async function supabaseChecks(): Promise<void> {
     await check('no Authorization header is a 401', () => rejectsWith(resolver(world()).r.resolve(undefined), 401));
     await check('a header that is not "Bearer <token>" is a 401', () => rejectsWith(resolver(world()).r.resolve('Basic abc'), 401));
+    await check('admins: Supabase decides with the person\'s own token, asked every time; a refusal or an outage is never a yes', async () => {
+        const w = world();
+        w.admins = [USER.patient];
+        const { r, calls } = resolver(w);
+        const isAdmin = (user: string) => r.isAdmin!(bearer(token(user)));
+        assert.deepEqual([await isAdmin(USER.patient), await isAdmin(USER.clinicOwner)], [true, false]);
+        w.admins = [];
+        assert.equal(await isAdmin(USER.patient), false, 'remembered after being removed');
+        assert.deepEqual(calls, Array(3).fill('/rest/v1/rpc/is_app_admin'));
+        await rejectsWith(r.isAdmin!(undefined), 401);
+        await rejectsWith(resolver(w, { mode: 'reject' }).r.isAdmin!(bearer(token(USER.patient))), 401);
+        await rejectsWith(resolver(w, { mode: 'down' }).r.isAdmin!(bearer(token(USER.patient))), 503);
+        assert.equal(await withDevRoles(resolver(w).r, new Map()).isAdmin!(bearer(token(USER.patient))), false);
+    });
     await check('a token Supabase rejects is a 401', () => rejectsWith(resolver(world(), { mode: 'reject' }).r.resolve(bearer(token(USER.patient))), 401));
     await check('a token not shaped like a sign-in, or already expired, is a 401 without asking Supabase', async () => {
         const { r, calls } = resolver(world());

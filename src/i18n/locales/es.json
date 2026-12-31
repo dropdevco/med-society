@@ -2490,6 +2490,11 @@
     "moreViews": "Más vistas",
     "more": "Más",
     "inbox": "Bandeja",
+    "dash": {
+      "title": "Mensajes de pacientes",
+      "body": "Los pacientes te escriben desde tu página pública. Léelos y respóndeles en tu bandeja, y elige a dónde llegan tus avisos.",
+      "open": "Abrir la bandeja"
+    },
     "views": "Vistas",
     "loading": "Cargando…",
     "loadFailed": "No se pudieron cargar los mensajes. Inténtalo de nuevo en un momento.",

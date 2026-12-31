@@ -11,6 +11,7 @@ import type { Db } from './db.js';
 import { unavailable } from './errors.js';
 import { rateLimiter } from './limits.js';
 import { demoListings, supabaseListings } from './listings.js';
+import { demoResolver } from './context.js';
 import { L, P, startApp, type Check } from './selftest-helpers.js';
 import { ANY_HOURS, addMonths, dayIn, dayPlan, isDay, isIn, momentIn, openTimes, parseHours, type Closure, type Hours, type Opening } from './slots.js';
 
@@ -507,6 +508,35 @@ export async function appointmentChecks(db: Db, check: Check): Promise<void> {
             const alerts = (await call('GET', `/v1/listings/${L.juarez}/alerts`, P.desk)).json;
             const mineToo = alerts.recent.filter((a: { reason: string }) => a.reason === 'appointment_patient');
             assert.ok(mineToo.length > 0 && mineToo.every((a: { threadId: null }) => a.threadId === null));
+        });
+        await check('appointments: the log and the admins\' list say whom each alert was for (patient, clinic or our team), never who the patient is', async () => {
+            const lines: string[] = [];
+            const real = console.log;
+            const demo = demoResolver();
+            const resolver = { resolve: (a: string | undefined) => demo.resolve(a), isAdmin: async (a: string | undefined) => a === `Bearer demo:${P.marta}` };
+            const days = (await times(P.luis, TYPE.checkup)).days;
+            for (const [n, team] of [[1, null], [2, 'equipo@medsociety-demo.example']] as const) {
+                const site = await startApp(db, { sender: { ...sender, team }, resolver, writeLimiter: many(), askLimiter: many() });
+                try {
+                    const at = days[n]!.times.at(-1)!;
+                    let v: string;
+                    console.log = (...a: unknown[]) => { lines.push(a.map(String).join(' ')); };
+                    try {
+                        v = (await site.call('POST', `/v1/listings/${L.juarez}/appointments`, P.luis, { displayName: 'Luis Ejemplo', clientId: randomUUID(), typeId: TYPE.checkup, times: [at] })).json.appointment.id;
+                        assert.equal((await site.call('POST', `/v1/appointments/${v}/decline`, P.desk, {})).status, 200);
+                    } finally { console.log = real; }
+                    const told = lines.splice(0).filter((l) => l.includes(' alert sent: '));
+                    const clinicSide = team ? 'team' : 'clinic';
+                    assert.deepEqual([...new Set(told.map((l) => l.replace(/^.*(reason=\S+) channel=\S+ /, '$1 ')))],
+                        [`reason=appointment_patient to=${clinicSide} clinic=${L.juarez}`, `reason=appointment_clinic to=patient clinic=${L.juarez}`]);
+                    const list = await site.call('GET', '/v1/team/alerts', P.marta);
+                    assert.equal(list.status, 200);
+                    const latest = list.json.alerts.slice(0, told.length) as { reason: string; to: string; result: string; clinicId: string }[];
+                    assert.deepEqual([...new Set(latest.map((a) => `${a.reason} ${a.to} ${a.result} ${a.clinicId}`))].sort(),
+                        [`appointment_clinic patient sent ${L.juarez}`, `appointment_patient ${clinicSide} sent ${L.juarez}`]);
+                    for (const secret of ['@', 'Luis', P.luis, v]) assert.ok(!told.join().includes(secret) && !JSON.stringify(list.json).includes(secret), `it holds ${secret}`);
+                } finally { site.close(); }
+            }
         });
         await check('appointments: asking for deletion calls off what is ahead, tells each clinic once, and takes no new ones until it is taken back', async () => {
             const days = (await times(P.luis, TYPE.checkup)).days;

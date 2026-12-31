@@ -66,6 +66,7 @@ The API sits between the web app and the messaging database, a separate Postgres
 | `POST /v1/google-calendar/finish` | Yes | Ends what `connect` began, with what Google sent back |
 | `POST /v1/listings/:id/google-calendar/match` | Yes | Says whose a calendar is, or that someone has none |
 | `POST /v1/listings/:id/google-calendar/disconnect` | Yes | Forgets the connection and what was chosen |
+| `GET /v1/team/alerts` | Yes, admins | MedSociety's admins: every alert and what became of it, with no patient, conversation or address |
 
 **Base address.** Locally the API listens on `http://127.0.0.1:5190`. Every path also works with a `/messaging-api` prefix (for example `/messaging-api/v1/me`), which is the prefix the web app will use through its development proxy.
 
@@ -1469,6 +1470,25 @@ For whoever keeps the listing's alert contacts: its team, or the doctor whose li
 ```
 
 `contacts[].urgent` is true for a contact marked to get urgent alerts; when none is, all of them get those. `onListing` is where alerts go while `contacts` is empty. `recent` is the latest 30, newest first; `to` is null for a doctor looking at an alert that went to the clinic's list (they are not shown the clinic's numbers); `reason` is `patient_wrote`, `mentioned`, `connected` or `urgent` (`clinic_wrote` alerts go to patients and are not listed here); `forDoctorId` is set when the clinic was told for one of its doctors who has no contact of their own; `clearedAt` is when the conversation was opened. A clinic team that keeps a doctor's listing sees only the alerts from its own clinic's conversations; the doctor sees all of them.
+
+### GET /v1/team/alerts
+
+For MedSociety's admins only (403 `not_admin` for anyone else): the list behind Admin → Message alerts. Supabase's `is_app_admin()` is asked with the person's own token at every request, so an admin removed there loses it at once. It gives access to nothing else: no conversation, and no clinic's alert settings. The demo has no admins.
+
+**Parameters.** `show`: `all` (default), `problems` (failed, or no result after 5 minutes) or `unopened`. `before`: the `id` of the last alert of the page before; 100 to a page, newest first, and `more` says whether there are older ones.
+
+```json
+{
+  "sending": true, "testing": false, "toTeam": true, "more": false,
+  "counts": { "sent": 12, "test": 0, "skipped": 0, "failed": 1, "unrecorded": 0, "unopened": 4 },
+  "alerts": [
+    { "id": "…", "at": "2026-12-30T19:55:11.000Z", "clinicId": "c1000000-0000-4000-8000-000000000001", "to": "patient",
+      "reason": "clinic_wrote", "channel": "email", "result": "failed", "error": "ghl_send_422", "openedAt": null }
+  ]
+}
+```
+
+`to` is a kind (`patient`, `team` or `clinic`), never an address. `result` is `sent`, `test` (went to the test recipient), `skipped` (a kind that can't be sent yet; `error` starts with `no_`), `failed` or `none` (no result recorded). `counts` covers the last 7 days, except `unopened`: every alert kept (30 days) whose conversation hasn't been opened since. An alert that was never made (someone had the conversation open, or the hourly ceiling held it back) isn't listed.
 
 ### POST /v1/listings/:id/alert-contacts
 

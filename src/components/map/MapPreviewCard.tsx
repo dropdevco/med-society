@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { Provider } from '../../types/provider';
 import { usePortraitPhoto } from '../../hooks/usePortraitPhoto';
-import { ratingOf } from '../../utils/rating';
+import { cardRating } from '../../utils/cardRating';
 import { noReviewsYet, unratedLabel } from '../../utils/unratedLabel';
 import { formatPrice } from '../../utils/currency';
 import { IconStar, SpecialtyIcon } from '../icons/Icons';
@@ -22,7 +22,8 @@ export function MapPreviewCard({ provider, left, top }: { provider: Provider; le
     const { url, srcSet } = usePortraitPhoto(provider, 'large');
     const [brokenUrl, setBrokenUrl] = useState<string | undefined>(undefined);
     const photo = url && url !== brokenUrl ? url : undefined;
-    const rated = ratingOf(provider);
+    // Nothing for a Google-only listing: its figure is Google's copy (utils/cardRating.ts).
+    const shown = cardRating(provider);
     const specialties = provider.specialty
         .map((s) => t(`specialties.${s}`, { defaultValue: s }))
         .join(' · ');
@@ -41,16 +42,16 @@ export function MapPreviewCard({ provider, left, top }: { provider: Provider; le
             <div className="ms-map-card-body">
                 <div className="ms-map-card-top">
                     <strong>{provider.name}</strong>
-                    {rated !== null && (
+                    {shown.kind === 'stars' && (
                         <span className="ms-map-card-rating">
                             <IconStar size={13} filled />
-                            {rated.toFixed(1)} ({provider.reviewCount.toLocaleString()})
+                            {shown.rating.toFixed(1)} ({shown.count.toLocaleString()})
                         </span>
                     )}
                 </div>
                 <div className="ms-map-card-line">{specialties}</div>
                 <div className="ms-map-card-line">
-                    {provider.city}{rated === null
+                    {provider.city}{shown.kind === 'unrated'
                         ? ` · ${unratedLabel(provider) === 'new' ? t('card.unrated') : noReviewsYet(i18n.language)}`
                         : ''}
                 </div>
