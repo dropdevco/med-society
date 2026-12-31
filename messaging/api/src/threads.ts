@@ -6,10 +6,12 @@
 // simply not found (404), never "forbidden", so nothing leaks about it. One they may see
 // but not write in (a doctor taken off the patient) answers 403 to a send.
 import type { RequestContext } from './context.js';
+import { TIME_AHEAD } from './appointments.js';
 import { audit, auditList } from './audit.js';
 import { requireConsent } from './consent.js';
 import { isRefusal, type Tx } from './db.js';
 import { HttpError, forbidden, invalid, notFound } from './errors.js';
+import { fold, foldedSql, likeText } from './name-search.js';
 import type { Presence } from './presence.js';
 
 // ---------------------------------------------------------------- shapes
@@ -95,11 +97,6 @@ export function quietOf(row: Pick<ThreadRow, 'status' | 'last_sender_side' | 'la
     const days = Math.floor((now - new Date(row.last_clinic_message_at).getTime()) / DAY_MS);
     return { since: iso(row.last_clinic_message_at), days, followUp: days >= FOLLOW_UP_DAYS, noResponse: days >= NO_RESPONSE_DAYS };
 }
-
-/** Accents and case don't matter in a name search: "lopez" finds "López", "PRUEBA" finds "Prúeba". */
-export const fold = (text: string) => text.normalize('NFD').replace(/\p{M}/gu, '').toLocaleLowerCase('es');
-/** The same folding in SQL, for a column: split accents off the letters, drop them, lower-case. */
-const foldedSql = (column: string) => `lower(regexp_replace(normalize(${column}, NFD), '[\\u0300-\\u036f]', '', 'g'))`;
 
 /**
  * The doctor (their listing) this person writes as here: the listing itself when it is their
@@ -429,14 +426,23 @@ export async function listThreads(
         ? `select * from (${threadQuery(pick)}) c where ${NEEDS_ME} ${order} limit $3`
         : threadQuery(`${pick} ${order} limit $3`, order);
     const rows = (await tx.query<ThreadRow>(sql,
-        [q.listingId, q.before, q.limit + 1, q.search ? fold(q.search).replace(/[\\%_]/g, (c) => `\\${c}`) : null],
+        [q.listingId, q.before, q.limit + 1, q.search ? likeText(fold(q.search)) : null],
     )).rows;
     const page = rows.slice(0, q.limit);
     await audit(tx, ctx, requestId, 'conversation.list', { providerId: q.listingId });
     // Each one shown, under its patient (not your own, as the patient: that is yours).
     await auditList(tx, requestId, page.filter((r) => r.patient_user_id !== ctx.userId).map((r) => r.id));
+    // Patients here with an appointment request the clinic hasn't answered (ADR 0025). Row-level security
+    // gives only those of clinics this person answers for; their own, as a patient, isn't for them to answer.
+    const asks = new Set(page.length ? (await tx.query<{ pair: string }>(
+        `select distinct v.provider_id || ':' || v.patient_user_id as pair
+           from messaging.appointments v
+          where v.status = 'requested' and v.provider_id = any ($1::uuid[]) and v.patient_user_id = any ($2::uuid[]) and v.patient_user_id <> messaging.app_user()
+            and ${TIME_AHEAD}`,
+        [[...new Set(page.map((r) => r.provider_id))], [...new Set(page.map((r) => r.patient_user_id))]],
+    )).rows.map((r) => r.pair) : []);
     return {
-        threads: page.map((r) => threadJson(r, ctx)),
+        threads: page.map((r) => ({ ...threadJson(r, ctx), appointmentToAnswer: asks.has(`${r.provider_id}:${r.patient_user_id}`) })),
         nextBefore: rows.length > q.limit ? iso(page[page.length - 1]!.last_message_at) : null,
     };
 }

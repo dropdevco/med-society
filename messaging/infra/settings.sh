@@ -1,27 +1,10 @@
 #!/usr/bin/env bash
 # Stores the API's settings in Parameter Store (/medsociety/messaging/...). The server reads
 # them at each start. The GHL token is encrypted (SecureString); the rest are plain values.
+# Google Calendar has its own script: google-calendar.sh.
 #   bash messaging/infra/settings.sh
 source "$(dirname "$0")/common.sh"
-# Signals end the script through exit, so its EXIT traps run (bash skips them on an unhandled
-# Ctrl-\): the token's file is removed and the alert-state message is shown.
-on_signals() { trap 'exit 130' INT; trap 'exit 131' QUIT; trap 'exit 143' TERM; trap 'exit 129' HUP; }
 on_signals
-put() ( # name type value-from-stdin; a subshell, so its trap removes the file however it ends
-    on_signals
-    f=$(mktemp); chmod 600 "$f"; trap 'rm -f "$f"' EXIT
-    python3 -I -c 'import json,sys; print(json.dumps({"Name":"/medsociety/messaging/"+sys.argv[1],"Type":sys.argv[2],"Value":sys.stdin.read(),"Overwrite":True}))' "$1" "$2" > "$f"
-    aws_ ssm put-parameter --cli-input-json "file://$f" >/dev/null
-    say "  saved $1"
-)
-drop() ( # name: removes a setting. Not being there is fine; any other refusal stops the script.
-    if err=$(aws_ ssm delete-parameter --name "/medsociety/messaging/$1" 2>&1 >/dev/null); then
-        say "  removed $1"
-    elif ! grep -q ParameterNotFound <<<"$err"; then
-        say "Could not remove $1, so it is still set: $err"
-        exit 1
-    fi
-)
 is_email() { LC_ALL=C grep -qE "^[A-Za-z0-9._%+'-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}\$" <<<"$1"; }
 read -r -p "Supabase project URL (https://....supabase.co): " v; printf '%s' "$v" | put SUPABASE_URL String
 read -r -p "Supabase public (anon) key: " v; printf '%s' "$v" | put SUPABASE_ANON_KEY String

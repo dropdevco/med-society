@@ -40,9 +40,8 @@ What exists today:
 - **Paid plans.** Promoted (US$49 / MX$899) and Featured (US$99 / MX$1,799) sold through Stripe Checkout and
   managed in the Stripe customer portal, turned into a listing tier by `api/billing.ts` (migrations `0029`,
   `0053`). GHL stays the CRM. Setup and go-live steps: `docs/stripe-billing.md`.
-- **Patient messages.** A signed-in patient sends one-way questions to a clinic (`api/inquiry.ts`). There is
-  no conversation, inbox or reply in production yet. 0 messages sent in production so far. Two-way messaging
-  is built and not released: see section 14.
+- **Patient messages.** Two-way conversations between patients and clinics, live for the public since 30 Dec 2026:
+  see section 14. The older one-way form (`api/inquiry.ts`) is what the page shows with messaging off.
 - **Forums.** "Ask a Doctor" (patients) and "Med Society" (clinicians only), deployed but unlisted.
 - **Admin dashboard** at `/admin` (access is decided by the `app_admins` table): Overview, Form traffic,
   Survey responses, Directory, Accounts & leads, Feedback, Billing, Clinic lookup.
@@ -330,10 +329,10 @@ Plan streams E (verification) and J (organization badges), owned by Emilio. Recu
 - Which sources we may read, and on what basis: [`docs/sources/README.md`](docs/sources/README.md)
 - How to run or add a source: [`scripts/sources/README.md`](scripts/sources/README.md)
 
-## 14. Patient–clinic messaging (built, not released)
+## 14. Patient–clinic messaging
 
-Two-way conversations between patients and clinics, in `messaging/`. The code is on `main`, switched off; its API is
-not deployed. It is off unless `VITE_MESSAGING=on`. Owned by Isaac.
+Two-way conversations between patients and clinics, in `messaging/`, live for the public since 30 Dec 2026. The site shows
+them with `VITE_MESSAGING=on`; the API and its database are on AWS. Owned by Isaac.
 
 - What it is, how to run it and how access works: [`messaging/README.md`](messaging/README.md)
 - Every endpoint, with examples and errors: [`messaging/api/README.md`](messaging/api/README.md)

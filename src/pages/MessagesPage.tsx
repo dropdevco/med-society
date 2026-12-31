@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import {
@@ -10,10 +10,14 @@ import { emailUnconfirmed } from '../lib/auth';
 import { ThreadList, type View } from '../components/messages/ThreadList';
 import { Conversation } from '../components/messages/Conversation';
 import { PatientPanel } from '../components/messages/PatientPanel';
+import { useThreadCards } from '../components/appointments/useThreadCards';
+import { appointmentNews, type Appointment } from '../lib/appointments';
 import { noteBoxId, type CiteRequest } from '../components/messages/cite';
 import '../components/messages/messages.css';
 
 const LIST_REFRESH_MS = 10_000;
+const APPOINTMENTS_REFRESH_MS = 30_000;
+const NONE: Appointment[] = [];
 /** Conversations shown at first, and added by each "Show more"; the API gives at most MAX at once. */
 const PAGE = 50;
 const MAX = 500;
@@ -84,8 +88,19 @@ export function MessagesPage() {
     const [opened, setOpened] = useState<{ userId: string; thread: Thread } | null>(null);
     const keepOpened = useCallback((thread: Thread) => { if (userId) setOpened({ userId, thread }); }, [userId]);
     const selected = inList ?? (opened && opened.userId === userId && opened.thread.id === threadId ? opened.thread : null);
+    // The patient's own appointments show beside their messages (ADR 0025): a card in the conversation with
+    // that clinic, and a line in the list. Not asked for by someone who only answers for a clinic.
+    const asPatient = Boolean(me && ((me.listings.length === 0 && me.doctorAt.length === 0) || selected?.me.role === 'patient' || threads?.some((th) => th.me.role === 'patient')));
+    const booked = useMessagingGet<{ appointments: Appointment[] }>(me && asPatient ? `/me/appointments?u=${me.userId}` : null);
+    const reloadBooked = booked.reload;
+    const [now, setNow] = useState(() => Date.now());
+    useVisibleInterval(useCallback(() => { if (asPatient) reloadBooked(); setNow(Date.now()); }, [asPatient, reloadBooked]), APPOINTMENTS_REFRESH_MS);
+    const appointments = booked.data?.appointments ?? NONE;
+    const news = useMemo(() => appointmentNews(appointments, now), [appointments, now]);
+    // Inside the open conversation: the patient's own cards, or the clinic's, to answer there.
+    const { cards, said } = useThreadCards(me, selected, appointments, now, changed);
     // Listings and the doctors on each care team, for their names.
-    const ids = [...(threads ?? []), ...(selected ? [selected] : [])].flatMap((th) => [th.listingId, ...th.careTeam.map((m) => m.doctorId)]);
+    const ids = [...news.keys(), ...[...(threads ?? []), ...(selected ? [selected] : [])].flatMap((th) => [th.listingId, ...th.careTeam.map((m) => m.doctorId)])];
     const names = useListingNames(ids);
     const clinicSide = Boolean(selected && selected.me.role !== 'patient');
 
@@ -122,6 +137,7 @@ export function MessagesPage() {
                 me={me} threads={threads} names={names} view={view} onView={setView} selected={threadId} loading={list.loading} search={search} onSearch={setSearch}
                 scope={scoped ?? undefined} onScope={scoped ? setScope : undefined}
                 older={hasMore ? (limit < MAX ? 'offer' : 'full') : 'none'}
+                news={news} now={now} onAppointments={reloadBooked}
                 onOlder={() => setMore({ base, limit: Math.min(MAX, limit + PAGE) })}
             />
 
@@ -134,6 +150,8 @@ export function MessagesPage() {
                         names={names}
                         onChanged={changed}
                         onPanelChanged={panelChanged}
+                        cards={cards}
+                        said={said}
                         onThread={inList ? undefined : keepOpened}
                         panelOpen={panelOpen}
                         onTogglePanel={clinicSide && !wide ? () => setPanelOpen((v) => !v) : undefined}

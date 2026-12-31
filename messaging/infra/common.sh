@@ -80,6 +80,25 @@ on_server() {
 set_paused() { # on | off
     aws_ ssm put-parameter --name /medsociety/messaging/MESSAGING_PAUSED --type String --value "$1" --overwrite >/dev/null
 }
+# Signals end the script through exit, so its EXIT traps run (bash skips them on an unhandled
+# Ctrl-\): the token's file is removed and the alert-state message is shown.
+on_signals() { trap 'exit 130' INT; trap 'exit 131' QUIT; trap 'exit 143' TERM; trap 'exit 129' HUP; }
+# Saves or removes one of the API's settings, for the scripts that ask for them (after on_signals).
+put() ( # name type value-from-stdin; a subshell, so its trap removes the file however it ends
+    on_signals
+    f=$(mktemp); chmod 600 "$f"; trap 'rm -f "$f"' EXIT
+    python3 -I -c 'import json,sys; print(json.dumps({"Name":"/medsociety/messaging/"+sys.argv[1],"Type":sys.argv[2],"Value":sys.stdin.read(),"Overwrite":True}))' "$1" "$2" > "$f"
+    aws_ ssm put-parameter --cli-input-json "file://$f" >/dev/null
+    say "  saved $1"
+)
+drop() ( # name: removes a setting. Not being there is fine; any other refusal stops the script.
+    if err=$(aws_ ssm delete-parameter --name "/medsociety/messaging/$1" 2>&1 >/dev/null); then
+        say "  removed $1"
+    elif ! grep -q ParameterNotFound <<<"$err"; then
+        say "Could not remove $1, so it is still set: $err"
+        exit 1
+    fi
+)
 # A plain setting's value: "off" when it isn't set, "unknown" when AWS refuses to say.
 # The error is kept apart from the value, so a warning the CLI prints never changes the answer.
 setting() { # name

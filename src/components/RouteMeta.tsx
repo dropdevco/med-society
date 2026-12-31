@@ -3,7 +3,7 @@ import { useLocation } from 'react-router-dom';
 import { SITE_ORIGIN, upsertLink, upsertMeta } from '../utils/headTags';
 
 /** Pages with nothing for a search engine or an agent to read: accounts and internal tools. */
-const PRIVATE = /^\/(login|dashboard|claim|admin)(\/|$)/;
+const PRIVATE = /^\/(login|dashboard|claim|admin|appointments)(\/|$)/;
 
 /**
  * Renders nothing. Keeps two head tags truthful as the visitor moves around

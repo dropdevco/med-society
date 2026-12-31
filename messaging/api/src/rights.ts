@@ -12,6 +12,7 @@
 import { audit } from './audit.js';
 import type { RequestContext } from './context.js';
 import type { Tx } from './db.js';
+import { calledOffByErasure, exportAppointments } from './appointments.js';
 import { iso } from './threads.js';
 
 /** The kinds of history a patient is shown (they never see closing, reopening, flags or asks). */
@@ -64,18 +65,19 @@ export async function exportData(tx: Tx, ctx: RequestContext, requestId: string)
         `select channel, value, created_at from messaging.alert_contacts
           where owner_kind = 'patient' and owner_id = messaging.app_user() order by created_at`,
     )).rows;
-    const alerts = (await tx.query<{ conversation_id: string; reason: string; channel: string; destination: string; created_at: Date; sent_at: Date | null; sent_test: boolean }>(
-        `select conversation_id, reason, channel, destination, created_at, sent_at, sent_test from messaging.alerts
+    const alerts = (await tx.query<{ conversation_id: string | null; appointment_id: string | null; reason: string; channel: string; destination: string; created_at: Date; sent_at: Date | null; sent_test: boolean }>(
+        `select conversation_id, appointment_id, reason, channel, destination, created_at, sent_at, sent_test from messaging.alerts
           where recipient_kind = 'patient' and recipient_id = messaging.app_user() order by created_at`,
     )).rows;
     const erasures = (await tx.query<{ requested_at: Date; due_at: Date; cancelled_at: Date | null; completed_at: Date | null }>(
         'select requested_at, due_at, cancelled_at, completed_at from messaging.erasure_requests where user_id = messaging.app_user() order by id',
     )).rows;
+    const appointments = await exportAppointments(tx);
     await audit(tx, ctx, requestId, 'patient.export', { patientUserId: ctx.userId });
 
     return {
         exportedAt: new Date().toISOString(),
-        about: 'Your messages and summaries in MedSociety messaging, as you see them, with the words of messages you took back, your consent record, alert e-mail and deletion requests. Not included: notes the clinic team writes to each other and the record of who opened your information (ask us for these). Listing ids name the clinic or doctor; their names are on medsociety.one.',
+        about: 'Your messages, summaries and appointments in MedSociety messaging, as you see them, with the words of messages you took back, your consent record, alert e-mail and deletion requests. Not included: notes the clinic team writes to each other and the record of who opened your information (ask us for these). Listing ids name the clinic or doctor; their names are on medsociety.one.',
         userId: ctx.userId,
         conversations: conversations.map((c) => ({
             id: c.id,
@@ -111,10 +113,11 @@ export async function exportData(tx: Tx, ctx: RequestContext, requestId: string)
                 checkedByDoctors: e.checks, lastCheckedAt: iso(e.last_checked_at),
             })),
         })),
+        appointments,
         consents: consents.map((c) => ({ kind: c.kind, notice: c.notice_version, language: c.language, at: iso(c.at) })),
         alertContacts: alertContacts.map((a) => ({ channel: a.channel, value: a.value, addedAt: iso(a.created_at) })),
         // An alert sent to the test recipient while trying alerts out never reached `to`.
-        alertsSentToYou: alerts.map((a) => ({ conversationId: a.conversation_id, reason: a.reason, channel: a.channel, to: a.destination, at: iso(a.created_at), sentAt: iso(a.sent_at), sentToTestRecipientInstead: a.sent_test })),
+        alertsSentToYou: alerts.map((a) => ({ conversationId: a.conversation_id, appointmentId: a.appointment_id, reason: a.reason, channel: a.channel, to: a.destination, at: iso(a.created_at), sentAt: iso(a.sent_at), sentToTestRecipientInstead: a.sent_test })),
         deletionRequests: erasures.map((e) => ({ requestedAt: iso(e.requested_at), dueAt: iso(e.due_at), cancelledAt: iso(e.cancelled_at), completedAt: iso(e.completed_at) })),
     };
 }
@@ -129,14 +132,18 @@ export async function readErasure(tx: Tx) {
     return { erasure: row ? { requestedAt: iso(row.requested_at), dueAt: iso(row.due_at) } : null, delayDays: days };
 }
 
-/** Ask for deletion in 7 days (asking again changes nothing). Audited. */
+/**
+ * Ask for deletion in 7 days (asking again changes nothing). Audited. Appointments still ahead are called off
+ * now; `tell` holds one per clinic, and one per doctor, to be told once this is stored.
+ */
 export async function requestErasure(tx: Tx, ctx: RequestContext, requestId: string) {
-    const before = await readErasure(tx);
-    if (!before.erasure) {
+    let tell: Awaited<ReturnType<typeof calledOffByErasure>> = { clinics: [], doctors: [] };
+    if (!(await readErasure(tx)).erasure) {
         await tx.query('select messaging.request_erasure()');
         await audit(tx, ctx, requestId, 'patient.erasure_request', { patientUserId: ctx.userId });
+        tell = await calledOffByErasure(tx, ctx, requestId);
     }
-    return readErasure(tx);
+    return { answer: await readErasure(tx), tell };
 }
 
 /** Cancel an open request. Audited when there was one. */

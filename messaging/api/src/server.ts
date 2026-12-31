@@ -2,7 +2,7 @@
 //   GET  /v1/health                     the database answers (503 "paused" while messaging is paused)
 //   GET  /v1/me                         the signed-in person and the access the database will apply
 //   GET  /v1/demo/people                LOCAL DEMO ONLY: the invented people for the "Sign in as" picker
-//   GET  /v1/consent                    where you stand with the privacy notice, and which notice is in force
+//   GET  /v1/consent                    where you stand with the privacy notice, and which notice is in force (?notice=: the one your page carries)
 //   POST /v1/consent                    record that you agreed to the notice you were shown
 //   POST /v1/consent/withdraw           take your agreement back (you then can't write as a patient)
 //   GET  /v1/me/export                  a copy of everything messaging holds about you as a patient (JSON)
@@ -10,7 +10,7 @@
 //   POST /v1/me/erasure                 ask for it all to be deleted, in 7 days
 //   POST /v1/me/erasure/cancel          cancel that before it happens
 //   GET  /v1/threads                    your conversations (inbox), newest first (?scope=mine: a doctor's own patients)
-//   GET  /v1/unread                     how many conversations hold something unread for you
+//   GET  /v1/unread                     how many conversations hold something unread for you, and appointments to answer
 //   POST /v1/threads                    a patient writes to a listing (opens the conversation)
 //   GET  /v1/threads/:id                one conversation: details, care team, history, messages
 //   GET  /v1/threads/:id/messages       messages newer than ?after=<seq> (polling)
@@ -30,6 +30,28 @@
 //   GET  /v1/listings/:id/patients/:userId/summary          the patient summary (?history=true for every version)
 //   POST /v1/listings/:id/patients/:userId/summary/entries  add entries, corrections, retractions
 //   POST /v1/summary/entries/:id/check                      a doctor at the clinic checks an entry (again later: still true)
+//   GET  /v1/booking/open                   which of these listings take requests (?ids=a,b); no sign-in needed
+//   GET  /v1/listings/:id/booking           what a listing takes appointments for, how long each takes and with whom
+//   GET  /v1/listings/:id/booking/times     one month's open times (?type, ?calendar, ?month=YYYY-MM, ?moves)
+//   GET  /v1/listings/:id/booking/settings  the same as the clinic set it up, to change it
+//   POST /v1/listings/:id/booking/settings  save it all (refused if someone saved since)
+//   GET  /v1/listings/:id/google-calendar             whether the clinic's Google Calendar is connected, its calendars, and whose each is
+//   POST /v1/listings/:id/google-calendar/connect     where to go to agree at Google
+//   POST /v1/google-calendar/finish                   back from Google with its one-time code
+//   POST /v1/listings/:id/google-calendar/match       say whose calendar one is, or that they have none
+//   POST /v1/listings/:id/google-calendar/disconnect  forget the connection, here and at Google
+//   GET  /v1/doctors/:id/google-calendar              a doctor's own: connected or not, its calendars, and which count
+//   POST /v1/doctors/:id/google-calendar/connect, /choose, /disconnect   only that doctor
+//   GET  /v1/listings/:id/appointments      the clinic's: to answer, how many are booked, and the last ones over
+//   GET  /v1/listings/:id/appointments/booked, /month   what is booked: the next days, or one month and one of its days
+//   GET  /v1/listings/:id/appointments/request  one request as it is opened: who can take it, and when
+//   GET  /v1/listings/:id/appointments/find  every appointment of the patients a name finds
+//   GET  /v1/listings/:id/appointments/day  one person's day there: hours, busy in Google, free
+//   POST /v1/listings/:id/appointments      a patient asks for a time (or another time for one they have)
+//   POST /v1/appointments/:id/confirm       the clinic confirms one of the times asked for
+//   POST /v1/appointments/:id/decline       the clinic has none of them (and may close those days)
+//   POST /v1/appointments/:id/cancel        either side calls it off
+//   GET  /v1/me/appointments                your own, at every clinic
 //   GET  /v1/listings/:id/alerts            where a listing's alerts go, and its latest alerts
 //   POST /v1/listings/:id/alert-contacts    add a phone number or e-mail for alerts
 //   POST /v1/alert-contacts/:id/remove      take one away
@@ -40,19 +62,23 @@ import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { loadConfig, loadLocalEnv } from './config.js';
-import { demoResolver, isUuid, parseDevRoles, supabaseResolver, withDevRoles, type ContextResolver, type DevRoles, type RequestContext } from './context.js';
+import { demoResolver, isUuid, parseDevRoles, supabaseResolver, withDevRoles, type DevRoles } from './context.js';
 import { createDb, databaseUnavailable, doctorClinics, isDatabaseDown, withContext, type Db } from './db.js';
 import { DEMO_LISTINGS, DEMO_PEOPLE } from './demo.js';
 import { audit } from './audit.js';
 import { HttpError, forbidden, invalid, notFound } from './errors.js';
 import { choiceParam, intParam, nameField, optionalUuidField, readJson, textField, timeParam, uuidField, uuidParam } from './http.js';
-import { rateLimiter, type RateLimiter } from './limits.js';
-import { demoListings, supabaseListings, type ListingDirectory } from './listings.js';
-import { demoDoctors, supabaseDoctors, type ClinicDoctors } from './doctors.js';
+import { rateLimiter } from './limits.js';
+import { demoListings, supabaseListings } from './listings.js';
+import { demoDoctors, supabaseDoctors } from './doctors.js';
 import { addEntries, checkEntry, parseEntries, readSummary } from './summary.js';
-import { CHANNELS, addContact, alertForMessage, cleanContact, queueAlert, readAlerts, readTeamAlerts, removeContact, setContactUrgent, TEAM_ALERT_VIEWS } from './alerts.js';
-import { ghlSender, type AlertSender } from './alert-sender.js';
-import { createPresence, type Presence } from './presence.js';
+import { CHANNELS, addContact, alertForMessage, cleanContact, queueAlert, queueAppointmentAlert, queueDoctorAlert, readAlerts, readTeamAlerts, removeContact, setContactUrgent, TEAM_ALERT_VIEWS } from './alerts.js';
+import { ghlSender } from './alert-sender.js';
+import { appointmentRoutes } from './appointment-routes.js';
+import { appointmentCounts } from './appointments.js';
+import { demoCalendar, googleCalendar } from './google-calendar.js';
+import { createPresence } from './presence.js';
+import { mustTakeMessages, pathId, searchParam, send, signedIn, type App, type Request, type Route } from './routing.js';
 import { startSweeps } from './sweep.js';
 import { CONSENT_LANGUAGES, giveConsent, readConsent, requireConsent, withdrawConsent } from './consent.js';
 import { cancelErasure, exportData, readErasure, requestErasure } from './rights.js';
@@ -64,41 +90,6 @@ import {
 
 /** A list's scope: everything this person may read, or "My patients" (a doctor's own, ADR 0022). */
 const SCOPES = ['all', 'mine'] as const;
-
-export interface App {
-    db: Db;
-    resolver: ContextResolver;
-    listings: ListingDirectory;
-    doctors: ClinicDoctors;
-    demo: boolean;
-    /** Messages a person may send per minute (default 30). */
-    sendLimiter?: RateLimiter;
-    /** Listings a person may write to for the first time per day (default 10): each first message alerts a listing. */
-    newThreadLimiter?: RateLimiter;
-    /** Changes of any kind a person may make per minute (default 240). */
-    writeLimiter?: RateLimiter;
-    /** Reads a person may make per minute (default 600; the site polls every few seconds). */
-    readLimiter?: RateLimiter;
-    /** Copies of their data a person may download per hour (default 5): each reads their whole history. */
-    exportLimiter?: RateLimiter;
-    /** Requests one sign-in may have in progress at once (default 8), so one account can't hold every database connection. */
-    maxInFlight?: number;
-    /** Who has a conversation open and who is typing; in memory (a new one unless given). */
-    presence?: Presence;
-    /** Sends alerts (through GHL). Without one, alerts are only recorded. */
-    sender?: AlertSender | null;
-    /** Tests: wait for an alert to be sent before answering, instead of sending it in the background. */
-    sendInline?: boolean;
-    /** Origins a browser may call the API from, when the site is on another address (CORS). Empty: none. */
-    allowedOrigins?: readonly string[];
-    /** Messaging is paused: every request, health included, answers 503 paused. */
-    paused?: boolean;
-    /**
-     * The demo or development: only requests addressed to this computer (Host localhost or
-     * 127.0.0.1) are answered, so a dev server opened to the network can't pass others through.
-     */
-    localOnly?: boolean;
-}
 
 const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
 /** The request's address, or null when its target can't be read as one. */
@@ -133,22 +124,6 @@ function cors(app: App, req: IncomingMessage, res: ServerResponse): boolean {
     return true;
 }
 
-interface Request {
-    req: IncomingMessage;
-    res: ServerResponse;
-    url: URL;
-    params: string[];
-    requestId: string;
-}
-
-type Handler = (app: App & { sendLimiter: RateLimiter; newThreadLimiter: RateLimiter; writeLimiter: RateLimiter; readLimiter: RateLimiter; exportLimiter: RateLimiter; presence: Presence }, r: Request) => Promise<number>;
-
-function send(res: ServerResponse, status: number, body: unknown, headers: Record<string, string> = {}): number {
-    res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...headers });
-    res.end(JSON.stringify(body));
-    return status;
-}
-
 const MAX_MESSAGE = 4000;
 
 /** `mentions`: up to 10 distinct listing ids; absent is none. Whether each is in the conversation is the database's check. */
@@ -166,40 +141,11 @@ function teamOnlyField(body: Record<string, unknown>): boolean {
     return body.teamOnly;
 }
 
-/**
- * A search by part of a patient's name, 1 to 100 characters after trimming; absent or blank
- * is no search. The site sends it in the X-Search header (URL-encoded), so a name never
- * sits in an address that a proxy or a server in front of the API might log; ?q= also works.
- */
-function searchParam(r: Request): string | null {
-    const header = r.req.headers['x-search'];
-    let fromHeader = '';
-    try { fromHeader = typeof header === 'string' ? decodeURIComponent(header) : ''; } catch { throw invalid('q'); }
-    const raw = (fromHeader || r.url.searchParams.get('q') || '').trim();
-    if (!raw) return null;
-    if ([...raw].length > 100) throw invalid('q');
-    return raw;
-}
-
-async function signedIn(app: App & { writeLimiter?: RateLimiter; readLimiter?: RateLimiter }, r: Request): Promise<RequestContext> {
-    const ctx = await app.resolver.resolve(r.req.headers.authorization);
-    // A ceiling on changes of any kind, and a higher one on reads, so one account can't flood the system.
-    if (r.req.method === 'POST') app.writeLimiter?.take(ctx.userId);
-    else app.readLimiter?.take(ctx.userId);
-    return ctx;
-}
-
-/** The n-th id in the path; anything that is not a UUID cannot exist. */
-function pathId(r: Request, n = 0): string {
-    const id = r.params[n];
-    if (!isUuid(id)) throw notFound();
-    return id.toLowerCase();
-}
 const threadId = (r: Request) => pathId(r, 0);
 /** Until when each database last answered /v1/health (per database, so separate servers don't share it). */
 const healthyUntil = new WeakMap<Db, number>();
 
-const routes: [method: string, pattern: RegExp, handler: Handler][] = [
+const routes: Route[] = [
     ['GET', /^\/v1\/health$/, async (app, r) => {
         // Anyone may ask, signed in or not: a database answer is remembered for 2 seconds, so a
         // flood of health checks can't take the connections real requests need. A failure isn't.
@@ -227,6 +173,8 @@ const routes: [method: string, pattern: RegExp, handler: Handler][] = [
         return send(r.res, 200, {
             userId: ctx.userId,
             source: ctx.source,
+            // Whether a Google Calendar can be connected here at all.
+            googleCalendar: Boolean(app.calendars),
             listings: ctx.providerIds,
             doctorAt: ctx.doctorLinks.map((l) => {
                 const [clinicId, doctorId] = l.split(':');
@@ -246,7 +194,7 @@ const routes: [method: string, pattern: RegExp, handler: Handler][] = [
 
     ['GET', /^\/v1\/consent$/, async (app, r) => {
         const ctx = await signedIn(app, r);
-        return send(r.res, 200, await withContext(app.db, ctx, (tx) => readConsent(tx)));
+        return send(r.res, 200, await withContext(app.db, ctx, (tx) => readConsent(tx, r.url.searchParams.get('notice'))));
     }],
 
     ['POST', /^\/v1\/consent$/, async (app, r) => {
@@ -277,7 +225,10 @@ const routes: [method: string, pattern: RegExp, handler: Handler][] = [
     }],
     ['POST', /^\/v1\/me\/erasure$/, async (app, r) => {
         const ctx = await signedIn(app, r);
-        return send(r.res, 200, await withContext(app.db, ctx, (tx) => requestErasure(tx, ctx, r.requestId)));
+        const { answer, tell } = await withContext(app.db, ctx, (tx) => requestErasure(tx, ctx, r.requestId));
+        for (const id of tell.clinics) await queueAppointmentAlert(app, ctx, r.requestId, id, true);
+        for (const id of tell.doctors) await queueDoctorAlert(app, ctx, r.requestId, id);
+        return send(r.res, 200, answer);
     }],
     ['POST', /^\/v1\/me\/erasure\/cancel$/, async (app, r) => {
         const ctx = await signedIn(app, r);
@@ -300,7 +251,7 @@ const routes: [method: string, pattern: RegExp, handler: Handler][] = [
 
     ['GET', /^\/v1\/unread$/, async (app, r) => {
         const ctx = await signedIn(app, r);
-        return send(r.res, 200, await withContext(app.db, ctx, (tx) => unreadCount(tx)));
+        return send(r.res, 200, await withContext(app.db, ctx, async (tx) => ({ ...(await unreadCount(tx)), appointments: await appointmentCounts(tx, ctx) })));
     }],
 
     ['POST', /^\/v1\/threads$/, async (app, r) => {
@@ -323,9 +274,7 @@ const routes: [method: string, pattern: RegExp, handler: Handler][] = [
             || doctorClinics(ctx.doctorLinks).includes(input.listingId)) {
             throw new HttpError(400, 'own_listing');
         }
-        const listing = await app.listings.check(input.listingId);
-        if (listing === 'missing') throw new HttpError(404, 'listing_not_found');
-        if (listing === 'not_messageable') throw new HttpError(400, 'not_messageable');
+        await mustTakeMessages(app, input.listingId);
         // "Written from Dr. X's page" must name a doctor who works at this clinic.
         if (input.aboutDoctorId && !(await app.doctors.list(input.listingId)).some((d) => d.doctorId === input.aboutDoctorId)) {
             throw invalid('aboutDoctorId');
@@ -523,6 +472,8 @@ const routes: [method: string, pattern: RegExp, handler: Handler][] = [
         return send(r.res, 200, await withContext(app.db, ctx, (tx) => checkEntry(tx, ctx, r.requestId, entryId)));
     }],
 
+    ...appointmentRoutes,
+
     // Every alert and its result, for the site's Admin page: only for MedSociety's admins, as Supabase
     // says at this moment. It shows no conversation, patient or address (0004_team_alerts.sql).
     ['GET', /^\/v1\/team\/alerts$/, async (app, r) => {
@@ -575,7 +526,7 @@ const UUIDS = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
 
 /**
  * Record a refused request (403 or 404) in the audit log: who asked, for what kind of
- * thing, and which conversation, listing or patient, so guessing ids and browsing where
+ * thing, and which conversation, listing, doctor or patient, so guessing ids and browsing where
  * one shouldn't leave a trace. Never lets the record itself change the answer.
  */
 async function recordRefusal(app: App, req: IncomingMessage, path: string, status: number, requestId: string): Promise<void> {
@@ -584,6 +535,8 @@ async function recordRefusal(app: App, req: IncomingMessage, path: string, statu
         const ids = (path.match(UUIDS) ?? []).map((id) => id.toLowerCase());
         const target = path.startsWith('/v1/threads/') ? { conversationId: ids[0] }
             : path.startsWith('/v1/messages/') ? { messageId: ids[0] }
+            : path.startsWith('/v1/appointments/') ? { appointmentId: ids[0] }
+            : path.startsWith('/v1/doctors/') ? { providerId: ids[0] }
             : path.startsWith('/v1/listings/') ? { providerId: ids[0], patientUserId: ids[1] } : {};
         const detail = `${req.method} ${path.replace(UUIDS, ':id')} ${status}`.slice(0, 120);
         await withContext(app.db, ctx, (tx) => audit(tx, ctx, requestId, 'access.refused', { ...target, detail }));
@@ -597,6 +550,7 @@ export function createApp(app: App) {
         ...app,
         sendLimiter: app.sendLimiter ?? rateLimiter(30, 60_000),
         newThreadLimiter: app.newThreadLimiter ?? rateLimiter(10, 24 * 3_600_000),
+        askLimiter: app.askLimiter ?? rateLimiter(20, 24 * 3_600_000),
         writeLimiter: app.writeLimiter ?? rateLimiter(240, 60_000),
         readLimiter: app.readLimiter ?? rateLimiter(600, 60_000),
         exportLimiter: app.exportLimiter ?? rateLimiter(5, 3_600_000),
@@ -710,6 +664,10 @@ if (import.meta.url === `file://${process.argv[1]}`) {
         allowedOrigins: config.allowedOrigins,
         paused: config.paused,
         localOnly: config.demo || config.dev,
+        calendars: config.google ? {
+            key: config.google.key,
+            source: config.google.client ? googleCalendar({ ...config.google.client, returnUrl: config.google.returnUrl }) : demoCalendar(config.google.returnUrl),
+        } : null,
         sender: config.alerts ? ghlSender({
             token: config.alerts.ghlToken, locationId: config.alerts.ghlLocation, siteUrl: config.alerts.siteUrl, demo: config.demo || config.dev,
             testEmail: config.alerts.testEmail, testPhone: config.alerts.testPhone, teamEmail: config.alerts.teamEmail, whatsappTemplate: config.alerts.whatsappTemplate,
@@ -720,6 +678,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
         if (config.dev) {
             console.log(`[messaging] DEV: this computer's database, real Supabase sign-ins, alerts only to test recipients; roles lent to ${devRoles.size} account(s) from dev-roles.json`);
         }
+        console.log(`[messaging] Google Calendar: ${!config.google ? 'off' : config.google.client ? `busy times from Google, back to ${config.google.returnUrl}` : 'invented calendars'}`);
         // Conversations with no answer from the patient in 30 days close by themselves.
         startSweeps(db);
         // Says only whether alerts are sent and to whom in general, never an address, a number or the token.

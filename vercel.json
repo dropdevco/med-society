@@ -151,7 +151,7 @@
         },
         {
           "key": "Referrer-Policy",
-          "value": "strict-origin-when-cross-origin"
+          "value": "strict-origin"
         },
         {
           "key": "X-Permitted-Cross-Domain-Policies",

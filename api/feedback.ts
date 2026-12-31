@@ -122,7 +122,7 @@ export function stripQuery(s: string): string {
 
 /** On messaging's pages and its API, ids name conversations, patients and clinics: they become `:id`. */
 export function withoutMessagingIds(s: string): string {
-    return /\/messages(\/|$)|messaging-api/.test(s) ? s.replace(UUID_G, ':id') : s;
+    return /\/(messages|appointments)(\/|$)|messaging-api/.test(s) ? s.replace(UUID_G, ':id') : s;
 }
 
 /** `/providers/<uuid>` → `/providers/:id`, so reports about different clinics' pages still group by page type. */

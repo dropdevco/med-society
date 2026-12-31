@@ -43,6 +43,12 @@ const PatientsPage = lazy(() => import('./pages/PatientsPage').then((m) => ({ de
 const AlertSettingsPage = lazy(() => import('./pages/AlertSettingsPage').then((m) => ({ default: m.AlertSettingsPage })));
 const PatientPage = lazy(() => import('./pages/PatientPage').then((m) => ({ default: m.PatientPage })));
 const MessagingPrivacyPage = lazy(() => import('./pages/MessagingPrivacyPage').then((m) => ({ default: m.MessagingPrivacyPage })));
+const BookAppointmentPage = lazy(() => import('./pages/BookAppointmentPage').then((m) => ({ default: m.BookAppointmentPage })));
+const MyAppointmentsPage = lazy(() => import('./pages/MyAppointmentsPage').then((m) => ({ default: m.MyAppointmentsPage })));
+const ClinicAppointmentsPage = lazy(() => import('./pages/ClinicAppointmentsPage').then((m) => ({ default: m.ClinicAppointmentsPage })));
+const MyCalendarPage = lazy(() => import('./pages/MyCalendarPage').then((m) => ({ default: m.MyCalendarPage })));
+const GoogleCalendarReturnPage = lazy(() => import('./pages/GoogleCalendarReturnPage').then((m) => ({ default: m.GoogleCalendarReturnPage })));
+const AppointmentSettingsPage = lazy(() => import('./pages/AppointmentSettingsPage').then((m) => ({ default: m.AppointmentSettingsPage })));
 const IdleSignOut = lazy(() => import('./components/messages/IdleSignOut').then((m) => ({ default: m.IdleSignOut })));
 const DemoBar = lazy(() => import('./components/messages/DemoBar').then((m) => ({ default: m.DemoBar })));
 const DevLabel = lazy(() => import('./components/messages/DevLabel').then((m) => ({ default: m.DevLabel })));
@@ -57,6 +63,7 @@ import { hostSite } from './utils/hostSite';
 import { AgentBridge } from './components/AgentBridge';
 import { FeedbackWidget } from './components/feedback/FeedbackWidget';
 import { FormNotices } from './components/form/FormNotices';
+import './hooks/useLeaveGuard'; // from the start: it has to hear the Back button before the router does
 import './index.css';
 
 /**
@@ -114,6 +121,13 @@ function AppRoutes() {
         {MESSAGING_ON && <Route path="/messages/privacy" element={<Suspense fallback={null}><MessagingPrivacyPage /></Suspense>} />}
         {MESSAGING_ON && <Route path="/messages/alerts" element={<Suspense fallback={null}><MessagingGate><AlertSettingsPage /></MessagingGate></Suspense>} />}
         {MESSAGING_ON && <Route path="/messages/patients/:listingId/:patientId" element={<Suspense fallback={null}><MessagingGate><PatientPage /></MessagingGate></Suspense>} />}
+        {/* Appointments (ADR 0025): on their own, but kept in messaging's database and behind its switch. */}
+        {MESSAGING_ON && <Route path="/appointments" element={<Suspense fallback={null}><MessagingGate><MyAppointmentsPage /></MessagingGate></Suspense>} />}
+        {MESSAGING_ON && <Route path="/appointments/book/:listingId" element={<Suspense fallback={null}><MessagingGate><BookAppointmentPage /></MessagingGate></Suspense>} />}
+        {MESSAGING_ON && <Route path="/appointments/clinic" element={<Suspense fallback={null}><MessagingGate><ClinicAppointmentsPage /></MessagingGate></Suspense>} />}
+        {MESSAGING_ON && <Route path="/appointments/clinic/settings" element={<Suspense fallback={null}><MessagingGate><AppointmentSettingsPage /></MessagingGate></Suspense>} />}
+        {MESSAGING_ON && <Route path="/appointments/calendar" element={<Suspense fallback={null}><MessagingGate><MyCalendarPage /></MessagingGate></Suspense>} />}
+        {MESSAGING_ON && <Route path="/appointments/google" element={<Suspense fallback={null}><MessagingGate><GoogleCalendarReturnPage /></MessagingGate></Suspense>} />}
         {TRIPS_ON && <Route path="/trips" element={<Suspense fallback={null}><TripsPage /></Suspense>} />}
         {TRIPS_ON && <Route path="/trips/join/:token" element={<Suspense fallback={null}><JoinTripPage /></Suspense>} />}
         {TRIPS_ON && <Route path="/trips/:id" element={<Suspense fallback={null}><TripPage /></Suspense>} />}
@@ -173,8 +187,8 @@ function SiteNavbar() {
 /** ACERBAC has its own chrome and a sticky mobile CTA the widget would cover. */
 function SiteFeedback() {
   const { pathname } = useLocation();
-  // Messages: the button would sit on the composer.
-  return pathname.startsWith('/acerbac') || pathname.startsWith('/messages') ? null : <FeedbackWidget />;
+  // Messages: the button would sit on the composer. Appointments: a report would say who books where.
+  return pathname.startsWith('/acerbac') || pathname.startsWith('/messages') || pathname.startsWith('/appointments') ? null : <FeedbackWidget />;
 }
 
 /** Same hide rules as the nav; admin keeps a clean chrome without site chrome. Messages fill the screen. */

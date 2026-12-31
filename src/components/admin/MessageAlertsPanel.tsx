@@ -13,6 +13,8 @@ import { Select } from '../form/Select';
 const REASON: Record<TeamAlert['reason'], string> = {
     patient_wrote: 'A patient wrote', clinic_wrote: 'The clinic replied', mentioned: 'A colleague was asked for',
     connected: 'A doctor was added to a patient', urgent: 'A message was marked urgent',
+    appointment_patient: 'A patient asked for, moved or cancelled an appointment', appointment_clinic: 'The clinic answered or cancelled an appointment',
+    appointment_doctor: 'An appointment with a doctor was booked, moved or cancelled',
 };
 const SENT_TO: Record<TeamAlert['to'], string> = { patient: 'The patient', team: 'MedSociety team', clinic: 'The clinic' };
 const RESULT: Record<TeamAlert['result'], { label: string; tone: string }> = {

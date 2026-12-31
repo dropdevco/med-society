@@ -1,6 +1,6 @@
 import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import { MESSAGING_ON, useUnreadCount } from '../../lib/messaging';
+import { MESSAGING_ON, useMenuCounts } from '../../lib/messaging';
 import { IconArrowRight, IconMail } from '../icons/Icons';
 import '../forum/forum.css';
 
@@ -12,7 +12,7 @@ import '../forum/forum.css';
  */
 export function InboxCard() {
     const { t } = useTranslation();
-    const unread = useUnreadCount(MESSAGING_ON);
+    const { threads: unread } = useMenuCounts(MESSAGING_ON);
     if (!MESSAGING_ON) return null;
 
     return (

@@ -15,7 +15,7 @@ How the messaging database and API run on AWS for the pilot ([ADR 0023](../../do
 | Threat detection | GuardDuty, with database sign-in monitoring | $2–5 |
 | Alerts | E-mail for GuardDuty findings and sensitive changes; a budget alert at 50% and 100% | $0 |
 | Stop at the budget | While testing, passing the monthly budget ($50) stops the server and the database (a small Lambda function); never once alerts are live | $0 |
-| Settings | Parameter Store under `/medsociety/messaging/` (the GHL token encrypted) | $0 |
+| Settings | Parameter Store under `/medsociety/messaging/` (the GHL token, and Google's secret and key, encrypted) | $0 |
 | Monitoring | The API's log in CloudWatch, kept a year (request ids and routes, never text); alarms by e-mail for the server, its disk, the database's storage and CPU, failing deletions, failing or held-back alerts, and server errors; the server is moved to healthy hardware by itself if AWS's fails | about $0 (free allowance: 10 alarms, 5 GB of logs a month) |
 | Health check (us-east-1, `health.sh`) | Route 53 asks `https://<API address>/v1/health` over HTTPS every 30 seconds and e-mails if it stops answering; the same stack e-mails account-wide permission changes (users, keys, roles, policies, MFA) | $1–2 |
 
@@ -45,9 +45,9 @@ Before any real patient data, accept the AWS Business Associate Addendum in AWS 
 6. `bash messaging/infra/release.sh`: builds the API, uploads it and starts it.
 7. `bash messaging/infra/status.sh`: everything running, and the API answering 200 at `/v1/health`.
 8. `bash messaging/infra/health.sh`: creates the outside health check and the permission alerts in us-east-1, once the API answers 200. Confirm the second subscription e-mail AWS sends (the first was for us-west-2).
-9. In Vercel, set `VITE_MESSAGING_API_URL=https://<API address>` for the **Production** environment only (and `VITE_MESSAGING=on` when messaging is released). Preview deployments then have no messaging API and show messages as temporarily unavailable, so a preview never writes to the pilot's database. Development uses the local database (`npm run messaging:dev`). `vercel.json` already allows `https://messaging-api.medsociety.one` in the CSP; change both if the address differs.
+9. In Vercel, set `VITE_MESSAGING_API_URL=https://<API address>` for the **Production** environment only (and `VITE_MESSAGING=on`, set since the release on 30 Dec 2026). Preview deployments then have no messaging API and show messages as temporarily unavailable, so a preview never writes to the pilot's database. Development uses the local database (`npm run messaging:dev`). `vercel.json` already allows `https://messaging-api.medsociety.one` in the CSP; change both if the address differs.
 
-From here on, every database change is a new numbered migration (ADR 0017): `0001_messaging.sql` is no longer edited in place.
+From here on, every database change is a new numbered migration (ADR 0017): `0001_messaging.sql` and `0004_team_alerts.sql` are in production and are no longer edited in place, nor is any other file once `migrate.sh` has applied it.
 
 ## Day to day
 
@@ -56,11 +56,12 @@ From here on, every database change is a new numbered migration (ADR 0017): `000
 | `bash messaging/infra/stop.sh` | Stops the server and the database between tests, and silences the alarms and the outside health check (security alerts stay on) (while stopped, patients' deletions wait: they run at the next start), and keeps the database stopped (AWS starts a stopped database after 7 days; a daily schedule stops it again). The site shows messages as temporarily unavailable meanwhile. **Never during the pilot;** to stop messaging during the pilot, pause it |
 | `bash messaging/infra/start.sh` | Starts both (the database takes 5–10 minutes), turns the keep-stopped schedule off, and turns the alarms and the health check back on once the API answers. Starts paused if it was paused |
 | `bash messaging/infra/autostop.sh on` or `off` | Whether passing the budget stops the server and the database by itself. On when the stack is created. **Turn it off before the pilot** (see [Stopping at the budget](#stopping-at-the-budget)) |
-| `bash messaging/infra/status.sh` | Database, server, schedule, whether it stops at the budget, the saved pause and alert settings (live or test mode; the API uses them from its next start), what the API answers, which alarms are going off, and whether their e-mails are on |
+| `bash messaging/infra/status.sh` | Database, server, schedule, whether it stops at the budget, the saved pause, alert and Google Calendar settings (alerts live or test mode; the API uses them from its next start), what the API answers, which alarms are going off, and whether their e-mails are on |
 | `bash messaging/infra/pause.sh` | Pauses messaging without stopping AWS: the site shows "Messages are temporarily unavailable", nothing is read or written, and the hourly sweeps keep running. For when something is wrong. Restarts the API (a few seconds). The outside health check then alarms (the API answers 503), as a reminder that messaging is off |
 | `bash messaging/infra/resume.sh` | Turns messaging back on; the site notices within 30 seconds |
+| `bash messaging/infra/google-calendar.sh on` or `off` | Whether clinics can connect their Google Calendar (see [Google Calendar](#google-calendar)) |
 | `bash messaging/infra/release.sh` | A new version of the API |
-| `bash messaging/infra/release.sh --restart` | Restarts the API (after `settings.sh`) |
+| `bash messaging/infra/release.sh --restart` | Restarts the API (after `settings.sh` or `google-calendar.sh`) |
 | `bash messaging/infra/stack.sh` | Applies changes to `messaging.yaml` (keeps the password and settings) |
 | `bash messaging/infra/health.sh` | Applies changes to `messaging-health.yaml` |
 
@@ -77,6 +78,44 @@ When the month's actual spending in the account passes the budget (`MonthlyBudge
 - **Never with real patients.** It stops nothing while alerts are live (`settings.sh`, `live`), when it is off, or when it can't read the settings; it e-mails instead. Still turn it off before the pilot, since real patients could write before alerts are live.
 - **The alarms stay on,** unlike with `stop.sh`, so expect their e-mails (the server, the outside health check) after an automatic stop.
 - **Checks:** `python3 messaging/infra/autostop-selftest.py` (no AWS, no network).
+
+## Releasing appointments (once)
+
+Messaging is on for the public and stays on. Merging the appointments branch puts its pages on the live site at once, so the database and the API go first.
+
+**The privacy notice changes with it.** The new one covers appointments too. For a week after `migrate.sh`, the old one still counts for messages, so patients can write on the old site until the new one is out. The new site asks everyone for the new notice, and an appointment needs it from the start ([ADR 0019](../../docs/adr/0019-messaging-consent.md)).
+
+**Before the day**
+- The notice's words are final: `npx tsx scripts/messaging-consent-selftest.ts` passes. Merging publishes them; any later edit is an update that everyone is asked to review ([how](../README.md#updating-the-terms)).
+- The AWS Business Associate Addendum is accepted.
+- The pull request is reviewed, its checks pass and it is up to date with `main`.
+- `bash messaging/infra/autostop.sh off`.
+
+**On the day,** from the branch, with nothing uncommitted:
+1. `bash messaging/infra/status.sh`: everything is running and no alarm is going off.
+2. `bash messaging/infra/migrate.sh`. It says the commit isn't on `origin/main` yet; type `yes`. If it warns that `0001` or `0004` changed, stop and look.
+3. `bash messaging/infra/release.sh`. The API restarts, which takes a few seconds.
+4. Merge the pull request, and wait until Vercel's production deployment is ready.
+5. `bash messaging/infra/status.sh`: the API answers 200.
+6. On the live site, with the demo clinic and two test accounts: a patient who agreed before sees what changed in the notice, agrees again and sends a message; the clinic sets up its appointments; the patient asks for one; the clinic confirms it; the patient cancels it. Admin → Message alerts shows each alert as sent.
+7. Hide the demo clinic again.
+
+**If something goes wrong**
+- `migrate.sh` fails: the database is as it was, and nothing was released.
+- Later: the old API and the old site both work with the new database, so you can stop at any step or go back. Finish within the week; after it, the old site can no longer record an agreement.
+
+Google Calendar can stay off through all of this and be turned on any day after (below).
+
+## Google Calendar
+
+Off until you turn it on ([ADR 0026](../../docs/adr/0026-google-calendar-busy-times.md)). It costs nothing in AWS. You need the Google project's web client ([steps](../README.md#google-calendar)), with `https://<the site>/appointments/google` as an authorized redirect address, and migration `0003_google_calendar.sql` applied (`migrate.sh`).
+
+**The live site has a Google project of its own**, not the one used for testing: [Google's rules](https://developers.google.com/identity/protocols/oauth2/production-readiness/policy-compliance) ask for separate projects, and a live client can't list `localhost`. Make it under a company account, turn on the Google Calendar API, set the consent screen to External with the site's home page and privacy policy, and give its web client only the live redirect address. While it is in Testing, only the accounts on its list can connect (up to 100) and [each connects again every seven days](https://support.google.com/cloud/answer/15549945). To open it to every clinic, publish it; its scopes page shows whether Google counts our two permissions as sensitive. If so, Google checks the app, which [can take up to 10 days](https://developers.google.com/identity/protocols/oauth2/production-readiness/sensitive-scope-verification). Calendars connected through the test project don't carry over.
+
+- **On:** `bash messaging/infra/google-calendar.sh on`, with the server running. It shows the redirect address to add at Google (now `https://medsociety.one/appointments/google`, without `www`: the site's address in `settings.sh`; the live site then sends people on to `www` with Google's answer intact), and asks for the client's ID and secret (hidden, saved encrypted). It checks both, and the address, with Google before saving anything. Then it makes the key that seals clinics' connections the first time and keeps it from then on, and works the return address out from the site's. A server made before this feature is taught to pass the four settings on, since a stack update doesn't run its setup script again. Then `release.sh --restart`.
+- **Off:** `bash messaging/infra/google-calendar.sh off`, then `release.sh --restart`. Clinics' connections stay, sealed, for when it is on again.
+- `status.sh` says whether it is on. The API refuses to start with only one of the ID and the secret, so if the script stops part-way, run it again before a restart.
+- **Checks:** `npx tsx scripts/messaging-infra-selftest.ts` (no AWS, no network).
 
 ## Security checks
 

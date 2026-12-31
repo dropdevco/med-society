@@ -3,9 +3,10 @@
 // one of those people.
 import type { AddressInfo } from 'node:net';
 import { demoResolver, type ContextResolver } from './context.js';
+import type { Calendars } from './busy.js';
 import type { Db } from './db.js';
 import { demoDoctors, type ClinicDoctors } from './doctors.js';
-import { demoListings } from './listings.js';
+import { demoListings, type ListingDirectory } from './listings.js';
 import type { AlertSender } from './alert-sender.js';
 import type { RateLimiter } from './limits.js';
 import type { Presence } from './presence.js';
@@ -36,11 +37,11 @@ export const L = {
 };
 
 /** Start the API on a free port; `call(method, path, who?, body?)` asks it as that person. */
-export async function startApp(db: Db, opts: { presence?: Presence; sender?: AlertSender; newThreadLimiter?: RateLimiter; sendLimiter?: RateLimiter; writeLimiter?: RateLimiter; doctors?: ClinicDoctors; resolver?: ContextResolver; exportLimiter?: RateLimiter; maxInFlight?: number } = {}) {
+export async function startApp(db: Db, opts: { presence?: Presence; sender?: AlertSender; newThreadLimiter?: RateLimiter; sendLimiter?: RateLimiter; writeLimiter?: RateLimiter; doctors?: ClinicDoctors; resolver?: ContextResolver; exportLimiter?: RateLimiter; askLimiter?: RateLimiter; listings?: ListingDirectory; maxInFlight?: number; calendars?: Calendars } = {}) {
     const server = createApp({
-        db, resolver: opts.resolver ?? demoResolver(), listings: demoListings(), doctors: opts.doctors ?? demoDoctors(), demo: true,
+        db, resolver: opts.resolver ?? demoResolver(), listings: opts.listings ?? demoListings(), doctors: opts.doctors ?? demoDoctors(), demo: true,
         presence: opts.presence, sender: opts.sender, sendInline: true, newThreadLimiter: opts.newThreadLimiter,
-        sendLimiter: opts.sendLimiter, writeLimiter: opts.writeLimiter, exportLimiter: opts.exportLimiter, maxInFlight: opts.maxInFlight,
+        sendLimiter: opts.sendLimiter, writeLimiter: opts.writeLimiter, exportLimiter: opts.exportLimiter, askLimiter: opts.askLimiter, maxInFlight: opts.maxInFlight, calendars: opts.calendars,
     });
     server.listen(0, '127.0.0.1');
     await new Promise((ok) => server.once('listening', ok));

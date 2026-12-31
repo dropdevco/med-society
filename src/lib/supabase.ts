@@ -38,7 +38,12 @@ export const supabase =
         ? createClient(supabaseUrl, supabaseAnonKey, {
             // Passkeys are experimental in supabase-js and must be opted into
             // (https://supabase.com/docs/guides/auth/passkeys).
-            auth: { experimental: { passkey: true } },
+            auth: {
+                experimental: { passkey: true },
+                // Google Calendar comes back to this page with a `code` or an `error` of its own
+                // (GoogleCalendarReturnPage): not a sign-in, and reading it as one would drop the session.
+                detectSessionInUrl: typeof window === 'undefined' || window.location.pathname !== '/appointments/google',
+            },
         })
         : null;
 

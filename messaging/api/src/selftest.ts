@@ -23,6 +23,8 @@ import { alertChecks, alertUnitChecks } from './selftest-alerts.js';
 import { summaryChecks } from './selftest-summary.js';
 import { consentChecks } from './selftest-consent.js';
 import { hardeningChecks } from './selftest-hardening.js';
+import { appointmentChecks, busyClinicChecks, doctorAlertChecks, slotChecks } from './selftest-appointments.js';
+import { doctorCalendarChecks, googleChecks, googleUnitChecks } from './selftest-google.js';
 import { rightsChecks } from './selftest-rights.js';
 import { threadChecks } from './selftest-threads.js';
 import { workflowChecks } from './selftest-workflow.js';
@@ -637,6 +639,11 @@ async function databaseChecks(): Promise<void> {
         await workflowChecks(db, check);
         await hardeningChecks(db, check);
         // Last: it deletes Ana's conversations.
+        await appointmentChecks(db, check);
+        await doctorAlertChecks(db, check);
+        await busyClinicChecks(db, check);
+        await googleChecks(db, check);
+        await doctorCalendarChecks(db, check);
         await rightsChecks(db, check);
     } finally {
         await db.end();
@@ -653,5 +660,7 @@ await supabaseChecks();
 await demoAndConfigChecks();
 await standingChecks(check);
 await alertUnitChecks(check);
+await slotChecks(check);
+await googleUnitChecks(check);
 if (!process.argv.includes('--no-db')) await databaseChecks();
 console.info(process.exitCode ? `\nFAILED (${passed} passed)` : `\nall ${passed} checks passed`);

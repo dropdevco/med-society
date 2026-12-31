@@ -1889,6 +1889,22 @@ select pg_temp.refused('so she cannot write until she agrees to the new one',
        values ('a0000000-0000-4000-8000-0000000000c1', 'b1000000-0000-4000-8000-000000000003', 'patient', 'New notice (test)')$q$);
 select messaging.give_consent('2099-01-01', 'es') \g /dev/null
 select 'agreeing to the new wording does', messaging.has_consent();
+-- While a wording changes, the one before it still counts for messages until `only_from`; appointments need the new one.
+reset role;
+delete from messaging.consents where notice_version = '2099-01-01';
+delete from messaging.privacy_notices where version = '2099-01-01';
+update messaging.privacy_notices set only_from = now() + interval '1 day' where version = '2026-12-30';
+set role messaging_app;
+select 'until then the earlier wording is the one in force', messaging.current_notice() = '2026-12-08';
+select messaging.withdraw_consent() \g /dev/null
+select messaging.give_consent('2026-12-08', 'es') \g /dev/null
+select 'agreeing to it lets her write', messaging.has_consent();
+select 'but not ask for an appointment', not messaging.has_booking_consent();
+select pg_temp.refused('and the database refuses the request itself',
+    $q$select messaging.ask_appointment('c1000000-0000-4000-8000-000000000001', gen_random_uuid(), null, array[now() + interval '7 days'], null, 'Marta Nueva', gen_random_uuid())$q$);
+select messaging.give_consent('2026-12-30', 'es') \g /dev/null
+select 'agreeing to the new wording covers both', messaging.has_consent() and messaging.has_booking_consent();
+select pg_temp.refused_with('nobody agrees to a wording that does not exist', $q$select messaging.give_consent('2027-01-31', 'es')$q$, '22023');
 -- Nobody signed in.
 select pg_temp.act_as('') \g /dev/null
 select pg_temp.refused('nobody agrees without being signed in', $q$select messaging.give_consent(messaging.current_notice(), 'en')$q$);
@@ -2739,6 +2755,550 @@ select 'carrying out one request leaves the other untouched',
    and (select count(*) = 0 from messaging.conversations where patient_user_id = 'b1000000-0000-4000-8000-000000000002');
 select 'a failure recorded on a request already carried out changes nothing',
        (select completed_at is not null and failed_tries = 1 and last_error = 'XX000' from messaging.erasure_requests where id = :luis_req);
+rollback;
+
+-- ============================================================ appointments (0002, ADR 0025)
+-- Juárez's settings and the two seeded appointments: af..01 Luis asks for a check-up with Dr. López
+-- (Monday or Thursday), af..02 Ana's confirmed X-ray at Imaging.
+reset role;
+select times[1] as luis_t1, times[2] as luis_t2 from messaging.appointments where id = 'af000000-0000-4000-8000-000000000001' \gset
+select starts_at as ana_at from messaging.appointments where id = 'af000000-0000-4000-8000-000000000002' \gset
+
+-- Ask at Juárez as whoever is acting: a check-up unless said otherwise.
+create function pg_temp.ask(times timestamptz[], calendar uuid default null, moves uuid default null, client uuid default gen_random_uuid(),
+                            type_id uuid default 'ce000000-0000-4000-8000-000000000001', provider uuid default 'c1000000-0000-4000-8000-000000000001')
+returns jsonb language sql as $$ select messaging.ask_appointment(provider, type_id, calendar, times, moves, 'Ana Prueba', client) $$;
+grant execute on function pg_temp.ask(timestamptz[], uuid, uuid, uuid, uuid, uuid) to messaging_app;
+
+begin;
+set role messaging_app;
+select 'appointments: nobody signed in sees none, nor any settings',
+       (select count(*) = 0 from messaging.appointments) and (select count(*) = 0 from messaging.booking_types) and (select count(*) = 0 from messaging.booking_settings);
+select pg_temp.act_as('b1000000-0000-4000-8000-000000000001') \g /dev/null
+select 'a patient sees only their own appointments', array_agg(id) = '{af000000-0000-4000-8000-000000000002}'::uuid[] from messaging.appointments;
+select 'and what the clinic offers', count(*) = 5 from messaging.booking_types;
+select 'and that a time is taken, never by whom', count(*) = 1 from messaging.booking_taken('c1000000-0000-4000-8000-000000000001', now(), now() + interval '60 days');
+select pg_temp.act_as('b1000000-0000-4000-8000-000000000003') \g /dev/null
+select 'another patient sees none of them', count(*) = 0 from messaging.appointments;
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000001', '{c1000000-0000-4000-8000-000000000001}') \g /dev/null
+select 'the front desk sees its clinic''s', count(*) = 2 from messaging.appointments;
+select pg_temp.act_as('e1000000-0000-4000-8000-000000000002', '', '{c1000000-0000-4000-8000-000000000001:d1000000-0000-4000-8000-000000000002}') \g /dev/null
+select 'every doctor at the clinic too, whoever they are with', count(*) = 2 from messaging.appointments;
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000003', '{c1000000-0000-4000-8000-000000000002}') \g /dev/null
+select 'another clinic sees none', count(*) = 0 from messaging.appointments;
+select pg_temp.refused('nor answers one', $q$select messaging.decline_appointment('af000000-0000-4000-8000-000000000001')$q$);
+select pg_temp.refused('nor cancels one', $q$select messaging.cancel_appointment('af000000-0000-4000-8000-000000000002')$q$);
+select pg_temp.refused('nobody writes an appointment around the functions',
+    $q$update messaging.appointments set status = 'confirmed'$q$);
+select pg_temp.refused('nor the settings', $q$update messaging.booking_settings set accepting = false$q$);
+select pg_temp.refused('nor calls the step the other functions share', $q$select messaging.clinic_appointment('af000000-0000-4000-8000-000000000001')$q$);
+rollback;
+
+-- Settings.
+begin;
+set role messaging_app;
+select pg_temp.act_as('b1000000-0000-4000-8000-000000000001') \g /dev/null
+select messaging.booking_ready('c1000000-0000-4000-8000-000000000002', 'America/Tijuana') \g /dev/null
+select messaging.booking_ready('c1000000-0000-4000-8000-000000000002', 'America/Tijuana') \g /dev/null
+select 'a clinic that set nothing up starts with one consultation, with the clinic as a whole, and closed',
+       (select count(*) = 1 and bool_and(kind = 'consultation' and calendars = array[provider_id]) from messaging.booking_types where provider_id = 'c1000000-0000-4000-8000-000000000002')
+   and (select version = 0 and not accepting from messaging.booking_settings where provider_id = 'c1000000-0000-4000-8000-000000000002')
+   and not exists (select 1 from messaging.booking_open() o where o = 'c1000000-0000-4000-8000-000000000002');
+select messaging.booking_ready('c1000000-0000-4000-8000-000000000002', 'America/Tijuana', array['d1000000-0000-4000-8000-000000000001']::uuid[]) \g /dev/null
+select 'and, with its doctors known, with any of them too',
+       (select calendars @> array['d1000000-0000-4000-8000-000000000001']::uuid[] and cardinality(calendars) = 2 from messaging.booking_types where provider_id = 'c1000000-0000-4000-8000-000000000002')
+   and (select kind = 'doctor' from messaging.booking_calendars where provider_id = 'c1000000-0000-4000-8000-000000000002' and ref = 'd1000000-0000-4000-8000-000000000001');
+select messaging.booking_ready('c1000000-0000-4000-8000-000000000001', 'America/Denver', array['d1000000-0000-4000-8000-000000000001']::uuid[]) \g /dev/null
+select 'looking at a clinic that has set its own up changes nothing',
+       (select time_zone = 'America/Denver' from messaging.booking_settings where provider_id = 'c1000000-0000-4000-8000-000000000001')
+   and not exists (select 1 from messaging.booking_types where id = 'ce000000-0000-4000-8000-000000000004' and cardinality(calendars) > 1)
+   and (select count(*) = 5 from messaging.booking_types where provider_id = 'c1000000-0000-4000-8000-000000000001');
+select version as was_version from messaging.booking_settings where provider_id = 'c1000000-0000-4000-8000-000000000001' \gset
+select messaging.booking_ready('c1000000-0000-4000-8000-000000000001', 'America/Tijuana') \g /dev/null
+select 'once its listing is corrected its clock follows, what is booked keeps its own, and open settings screens stay good',
+       (select time_zone = 'America/Tijuana' and version = :was_version from messaging.booking_settings where provider_id = 'c1000000-0000-4000-8000-000000000001')
+   and (select count(*) = 0 from messaging.appointments where provider_id = 'c1000000-0000-4000-8000-000000000001' and time_zone <> 'America/Denver');
+\set config '{"accepting":true,"noticeDays":3,"monthsAhead":6,"calendars":[{"ref":"c1000000-0000-4000-8000-000000000001","kind":"clinic","name":null,"hours":null,"capacity":1},{"ref":"ca000000-0000-4000-8000-000000000001","kind":"department","name":"Imaging","hours":null,"capacity":3}],"types":[{"id":"ce000000-0000-4000-8000-000000000004","kind":"xray","name":null,"minutes":25,"gapMinutes":10,"needsAppointment":true,"note":null,"calendars":["ca000000-0000-4000-8000-000000000001"]}],"closures":[{"ref":null,"from":"2027-01-01","to":"2027-01-02"}],"openings":[{"ref":null,"day":"2027-01-10","spans":[["09:00","12:00"]]},{"ref":"ca000000-0000-4000-8000-000000000001","day":"2027-01-10","spans":[["10:00","11:00"]]}]}'
+select set_config('test.config', :'config', true) \g /dev/null
+select pg_temp.refused('a patient can''t change a clinic''s settings',
+    $q$select messaging.save_booking('c1000000-0000-4000-8000-000000000001', 1, current_setting('test.config')::jsonb)$q$);
+select pg_temp.act_as('e1000000-0000-4000-8000-000000000001', '', '{c1000000-0000-4000-8000-000000000001:d1000000-0000-4000-8000-000000000001}') \g /dev/null
+select pg_temp.refused('nor a doctor who only works there',
+    $q$select messaging.save_booking('c1000000-0000-4000-8000-000000000001', 1, current_setting('test.config')::jsonb)$q$);
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000003', '{c1000000-0000-4000-8000-000000000002}') \g /dev/null
+select pg_temp.refused('nor another clinic',
+    $q$select messaging.save_booking('c1000000-0000-4000-8000-000000000001', 1, current_setting('test.config')::jsonb)$q$);
+select pg_temp.refused('nor may a clinic take over another''s appointment type',
+    $q$select messaging.save_booking('c1000000-0000-4000-8000-000000000002', 0,
+        '{"accepting":true,"noticeDays":1,"monthsAhead":12,"closures":[],"calendars":[{"ref":"c1000000-0000-4000-8000-000000000002","kind":"clinic","name":null,"hours":null,"capacity":1}],
+          "types":[{"id":"ce000000-0000-4000-8000-000000000001","kind":"checkup","name":null,"minutes":30,"needsAppointment":true,"note":null,"calendars":["c1000000-0000-4000-8000-000000000002"]}]}')$q$);
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000001', '{c1000000-0000-4000-8000-000000000001}') \g /dev/null
+select pg_temp.refused_with('a save from an out-of-date screen is refused',
+    $q$select messaging.save_booking('c1000000-0000-4000-8000-000000000001', 0, current_setting('test.config')::jsonb)$q$, '55000');
+select pg_temp.refused_with('a type with a calendar that isn''t in the list is refused',
+    $q$select messaging.save_booking('c1000000-0000-4000-8000-000000000001', 1,
+        jsonb_set(current_setting('test.config')::jsonb, '{types,0,calendars}', '["ca000000-0000-4000-8000-000000000009"]'))$q$, '22023');
+select 'the front desk saves its settings', messaging.save_booking('c1000000-0000-4000-8000-000000000001', 1, current_setting('test.config')::jsonb) = 2;
+select 'what is no longer listed is out of use, not gone',
+       (select count(*) = 5 and count(*) filter (where archived_at is null) = 1 from messaging.booking_types where provider_id = 'c1000000-0000-4000-8000-000000000001')
+   and (select count(*) = 5 and count(*) filter (where archived_at is null) = 2 from messaging.booking_calendars where provider_id = 'c1000000-0000-4000-8000-000000000001');
+select 'and is one patients can ask at', exists (select 1 from messaging.booking_open() o where o = 'c1000000-0000-4000-8000-000000000001');
+select 'the new values are stored', (select minutes = 25 from messaging.booking_types where id = 'ce000000-0000-4000-8000-000000000004')
+   and (select notice_days = 3 and months_ahead = 6 from messaging.booking_settings where provider_id = 'c1000000-0000-4000-8000-000000000001')
+   and (select count(*) = 1 from messaging.booking_closures where provider_id = 'c1000000-0000-4000-8000-000000000001');
+select 'so are the time left free after one and the extra days', (select gap_minutes = 10 from messaging.booking_types where id = 'ce000000-0000-4000-8000-000000000004')
+   and (select count(*) = 2 from messaging.booking_openings where provider_id = 'c1000000-0000-4000-8000-000000000001' and day = '2027-01-10');
+select pg_temp.refused_with('one day can''t have two sets of hours for the same one',
+    $q$select messaging.save_booking('c1000000-0000-4000-8000-000000000001', 2,
+        jsonb_set(current_setting('test.config')::jsonb, '{openings,1,ref}', 'null'))$q$, '23505');
+select pg_temp.refused_with('nor is more than two hours left free',
+    $q$select messaging.save_booking('c1000000-0000-4000-8000-000000000001', 2,
+        jsonb_set(current_setting('test.config')::jsonb, '{types,0,gapMinutes}', '121'))$q$, '23514');
+select pg_temp.refused('nobody writes an extra day around the settings', $q$insert into messaging.booking_openings (provider_id, day, spans) values ('c1000000-0000-4000-8000-000000000001', '2027-01-11', '[["09:00","12:00"]]')$q$);
+select 'an appointment keeps the type as it was when it was asked for', minutes = 20 and gap_minutes = 0 from messaging.appointments where id = 'af000000-0000-4000-8000-000000000002';
+rollback;
+
+-- A clinic opens to patients by its own first save, and by nothing else.
+begin;
+set role messaging_app;
+select 'nobody signed in learns which clinics take requests, and nothing more',
+       (select array_agg(o) = '{c1000000-0000-4000-8000-000000000001}'::uuid[] from messaging.booking_open() o)
+   and (select count(*) = 0 from messaging.booking_settings);
+select pg_temp.act_as('b1000000-0000-4000-8000-000000000001') \g /dev/null
+select messaging.booking_ready('c1000000-0000-4000-8000-000000000002', 'America/Tijuana') \g /dev/null
+select set_config('test.type', (select id::text from messaging.booking_types where provider_id = 'c1000000-0000-4000-8000-000000000002'), true) \g /dev/null
+select pg_temp.refused_with('a patient can''t ask at a clinic that hasn''t set its appointments up',
+    $q$select messaging.ask_appointment('c1000000-0000-4000-8000-000000000002', current_setting('test.type')::uuid, null, array[now() + interval '20 days'], null, 'Ana Prueba', gen_random_uuid())$q$, '55000');
+reset role;
+select pg_temp.refused_with('and no code can open one that hasn''t',
+    $q$update messaging.booking_settings set accepting = true where provider_id = 'c1000000-0000-4000-8000-000000000002'$q$, '23514');
+set role messaging_app;
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000003', '{c1000000-0000-4000-8000-000000000002}') \g /dev/null
+select 'its team saves, and opens it',
+       messaging.save_booking('c1000000-0000-4000-8000-000000000002', 0, jsonb_build_object('accepting', true, 'noticeDays', 1, 'monthsAhead', 12, 'closures', '[]'::jsonb,
+           'calendars', '[{"ref":"c1000000-0000-4000-8000-000000000002","kind":"clinic","name":null,"hours":null,"capacity":1}]'::jsonb,
+           'types', jsonb_build_array(jsonb_build_object('id', current_setting('test.type'), 'kind', 'consultation', 'name', null, 'minutes', 30, 'needsAppointment', true, 'note', null,
+                                                         'calendars', '["c1000000-0000-4000-8000-000000000002"]'::jsonb)))) = 1;
+select 'so patients can ask there', exists (select 1 from messaging.booking_open() o where o = 'c1000000-0000-4000-8000-000000000002');
+select 'with nothing left to come for, it is closed again',
+       messaging.save_booking('c1000000-0000-4000-8000-000000000002', 1, '{"accepting":true,"noticeDays":1,"monthsAhead":12,"closures":[],"types":[],"calendars":[{"ref":"c1000000-0000-4000-8000-000000000002","kind":"clinic","name":null,"hours":null,"capacity":1}]}') = 2;
+select 'and no longer listed', not exists (select 1 from messaging.booking_open() o where o = 'c1000000-0000-4000-8000-000000000002');
+rollback;
+
+-- Asking.
+begin;
+set role messaging_app;
+select pg_temp.act_as('b1000000-0000-4000-8000-000000000003') \g /dev/null
+select pg_temp.refused('asking needs the agreement to the privacy notice', $q$select pg_temp.ask(array[now() + interval '20 days'])$q$);
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000001', '{c1000000-0000-4000-8000-000000000001}') \g /dev/null
+select messaging.give_consent(messaging.current_notice(), 'es') \g /dev/null
+select pg_temp.refused('nobody asks for one at the clinic they work at', $q$select pg_temp.ask(array[now() + interval '20 days'])$q$);
+select pg_temp.act_as('b1000000-0000-4000-8000-000000000001') \g /dev/null
+select 'a patient asks, with a second choice, no conversation needed',
+       (pg_temp.ask(array[now() + interval '20 days', now() + interval '21 days'], null, null, 'cc000000-0000-4000-8000-000000000001')->>'changed')::boolean;
+select 'the same request again is stored once',
+       not (pg_temp.ask(array[now() + interval '20 days'], null, null, 'cc000000-0000-4000-8000-000000000001')->>'changed')::boolean;
+select 'with no preference, whom it is with stays open', calendar is null and status = 'requested' from messaging.appointments where client_id = 'cc000000-0000-4000-8000-000000000001';
+select 'with only one it can be with, it is with that one',
+       (select calendar = 'ca000000-0000-4000-8000-000000000001' from messaging.appointments
+         where id = (pg_temp.ask(array[now() + interval '25 days'], null, null, 'cc000000-0000-4000-8000-000000000002', 'ce000000-0000-4000-8000-000000000004')->>'id')::uuid);
+select 'and it was stored so', calendar = 'ca000000-0000-4000-8000-000000000001' from messaging.appointments where client_id = 'cc000000-0000-4000-8000-000000000002';
+select pg_temp.refused_with('not for a type patients just walk in for',
+    $q$select pg_temp.ask(array[now() + interval '20 days'], null, null, gen_random_uuid(), 'ce000000-0000-4000-8000-000000000005')$q$, '55000');
+select pg_temp.refused_with('not with someone who doesn''t do that type',
+    $q$select pg_temp.ask(array[now() + interval '20 days'], 'ca000000-0000-4000-8000-000000000001')$q$, '55000');
+select pg_temp.refused_with('not in the past', $q$select pg_temp.ask(array[now() - interval '1 day'])$q$, '22023');
+select pg_temp.refused_with('not more than a year ahead', $q$select pg_temp.ask(array[now() + interval '14 months'])$q$, '22023');
+select pg_temp.refused_with('not four times', $q$select pg_temp.ask(array[now() + interval '1 day', now() + interval '2 days', now() + interval '3 days', now() + interval '4 days'])$q$, '22023');
+select pg_temp.refused_with('nobody moves an appointment that isn''t theirs',
+    $q$select pg_temp.ask(array[now() + interval '20 days'], null, 'af000000-0000-4000-8000-000000000001')$q$, '55000');
+select pg_temp.ask(array[now() + make_interval(days => 30 + i)]) from generate_series(1, 3) i \g /dev/null
+select pg_temp.refused_with('five waiting at one clinic is the most', $q$select pg_temp.ask(array[now() + interval '40 days'])$q$, '54000');
+reset role;
+update messaging.booking_settings set accepting = false where provider_id = 'c1000000-0000-4000-8000-000000000001';
+set role messaging_app;
+select pg_temp.act_as('b1000000-0000-4000-8000-000000000002') \g /dev/null
+select pg_temp.refused_with('a clinic that takes none for now gets none', $q$select pg_temp.ask(array[now() + interval '20 days'])$q$, '55000');
+rollback;
+
+-- Answering.
+begin;
+set role messaging_app;
+select set_config('test.t1', :'luis_t1', true), set_config('test.t2', :'luis_t2', true) \g /dev/null
+select pg_temp.act_as('b1000000-0000-4000-8000-000000000002') \g /dev/null
+select pg_temp.refused('the patient can''t confirm their own', $q$select messaging.confirm_appointment('af000000-0000-4000-8000-000000000001', current_setting('test.t1')::timestamptz, null)$q$);
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000001', '{c1000000-0000-4000-8000-000000000001}') \g /dev/null
+select pg_temp.refused_with('the clinic confirms only a time asked for',
+    $q$select messaging.confirm_appointment('af000000-0000-4000-8000-000000000001', now() + interval '9 days', null)$q$, '22023');
+select pg_temp.refused_with('and only with someone it can be with',
+    $q$select messaging.confirm_appointment('af000000-0000-4000-8000-000000000001', current_setting('test.t1')::timestamptz, 'd1000000-0000-4000-8000-000000000002')$q$, '22023');
+select 'the front desk confirms the second choice', (messaging.confirm_appointment('af000000-0000-4000-8000-000000000001', :'luis_t2', null)->>'changed')::boolean;
+select 'confirming it again changes nothing', not (messaging.confirm_appointment('af000000-0000-4000-8000-000000000001', :'luis_t2', null)->>'changed')::boolean;
+select 'it stands at that time, with Dr. López', status = 'confirmed' and starts_at = :'luis_t2' and calendar = 'd1000000-0000-4000-8000-000000000001'
+  from messaging.appointments where id = 'af000000-0000-4000-8000-000000000001';
+select pg_temp.refused_with('an answered request can''t be declined', $q$select messaging.decline_appointment('af000000-0000-4000-8000-000000000001')$q$, '55000');
+-- Ana asks for the same moment.
+select pg_temp.act_as('b1000000-0000-4000-8000-000000000001') \g /dev/null
+select pg_temp.ask(array[:'luis_t2'::timestamptz], 'd1000000-0000-4000-8000-000000000001')->>'id' as with_lopez \gset
+select pg_temp.ask(array[:'luis_t2'::timestamptz])->>'id' as with_any \gset
+select set_config('test.lopez', :'with_lopez', true) \g /dev/null
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000001', '{c1000000-0000-4000-8000-000000000001}') \g /dev/null
+select pg_temp.refused_with('the same doctor can''t be given to two patients at once',
+    $q$select messaging.confirm_appointment(current_setting('test.lopez')::uuid, current_setting('test.t2')::timestamptz, null)$q$, '23P01');
+select messaging.confirm_appointment(:'with_any', :'luis_t2', null) \g /dev/null
+select 'with no preference, whoever is free then takes it', calendar = 'd1000000-0000-4000-8000-000000000002' from messaging.appointments where id = :'with_any';
+select 'declining can close the day, for that doctor only',
+       (messaging.decline_appointment(:'with_lopez', array[(:'luis_t2'::timestamptz at time zone 'America/Denver')::date])->>'changed')::boolean;
+select 'the day is closed', array_agg(ref) = '{d1000000-0000-4000-8000-000000000001}'::uuid[] from messaging.booking_closures where provider_id = 'c1000000-0000-4000-8000-000000000001';
+select 'and open settings screens are out of date', version = 2 from messaging.booking_settings where provider_id = 'c1000000-0000-4000-8000-000000000001';
+rollback;
+
+begin;
+set role messaging_app;
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000001', '{c1000000-0000-4000-8000-000000000001}') \g /dev/null
+select pg_temp.refused_with('only a day that was asked for can be closed that way',
+    $q$select messaging.decline_appointment('af000000-0000-4000-8000-000000000001', array[current_date + 300])$q$, '22023');
+rollback;
+
+-- Days off from declining: as few rows as say it, and never more than can be saved.
+begin;
+insert into messaging.booking_types (id, provider_id, kind, minutes, calendars)
+values ('ce000000-0000-4000-8000-0000000000aa', 'c1000000-0000-4000-8000-000000000001', 'consultation', 30, (select array_agg(ref) from messaging.booking_calendars where provider_id = 'c1000000-0000-4000-8000-000000000001'));
+set role messaging_app;
+select set_config('test.d', (date_trunc('day', now() at time zone 'America/Denver') + interval '30 days 10 hours')::text, true) \g /dev/null
+select pg_temp.act_as('b1000000-0000-4000-8000-000000000001') \g /dev/null
+select pg_temp.ask(array[current_setting('test.d')::timestamp at time zone 'America/Denver', (current_setting('test.d')::timestamp + interval '1 day') at time zone 'America/Denver', (current_setting('test.d')::timestamp + interval '3 days') at time zone 'America/Denver'],
+                   null, null, gen_random_uuid(), 'ce000000-0000-4000-8000-0000000000aa')->>'id' as anyone \gset
+select pg_temp.ask(array[current_setting('test.d')::timestamp at time zone 'America/Denver', (current_setting('test.d')::timestamp + interval '1 day') at time zone 'America/Denver'])->>'id' as doctors \gset
+select set_config('test.doctors', :'doctors', true) \g /dev/null
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000001', '{c1000000-0000-4000-8000-000000000001}') \g /dev/null
+savepoint nothing_closed;
+select messaging.decline_appointment(:'anyone', array[current_setting('test.d')::date, current_setting('test.d')::date + 1, current_setting('test.d')::date + 3]) \g /dev/null
+select 'when everyone is, the clinic is closed: one row for days in a row, another for the day after a gap',
+       array_agg((ref, from_day, to_day) order by from_day) = array[(null::uuid, current_setting('test.d')::date, current_setting('test.d')::date + 1), (null::uuid, current_setting('test.d')::date + 3, current_setting('test.d')::date + 3)]
+  from messaging.booking_closures where provider_id = 'c1000000-0000-4000-8000-000000000001' and from_day >= current_setting('test.d')::date;
+select messaging.decline_appointment(:'doctors', array[current_setting('test.d')::date]) \g /dev/null
+select 'a day already closed isn''t closed again', count(*) = 2 from messaging.booking_closures where provider_id = 'c1000000-0000-4000-8000-000000000001' and from_day >= current_setting('test.d')::date;
+rollback to nothing_closed;
+set role messaging_app;
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000001', '{c1000000-0000-4000-8000-000000000001}') \g /dev/null
+select messaging.decline_appointment(:'doctors', array[current_setting('test.d')::date, current_setting('test.d')::date + 1]) \g /dev/null
+select 'when others there still take patients, each doctor has their own', count(*) = 2 and bool_and(ref is not null and to_day = from_day + 1)
+  from messaging.booking_closures where provider_id = 'c1000000-0000-4000-8000-000000000001' and from_day >= current_setting('test.d')::date;
+rollback to nothing_closed;
+reset role;
+insert into messaging.booking_closures (provider_id, ref, from_day, to_day)
+select 'c1000000-0000-4000-8000-000000000001', 'd1000000-0000-4000-8000-000000000001', current_date + 1, current_date + 1 from generate_series(1, 1999);
+insert into messaging.booking_closures (provider_id, ref, from_day, to_day)
+select 'c1000000-0000-4000-8000-000000000001', 'd1000000-0000-4000-8000-000000000001', current_date - 9, current_date - 9 from generate_series(1, 50);
+delete from messaging.booking_closures where provider_id = 'c1000000-0000-4000-8000-000000000001' and to_day > current_date + 1;
+set role messaging_app;
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000001', '{c1000000-0000-4000-8000-000000000001}') \g /dev/null
+select pg_temp.refused_with('no more days off than the settings can be saved with', $q$select messaging.decline_appointment(current_setting('test.doctors')::uuid, array[current_setting('test.d')::date])$q$, '22023');
+rollback;
+
+-- Two at once where the clinic said two.
+begin;
+set role messaging_app;
+select pg_temp.act_as('b1000000-0000-4000-8000-000000000002') \g /dev/null
+select pg_temp.ask(array[:'ana_at'::timestamptz], null, null, gen_random_uuid(), 'ce000000-0000-4000-8000-000000000004')->>'id' as second \gset
+select pg_temp.ask(array[:'ana_at'::timestamptz + interval '10 minutes'], null, null, gen_random_uuid(), 'ce000000-0000-4000-8000-000000000004')->>'id' as third \gset
+select set_config('test.third', :'third', true), set_config('test.at', (:'ana_at'::timestamptz + interval '10 minutes')::text, true) \g /dev/null
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000001', '{c1000000-0000-4000-8000-000000000001}') \g /dev/null
+select 'Imaging takes two patients at once', (messaging.confirm_appointment(:'second', :'ana_at', null)->>'changed')::boolean;
+select pg_temp.refused_with('but not three, even ten minutes later',
+    $q$select messaging.confirm_appointment(current_setting('test.third')::uuid, current_setting('test.at')::timestamptz, null)$q$, '23P01');
+rollback;
+
+-- A long one beside short ones in a row: what counts is how many are there at the same moment.
+begin;
+update messaging.booking_types set minutes = 30, gap_minutes = 0 where id = 'ce000000-0000-4000-8000-000000000004';
+insert into messaging.appointments (provider_id, patient_user_id, patient_name, type_id, kind, minutes, calendar, times, starts_at, time_zone, status, client_id, updated_by)
+select 'c1000000-0000-4000-8000-000000000001', 'b1000000-0000-4000-8000-000000000001', 'Ana Prueba', 'ce000000-0000-4000-8000-000000000004', 'xray', 30, 'ca000000-0000-4000-8000-000000000001',
+       array[x], x, 'America/Denver', 'confirmed', gen_random_uuid(), 'b1000000-0000-4000-8000-000000000001'
+  from unnest(array[:'ana_at'::timestamptz + interval '3 days', :'ana_at'::timestamptz + interval '3 days 30 minutes', :'ana_at'::timestamptz + interval '3 days 60 minutes']) x;
+\set at_once 'messaging.booked_at_once(''c1000000-0000-4000-8000-000000000001'', ''ca000000-0000-4000-8000-000000000001'', '
+select 'three in a row are one at a time', :at_once :'ana_at'::timestamptz + interval '3 days', :'ana_at'::timestamptz + interval '3 days 90 minutes', null) = 1;
+select 'and none just before or after', :at_once :'ana_at'::timestamptz + interval '3 days -30 minutes', :'ana_at'::timestamptz + interval '3 days', null) = 0
+   and :at_once :'ana_at'::timestamptz + interval '3 days 90 minutes', :'ana_at'::timestamptz + interval '3 days 120 minutes', null) = 0;
+insert into messaging.appointments (provider_id, patient_user_id, patient_name, type_id, kind, minutes, calendar, times, starts_at, time_zone, status, client_id, updated_by)
+select 'c1000000-0000-4000-8000-000000000001', 'b1000000-0000-4000-8000-000000000001', 'Ana Prueba', 'ce000000-0000-4000-8000-000000000004', 'xray', 60, 'ca000000-0000-4000-8000-000000000001',
+       array[x], x, 'America/Denver', 'confirmed', gen_random_uuid(), 'b1000000-0000-4000-8000-000000000001' from (select :'ana_at'::timestamptz + interval '3 days 15 minutes' as x) y;
+insert into messaging.appointments (provider_id, patient_user_id, patient_name, type_id, kind, minutes, gap_minutes, calendar, times, starts_at, time_zone, status, client_id, updated_by)
+select 'c1000000-0000-4000-8000-000000000001', 'b1000000-0000-4000-8000-000000000001', 'Ana Prueba', 'ce000000-0000-4000-8000-000000000004', 'xray', 600, 120, 'ca000000-0000-4000-8000-000000000001',
+       array[x], x, 'America/Denver', 'confirmed', gen_random_uuid(), 'b1000000-0000-4000-8000-000000000001' from (select :'ana_at'::timestamptz + interval '6 days' as x) y;
+select 'the longest there can be counts to its last minute, and no longer',
+       :at_once :'ana_at'::timestamptz + interval '6 days 11 hours 59 minutes', :'ana_at'::timestamptz + interval '6 days 13 hours', null) = 1
+   and :at_once :'ana_at'::timestamptz + interval '6 days 12 hours', :'ana_at'::timestamptz + interval '6 days 13 hours', null) = 0;
+select 'one that runs beside them makes two', :at_once :'ana_at'::timestamptz + interval '3 days', :'ana_at'::timestamptz + interval '3 days 90 minutes', null) = 2;
+set role messaging_app;
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000001', '{c1000000-0000-4000-8000-000000000001}') \g /dev/null
+select pg_temp.refused('the count itself is for the other functions only', $q$select messaging.booked_at_once('c1000000-0000-4000-8000-000000000001', 'ca000000-0000-4000-8000-000000000001', now(), now(), null)$q$);
+rollback;
+
+-- Time left free after each one: with 15 minutes after a cleaning of 45, the next can start an hour later.
+begin;
+update messaging.booking_types set gap_minutes = 15 where id = 'ce000000-0000-4000-8000-000000000002';
+set role messaging_app;
+select pg_temp.act_as('b1000000-0000-4000-8000-000000000002') \g /dev/null
+select set_config('test.g1', (:'luis_t1'::timestamptz + interval '1 hour')::text, true), set_config('test.g2', (:'luis_t1'::timestamptz + interval '1 hour 45 minutes')::text, true),
+       set_config('test.g3', (:'luis_t1'::timestamptz + interval '2 hours')::text, true), set_config('test.g0', (:'luis_t1'::timestamptz + interval '15 minutes')::text, true) \g /dev/null
+select pg_temp.ask(array[current_setting('test.g1')::timestamptz], null, null, gen_random_uuid(), 'ce000000-0000-4000-8000-000000000002')->>'id' as gap1 \gset
+select pg_temp.ask(array[current_setting('test.g2')::timestamptz, current_setting('test.g3')::timestamptz, current_setting('test.g0')::timestamptz], null, null, gen_random_uuid(),
+                   'ce000000-0000-4000-8000-000000000002')->>'id' as gap2 \gset
+select set_config('test.gap2', :'gap2', true) \g /dev/null
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000001', '{c1000000-0000-4000-8000-000000000001}') \g /dev/null
+select messaging.confirm_appointment(:'gap1', current_setting('test.g1')::timestamptz, null) \g /dev/null
+select 'the time left free counts as taken', minutes = 60 from messaging.booking_taken('c1000000-0000-4000-8000-000000000001', now(), now() + interval '60 days')
+ where ref = 'd1000000-0000-4000-8000-000000000002';
+select pg_temp.refused_with('the next can''t start in the time left free after the last',
+    $q$select messaging.confirm_appointment(current_setting('test.gap2')::uuid, current_setting('test.g2')::timestamptz, null)$q$, '23P01');
+select pg_temp.refused_with('nor end with none left before the one that follows',
+    $q$select messaging.confirm_appointment(current_setting('test.gap2')::uuid, current_setting('test.g0')::timestamptz, null)$q$, '23P01');
+select 'but can right after it', (messaging.confirm_appointment(:'gap2', current_setting('test.g3')::timestamptz, null)->>'changed')::boolean;
+rollback;
+
+-- Moving one: the old one stands until the new one is confirmed.
+begin;
+set role messaging_app;
+select pg_temp.act_as('b1000000-0000-4000-8000-000000000001') \g /dev/null
+select 'the patient''s own time counts as free while they choose another',
+       (select count(*) = 0 from messaging.booking_taken('c1000000-0000-4000-8000-000000000001', now(), now() + interval '60 days', 'af000000-0000-4000-8000-000000000002'));
+select pg_temp.ask(array[:'ana_at'::timestamptz + interval '1 day'], null, 'af000000-0000-4000-8000-000000000002', gen_random_uuid(), 'ce000000-0000-4000-8000-000000000004')->>'id' as move1 \gset
+select 'asking to move it leaves it standing', status = 'confirmed' from messaging.appointments where id = 'af000000-0000-4000-8000-000000000002';
+select pg_temp.ask(array[:'ana_at'::timestamptz + interval '2 days'], null, 'af000000-0000-4000-8000-000000000002', gen_random_uuid(), 'ce000000-0000-4000-8000-000000000004')->>'id' as move2 \gset
+select 'asking again replaces the first request', status = 'replaced' from messaging.appointments where id = :'move1';
+select pg_temp.act_as('b1000000-0000-4000-8000-000000000002') \g /dev/null
+select 'nobody else sees that time as free',
+       (select count(*) = 1 from messaging.booking_taken('c1000000-0000-4000-8000-000000000001', now(), now() + interval '60 days', 'af000000-0000-4000-8000-000000000002'));
+savepoint before_answer;
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000001', '{c1000000-0000-4000-8000-000000000001}') \g /dev/null
+select messaging.decline_appointment(:'move2') \g /dev/null
+select 'a clinic that has no other time leaves the old one standing', status = 'confirmed' from messaging.appointments where id = 'af000000-0000-4000-8000-000000000002';
+rollback to before_answer;
+set role messaging_app;
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000001', '{c1000000-0000-4000-8000-000000000001}') \g /dev/null
+select messaging.confirm_appointment(:'move2', :'ana_at'::timestamptz + interval '2 days', null) \g /dev/null
+select 'confirming the new one ends the old one', status = 'replaced' from messaging.appointments where id = 'af000000-0000-4000-8000-000000000002';
+rollback;
+
+-- Cancelling.
+begin;
+set role messaging_app;
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000001', '{c1000000-0000-4000-8000-000000000001}') \g /dev/null
+select pg_temp.refused_with('the clinic declines a request, it doesn''t cancel it', $q$select messaging.cancel_appointment('af000000-0000-4000-8000-000000000001')$q$, '55000');
+select messaging.cancel_appointment('af000000-0000-4000-8000-000000000002') \g /dev/null
+select 'the clinic cancels a confirmed one, and it says who did', status = 'cancelled' and cancelled_by = 'clinic' from messaging.appointments where id = 'af000000-0000-4000-8000-000000000002';
+select pg_temp.act_as('b1000000-0000-4000-8000-000000000002') \g /dev/null
+select messaging.withdraw_consent() \g /dev/null
+select messaging.cancel_appointment('af000000-0000-4000-8000-000000000001') \g /dev/null
+select 'a patient takes a request back even without the agreement', status = 'cancelled' and cancelled_by = 'patient' from messaging.appointments where id = 'af000000-0000-4000-8000-000000000001';
+rollback;
+
+begin;
+reset role;
+update messaging.appointments set times = array[now() - interval '1 hour'], starts_at = now() - interval '1 hour' where id = 'af000000-0000-4000-8000-000000000002';
+set role messaging_app;
+select pg_temp.act_as('b1000000-0000-4000-8000-000000000001') \g /dev/null
+select pg_temp.refused_with('one that has started can''t be cancelled', $q$select messaging.cancel_appointment('af000000-0000-4000-8000-000000000002')$q$, '22008');
+rollback;
+
+-- Alerts and the audit log.
+begin;
+set role messaging_app;
+select pg_temp.act_as('b1000000-0000-4000-8000-000000000001') \g /dev/null
+select pg_temp.refused('nobody alerts about a step they didn''t just take', $q$select messaging.queue_appointment_alert('af000000-0000-4000-8000-000000000001')$q$);
+select pg_temp.ask(array[now() + interval '20 days'])->>'id' as fresh \gset
+select messaging.queue_appointment_alert(:'fresh') as out \gset
+select 'the front desk is told, on the contacts it keeps',
+       :'out'::jsonb->>'status' = 'queued' and jsonb_array_length(:'out'::jsonb->'alerts') = 2 and (:'out'::jsonb->'alerts'->0->>'reason') = 'appointment_patient';
+select 'each step is told once', messaging.queue_appointment_alert(:'fresh')->>'status' = 'waiting';
+select 'the patient doesn''t see the clinic''s alert', count(*) = 0 from messaging.alerts where appointment_id = :'fresh';
+insert into messaging.audit_log (actor_user_id, action, appointment_id) values ('b1000000-0000-4000-8000-000000000001', 'appointment.ask', :'fresh');
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000001', '{c1000000-0000-4000-8000-000000000001}') \g /dev/null
+select 'the front desk does', count(*) = 2 and bool_and(cleared_at is null) from messaging.alerts where appointment_id = :'fresh';
+select messaging.audit_appointments(array['af000000-0000-4000-8000-000000000001', 'af000000-0000-4000-8000-000000000002', :'fresh']::uuid[], 'r1') \g /dev/null
+select messaging.audit_appointments(array['af000000-0000-4000-8000-000000000001']::uuid[], 'r2') \g /dev/null
+select messaging.clear_appointment_alerts('c1000000-0000-4000-8000-000000000001', 'b1000000-0000-4000-8000-000000000002') \g /dev/null
+select 'looking at another patient''s leaves it waiting', bool_and(cleared_at is null) from messaging.alerts where appointment_id = :'fresh';
+select messaging.clear_appointment_alerts('c1000000-0000-4000-8000-000000000001', 'b1000000-0000-4000-8000-000000000001') \g /dev/null
+select 'and looking at the list clears it', bool_and(cleared_at is not null) from messaging.alerts where appointment_id = :'fresh';
+select messaging.confirm_appointment(:'fresh', (select times[1] from messaging.appointments where id = :'fresh'), null) \g /dev/null
+select messaging.queue_appointment_alert(:'fresh') as told \gset
+select 'the patient is told of the answer at their account''s e-mail',
+       :'told'::jsonb->>'status' = 'queued' and :'told'::jsonb->'alerts'->0->>'to' = 'ana.prueba@pacientes-demo.example';
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000003', '{c1000000-0000-4000-8000-000000000002}') \g /dev/null
+select messaging.audit_appointments(array['af000000-0000-4000-8000-000000000001']::uuid[], 'r3') \g /dev/null
+reset role;
+select 'each appointment looked at is recorded under its patient, once an hour',
+       count(*) = 3 and count(*) filter (where patient_user_id = 'b1000000-0000-4000-8000-000000000002') = 1 from messaging.audit_log where action = 'appointment.list';
+select 'and asking is recorded under the patient', bool_and(patient_user_id = 'b1000000-0000-4000-8000-000000000001') from messaging.audit_log where action = 'appointment.ask';
+rollback;
+
+begin;
+set role messaging_app;
+select pg_temp.act_as('b1000000-0000-4000-8000-000000000001') \g /dev/null
+select messaging.booking_ready('c1000000-0000-4000-8000-000000000002', 'America/Tijuana') \g /dev/null
+select id as tj_type from messaging.booking_types where provider_id = 'c1000000-0000-4000-8000-000000000002' \gset
+reset role;
+update messaging.booking_settings set version = 1, accepting = true where provider_id = 'c1000000-0000-4000-8000-000000000002';
+set role messaging_app;
+select pg_temp.ask(array[now() + interval '20 days'], null, null, gen_random_uuid(), :'tj_type', 'c1000000-0000-4000-8000-000000000002')->>'id' as tj \gset
+select 'a clinic with no contacts of its own: the API is asked for its listing''s', messaging.queue_appointment_alert(:'tj')->>'status' = 'needs_listing';
+select 'or the team is told in its place', messaging.queue_appointment_alert(:'tj', null, 'team@medsociety.example')->'alerts'->0->>'to' = 'team@medsociety.example';
+rollback;
+
+-- Asking for deletion calls off what is ahead at once, and takes no new ones meanwhile.
+begin;
+reset role;
+insert into messaging.appointments (provider_id, patient_user_id, patient_name, type_id, kind, minutes, calendar, times, starts_at, time_zone, status, client_id, updated_by)
+select v.provider_id, 'b1000000-0000-4000-8000-000000000001', 'Ana Prueba', v.type_id, v.kind, v.minutes, x.cal, array[x.at], x.at, v.time_zone, x.status, gen_random_uuid(), 'b1000000-0000-4000-8000-000000000001'
+  from messaging.appointments v, (values (now() + interval '40 days', 'confirmed', 'c1000000-0000-4000-8000-000000000001'::uuid), (now() - interval '40 days', 'confirmed', 'c1000000-0000-4000-8000-000000000001'::uuid)) x (at, status, cal)
+ where v.id = 'af000000-0000-4000-8000-000000000001';
+select count(*) as others from messaging.appointments where patient_user_id <> 'b1000000-0000-4000-8000-000000000001' and status in ('requested', 'confirmed') \gset
+set role messaging_app;
+select pg_temp.act_as('b1000000-0000-4000-8000-000000000001') \g /dev/null
+select pg_temp.ask(array[now() + interval '30 days'])->>'id' as open_one \gset
+select messaging.request_erasure() \g /dev/null
+select 'asking for deletion calls off a request and what is confirmed ahead, as the patient',
+       (select status = 'cancelled' and cancelled_by = 'patient' from messaging.appointments where id = :'open_one')
+   and (select count(*) = 0 from messaging.appointments where status = 'requested' or (status = 'confirmed' and starts_at > now()));
+select 'what has already been stays as it was', count(*) = 1 from messaging.appointments where status = 'confirmed' and starts_at < now() - interval '39 days';
+select pg_temp.refused_with('no new one while a deletion is waiting', $q$select pg_temp.ask(array[now() + interval '31 days'])$q$, '55006');
+select pg_temp.refused_with('the app can''t call them off by itself', $q$select messaging.cancel_for_erasure()$q$, '42501');
+select messaging.cancel_erasure() \g /dev/null
+select 'taking the deletion back brings none back', status = 'cancelled' from messaging.appointments where id = :'open_one';
+select 'and the patient can ask again', pg_temp.ask(array[now() + interval '31 days'])->>'id' is not null;
+reset role;
+select 'nobody else''s was touched', count(*) = :others from messaging.appointments where patient_user_id <> 'b1000000-0000-4000-8000-000000000001' and status in ('requested', 'confirmed');
+rollback;
+
+-- Deletion takes them too.
+begin;
+reset role;
+insert into messaging.erasure_requests (user_id, requested_at, due_at) values ('b1000000-0000-4000-8000-000000000001', now() - interval '9 days', now() - interval '2 days');
+select id as req from messaging.erasure_requests where user_id = 'b1000000-0000-4000-8000-000000000001' \gset
+set role messaging_app;
+select pg_temp.act_as('') \g /dev/null
+select messaging.erase_one(:req) \g /dev/null
+reset role;
+select 'a deletion takes the patient''s appointments, and nobody else''s',
+       (select count(*) = 0 from messaging.appointments where patient_user_id = 'b1000000-0000-4000-8000-000000000001')
+   and (select count(*) = 1 from messaging.appointments where patient_user_id = 'b1000000-0000-4000-8000-000000000002');
+rollback;
+
+reset role;
+
+-- ---------------------------------------------------------------- a clinic's Google Calendar (0003)
+
+begin;
+set role messaging_app;
+\set jz 'c1000000-0000-4000-8000-000000000001'
+\set lopez 'd1000000-0000-4000-8000-000000000001'
+\set ruiz 'd1000000-0000-4000-8000-000000000002'
+\set there '{d1000000-0000-4000-8000-000000000001,d1000000-0000-4000-8000-000000000002}'
+select pg_temp.act_as('b1000000-0000-4000-8000-000000000001') \g /dev/null
+select pg_temp.refused('a patient can''t connect a calendar', $q$select messaging.calendar_connect('c1000000-0000-4000-8000-000000000001', repeat('x', 40), '{}')$q$);
+select pg_temp.act_as('e1000000-0000-4000-8000-000000000001', '{}', '{c1000000-0000-4000-8000-000000000001:d1000000-0000-4000-8000-000000000001}') \g /dev/null
+select pg_temp.refused('nor a doctor there who doesn''t keep its settings', $q$select messaging.calendar_connect('c1000000-0000-4000-8000-000000000001', repeat('x', 40), '{}')$q$);
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000003', '{c1000000-0000-4000-8000-000000000002}') \g /dev/null
+select pg_temp.refused('nor another clinic', $q$select messaging.calendar_connect('c1000000-0000-4000-8000-000000000001', repeat('x', 40), '{}')$q$);
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000001', '{c1000000-0000-4000-8000-000000000001}') \g /dev/null
+select pg_temp.refused_with('nothing to match before connecting', $q$select messaging.calendar_match('c1000000-0000-4000-8000-000000000001', 'd1000000-0000-4000-8000-000000000001', 'a@x.example')$q$, '55000');
+select messaging.calendar_connect(:'jz', repeat('x', 40), '{}') \g /dev/null
+select 'the front desk matches one, once', messaging.calendar_match(:'jz', :'lopez', 'a@x.example') and not messaging.calendar_match(:'jz', :'lopez', 'a@x.example');
+select pg_temp.refused_with('a department that sees two at once has no calendar', $q$select messaging.calendar_match('c1000000-0000-4000-8000-000000000001', 'ca000000-0000-4000-8000-000000000001', 'a@x.example')$q$, '55000');
+select pg_temp.refused('the connection itself can''t be read from the table', $q$select token from messaging.calendar_links$q$);
+select pg_temp.refused('nor whose is whose, with Google''s names', $q$select google_id from messaging.calendar_matches$q$);
+select pg_temp.refused('nor written past the functions', $q$insert into messaging.calendar_matches values ('c1000000-0000-4000-8000-000000000001', 'd1000000-0000-4000-8000-000000000002', 'b@x.example')$q$);
+select 'whoever connected it sees that it is, and whose is whose', (select mine and not broken from messaging.calendar_state(:'jz')) and (select google_id = 'a@x.example' from messaging.calendar_people(:'jz', :'there'));
+select messaging.calendar_match(:'jz', :'ruiz', 'b@x.example') \g /dev/null
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000002', '{c1000000-0000-4000-8000-000000000001}') \g /dev/null
+select 'a colleague sees that it is, and for whom, never which calendar', (select not mine from messaging.calendar_state(:'jz'))
+   and (select count(*) = 2 and bool_and(matched and google_id is null) from messaging.calendar_people(:'jz', :'there')) and messaging.calendar_token(:'jz') is null;
+select pg_temp.refused_with('nor chooses in it', $q$select messaging.calendar_match('c1000000-0000-4000-8000-000000000001', 'd1000000-0000-4000-8000-000000000001', null)$q$, '55000');
+savepoint in_place;
+select 'what it takes the place of isn''t handed back while either account isn''t known', messaging.calendar_connect(:'jz', repeat('z', 40), '{a@x.example}', repeat('b', 64)) is null;
+select 'connecting in its place keeps only what they see too', count(*) = 1 and bool_and(ref = :'lopez' and google_id = 'a@x.example') from messaging.calendar_people(:'jz', :'there');
+rollback to in_place;
+set role messaging_app;
+select pg_temp.act_as('b1000000-0000-4000-8000-000000000001') \g /dev/null
+select 'a patient sees neither', (select count(*) = 0 from messaging.calendar_people(:'jz', :'there')) and (select count(*) = 0 from messaging.calendar_state(:'jz')) and messaging.calendar_token(:'jz') is null;
+select 'yet the API can ask on their behalf', count(*) = 2 and not bool_or(broken or personal) from messaging.calendar_lookup(:'jz', :'there');
+select messaging.calendar_broken(:'jz', now() - interval '1 day') \g /dev/null
+select 'a refusal of an earlier connection changes nothing', not bool_or(broken) from messaging.calendar_lookup(:'jz', :'there');
+select messaging.calendar_broken(:'jz', (select connected_at from messaging.calendar_lookup(:'jz', :'there') limit 1)) \g /dev/null
+select 'one of this connection marks it', bool_and(broken) from messaging.calendar_lookup(:'jz', :'there');
+select pg_temp.refused('and a patient can''t disconnect it', $q$select messaging.calendar_disconnect('c1000000-0000-4000-8000-000000000001')$q$);
+select pg_temp.act_as('') \g /dev/null
+select 'nobody signed in: nothing', count(*) = 0 from messaging.calendar_lookup(:'jz', :'there');
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000001', '{c1000000-0000-4000-8000-000000000001}') \g /dev/null
+select messaging.calendar_connect(:'jz', repeat('w', 40), '{}', repeat('a', 64)) \g /dev/null
+select 'the same account again: handed back, not to be forgotten', messaging.calendar_connect(:'jz', repeat('v', 40), '{}', repeat('a', 64)) = jsonb_build_object('token', repeat('w', 40), 'last', false);
+select 'another account: the one before can be forgotten', messaging.calendar_connect(:'jz', repeat('u', 40), '{}', repeat('b', 64)) = jsonb_build_object('token', repeat('v', 40), 'last', true);
+select pg_temp.refused('whether an account is in use isn''t for the app to ask', $q$select messaging.calendar_still_used('f1000000-0000-4000-8000-000000000001', repeat('b', 64))$q$);
+select messaging.calendar_connect(:'jz', repeat('y', 40), '{}') \g /dev/null
+select 'connecting again keeps what was matched', count(*) = 2 and not bool_or(broken) from messaging.calendar_lookup(:'jz', :'there');
+
+-- A doctor's own: only theirs, and before the clinic's choice.
+select pg_temp.refused('the clinic can''t connect a doctor''s', $q$select messaging.doctor_calendar_connect('d1000000-0000-4000-8000-000000000002', repeat('r', 40), '{r@x.example}')$q$);
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000001', '{c1000000-0000-4000-8000-000000000001,d1000000-0000-4000-8000-000000000002}') \g /dev/null
+select pg_temp.refused('not even one that manages the doctor''s listing', $q$select messaging.doctor_calendar_connect('d1000000-0000-4000-8000-000000000002', repeat('r', 40), '{r@x.example}')$q$);
+select pg_temp.act_as('e1000000-0000-4000-8000-000000000001', '{}', '{c1000000-0000-4000-8000-000000000001:d1000000-0000-4000-8000-000000000001}') \g /dev/null
+select pg_temp.refused('nor another doctor there', $q$select messaging.doctor_calendar_connect('d1000000-0000-4000-8000-000000000002', repeat('r', 40), '{r@x.example}')$q$);
+select pg_temp.act_as('e1000000-0000-4000-8000-000000000002', '{}', '{c1000000-0000-4000-8000-000000000001:d1000000-0000-4000-8000-000000000002}') \g /dev/null
+select messaging.doctor_calendar_connect(:'ruiz', repeat('r', 40), '{r@x.example}') \g /dev/null
+select 'the doctor adds and takes out one of theirs, once each', messaging.doctor_calendar_choose(:'ruiz', 'home@x.example', true) and not messaging.doctor_calendar_choose(:'ruiz', 'home@x.example', true)
+   and messaging.doctor_calendar_choose(:'ruiz', 'home@x.example', false) and (select mine and google_ids = '{r@x.example}' and token = repeat('r', 40) from messaging.doctor_calendar_state(:'ruiz'));
+select pg_temp.refused('nor is it read from the table', $q$select google_ids from messaging.doctor_calendars$q$);
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000001', '{c1000000-0000-4000-8000-000000000001,d1000000-0000-4000-8000-000000000002}') \g /dev/null
+select 'the clinic sees that the doctor has one, its own choice still kept', own = 'on' and matched and google_id = 'b@x.example' from messaging.calendar_people(:'jz', :'there') where ref = :'ruiz';
+select 'and nothing more, even managing the listing', count(*) = 0 from messaging.doctor_calendar_state(:'ruiz');
+select pg_temp.refused('nor can it choose there', $q$select messaging.doctor_calendar_choose('d1000000-0000-4000-8000-000000000002', 'r@x.example', false)$q$);
+select pg_temp.refused('or end it', $q$select messaging.doctor_calendar_disconnect('d1000000-0000-4000-8000-000000000002')$q$);
+select pg_temp.act_as('b1000000-0000-4000-8000-000000000001') \g /dev/null
+select 'the doctor''s own is asked about in place of the clinic''s choice', count(*) = 1 and bool_and(personal and google_id = 'r@x.example') from messaging.calendar_lookup(:'jz', :'there') where ref = :'ruiz';
+select 'not once they have left the clinic', count(*) = 0 from messaging.calendar_lookup(:'jz', array[:'lopez']::uuid[]) where personal;
+select messaging.doctor_calendar_broken(:'ruiz', (select connected_at from messaging.calendar_lookup(:'jz', :'there') where personal)) \g /dev/null
+select 'one Google refuses stays the one that counts, unread', bool_and(broken and personal) from messaging.calendar_lookup(:'jz', :'there') where ref = :'ruiz';
+select pg_temp.act_as('e1000000-0000-4000-8000-000000000003', '{}', '{d1000000-0000-4000-8000-000000000002:d1000000-0000-4000-8000-000000000002}') \g /dev/null
+select 'whoever owns the listing next sees that there is one, not which', not mine and google_ids = '{}' and token is null from messaging.doctor_calendar_state(:'ruiz');
+select pg_temp.refused_with('nor chooses in it', $q$select messaging.doctor_calendar_choose('d1000000-0000-4000-8000-000000000002', 'r@x.example', false)$q$, '55000');
+select pg_temp.act_as('e1000000-0000-4000-8000-000000000002', '{}', '{c1000000-0000-4000-8000-000000000001:d1000000-0000-4000-8000-000000000002}') \g /dev/null
+select 'the doctor ends it, and gets back what was kept', messaging.doctor_calendar_disconnect(:'ruiz') = jsonb_build_object('token', repeat('r', 40), 'last', true);
+select 'then the clinic''s choice counts again', count(*) = 1 and not bool_or(personal) from messaging.calendar_lookup(:'jz', :'there') where ref = :'ruiz';
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000001', '{c1000000-0000-4000-8000-000000000001}', '{d1000000-0000-4000-8000-000000000003:d1000000-0000-4000-8000-000000000003}') \g /dev/null
+select messaging.doctor_calendar_connect('d1000000-0000-4000-8000-000000000003', repeat('s', 40), '{}') \g /dev/null
+select 'disconnecting hands back what was kept, takes the matches along, and says the person has another', messaging.calendar_disconnect(:'jz') = jsonb_build_object('token', repeat('y', 40), 'last', false);
+select 'nothing is left', count(*) = 0 and messaging.calendar_disconnect(:'jz') is null from messaging.calendar_people(:'jz', :'there');
+rollback;
+
+reset role;
+
+-- ---------------------------------------------------------------- the doctor's alert (0002)
+begin;
+set role messaging_app;
+select pg_temp.act_as('b1000000-0000-4000-8000-000000000001') \g /dev/null
+select pg_temp.ask(array[now() + interval '20 days'], 'd1000000-0000-4000-8000-000000000001')->>'id' as with_lopez \gset
+select 'a request nobody has answered isn''t news to the doctor', messaging.queue_doctor_alert(:'with_lopez')->>'status' = 'nothing_new';
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000001', '{c1000000-0000-4000-8000-000000000001}') \g /dev/null
+select messaging.confirm_appointment(:'with_lopez', (select times[1] from messaging.appointments where id = :'with_lopez'), null) \g /dev/null
+select pg_temp.refused('only about a step this person took', $q$select messaging.queue_doctor_alert('af000000-0000-4000-8000-000000000001')$q$);
+select pg_temp.refused('and only through that', $q$select messaging.appointment_step('af000000-0000-4000-8000-000000000001')$q$);
+select 'a doctor with no contacts: the API is asked for their listing''s', (messaging.queue_doctor_alert(:'with_lopez')) = '{"status": "needs_listing", "listingId": "d1000000-0000-4000-8000-000000000001", "clinicId": "c1000000-0000-4000-8000-000000000001"}'::jsonb;
+select 'the doctor is told', r->>'status' = 'queued' and r->'alerts'->0->>'reason' = 'appointment_doctor' and r->'alerts'->0->>'to' = 'dr@x.example'
+  from messaging.queue_doctor_alert(:'with_lopez', '[{"channel":"email","value":"dr@x.example"}]') r;
+select 'once', messaging.queue_doctor_alert(:'with_lopez', '[{"channel":"email","value":"dr@x.example"}]')->>'status' = 'waiting';
+select 'and the patient all the same', messaging.queue_appointment_alert(:'with_lopez')->>'status' = 'queued';
+select messaging.clear_appointment_alerts('c1000000-0000-4000-8000-000000000001') \g /dev/null
+reset role;
+select 'the front desk looking doesn''t open the doctor''s', cleared_at is null from messaging.alerts where appointment_id = :'with_lopez' and reason = 'appointment_doctor';
+set role messaging_app;
+select pg_temp.act_as('e1000000-0000-4000-8000-000000000001', '{}', '{c1000000-0000-4000-8000-000000000001:d1000000-0000-4000-8000-000000000001}') \g /dev/null
+select messaging.clear_appointment_alerts('c1000000-0000-4000-8000-000000000001') \g /dev/null
+select 'the doctor looking does', cleared_at is not null from messaging.alerts where appointment_id = :'with_lopez' and reason = 'appointment_doctor';
+select messaging.cancel_appointment(:'with_lopez') \g /dev/null
+select 'their own step isn''t news to them', messaging.queue_doctor_alert(:'with_lopez')->>'status' = 'nothing_new';
 rollback;
 
 reset role;

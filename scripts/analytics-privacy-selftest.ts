@@ -15,13 +15,15 @@ function check(label: string, fn: () => void): void {
 const THREAD = '/messages/a0000000-0000-4000-8000-000000000001';
 const PATIENT = '/messages/patients/c1000000-0000-4000-8000-000000000001/b1000000-0000-4000-8000-000000000001';
 
-check('messaging pages are /messages and everything under it, nothing else', () => {
-    for (const p of ['/messages', '/messages/', THREAD, PATIENT, '/messages/patients']) assert.ok(isMessagingPath(p), p);
-    for (const p of ['/', '/providers/x', '/messagesx', '/my/messages', '/trips']) assert.ok(!isMessagingPath(p), p);
+const BOOK = '/appointments/book/c1000000-0000-4000-8000-000000000001';
+
+check('messaging pages are /messages, /appointments and everything under them, nothing else', () => {
+    for (const p of ['/messages', '/messages/', THREAD, PATIENT, '/messages/patients', '/appointments', BOOK, '/appointments/clinic']) assert.ok(isMessagingPath(p), p);
+    for (const p of ['/', '/providers/x', '/messagesx', '/my/messages', '/trips', '/appointmentsx', '/my/appointments']) assert.ok(!isMessagingPath(p), p);
 });
 check('click capture is switched off by address on messaging pages only', () => {
     const hit = (url: string) => MESSAGING_URLS.some((r) => r.test(url));
-    assert.ok(hit(`https://medsociety.one${THREAD}`) && hit('http://localhost:5177/messages') && hit('https://medsociety.one/messages?x=1'));
+    assert.ok(hit(`https://medsociety.one${THREAD}`) && hit('http://localhost:5177/messages') && hit('https://medsociety.one/messages?x=1') && hit(`https://medsociety.one${BOOK}`));
     assert.ok(!hit('https://medsociety.one/providers/abc') && !hit('https://medsociety.one/messagesx'));
 });
 check('every event from a messaging page is dropped: views, clicks, leaves, custom events', () => {
@@ -53,6 +55,12 @@ check('an encoded messaging address inside another address is cut back too (a si
     });
     const plain = { event: '$pageview', properties: { $current_url: 'https://medsociety.one/login?next=%2Fmessagesx' } };
     assert.deepEqual(guardMessagingEvent(plain, '/login'), plain);
+});
+
+check('appointment pages are treated the same: which clinic someone books at never reaches analytics', () => {
+    assert.equal(guardMessagingEvent({ event: '$pageview', properties: {} }, BOOK), null);
+    const out = guardMessagingEvent({ event: '$pageview', properties: { $referrer: `https://medsociety.one${BOOK}?with=x`, $current_url: `https://medsociety.one/login?next=${encodeURIComponent(BOOK)}&lang=es` } }, '/login');
+    assert.deepEqual(out?.properties, { $referrer: 'https://medsociety.one/appointments', $current_url: 'https://medsociety.one/login?next=%2Fappointments&lang=es' });
 });
 
 // Patient reviews (docs/patient-reviews.md): writing a review says the person was that listing's patient.
@@ -176,7 +184,7 @@ check('PostHog session recording stays off and the guard is wired in', () => {
 
 check('no Feedback button on messaging pages: a report goes to the team and to an AI model', () => {
     const src = readFileSync('src/components/feedback/FeedbackWidget.tsx', 'utf8');
-    assert.match(src, /HIDDEN_ON = \[[^\]]*'\/messages'/);
+    assert.match(src, /HIDDEN_ON = \[[^\]]*'\/messages'[^\]]*'\/appointments'/);
 });
 
 check('errors recorded for a report carry no ids from messaging pages or its API', () => {

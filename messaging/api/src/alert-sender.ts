@@ -18,7 +18,7 @@
 import type { AlertReason, Channel } from './alerts.js';
 
 /** `threadId` is for the record of what was sent; it is never put in what goes out. */
-export interface AlertToSend { id: string; channel: Channel; to: string; reason: AlertReason; threadId: string; /** Set when it goes to MedSociety's team: the clinic it is about. */ teamAbout?: string }
+export interface AlertToSend { id: string; channel: Channel; to: string; reason: AlertReason; threadId?: string; /** Set when it goes to MedSociety's team: the clinic it is about. */ teamAbout?: string }
 
 /**
  * What became of one alert: sent (to the test recipient or the real one), or a short reason
@@ -53,6 +53,11 @@ export interface GhlSenderOptions {
 
 const GHL = 'https://services.leadconnectorhq.com';
 
+const isAppointment = (reason: AlertReason) => reason === 'appointment_patient' || reason === 'appointment_clinic' || reason === 'appointment_doctor';
+
+/** Where an alert leads: the inbox, or the appointments page of whoever it is for. Never one conversation or appointment. */
+const pageFor = (reason: AlertReason) => (reason === 'appointment_patient' || reason === 'appointment_doctor' ? '/appointments/clinic' : reason === 'appointment_clinic' ? '/appointments' : '/messages');
+
 /** The words of an alert, in both languages (we don't know which the reader prefers). Never anything from the conversation. */
 export function alertEmail(reason: AlertReason, link: string): { subject: string; html: string } {
     const lines: Record<AlertReason, [en: string, es: string]> = {
@@ -61,8 +66,16 @@ export function alertEmail(reason: AlertReason, link: string): { subject: string
         mentioned: ['A colleague asked for you in a conversation on MedSociety.', 'Un colega te mencionó en una conversación en MedSociety.'],
         connected: ['You were added to a patient’s care team on MedSociety.', 'Te agregaron al equipo de atención de un paciente en MedSociety.'],
         urgent: ['A patient message was marked urgent on MedSociety. Please look at it now.', 'Un mensaje de un paciente se marcó como urgente en MedSociety. Revísalo ahora.'],
+        appointment_patient: ['There is news about an appointment at your clinic on MedSociety.', 'Hay novedades de una cita en tu clínica en MedSociety.'],
+        appointment_clinic: ['There is news about an appointment on MedSociety.', 'Hay novedades de una cita en MedSociety.'],
+        appointment_doctor: ['There is news about an appointment with you on MedSociety.', 'Hay novedades de una cita contigo en MedSociety.'],
     };
     const [en, es] = lines[reason];
+    // Never the date, what it is for or with whom.
+    if (isAppointment(reason)) {
+        return { subject: 'MedSociety: appointment update · novedades de una cita', html: mailHtml(en, es, link, 'Open MedSociety · Abrir MedSociety',
+            'For your privacy this notice never includes the details. Sign in to see them.', 'Por tu privacidad este aviso nunca incluye los detalles. Inicia sesión para verlos.') };
+    }
     const subject = reason === 'clinic_wrote' ? 'MedSociety: you have a reply · tienes una respuesta'
         : reason === 'urgent' ? 'MedSociety: urgent message · mensaje urgente'
             : 'MedSociety: a message is waiting · un mensaje te espera';
@@ -72,18 +85,21 @@ export function alertEmail(reason: AlertReason, link: string): { subject: string
 
 /** The same for MedSociety's team, about a clinic: which clinic (its public page) and nothing about the patient. */
 export function teamAlertEmail(reason: AlertReason, clinicLink: string): { subject: string; html: string } {
-    const lines: Record<Exclude<AlertReason, 'clinic_wrote'>, [en: string, es: string]> = {
+    const lines: Record<Exclude<AlertReason, 'clinic_wrote' | 'appointment_clinic'>, [en: string, es: string]> = {
         patient_wrote: ['A patient is waiting for this clinic’s reply on MedSociety. Please let the clinic know.', 'Un paciente espera la respuesta de esta clínica en MedSociety. Avísale a la clínica.'],
         mentioned: ['A colleague was asked for in a conversation at this clinic. Please let the clinic know.', 'Pidieron a un colega en una conversación de esta clínica. Avísale a la clínica.'],
         connected: ['A doctor was added to a patient’s care team at this clinic. Please let the clinic know.', 'Agregaron a un médico al equipo de atención de un paciente en esta clínica. Avísale a la clínica.'],
         urgent: ['A patient message at this clinic was marked urgent. Please contact the clinic now.', 'Un mensaje de un paciente de esta clínica se marcó como urgente. Contacta a la clínica ahora.'],
+        appointment_patient: ['There is news about an appointment at this clinic on MedSociety. Please let the clinic know.', 'Hay novedades de una cita en esta clínica en MedSociety. Avísale a la clínica.'],
+        appointment_doctor: ['An appointment with a doctor at this clinic was booked, moved or cancelled on MedSociety. Please let the doctor know.', 'Se agendó, cambió o canceló una cita con un médico de esta clínica en MedSociety. Avísale al médico.'],
     };
-    const [en, es] = lines[reason === 'clinic_wrote' ? 'patient_wrote' : reason];
+    const [en, es] = lines[reason === 'clinic_wrote' || reason === 'appointment_clinic' ? 'patient_wrote' : reason];
     const subject = reason === 'urgent' ? 'MedSociety team: urgent message at a clinic · mensaje urgente en una clínica'
-        : 'MedSociety team: a clinic has a message waiting · una clínica tiene un mensaje';
+        : isAppointment(reason) ? 'MedSociety team: a clinic has an appointment update · una clínica tiene novedades de una cita'
+            : 'MedSociety team: a clinic has a message waiting · una clínica tiene un mensaje';
     return { subject, html: mailHtml(en, es, clinicLink, 'See the clinic · Ver la clínica',
-        'This notice never includes the message or the patient. Only the clinic can read it, signed in to MedSociety.',
-        'Este aviso nunca incluye el mensaje ni al paciente. Solo la clínica puede leerlo, con su cuenta de MedSociety.') };
+        'This notice never includes the details or the patient. Only the clinic can see them, signed in to MedSociety.',
+        'Este aviso nunca incluye los detalles ni al paciente. Solo la clínica puede verlos, con su cuenta de MedSociety.') };
 }
 
 function mailHtml(en: string, es: string, link: string, button: string, noteEn: string, noteEs: string): string {
@@ -136,7 +152,7 @@ export function ghlSender(opts: GhlSenderOptions): AlertSender {
                 if (typeof contact !== 'string') return { ok: false, ...contact };
                 // The link leads to the inbox, not to one conversation: what GHL keeps of the e-mail
                 // then holds no id of a conversation or a person.
-                const link = `${opts.siteUrl}/messages`;
+                const link = `${opts.siteUrl}${pageFor(alert.reason)}`;
                 const mail = () => (alert.teamAbout ? teamAlertEmail(alert.reason, `${opts.siteUrl}/providers/${alert.teamAbout}`) : alertEmail(alert.reason, link));
                 const sent = alert.channel === 'email'
                     ? await call('/conversations/messages', '2021-04-15', { type: 'Email', contactId: contact, ...mail() })

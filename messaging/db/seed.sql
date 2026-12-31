@@ -22,13 +22,16 @@
 
 truncate messaging.consents, messaging.alerts, messaging.alert_contacts, messaging.summary_entry_checks, messaging.summary_entries, messaging.patient_summaries,
          messaging.read_markers, messaging.taken_back_messages, messaging.messages, messaging.conversation_events, messaging.care_team,
-         messaging.conversations, messaging.audit_log restart identity cascade;
+         messaging.conversations, messaging.audit_log, messaging.appointments, messaging.booking_settings restart identity cascade;
+
+-- No switch from one notice to the next going on here: only the newest counts.
+update messaging.privacy_notices set only_from = '-infinity';
 
 -- Ana and Luis agreed to the privacy notice before their first message (Ana read it in
 -- English, Luis in Spanish). Marta has not: her first message asks her first.
 insert into messaging.consents (user_id, kind, notice_version, language, at) values
-    ('b1000000-0000-4000-8000-000000000001', 'given', '2026-12-08', 'en', now() - interval '3 days' - interval '2 minutes'),
-    ('b1000000-0000-4000-8000-000000000002', 'given', '2026-12-08', 'es', now() - interval '5 hours' - interval '2 minutes');
+    ('b1000000-0000-4000-8000-000000000001', 'given', '2026-12-30', 'en', now() - interval '3 days' - interval '2 minutes'),
+    ('b1000000-0000-4000-8000-000000000002', 'given', '2026-12-30', 'es', now() - interval '5 hours' - interval '2 minutes');
 
 -- Conversations, one per patient and listing
 --   a..01  Ana  · Clínica Demo Juárez (the front desk added Dr. López to her care team)
@@ -124,3 +127,46 @@ insert into messaging.alert_contacts (owner_kind, owner_id, channel, value, labe
     ('listing', 'c1000000-0000-4000-8000-000000000001', 'email', 'recepcion@clinica-demo.example', null, 'f1000000-0000-4000-8000-000000000001'),
     ('patient', 'b1000000-0000-4000-8000-000000000001', 'email', 'ana.prueba@pacientes-demo.example', null, 'b1000000-0000-4000-8000-000000000001'),
     ('patient', 'b1000000-0000-4000-8000-000000000002', 'email', 'luis.ejemplo@pacientes-demo.example', null, 'b1000000-0000-4000-8000-000000000002');
+
+-- Appointments (0002). Clínica Demo Juárez has set its own up: check-ups with either doctor, cleanings
+-- with Dra. Ruiz, implant evaluations with Dr. López, X-rays by department, and lab tests with no
+-- appointment. Dental Demo Tijuana and Dra. Soto have set nothing up, so nobody can ask for one there yet.
+--   ca..01  Imaging (two patients at once)      ca..02  Laboratory
+insert into messaging.booking_settings (provider_id, version, accepting, time_zone) values ('c1000000-0000-4000-8000-000000000001', 1, true, 'America/Denver');
+insert into messaging.booking_calendars (provider_id, ref, kind, name, hours, capacity) values
+    ('c1000000-0000-4000-8000-000000000001', 'c1000000-0000-4000-8000-000000000001', 'clinic', null,
+     '{"mon":[["09:00","14:00"],["16:00","19:00"]],"tue":[["09:00","14:00"],["16:00","19:00"]],"wed":[["09:00","14:00"],["16:00","19:00"]],"thu":[["09:00","14:00"],["16:00","19:00"]],"fri":[["09:00","14:00"],["16:00","19:00"]],"sat":[["09:00","13:00"]],"sun":[]}', 1),
+    ('c1000000-0000-4000-8000-000000000001', 'd1000000-0000-4000-8000-000000000001', 'doctor', null,
+     '{"mon":[["09:00","14:00"]],"tue":[["09:00","14:00"]],"wed":[],"thu":[["09:00","14:00"]],"fri":[],"sat":[],"sun":[]}', 1),
+    ('c1000000-0000-4000-8000-000000000001', 'd1000000-0000-4000-8000-000000000002', 'doctor', null, null, 1),
+    ('c1000000-0000-4000-8000-000000000001', 'ca000000-0000-4000-8000-000000000001', 'department', 'Imaging',
+     '{"mon":[["08:00","12:00"]],"tue":[["08:00","12:00"]],"wed":[["08:00","12:00"]],"thu":[["08:00","12:00"]],"fri":[["08:00","12:00"]],"sat":[],"sun":[]}', 2),
+    ('c1000000-0000-4000-8000-000000000001', 'ca000000-0000-4000-8000-000000000002', 'department', 'Laboratory',
+     '{"mon":[["07:00","11:00"]],"tue":[["07:00","11:00"]],"wed":[["07:00","11:00"]],"thu":[["07:00","11:00"]],"fri":[["07:00","11:00"]],"sat":[["07:00","10:00"]],"sun":[]}', 1);
+insert into messaging.booking_types (id, provider_id, kind, name, minutes, needs_appointment, note, calendars, position) values
+    ('ce000000-0000-4000-8000-000000000001', 'c1000000-0000-4000-8000-000000000001', 'checkup', null, 30, true, null,
+     '{d1000000-0000-4000-8000-000000000001,d1000000-0000-4000-8000-000000000002}', 0),
+    ('ce000000-0000-4000-8000-000000000002', 'c1000000-0000-4000-8000-000000000001', 'cleaning', null, 45, true, null, '{d1000000-0000-4000-8000-000000000002}', 1),
+    ('ce000000-0000-4000-8000-000000000003', 'c1000000-0000-4000-8000-000000000001', 'other', 'Implant evaluation', 60, true, 'Bring any X-rays you already have. (Test data.)',
+     '{d1000000-0000-4000-8000-000000000001}', 2),
+    ('ce000000-0000-4000-8000-000000000004', 'c1000000-0000-4000-8000-000000000001', 'xray', null, 20, true, null, '{ca000000-0000-4000-8000-000000000001}', 3),
+    ('ce000000-0000-4000-8000-000000000005', 'c1000000-0000-4000-8000-000000000001', 'lab', null, 15, false, 'Come without eating for 8 hours. (Test data.)',
+     '{ca000000-0000-4000-8000-000000000002}', 4);
+
+-- Luis asked for a check-up with Dr. López three days ago (always a working day or more, so it shows as late); Ana has a confirmed X-ray. On weekdays two and three
+-- weeks from now, on the clinic's clock.
+insert into messaging.appointments (id, provider_id, patient_user_id, patient_name, type_id, kind, minutes, calendar, times, starts_at, time_zone, status, client_id,
+                                    created_at, updated_at, updated_by)
+select v.id, 'c1000000-0000-4000-8000-000000000001', v.patient, v.name, v.type_id, v.kind, v.minutes, v.calendar, v.times, v.starts_at, 'America/Denver', v.status,
+       gen_random_uuid(), now() - v.ago, now() - v.ago, v.by_who
+  from (select (date_trunc('week', now() at time zone 'America/Denver') + interval '14 days') as monday) w
+ cross join lateral (values
+    ('af000000-0000-4000-8000-000000000001'::uuid, 'b1000000-0000-4000-8000-000000000002'::uuid, 'Luis Ejemplo', 'ce000000-0000-4000-8000-000000000001'::uuid, 'checkup', 30,
+     'd1000000-0000-4000-8000-000000000001'::uuid,
+     array[(w.monday + interval '10 hours') at time zone 'America/Denver', (w.monday + interval '3 days 11 hours') at time zone 'America/Denver'],
+     null::timestamptz, 'requested', 'b1000000-0000-4000-8000-000000000002'::uuid, interval '3 days'),
+    ('af000000-0000-4000-8000-000000000002'::uuid, 'b1000000-0000-4000-8000-000000000001'::uuid, 'Ana Prueba', 'ce000000-0000-4000-8000-000000000004'::uuid, 'xray', 20,
+     'ca000000-0000-4000-8000-000000000001'::uuid,
+     array[(w.monday + interval '8 days 9 hours') at time zone 'America/Denver'],
+     (w.monday + interval '8 days 9 hours') at time zone 'America/Denver', 'confirmed', 'f1000000-0000-4000-8000-000000000001'::uuid, interval '2 hours')
+ ) v(id, patient, name, type_id, kind, minutes, calendar, times, starts_at, status, by_who, ago);

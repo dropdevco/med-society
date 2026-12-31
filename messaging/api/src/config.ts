@@ -34,10 +34,21 @@
 //   MESSAGING_ALERTS_TEST_PHONE         every phone alert goes here instead (with country code)
 //   MESSAGING_ALERTS_WHATSAPP_TEMPLATE  GHL's id of the approved WhatsApp template; without it phone alerts are not sent
 //   MESSAGING_SITE_URL                  where an alert's link leads (default https://medsociety.one)
+//
+// Reading busy times from Google Calendars, a clinic's or a doctor's own (ADR 0026; off without a client, except the
+// demo, which then has invented calendars):
+//   MESSAGING_GOOGLE_CLIENT_ID          the Google project's web client
+//   MESSAGING_GOOGLE_CLIENT_SECRET      its secret
+//   MESSAGING_GOOGLE_KEY                32 random bytes, base64 (openssl rand -base64 32): seals each
+//                                       connection. Losing or changing it means every clinic connects
+//                                       again. In the demo and development it can be left out.
+//   MESSAGING_GOOGLE_RETURN_URL         the site's /appointments/google, exactly as the Google project
+//                                       lists it (the demo and development know theirs)
 // In demo mode a channel is sent only if it has a test recipient: the demo's own are invented.
 //
 // For local runs these can sit in messaging/api/.env.local (ignored by git); the two GHL
 // values are also picked up from the site's own .env.local. See loadLocalEnv().
+import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 
 export interface Config {
@@ -55,6 +66,8 @@ export interface Config {
     allowedOrigins: string[];
     /** Messaging is paused: every request answers 503 paused (MESSAGING_PAUSED=on). */
     paused: boolean;
+    /** null: nobody can connect a Google Calendar. `client` null (demo only): invented calendars. */
+    google: { client: { clientId: string; clientSecret: string } | null; key: Buffer; returnUrl: string } | null;
     /** null: alerts are recorded and nothing is sent. */
     alerts: {
         ghlToken: string;
@@ -173,6 +186,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
         database: { iamRegion, caFile },
         allowedOrigins,
         paused: text('MESSAGING_PAUSED') === 'on',
+        google: googleConfig(text, demo, dev),
         alerts: send && ghlToken ? {
             ghlToken,
             ghlLocation: text('GHL_LOCATION_MEDSOCIETY') ?? GHL_LOCATION,
@@ -183,4 +197,21 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
             siteUrl: (text('MESSAGING_SITE_URL') ?? 'https://medsociety.one').replace(/\/+$/, ''),
         } : null,
     };
+}
+
+/** Google Calendar's settings, all or none: half of them must stop the start, not fail in front of a clinic. */
+function googleConfig(text: (key: string) => string | null, demo: boolean, dev: boolean): Config['google'] {
+    const [clientId, clientSecret] = [text('MESSAGING_GOOGLE_CLIENT_ID'), text('MESSAGING_GOOGLE_CLIENT_SECRET')];
+    const local = demo ? 'http://localhost:5177/appointments/google' : dev ? 'http://localhost:5178/appointments/google' : null;
+    const returnUrl = text('MESSAGING_GOOGLE_RETURN_URL') ?? local;
+    if (!clientId && !clientSecret) return demo ? { client: null, key: createHash('sha256').update('demo').digest(), returnUrl: returnUrl! } : null;
+    if (!clientId || !clientSecret) throw new Error('MESSAGING_GOOGLE_CLIENT_ID and MESSAGING_GOOGLE_CLIENT_SECRET go together');
+    const ok = (() => { try { const u = new URL(returnUrl ?? ''); return u.pathname === '/appointments/google' && !u.search && !u.hash && (u.protocol === 'https:' || LOOPBACK.has(u.hostname)); } catch { return false; } })();
+    if (!ok) throw new Error('MESSAGING_GOOGLE_RETURN_URL must be the site\'s https address ending in /appointments/google');
+    const given = text('MESSAGING_GOOGLE_KEY');
+    if (!given && !local) throw new Error('MESSAGING_GOOGLE_KEY is required (openssl rand -base64 32)');
+    // On this computer only: made from the secret, so there is one thing less to set up.
+    const key = given ? Buffer.from(given, 'base64') : createHash('sha256').update(`local:${clientSecret}`).digest();
+    if (key.length !== 32) throw new Error('MESSAGING_GOOGLE_KEY must be 32 bytes in base64 (openssl rand -base64 32)');
+    return { client: { clientId, clientSecret }, key, returnUrl: returnUrl! };
 }

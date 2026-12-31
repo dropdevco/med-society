@@ -4,24 +4,39 @@
 // the public id and kind; the contact comes from provider_public(), the one door to a
 // single listing's contact (throttled per caller), so it is asked for only when an alert
 // has nowhere else to go, and kept for 10 minutes. Hotels (kind 'stay') take no messages.
-import { DEMO_LISTINGS, DEMO_LISTING_CONTACTS } from './demo.js';
+// Appointments are only for listings in Mexico (for now) that somebody runs: listing_has_team() in Supabase says whether,
+// never who.
+import { DEMO_LISTINGS, DEMO_LISTING_CONTACTS, DEMO_LISTING_PLACES, DEMO_PEOPLE } from './demo.js';
 import { unavailable } from './errors.js';
+import { listingHours, type Hours, type TimeZone } from './slots.js';
 import { askSupabase, deadline } from './supabase.js';
 
 export type ListingCheck = 'ok' | 'missing' | 'not_messageable';
 
 export interface ListingContact { channel: 'phone' | 'email'; value: string }
 
+/** The clock a listing keeps, the opening hours on its page (null: it states none) and whether it is in Mexico, for appointments. `guessed`: nothing says where it is, so the clock is only the likelier one. */
+export interface ListingPlace { timeZone: TimeZone; hours: Hours | null; mexican: boolean; guessed?: true }
+
 export interface ListingDirectory {
     check(listingId: string): Promise<ListingCheck>;
     /** The phone and e-mail on the listing's public page; empty if it has neither, null if it can't be read now. */
     contacts(listingId: string): Promise<ListingContact[] | null>;
+    /** Whether somebody runs it (it has been claimed). Throws `unavailable` when that can't be read: never a guess. */
+    claimed(listingId: string): Promise<boolean>;
+    /** Its clock, opening hours and side of the border. */
+    place(listingId: string): Promise<ListingPlace>;
 }
 
 export function demoListings(): ListingDirectory {
     return {
         async check(id) { return id in DEMO_LISTINGS ? 'ok' : 'missing'; },
         async contacts(id) { return [...(DEMO_LISTING_CONTACTS[id] ?? [])]; },
+        async claimed(id) { return DEMO_PEOPLE.some((p) => p.providerIds.includes(id) || p.doctorLinks.some((l) => l.split(':')[1] === id)); },
+        async place(id) {
+            const p = DEMO_LISTING_PLACES[id];
+            return { timeZone: p?.timeZone ?? 'America/Denver', hours: listingHours(p?.hours), mexican: true };
+        },
     };
 }
 
@@ -38,7 +53,37 @@ export function supabaseListings(opts: { url: string; anonKey: string; fetch?: t
     const ttlMs = opts.ttlMs ?? 10 * 60_000;
     const cache = new Map<string, { result: ListingCheck; expires: number }>();
     const contactCache = new Map<string, { contacts: ListingContact[]; expires: number }>();
+    const placeCache = new Map<string, { place: ListingPlace; expires: number }>();
+    const claimedCache = new Map<string, { claimed: boolean; expires: number }>();
     return {
+        async claimed(id) {
+            const hit = claimedCache.get(id);
+            if (hit && hit.expires > Date.now()) return hit.claimed;
+            const { status, body } = await askSupabase(`${opts.url}/rest/v1/rpc/listing_has_team?p_id=${id}`, {
+                fetch: doFetch, until: deadline(), headers: { apikey: opts.anonKey, Authorization: `Bearer ${opts.anonKey}`, Accept: 'application/json' },
+            });
+            if (typeof body !== 'boolean') throw unavailable('Supabase', `/rest/v1/rpc/listing_has_team: answered ${status}`);
+            // A minute only, so a clinic can take appointments right after it is claimed.
+            claimedCache.set(id, { claimed: body, expires: Date.now() + Math.min(ttlMs, 60_000) });
+            if (claimedCache.size > 20_000) claimedCache.clear();
+            return body;
+        },
+        async place(id) {
+            const hit = placeCache.get(id);
+            if (hit && hit.expires > Date.now()) return hit.place;
+            const { status, body } = await askSupabase(`${opts.url}/rest/v1/providers?select=region,lng,hours,country&id=eq.${id}`, {
+                fetch: doFetch, until: deadline(), headers: { apikey: opts.anonKey, Authorization: `Bearer ${opts.anonKey}`, Accept: 'application/json' },
+            });
+            if (!Array.isArray(body)) throw unavailable('Supabase', `/rest/v1/providers: answered ${status}`);
+            const row = body[0] as { region?: unknown; lng?: unknown; hours?: unknown; country?: unknown } | undefined;
+            // As shared/region.ts: the region stored, else which side of 110° W the listing is on.
+            const stored = row?.region === 'sandiego-tijuana' || row?.region === 'elpaso-juarez';
+            const west = stored ? row.region === 'sandiego-tijuana' : typeof row?.lng === 'number' && row.lng < -110;
+            const place: ListingPlace = { timeZone: west ? 'America/Tijuana' : 'America/Denver', hours: listingHours(row?.hours), mexican: row?.country === 'MX', ...(stored || typeof row?.lng === 'number' ? {} : { guessed: true as const }) };
+            placeCache.set(id, { place, expires: Date.now() + Math.min(ttlMs, 60_000) });
+            if (placeCache.size > 20_000) placeCache.clear();
+            return place;
+        },
         async contacts(id) {
             const hit = contactCache.get(id);
             if (hit && hit.expires > Date.now()) return hit.contacts;

@@ -8,11 +8,13 @@
 .msg-page.has-panel .msg-detail { display: grid; grid-template-columns: minmax(0, 1fr) minmax(320px, 440px); }
 .msg-placeholder { align-items: center; justify-content: center; }
 .msg-empty { color: var(--gray-500); text-align: center; padding: 2rem 1rem; }
-.msg-signin { display: inline-flex; align-items: center; text-decoration: none; }
+.msg-signin { display: inline-flex; align-items: center; justify-content: center; text-decoration: none; }
 
 /* ── List ── */
 .msg-list { border-right: 1px solid var(--border); overflow-y: auto; padding: 1.1rem 0.75rem 2rem; display: flex; flex-direction: column; gap: 0.9rem; }
 .msg-list-head h1 { margin: 0 0.4rem; font-size: clamp(1.4rem, 3vw, 1.7rem); }
+/* Appointment requests waiting at their clinics: a way to the page that lists them all. */
+.msg-appointments { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; min-height: 44px; margin: 0 0.25rem; padding: 0 0.85rem; border-radius: var(--radius-sm); background: var(--accent-dim); color: var(--white); font-size: 0.86rem; font-weight: 700; text-decoration: none; }
 .msg-search { display: flex; align-items: center; gap: 0.5rem; margin: 0 0.25rem; padding: 0 0.4rem 0 0.85rem; min-height: 44px; border: 1px solid var(--border-strong); border-radius: var(--radius-pill); background: var(--navy); color: var(--gray-500); }
 .msg-search:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-dim); }
 .msg-search input { flex: 1; min-width: 0; border: 0; outline: none; background: transparent; color: var(--white); font: inherit; font-size: 0.92rem; }
@@ -384,6 +386,10 @@ a.msg-pp-row:hover { background: var(--surface-hover); }
 
 
 /* A patient's agreement to the privacy notice, under their conversations. */
+.msg-consent-update { display: grid; gap: 0.7rem; justify-items: start; margin: 0 0 1rem; padding: 0.85rem 1rem; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--accent-dim); }
+.msg-consent-update p { margin: 0; font-size: 0.9rem; line-height: 1.5; }
+.msg-consent-update strong { display: block; }
+.msg-notice-changes ul { margin: 0; padding-left: 1.1rem; display: grid; gap: 0.45rem; line-height: 1.55; }
 .msg-consent-line { display: flex; flex-direction: column; gap: 0.3rem; margin: 0.6rem 0.6rem 0; padding-top: 0.8rem; border-top: 1px solid var(--border); font-size: 0.76rem; line-height: 1.45; color: var(--gray-500); }
 .msg-consent-links { display: flex; flex-wrap: wrap; gap: 0.2rem 1rem; }
 .msg-consent-links a, .msg-consent-links .inq-link { padding: 0; text-decoration: underline; font-size: inherit; font-weight: 700; color: var(--accent); text-underline-offset: 3px; white-space: normal; text-align: left; }
@@ -393,6 +399,8 @@ a.msg-pp-row:hover { background: var(--surface-hover); }
 
 /* /messages/privacy: the notice itself. */
 .msg-notice section p { margin: 0; line-height: 1.6; color: var(--gray-300); }
+.msg-notice section p + p { margin-top: 0.8rem; }
+.msg-notice section strong { color: inherit; font-weight: 700; }
 .msg-notice-links { display: flex; flex-wrap: wrap; gap: 0.6rem 1.4rem; margin-top: 2rem; padding-top: 1.2rem; border-top: 1px solid var(--border); font-size: 0.9rem; font-weight: 700; }
 .msg-notice-links a { color: var(--accent); text-underline-offset: 3px; }
 

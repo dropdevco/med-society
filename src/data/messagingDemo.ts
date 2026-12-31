@@ -10,6 +10,7 @@ import { MESSAGING_DEMO } from '../lib/messaging';
 
 const JUAREZ = 'c1000000-0000-4000-8000-000000000001';
 const TIJUANA = 'c1000000-0000-4000-8000-000000000002';
+const UNCLAIMED = 'c1000000-0000-4000-8000-000000000003';
 const LOPEZ = 'd1000000-0000-4000-8000-000000000001';
 const RUIZ = 'd1000000-0000-4000-8000-000000000002';
 const SOTO = 'd1000000-0000-4000-8000-000000000003';
@@ -35,6 +36,8 @@ const PROVIDERS: Provider[] = [
         address: 'Demo address, Ciudad Juárez (invented)', lat: 31.7198, lng: -106.4425, region: 'elpaso-juarez' }),
     listing({ id: TIJUANA, kind: 'clinic', name: 'Dental Demo Tijuana', specialty: ['dentist'], country: 'MX', city: 'Tijuana',
         address: 'Demo address, Tijuana (invented)', lat: 32.5149, lng: -117.0382, region: 'sandiego-tijuana' }),
+    listing({ id: UNCLAIMED, kind: 'clinic', name: 'Clínica Demo Sin Reclamar', specialty: ['dentist'], country: 'MX', city: 'Ciudad Juárez',
+        address: 'Demo address, Ciudad Juárez (invented)', lat: 31.7298, lng: -106.4525, region: 'elpaso-juarez' }),
     listing({ id: LOPEZ, name: 'Dr. Demo López', specialty: ['dentist'], country: 'MX', city: 'Ciudad Juárez',
         address: 'Clínica Demo Juárez (invented)', lat: 31.7198, lng: -106.4425, region: 'elpaso-juarez' }),
     listing({ id: RUIZ, name: 'Dra. Demo Ruiz', specialty: ['dentist'], country: 'MX', city: 'Ciudad Juárez',
@@ -63,5 +66,3 @@ export function demoTeam(id: string): ProviderTeam | undefined {
     if (id === LOPEZ || id === RUIZ) return { practitioners: [], clinics: [clinic(byId(JUAREZ))] };
     return { practitioners: [], clinics: [] };
 }
-
-export const DEMO_LISTING_IDS = PROVIDERS.map((p) => p.id);

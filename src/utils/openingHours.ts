@@ -141,6 +141,15 @@ export function hoursLines(hours: OpeningHours): HoursLine[] {
     return lines;
 }
 
+/** "7:00 AM – 12:00 PM, 4:00 PM – 7:00 PM" */
+export const spansText = (spans: readonly Span[], lang: string): string => spans.map(([a, b]) => `${timeLabel(a, lang)} – ${timeLabel(b, lang)}`).join(', ');
+
+/** "Mon–Sat 7:00 AM – 12:00 PM · Sun 9:00 AM – 1:00 PM": the open days on one line; '' when there are none. */
+export const hoursText = (hours: OpeningHours | null, lang: string): string => (hours ? hoursLines(hours) : []).filter((l) => l.spans.length > 0).map(({ days, spans }) => {
+    const first = dayLabel(days[0]!, lang, 'short');
+    return `${days.length > 1 ? `${first}–${dayLabel(days.at(-1)!, lang, 'short')}` : first} ${spansText(spans, lang)}`;
+}).join(' · ');
+
 export const allDay = (spans: Span[]): boolean => spans.length === 1 && spans[0][0] === '00:00' && spans[0][1] === '24:00';
 
 /** Today on the clinic's own clock, not the visitor's. */

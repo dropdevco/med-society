@@ -59,7 +59,7 @@ searches most worth protecting if a record were ever tied to a person. For the A
 answer pointed to* is recorded, never the description.
 
 **Who is identified.** A visitor who is not signed in is anonymous: PostHog stores a random
-identifier in the browser (local storage and a cookie) and creates no profile. A signed-in
+identifier in the browser (local storage, no cookie since 30 Dec 2026) and creates no profile. A signed-in
 person is linked to their internal account id, **never their name, email or phone**, so a
 signed-in person's activity is attached to a pseudonymous id in PostHog. The browser setting
 "Do Not Track" is honoured (no events are sent). Session replay (screen recording) is **off**.

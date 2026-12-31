@@ -5,8 +5,8 @@ import { HttpError, invalid } from './errors.js';
 
 const MAX_BODY_BYTES = 16 * 1024;
 
-/** The request body as a JSON object. 415 if not JSON, 413 if over 16 KB, 400 if malformed. */
-export async function readJson(req: IncomingMessage): Promise<Record<string, unknown>> {
+/** The request body as a JSON object. 415 if not JSON, 413 if over the limit (16 KB unless said), 400 if malformed. */
+export async function readJson(req: IncomingMessage, maxBytes = MAX_BODY_BYTES): Promise<Record<string, unknown>> {
     if (!/^application\/json\b/i.test(req.headers['content-type'] ?? '')) {
         throw new HttpError(415, 'unsupported_media_type', 'send Content-Type: application/json');
     }
@@ -14,7 +14,7 @@ export async function readJson(req: IncomingMessage): Promise<Record<string, unk
     let size = 0;
     for await (const chunk of req as AsyncIterable<Buffer>) {
         size += chunk.length;
-        if (size > MAX_BODY_BYTES) throw new HttpError(413, 'too_large');
+        if (size > maxBytes) throw new HttpError(413, 'too_large');
         chunks.push(chunk);
     }
     let value: unknown;

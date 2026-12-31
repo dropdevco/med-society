@@ -32,4 +32,3 @@ export function useListingHasTeam(providerId: string | undefined): boolean | nul
     if (!supabase) return null;
     return result && result.id === providerId ? result.hasTeam : undefined;
 }
-

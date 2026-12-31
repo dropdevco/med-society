@@ -16,7 +16,9 @@ export async function summaryTimeChecks(db: Db, check: Check): Promise<void> {
             const med = added.json.entries[0].id;
             const d = new Date();
             const lastMonth = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() - 1, 1)).toISOString().slice(0, 7);
-            const nextMonth = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1)).toISOString().slice(0, 7);
+            // The first that is future on every clock: on a month's last day, the next one has begun somewhere and is taken.
+            const tomorrow = new Date(d.getTime() + 86_400_000);
+            const nextMonth = new Date(Date.UTC(tomorrow.getUTCFullYear(), tomorrow.getUTCMonth() + 1, 1)).toISOString().slice(0, 7);
             assert.equal((await call('POST', `${base}/entries`, P.desk, { section: 'medication', kind: 'ended', replacesId: med, endedOn: nextMonth })).json.field, 'endedOn');
             assert.equal((await call('POST', `${base}/entries`, P.desk, { section: 'medication', kind: 'ended', replacesId: med })).json.field, 'endedOn');
             const end = await call('POST', `${base}/entries`, P.desk, { section: 'medication', kind: 'ended', replacesId: med, endedOn: lastMonth, body: 'Healed' });
@@ -63,7 +65,9 @@ export async function summaryTimeChecks(db: Db, check: Check): Promise<void> {
             const base = `/v1/listings/${L.juarez}/patients/${P.ana}/summary`;
             const d = new Date();
             const thisMonth = d.toISOString().slice(0, 7);
-            const nextMonth = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1)).toISOString().slice(0, 7);
+            // The first that is future on every clock: on a month's last day, the next one has begun somewhere and is taken.
+            const tomorrow = new Date(d.getTime() + 86_400_000);
+            const nextMonth = new Date(Date.UTC(tomorrow.getUTCFullYear(), tomorrow.getUTCMonth() + 1, 1)).toISOString().slice(0, 7);
             const month = await call('POST', `${base}/entries`, P.desk, { section: 'symptom', body: 'Jaw pain (selftest)', onset: thisMonth });
             assert.deepEqual([month.status, month.json.entries[0].onset], [201, thisMonth], 'a month comes back as a month, not its first day');
             const day = await call('POST', `${base}/entries`, P.desk, { section: 'symptom', body: 'Swelling (selftest)', onset: `${thisMonth}-01` });
