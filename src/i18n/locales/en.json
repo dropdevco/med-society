@@ -2802,7 +2802,7 @@
         "intro": "What you write to a clinic, and what you book there, can include information about your health. The law asks for your clear agreement before we keep it.",
         "p1": "MedSociety keeps your messages and appointments and passes them to the clinic they are for. Its front desk and its doctors see them.",
         "p2": "They are used to answer you and arrange your care. They are not used for advertising and are never sold.",
-        "p3": "We email you when a reply is waiting or there is news about an appointment. That email never includes the details.",
+        "p3": "We email you when a reply is waiting or there is news about an appointment. When an appointment is confirmed, that email says when and where it is, with which doctor, and its confirmation number. It never says what the appointment is for, or what is in a message.",
         "p4": "You can take your agreement back at any time from your Messages page.",
         "agree": "I have read the privacy notice for messages and appointments and I agree that MedSociety keeps what I write and the appointments I ask for, health information included, and shares them with the clinics I write to or book with and their doctors."
       },
@@ -2814,16 +2814,16 @@
         },
         "s2": {
           "title": "What we keep",
-          "body": "The name you give, the email address of your account, and the messages you send and receive. The appointments you ask for: what each one is for, who it is with, the times you asked for, the time confirmed, and whether it was confirmed, declined, changed or cancelled. The summary a clinic keeps of your case: why you wrote, symptoms, history, medication, allergies, a doctor's assessment, and travel or booking details. And a record of who opened or changed any of it. Some of this is information about your health, which the law treats as sensitive."
+          "body": "The name you give, the email address of your account, and the messages you send and receive. The appointments you ask for: what each one is for, who it is with, the times you asked for, the time confirmed, its confirmation number, and whether it was confirmed, declined, changed or cancelled. The summary a clinic keeps of your case: why you wrote, symptoms, history, medication, allergies, a doctor's assessment, and travel or booking details. And a record of who opened or changed any of it. Some of this is information about your health, which the law treats as sensitive."
         },
         "s3": {
           "title": "What it is used for",
-          "body": "To carry your messages and appointment requests to the clinic and its answers back to you, so the clinic and its doctors can answer you, arrange your appointments and care for you; to tell you by email that a reply is waiting or that there is news about an appointment; and to keep the service secure. It is not used for advertising, and it is never sold."
+          "body": "To carry your messages and appointment requests to the clinic and its answers back to you, so the clinic and its doctors can answer you, arrange your appointments and care for you; to tell you by email that a reply is waiting or that there is news about an appointment, and when and where a confirmed one is; and to keep the service secure. It is not used for advertising, and it is never sold."
         },
         "s4": {
           "title": "Who receives it",
           "body": "The team of the clinic you write to or book with, and that clinic's doctors. They all read the same conversation with you and the summary of your case, and they all see your appointments there, not only the doctor you book with. Only the doctors see a doctor's assessment. The clinic's team can also write notes to each other about your care, which you don't see. Other patients can see which times are free, never who has booked the others.",
-          "companies": "The companies that host the service and send our emails also receive it, working on our instructions. The email company receives your address, never your messages or the details of your appointments. MedSociety is in the United States and the clinics are in Mexico, so your information is kept and passed between the two countries."
+          "companies": "The companies that host the service and send our emails also receive it, working on our instructions. The email company receives your address and, when an appointment is confirmed, what that email says: the clinic and its address, the day and time, the doctor and the confirmation number. It never receives your messages or what an appointment is for. MedSociety is in the United States and the clinics are in Mexico, so your information is kept and passed between the two countries."
         },
         "s5": {
           "title": "Your rights",
@@ -2834,7 +2834,7 @@
           },
           "erase": {
             "title": "Deleting it.",
-            "body": "From the same page you can have them deleted. They are deleted 7 days after you ask, and you can cancel until then. Your upcoming appointments and requests are cancelled as soon as you ask, and we tell the clinics where one was confirmed. Cancelling the deletion doesn't bring them back, and you can't ask for new ones while it is scheduled. We keep only the record of what you agreed to and of your request, a log of who opened or changed your information, and, if we emailed you about a reply or an appointment, your email address in the service that sends those emails. Backups hold deleted information for up to 7 more days."
+            "body": "From the same page you can have them deleted. They are deleted 7 days after you ask, and you can cancel until then. Your upcoming appointments and requests are cancelled as soon as you ask, and we tell the clinics where one was confirmed. Cancelling the deletion doesn't bring them back, and you can't ask for new ones while it is scheduled. We keep only the record of what you agreed to and of your request, a log of who opened or changed your information, and, if we emailed you about a reply or an appointment, your email address and those emails in the service that sends them. Backups hold deleted information for up to 7 more days."
           },
           "message": {
             "title": "Taking back a message.",
@@ -2857,6 +2857,10 @@
           "We email you when there is news about an appointment. That email never includes the details.",
           "If you ask us to delete your information, your upcoming appointments are cancelled as soon as you ask. We keep a record that you asked.",
           "If you take back your agreement, you can't ask for new appointments. The ones you already asked for still stand, and you can cancel them."
+        ],
+        "2026-12-31": [
+          "When a clinic confirms your appointment, our email now says when and where it is, with which doctor, and its confirmation number. Before, it only said that there was news.",
+          "The company that sends our emails receives those details too, and keeps the emails it sent even if you later have your information deleted. It never receives what the appointment is for, or your messages."
         ]
       },
       "ui": {
@@ -2890,7 +2894,7 @@
       "download": "Download a copy of my messages and appointments",
       "delete": "Delete my messages and appointments",
       "deleteIn": "Delete in {{days}} days",
-      "confirmDelete": "Delete everything we hold about you as a patient in messages and appointments?\n\nNow: your upcoming appointments and requests are cancelled. We tell the clinics where one was confirmed.\n\nIn {{days}} days: your conversations, messages, summaries and appointments at every clinic are deleted for good, and the clinics no longer see them. You can cancel the deletion until then, but that doesn't bring your appointments back.\n\nWe keep: the record of your agreement to the privacy notice, of who opened or changed your information, and of this request. If we e-mailed you about a reply or an appointment, the service that sends those e-mails keeps your address.",
+      "confirmDelete": "Delete everything we hold about you as a patient in messages and appointments?\n\nNow: your upcoming appointments and requests are cancelled. We tell the clinics where one was confirmed.\n\nIn {{days}} days: your conversations, messages, summaries and appointments at every clinic are deleted for good, and the clinics no longer see them. You can cancel the deletion until then, but that doesn't bring your appointments back.\n\nWe keep: the record of your agreement to the privacy notice, of who opened or changed your information, and of this request. If we e-mailed you about a reply or an appointment, the service that sends those e-mails keeps your address and those e-mails.",
       "scheduled": "Your messages, summaries and appointments will be deleted on {{date}}. Until then you can't ask for new appointments.",
       "cancel": "Cancel the deletion",
       "failed": "That didn't work. Try again."
@@ -3038,7 +3042,7 @@
     "find": {
       "name": "Search by name",
       "what": "Search what you need",
-      "patient": "Search patients",
+      "patient": "Patient or confirmation number",
       "none": "Nothing matches “{{q}}”."
     },
     "orMore_one": "or {{count}} other time",
@@ -3059,6 +3063,7 @@
     "createAccount": "Create an account",
     "toAnswer_one": "{{count}} appointment request to answer",
     "toAnswer_other": "{{count}} appointment requests to answer",
+    "number": "Confirmation number",
     "clock": {
       "juarez": "Times are in Juárez time.",
       "tijuana": "Times are in Tijuana time."

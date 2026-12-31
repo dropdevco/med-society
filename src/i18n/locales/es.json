@@ -2802,7 +2802,7 @@
         "intro": "Lo que escribes a una clínica, y las citas que pides ahí, pueden incluir información sobre tu salud. La ley pide tu consentimiento expreso antes de que la guardemos.",
         "p1": "MedSociety guarda tus mensajes y tus citas y los entrega a la clínica a la que van dirigidos. Los ven su recepción y sus médicos.",
         "p2": "Se usan para responderte y organizar tu atención. No se usan para publicidad y nunca se venden.",
-        "p3": "Te avisamos por correo cuando una respuesta te espera o hay novedades de una cita. Ese correo nunca incluye los detalles.",
+        "p3": "Te avisamos por correo cuando una respuesta te espera o hay novedades de una cita. Cuando se confirma una cita, ese correo dice cuándo y dónde es, con qué médico y su número de confirmación. Nunca dice para qué es la cita ni lo que hay en un mensaje.",
         "p4": "Puedes retirar tu consentimiento en cualquier momento desde tu página de Mensajes.",
         "agree": "Leí el aviso de privacidad para mensajes y citas y acepto que MedSociety guarde lo que escribo y las citas que pido, incluida información sobre mi salud, y comparta todo esto con las clínicas a las que escribo o en las que pido cita y con sus médicos."
       },
@@ -2814,16 +2814,16 @@
         },
         "s2": {
           "title": "Qué guardamos",
-          "body": "El nombre que nos das, el correo de tu cuenta y los mensajes que envías y recibes. Las citas que pides: para qué es cada una, con quién, los horarios que pediste, el horario confirmado y si se confirmó, se rechazó, se cambió o se canceló. El resumen que la clínica lleva de tu caso: por qué escribiste, síntomas, antecedentes, medicamentos, alergias, la valoración de un médico y datos de viaje o de cita. Y un registro de quién abrió o cambió algo de esto. Parte de esta información es sobre tu salud, que la ley considera sensible."
+          "body": "El nombre que nos das, el correo de tu cuenta y los mensajes que envías y recibes. Las citas que pides: para qué es cada una, con quién, los horarios que pediste, el horario confirmado, su número de confirmación y si se confirmó, se rechazó, se cambió o se canceló. El resumen que la clínica lleva de tu caso: por qué escribiste, síntomas, antecedentes, medicamentos, alergias, la valoración de un médico y datos de viaje o de cita. Y un registro de quién abrió o cambió algo de esto. Parte de esta información es sobre tu salud, que la ley considera sensible."
         },
         "s3": {
           "title": "Para qué se usa",
-          "body": "Para llevar tus mensajes y solicitudes de cita a la clínica y sus respuestas a ti, de modo que la clínica y sus médicos puedan responderte, organizar tus citas y atenderte; para avisarte por correo que una respuesta te espera o que hay novedades de una cita; y para mantener seguro el servicio. No se usa para publicidad y nunca se vende."
+          "body": "Para llevar tus mensajes y solicitudes de cita a la clínica y sus respuestas a ti, de modo que la clínica y sus médicos puedan responderte, organizar tus citas y atenderte; para avisarte por correo que una respuesta te espera o que hay novedades de una cita, y cuándo y dónde es una confirmada; y para mantener seguro el servicio. No se usa para publicidad y nunca se vende."
         },
         "s4": {
           "title": "Quién la recibe",
           "body": "El equipo de la clínica a la que escribes o en la que pides cita, y los médicos de esa clínica. Todos leen la misma conversación contigo y el resumen de tu caso, y todos ven tus citas ahí, no solo el médico con quien es la cita. Solo los médicos ven la valoración de un médico. El equipo de la clínica también puede escribirse notas sobre tu atención que tú no ves. Otros pacientes pueden ver qué horarios están libres, nunca quién reservó los demás.",
-          "companies": "También la reciben las empresas que alojan el servicio y envían nuestros correos, siguiendo nuestras instrucciones. La empresa de correo recibe tu dirección, nunca tus mensajes ni los detalles de tus citas. MedSociety está en Estados Unidos y las clínicas en México, por lo que tu información se guarda y se transfiere entre ambos países."
+          "companies": "También la reciben las empresas que alojan el servicio y envían nuestros correos, siguiendo nuestras instrucciones. La empresa de correo recibe tu dirección de correo y, cuando se confirma una cita, lo que dice ese correo: la clínica y su dirección, el día y la hora, el médico y el número de confirmación. Nunca recibe tus mensajes ni para qué es una cita. MedSociety está en Estados Unidos y las clínicas en México, por lo que tu información se guarda y se transfiere entre ambos países."
         },
         "s5": {
           "title": "Tus derechos",
@@ -2834,7 +2834,7 @@
           },
           "erase": {
             "title": "Eliminarla.",
-            "body": "Desde la misma página puedes pedir que se eliminen. Se eliminan 7 días después de que lo pidas, y puedes cancelarlo hasta entonces. Tus próximas citas y solicitudes se cancelan en cuanto lo pides, y avisamos a las clínicas donde había una confirmada. Cancelar la eliminación no las recupera, y no puedes pedir citas nuevas mientras esté programada. Solo conservamos el registro de lo que aceptaste y de tu solicitud, un registro de quién abrió o cambió tu información y, si te avisamos por correo de una respuesta o de una cita, tu dirección de correo en el servicio que envía esos avisos. Las copias de seguridad guardan la información eliminada hasta 7 días más."
+            "body": "Desde la misma página puedes pedir que se eliminen. Se eliminan 7 días después de que lo pidas, y puedes cancelarlo hasta entonces. Tus próximas citas y solicitudes se cancelan en cuanto lo pides, y avisamos a las clínicas donde había una confirmada. Cancelar la eliminación no las recupera, y no puedes pedir citas nuevas mientras esté programada. Solo conservamos el registro de lo que aceptaste y de tu solicitud, un registro de quién abrió o cambió tu información y, si te avisamos por correo de una respuesta o de una cita, tu dirección de correo y esos correos en el servicio que los envía. Las copias de seguridad guardan la información eliminada hasta 7 días más."
           },
           "message": {
             "title": "Retirar un mensaje.",
@@ -2857,6 +2857,10 @@
           "Te avisamos por correo cuando hay novedades de una cita. Ese correo nunca incluye los detalles.",
           "Si pides que eliminemos tu información, tus próximas citas se cancelan en cuanto lo pides. Guardamos un registro de que lo pediste.",
           "Si retiras tu consentimiento, no puedes pedir citas nuevas. Las que ya pediste siguen en pie, y puedes cancelarlas."
+        ],
+        "2026-12-31": [
+          "Cuando una clínica confirma tu cita, nuestro correo ahora dice cuándo y dónde es, con qué médico y su número de confirmación. Antes solo decía que había novedades.",
+          "La empresa que envía nuestros correos también recibe esos datos y conserva los correos que envió, aunque después pidas eliminar tu información. Nunca recibe para qué es la cita ni tus mensajes."
         ]
       },
       "ui": {
@@ -2890,7 +2894,7 @@
       "download": "Descargar una copia de mis mensajes y citas",
       "delete": "Eliminar mis mensajes y citas",
       "deleteIn": "Eliminar en {{days}} días",
-      "confirmDelete": "¿Eliminar todo lo que guardamos sobre ti como paciente en mensajes y citas?\n\nAhora: se cancelan tus próximas citas y solicitudes. Avisamos a las clínicas donde había una confirmada.\n\nEn {{days}} días: se eliminan definitivamente tus conversaciones, mensajes, resúmenes y citas en todas las clínicas, y las clínicas dejan de verlos. Puedes cancelar la eliminación hasta entonces, pero eso no recupera tus citas.\n\nConservamos: el registro de tu aceptación del aviso de privacidad, de quién abrió o cambió tu información y de esta solicitud. Si te avisamos por correo de una respuesta o de una cita, el servicio que envía esos avisos conserva tu dirección.",
+      "confirmDelete": "¿Eliminar todo lo que guardamos sobre ti como paciente en mensajes y citas?\n\nAhora: se cancelan tus próximas citas y solicitudes. Avisamos a las clínicas donde había una confirmada.\n\nEn {{days}} días: se eliminan definitivamente tus conversaciones, mensajes, resúmenes y citas en todas las clínicas, y las clínicas dejan de verlos. Puedes cancelar la eliminación hasta entonces, pero eso no recupera tus citas.\n\nConservamos: el registro de tu aceptación del aviso de privacidad, de quién abrió o cambió tu información y de esta solicitud. Si te avisamos por correo de una respuesta o de una cita, el servicio que envía esos avisos conserva tu dirección y esos correos.",
       "scheduled": "Tus mensajes, resúmenes y citas se eliminarán el {{date}}. Hasta entonces no puedes pedir citas nuevas.",
       "cancel": "Cancelar la eliminación",
       "failed": "No funcionó. Inténtalo de nuevo."
@@ -3038,7 +3042,7 @@
     "find": {
       "name": "Buscar por nombre",
       "what": "Buscar lo que necesitas",
-      "patient": "Buscar pacientes",
+      "patient": "Paciente o número de confirmación",
       "none": "Nada coincide con “{{q}}”."
     },
     "orMore_one": "o {{count}} horario más",
@@ -3059,6 +3063,7 @@
     "createAccount": "Crear una cuenta",
     "toAnswer_one": "{{count}} solicitud de cita por responder",
     "toAnswer_other": "{{count}} solicitudes de cita por responder",
+    "number": "Número de confirmación",
     "clock": {
       "juarez": "Los horarios son de Juárez.",
       "tijuana": "Los horarios son de Tijuana."

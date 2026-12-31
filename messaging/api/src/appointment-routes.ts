@@ -5,6 +5,7 @@ import {
     BOOKED_LIMIT, askAppointment, bookingInfo, cancelAppointment, clinicAppointments, clinicBooked, clinicDay, clinicMonth, clinicRequest, confirmAppointment, declineAppointment, findAppointments, forgetOpen,
     monthTimes, myAppointments, openChoiceAt, openForBooking, patientAppointments, readSettings, runsAppointments, saveSettings, setsBooking, timesField,
 } from './appointments.js';
+import { confirmationOf } from './confirmation.js';
 import { NO_CALENDAR, busyAt, busyIn, chooseOwn, disconnect, finishConnecting, matchCalendar, readConnection, readOwn, returning, startConnecting, type Asker } from './busy.js';
 import { requireBookingConsent } from './consent.js';
 import { isUuid, type RequestContext } from './context.js';
@@ -277,7 +278,7 @@ export const appointmentRoutes: Route[] = [
         const google = at && !calendar ? await busyIn(app, ctx, { id: at.id, zone: at.place.timeZone, there: at.there }, [Date.parse(time!)]) : NO_CALENDAR;
         const out = await withContext(app.db, ctx, (tx) => confirmAppointment(tx, ctx, r.requestId, id, time!, calendar, at, google.taken));
         if (out.changed) {
-            await queueAppointmentAlert(app, ctx, r.requestId, id, false);
+            await queueAppointmentAlert(app, ctx, r.requestId, id, false, () => confirmationOf(app, ctx, out.appointment));
             await queueDoctorAlert(app, ctx, r.requestId, id);
             // It took the place of one that may have been with somebody else: they are free then again.
             if (out.appointment.moves) await queueDoctorAlert(app, ctx, r.requestId, out.appointment.moves.id);

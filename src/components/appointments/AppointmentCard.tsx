@@ -2,6 +2,7 @@ import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { mineStatus, statusTone, whenLabel, type Appointment } from '../../lib/appointments';
 import { IconArrowRight } from '../icons/Icons';
+import { ConfirmationNumber } from './ConfirmationNumber';
 import type { AppointmentWords } from './words';
 import './appointments.css';
 
@@ -32,6 +33,7 @@ export function AppointmentCard({ a, now, words }: { a: Appointment; now: number
                 {a.with && a.with.kind !== 'clinic' && <> · {t('appointments.with', { who: words.withName(a.with) })}</>}
                 {open && <> · {words.clock(a.timeZone)}</>}
             </small>
+            <ConfirmationNumber a={a} />
             {status === 'waiting' && <p>{t('appointments.noTravel')}</p>}
             {status === 'upcoming' && a.note && <p>{a.note}</p>}
             <Link className="inq-link inq-link-inline" to="/appointments">{t('appointments.chat.open')} <IconArrowRight size={14} /></Link>

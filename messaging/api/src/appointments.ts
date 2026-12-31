@@ -354,12 +354,12 @@ export async function saveSettings(
 // ---------------------------------------------------------------- appointments
 
 interface Row {
-    id: string; provider_id: string; patient_user_id: string; patient_name: string; type_id: string; kind: TypeKind; type_name: string | null; minutes: number; gap_minutes: number; note: string | null;
+    id: string; number: string | null; provider_id: string; patient_user_id: string; patient_name: string; type_id: string; kind: TypeKind; type_name: string | null; minutes: number; gap_minutes: number; note: string | null;
     calendar: string | null; calendar_kind: CalendarKind | null; calendar_name: string | null; times: Date[]; starts_at: Date | null; time_zone: string;
     status: 'requested' | 'confirmed' | 'declined' | 'cancelled' | 'replaced'; cancelled_by: 'patient' | 'clinic' | null; created_at: Date; updated_at: Date;
     moves_id: string | null; moves_at: Date | null; moves_calendar: string | null; moves_busy: number | null; moves_status: Row['status'] | null; move_asked: boolean; thread_id: string | null;
 }
-const COLUMNS = `v.id, v.provider_id, v.patient_user_id, v.patient_name, v.type_id, v.kind, v.type_name, v.minutes, v.gap_minutes, v.note, v.calendar, c.kind as calendar_kind, c.name as calendar_name,
+const COLUMNS = `v.id, v.number, v.provider_id, v.patient_user_id, v.patient_name, v.type_id, v.kind, v.type_name, v.minutes, v.gap_minutes, v.note, v.calendar, c.kind as calendar_kind, c.name as calendar_name,
         v.times, v.starts_at, v.time_zone, v.status, v.cancelled_by, v.created_at, v.updated_at, v.moves_id, m.starts_at as moves_at, m.calendar as moves_calendar, m.minutes + m.gap_minutes as moves_busy, m.status as moves_status,
         exists (select 1 from messaging.appointments n where n.moves_id = v.id and n.status = 'requested') as move_asked,
         (select t.id from messaging.conversations t where t.provider_id = v.provider_id and t.patient_user_id = v.patient_user_id) as thread_id
@@ -367,8 +367,10 @@ const COLUMNS = `v.id, v.provider_id, v.patient_user_id, v.patient_name, v.type_
    left join messaging.booking_calendars c on c.provider_id = v.provider_id and c.ref = v.calendar
    left join messaging.appointments m on m.id = v.moves_id`;
 
-const appointmentJson = (v: Row) => ({
+export const appointmentJson = (v: Row) => ({
     id: v.id,
+    /** The confirmation number, from the first time it was confirmed; one moved to another time keeps it. */
+    number: v.number,
     listingId: v.provider_id,
     status: v.status,
     typeId: v.type_id,
@@ -525,13 +527,19 @@ export async function clinicMonth(tx: Tx, ctx: RequestContext, requestId: string
     return { ...q, days, booked: booked.map(clinicJson), more, next: next ? dayIn(next.starts_at!.getTime(), next.time_zone) : null };
 }
 
-/** Every appointment of the clinic's, whenever it is or was, of the patients that name finds: the 200 latest. */
+/** The start of a confirmation number (0006), however it was typed; null if it can't be one. */
+function numberLike(text: string): string | null {
+    const bare = text.replace(/[\s-]/g, '').toUpperCase();
+    return /^[2-9B-DF-HJKMNP-TV-Z]{4,8}$/.test(bare) ? `${bare.slice(0, 4)}-${bare.slice(4)}%` : null;
+}
+
+/** Every appointment of the clinic's, whenever it is or was, that a patient's name or a confirmation number finds: the 200 latest. */
 export async function findAppointments(tx: Tx, ctx: RequestContext, requestId: string, listingId: string, search: string) {
     if (!runsAppointments(ctx, listingId)) throw forbidden('not_yours');
     // Every word of it, in any order. The names are gone through once, whatever they turn out to be.
     const ids = (await tx.query<{ id: string }>(
-        `select v.id from messaging.appointments v where ${HERE} and v.status <> 'replaced' and ${foldedSql('v.patient_name')} like all($2::text[])
-          order by ${LAST_FIRST} limit ${DAY_LIMIT + 1}`, [listingId, fold(search).split(/\s+/).map((w) => `%${likeText(w)}%`)])).rows.map((r) => r.id);
+        `select v.id from messaging.appointments v where ${HERE} and v.status <> 'replaced' and (${foldedSql('v.patient_name')} like all($2::text[]) or v.number like $3)
+          order by ${LAST_FIRST} limit ${DAY_LIMIT + 1}`, [listingId, fold(search).split(/\s+/).map((w) => `%${likeText(w)}%`), numberLike(search)])).rows.map((r) => r.id);
     const more = ids.length > DAY_LIMIT;
     if (more) ids.pop();
     const those = (which: string, order: string) => atClinic(tx, listingId, `v.id = any($2::uuid[]) and ${which}`, order, DAY_LIMIT, ids);
@@ -734,7 +742,7 @@ export async function exportAppointments(tx: Tx) {
     return rows.map((v) => {
         const a = appointmentJson(v);
         return {
-            id: a.id, listingId: a.listingId, yourName: v.patient_name, status: a.status, type: a.type, minutes: a.minutes, note: a.note, with: a.with,
+            id: a.id, confirmationNumber: a.number, listingId: a.listingId, yourName: v.patient_name, status: a.status, type: a.type, minutes: a.minutes, note: a.note, with: a.with,
             timesYouAskedFor: a.times, startsAt: a.startsAt, timeZone: a.timeZone, cancelledBy: a.cancelledBy, movesId: v.moves_id, askedAt: a.createdAt, lastChangedAt: a.updatedAt,
         };
     });

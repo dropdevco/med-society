@@ -1,6 +1,7 @@
 // Sending an alert through GoHighLevel (GHL), the same account and calls the site already
 // uses for its e-mails. What goes out says only that something is waiting, with a link to
-// sign in: never a message, a summary, a name or who wrote (ADR 0017).
+// sign in: never a message, a summary, a name or who wrote (ADR 0017). The one with details is a
+// patient's confirmed appointment (confirmation.ts).
 //
 //   e-mail    a contact is found or made for the address, then an e-mail is sent to it.
 //             GHL keeps that contact (the address only, no label of what it is for) and the
@@ -16,9 +17,10 @@
 // team can't read the conversation, so its e-mail names the clinic, by a link to its public page,
 // and nothing about the patient.
 import type { AlertReason, Channel } from './alerts.js';
+import { confirmationEmail, type Confirmation } from './confirmation.js';
 
 /** `threadId` is for the record of what was sent; it is never put in what goes out. */
-export interface AlertToSend { id: string; channel: Channel; to: string; reason: AlertReason; threadId?: string; /** Set when it goes to MedSociety's team: the clinic it is about. */ teamAbout?: string }
+export interface AlertToSend { id: string; channel: Channel; to: string; reason: AlertReason; threadId?: string; /** Set when it goes to MedSociety's team: the clinic it is about. */ teamAbout?: string; /** A confirmed appointment, for its patient: what the e-mail may say of it. */ confirmation?: Confirmation }
 
 /**
  * What became of one alert: sent (to the test recipient or the real one), or a short reason
@@ -153,7 +155,7 @@ export function ghlSender(opts: GhlSenderOptions): AlertSender {
                 // The link leads to the inbox, not to one conversation: what GHL keeps of the e-mail
                 // then holds no id of a conversation or a person.
                 const link = `${opts.siteUrl}${pageFor(alert.reason)}`;
-                const mail = () => (alert.teamAbout ? teamAlertEmail(alert.reason, `${opts.siteUrl}/providers/${alert.teamAbout}`) : alertEmail(alert.reason, link));
+                const mail = () => (alert.teamAbout ? teamAlertEmail(alert.reason, `${opts.siteUrl}/providers/${alert.teamAbout}`) : alert.confirmation ? confirmationEmail(alert.confirmation, link) : alertEmail(alert.reason, link));
                 const sent = alert.channel === 'email'
                     ? await call('/conversations/messages', '2021-04-15', { type: 'Email', contactId: contact, ...mail() })
                     // WhatsApp sends only an approved template; its words are fixed in GHL, so nothing of ours goes in it.

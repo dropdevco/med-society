@@ -56,7 +56,7 @@ const booking = {
 /** The appointments beside a conversation wait here until a check lets them through. */
 let cards: Promise<void> = Promise.resolve();
 /** The patient, for the checks of the privacy notice: which one she last agreed to, and what the page sent to agree. */
-const patient = { on: false, agreedTo: '2026-12-08' as string | null, sent: [] as unknown[] };
+const patient = { on: false, agreedTo: '2026-12-08' as string | null, sent: [] as unknown[], booked: [] as object[] };
 const consent = () => ({ noticeVersion: NOTICE.version, state: patient.agreedTo === NOTICE.version ? 'agreed' : patient.agreedTo ? 'outdated' : 'none', since: null, agreedTo: patient.agreedTo });
 /** A busy clinic, for the checks of its list: two doctors, a request nobody chose a doctor for, and 90 booked, three a day. `asked`: what the page asked for. */
 const DOCTOR2 = 'd1000000-0000-4000-8000-000000000002';
@@ -80,7 +80,7 @@ function busyAnswer(path: string, query: URLSearchParams, search: string | null)
             days: days.filter((d) => d.startsWith(query.get('month')!)).map((d) => ({ day: d, n: theirs.filter((v) => v.startsAt.startsWith(d)).length })),
         };
     }
-    if (path === '/find') return { more: false, requests: [], booked: [], over: [{ ...booked[0]!, id: 'af000000-0000-4000-8000-000000000901', startsAt: '2024-05-06T16:00:00.000Z', patient: { userId: ANA, name: 'María Ñúñez' } }] };
+    if (path === '/find') return { more: false, requests: [], booked: [], over: [{ ...booked[0]!, id: 'af000000-0000-4000-8000-000000000901', startsAt: '2024-05-06T16:00:00.000Z', number: 'K7M4-Q2XR', patient: { userId: ANA, name: 'María Ñúñez' } }] };
     if (path === '/request') return { request: { ...asking, choices: [doctor, doctor2], free: Object.fromEntries(asking.times.map((t) => [t, [DOCTOR, DOCTOR2]])), googleBusy: {}, dayHas: { [asking.times[0]!]: { [DOCTOR]: 2 } } } };
     if (path === '/day') return { day: query.get('day'), timeZone: 'America/Denver', hours: null, busy: [], free: null, googleUnread: false };
     return null;
@@ -114,7 +114,7 @@ async function answer(path: string, body: unknown, query: URLSearchParams, searc
         if (path === '/me') return { userId: ANA, source: 'demo', googleCalendar: true, listings: [], doctorAt: [], demo: { name: 'Ana Prueba', role: 'Patient' } };
         if (path === '/unread') return { threads: 0, appointments: { clinic: false, mine: true, toAnswer: 0 } };
         if (path === `/listings/${CLINIC}/booking`) return booking;
-        if (path === '/me/appointments') return { appointments: [] };
+        if (path === '/me/appointments') return { appointments: patient.booked };
         if (path === '/me/erasure') return { erasure: null };
     }
     if (mine.on) {
@@ -321,10 +321,32 @@ try {
             assert.deepEqual([await lines(page), await page.locator('.ap-ask').isVisible()], [0, false], 'only what matches');
             const found = busy.asked.filter((a) => a.path === '/find');
             assert.deepEqual(found.map((a) => [decodeURIComponent(a.search!), /maria/i.test(a.query.toString())]), [['maria nunez', false]], 'asked once, after the typing');
+            // By its number, however it is typed: it isn't dropped again for not being in the name.
+            for (const typed of ['k7m4q2xr', 'K7M4-Q2']) {
+                await box.fill('');
+                await page.getByText('Paciente 1', { exact: true }).waitFor();
+                await box.fill(typed);
+                await page.locator('.ap-over').getByText('K7M4-Q2XR').waitFor();
+                assert.equal(await lines(page), 0, typed);
+            }
             await box.fill('');
             await page.getByText('Paciente 1', { exact: true }).waitFor();
             await kept();
         } finally { busy.on = false; }
+    });
+
+    await check('My appointments: a confirmed one shows its number, a request has none, and an older server that doesn\'t say is fine', async (page) => {
+        const one = { ...booked[0]!, patient: undefined };
+        Object.assign(patient, { on: true, agreedTo: NOTICE.version, booked: [{ ...one, number: 'K7M4-Q2XR' }, { ...one, id: asking.id, status: 'requested', startsAt: null, number: null }] });
+        try {
+            await page.goto(`${site}/appointments`);
+            await page.locator('.ap-number').getByText('K7M4-Q2XR').waitFor();
+            assert.deepEqual(await page.locator('.ap-number').allTextContents(), [`${en.appointments.number} K7M4-Q2XR`]);
+            patient.booked = [one];
+            await page.reload();
+            await page.locator('.ap-card').waitFor();
+            assert.equal(await page.locator('.ap-number').count(), 0);
+        } finally { Object.assign(patient, { on: false, booked: [] }); }
     });
 
     const own = en.appointments.hours;
@@ -591,7 +613,7 @@ try {
             await note.getByRole('button', { name: asked.ui.review }).click();
             const box = agreement(page);
             await box.getByText(asked.ui.updatedIntro).waitFor();
-            assert.deepEqual(await box.locator('li').allTextContents(), asked.updates['2026-12-30']);
+            assert.deepEqual(await box.locator('li').allTextContents(), Object.values(asked.updates).flat());
             const [tick, agree] = [box.getByRole('checkbox'), box.locator('.ms-confirm-yes')];
             assert.deepEqual([await tick.isChecked(), await agree.isDisabled(), await box.locator('a').getAttribute('href')], [false, true, '/messages/privacy']);
             // Not now: nothing is recorded, and it goes on saying so.
@@ -616,7 +638,7 @@ try {
             await page.evaluate(() => localStorage.setItem('medsociety-language', 'es'));
             await page.goto(`${site}/messages/privacy`);
             await page.getByRole('heading', { name: es.messaging.consent.ui.whatChanged }).waitFor();
-            assert.deepEqual(await page.locator('.msg-notice-changes li').allTextContents(), es.messaging.consent.updates['2026-12-30']);
+            assert.deepEqual(await page.locator('.msg-notice-changes li').allTextContents(), es.messaging.consent.updates[NOTICE.version]);
         } finally { patient.on = false; await page.evaluate(() => localStorage.setItem('medsociety-language', 'en')); }
     });
 } finally {

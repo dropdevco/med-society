@@ -1893,7 +1893,7 @@ select 'agreeing to the new wording does', messaging.has_consent();
 reset role;
 delete from messaging.consents where notice_version = '2099-01-01';
 delete from messaging.privacy_notices where version = '2099-01-01';
-update messaging.privacy_notices set only_from = now() + interval '1 day' where version = '2026-12-30';
+update messaging.privacy_notices set only_from = now() + interval '1 day' where version >= '2026-12-30';
 set role messaging_app;
 select 'until then the earlier wording is the one in force', messaging.current_notice() = '2026-12-08';
 select messaging.withdraw_consent() \g /dev/null
@@ -3512,6 +3512,57 @@ select pg_temp.clinic_saves(p_without => 'd1000000-0000-4000-8000-000000000003')
 select pg_temp.act_as('e1000000-0000-4000-8000-000000000003', '{}', '{c1000000-0000-4000-8000-000000000001:d1000000-0000-4000-8000-000000000003}') \g /dev/null
 select pg_temp.refused_with('once the clinic takes their hours out, an older screen doesn''t put them back',
     $q$select pg_temp.save_hours('{"hours":{"mon":[["09:00","11:00"]]}}', 'd1000000-0000-4000-8000-000000000003', p_stamp => current_setting('test.was'))$q$, '55000');
+rollback;
+
+reset role;
+
+-- ============================================================ confirmation numbers, and what the e-mail about one may say (0006)
+begin;
+select set_config('test.luis', 'af000000-0000-4000-8000-000000000001', true) as luis \gset
+select set_config('test.t1', times[1]::text, true) as t1 from messaging.appointments where id = :'luis' \gset
+select 'a request has no number; one confirmed in the seed does', (select number is null from messaging.appointments where id = :'luis')
+   and (select bool_and(number ~ '^[2-9B-DF-HJKMNP-TV-Z]{4}-[2-9B-DF-HJKMNP-TV-Z]{4}$') and count(*) > 0 from messaging.appointments where status = 'confirmed');
+set role messaging_app;
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000001', '{c1000000-0000-4000-8000-000000000001}') \g /dev/null
+select messaging.confirm_appointment(:'luis', :'t1', null) \g /dev/null
+select set_config('test.number', number, true) as number from messaging.appointments where id = :'luis' \gset
+select 'confirming gives it one', :'number' ~ '^[2-9B-DF-HJKMNP-TV-Z]{4}-[2-9B-DF-HJKMNP-TV-Z]{4}$';
+select 'who agreed to the notice of 31 Dec may be told when and where, in the language they read it in', messaging.confirmation_language(:'luis') = 'es';
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000002', '{c1000000-0000-4000-8000-000000000001}') \g /dev/null
+select pg_temp.refused('nobody else asks, not even a colleague who didn''t confirm it', $q$select messaging.confirmation_language(current_setting('test.luis')::uuid)$q$);
+select pg_temp.refused('the API can''t give out numbers itself', $q$select messaging.confirmation_number(null)$q$);
+select pg_temp.refused('nor change one', $q$update messaging.appointments set number = '2222-2222'$q$);
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000001', '{c1000000-0000-4000-8000-000000000001}') \g /dev/null
+reset role;
+insert into messaging.consents (user_id, kind, notice_version, language) values ('b1000000-0000-4000-8000-000000000002', 'given', '2026-12-30', 'es');
+set role messaging_app;
+select 'who agreed only to the one before may not', messaging.confirmation_language(:'luis') is null;
+reset role;
+insert into messaging.consents (user_id, kind, notice_version, language) values ('b1000000-0000-4000-8000-000000000002', 'given', '2026-12-31', 'en');
+set role messaging_app;
+select 'once they agree to it they may', messaging.confirmation_language(:'luis') = 'en';
+reset role;
+insert into messaging.consents (user_id, kind, notice_version, language) values ('b1000000-0000-4000-8000-000000000002', 'withdrawn', '2026-12-31', 'en');
+set role messaging_app;
+select 'nor who took their agreement back', messaging.confirmation_language(:'luis') is null;
+reset role;
+delete from messaging.consents where user_id = 'b1000000-0000-4000-8000-000000000002' and kind = 'withdrawn';
+-- Moved twice: the same number all along. Cancelled: it keeps it, and there is nothing to tell.
+insert into messaging.appointments (id, provider_id, patient_user_id, patient_name, type_id, kind, minutes, calendar, times, time_zone, moves_id, client_id, updated_by)
+select m.id, v.provider_id, v.patient_user_id, v.patient_name, v.type_id, v.kind, v.minutes, v.calendar, array[v.starts_at + m.later], v.time_zone, m.moves, gen_random_uuid(), v.patient_user_id
+  from messaging.appointments v cross join (values ('af000000-0000-4000-8000-0000000000e1'::uuid, :'luis'::uuid, interval '7 days'), ('af000000-0000-4000-8000-0000000000e2', 'af000000-0000-4000-8000-0000000000e1', interval '14 days')) m (id, moves, later)
+ where v.id = :'luis';
+set role messaging_app;
+select messaging.confirm_appointment('af000000-0000-4000-8000-0000000000e1', :'t1'::timestamptz + interval '7 days', null) \g /dev/null
+select messaging.confirm_appointment('af000000-0000-4000-8000-0000000000e2', :'t1'::timestamptz + interval '14 days', null) \g /dev/null
+select 'moved to another time, twice, it keeps its number', bool_and(number = :'number') and count(*) = 3 from messaging.appointments
+ where id in (:'luis', 'af000000-0000-4000-8000-0000000000e1', 'af000000-0000-4000-8000-0000000000e2');
+select messaging.cancel_appointment('af000000-0000-4000-8000-0000000000e2') \g /dev/null
+select 'cancelled, it still has it, and no e-mail says when and where', messaging.confirmation_language('af000000-0000-4000-8000-0000000000e2') is null
+   and (select number = :'number' from messaging.appointments where id = 'af000000-0000-4000-8000-0000000000e2');
+reset role;
+select pg_temp.refused_with('two appointments never share one', $q$update messaging.appointments set number = current_setting('test.number') where id = 'af000000-0000-4000-8000-000000000002'$q$, '23505');
+select pg_temp.refused_with('nor is one confirmed without', $q$update messaging.appointments set number = null where id = 'af000000-0000-4000-8000-000000000002'$q$, '23514');
 rollback;
 
 reset role;

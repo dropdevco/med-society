@@ -3,18 +3,18 @@ import { flushSync } from 'react-dom';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { ago, clinicsOf, myDoctorIds, refreshUnread, useMessagingGet, useVisibleInterval, type Me } from '../lib/messaging';
-import { clinicStatus, dayIn, dayLabel, errorKey, groupByDay, isLate, timeLabel, whenLabel, type ClinicAppointment, type ClinicAppointments, type FoundAppointments, type OpenedRequest } from '../lib/appointments';
+import { clinicStatus, dayIn, dayLabel, errorKey, foundBy, groupByDay, isLate, timeLabel, whenLabel, type ClinicAppointment, type ClinicAppointments, type FoundAppointments, type OpenedRequest } from '../lib/appointments';
 import { AppointmentPage } from '../components/appointments/AppointmentPage';
 import { BookedList } from '../components/appointments/BookedList';
 import { ClinicAppointmentTabs } from '../components/appointments/ClinicAppointmentTabs';
 import { ClinicCalendar } from '../components/appointments/ClinicCalendar';
+import { ConfirmationNumber } from '../components/appointments/ConfirmationNumber';
 import { DayPlan } from '../components/appointments/DayPlan';
 import { Fold } from '../components/appointments/Fold';
 import { RequestAnswer } from '../components/appointments/RequestAnswer';
 import { useCancelBooked } from '../components/appointments/useCancelBooked';
 import { FindBox } from '../components/appointments/FindBox';
 import { Select } from '../components/form/Select';
-import { LONG_LIST, nameMatches } from '../utils/nameSearch';
 import { useAppointmentWords, type AppointmentWords } from '../components/appointments/words';
 
 const REFRESH_MS = 30_000;
@@ -116,7 +116,7 @@ function Board({ me, listingId, listings, onListing }: { me: Me; listingId: stri
     const headOf = (d: string) => (d === today ? t('appointments.clinic.today', { day: dayLabel(d, i18n.language, now) }) : dayLabel(d, i18n.language, now));
 
     // A search looks through everything there is, whoever is chosen, and is answered as a list. Until its answer comes, what is here already is narrowed.
-    const matches = (a: ClinicAppointment) => nameMatches(a.patient.name, q);
+    const matches = (a: ClinicAppointment) => foundBy(a, q);
     const waiting = found ? [...data.requests, ...found.requests.filter((r) => !data.requests.some((x) => x.id === r.id))] : data.requests;
     const inSight = (r: ClinicAppointment) => (q ? matches(r) : allRequests || r.id === openRequest || data.requests.indexOf(r) < FIRST_REQUESTS);
     const requests = waiting.filter(inSight);
@@ -147,7 +147,8 @@ function Board({ me, listingId, listings, onListing }: { me: Me; listingId: stri
         <>
             {top}
             {closed}
-            {data.requests.length + data.booked + data.over.length >= LONG_LIST && <FindBox value={find} onChange={setFind} label={t('appointments.find.patient')} />}
+            {/* Even in a short list: a patient on the phone reads out a number, and the rows don't show it until opened. */}
+            {data.requests.length + data.booked + data.over.length > 1 && <FindBox value={find} onChange={setFind} label={t('appointments.find.patient')} />}
             {q && (searched ? requests.length + booked.length + over.length === 0 : true) && (
                 <p className="ap-sub" role="status">{searched ? t('appointments.find.none', { q }) : t(search.error ? errorKey(search.error.code) : 'messaging.loading')}</p>
             )}
@@ -261,6 +262,7 @@ function BookedRow({ a, now, named, words, open, onToggle, onDone, onStale }: { 
             mark={Date.parse(a.startsAt!) <= now && <span className="msg-pill is-info">{t('appointments.clinic.plan.now')}</span>}
             sub={<>{words.typeName(a.type)}{named && a.with && a.with.kind !== 'clinic' && <> · {words.withName(a.with)}</>}{a.moveAsked && <> · {t('appointments.clinic.moveAsked')}</>}</>}>
             <p className="ap-card-where">{words.length(a.minutes)} · {words.clock(a.timeZone)}</p>
+            <ConfirmationNumber a={a} />
             {error && <p className="acct-msg acct-msg--error" role="alert">{error}</p>}
             <div className="ap-actions">
                 {a.threadId && <Link className="ms-mytrips-ghost" to={`/messages/${a.threadId}`} aria-label={t('appointments.clinic.threadWith', { name: a.patient.name })}>{t('appointments.clinic.thread')}</Link>}
@@ -276,7 +278,7 @@ function OverRow({ a, now, words }: { a: ClinicAppointment; now: number; words: 
         <li>
             <span className="ap-row-main">
                 <strong>{a.patient.name}</strong>
-                <small>{words.typeName(a.type)} · {whenLabel(a.startsAt ?? a.times[0]!, a.timeZone, i18n.language)}</small>
+                <small>{words.typeName(a.type)} · {whenLabel(a.startsAt ?? a.times[0]!, a.timeZone, i18n.language)}{a.number && <> · {a.number}</>}</small>
             </span>
             <span className="msg-pill">{t(`appointments.status.${clinicStatus(a, now)}`)}</span>
         </li>

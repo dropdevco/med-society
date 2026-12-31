@@ -61,7 +61,7 @@ The API sits between the web app and the messaging database, a separate Postgres
 | `GET /v1/listings/:id/appointments/booked` | Yes | The next days of what is booked |
 | `GET /v1/listings/:id/appointments/month` | Yes | How many are booked each day of a month, and one day's own |
 | `GET /v1/listings/:id/appointments/request` | Yes | One request as it is opened: who can take it, and when |
-| `GET /v1/listings/:id/appointments/find` | Yes | Every appointment there of the patients a name finds |
+| `GET /v1/listings/:id/appointments/find` | Yes | Every appointment there that a patient's name or a confirmation number finds |
 | `GET /v1/listings/:id/appointments/day` | Yes | One person's day there: hours, busy in Google, free |
 | `POST /v1/listings/:id/appointments` | Yes | A patient asks for an appointment, or for another time |
 | `POST /v1/appointments/:id/confirm` | Yes | The clinic confirms one of the times |
@@ -586,7 +586,7 @@ curl -s -H 'authorization: Bearer demo:b1000000-0000-4000-8000-000000000003' htt
 ```
 
 ```json
-{ "noticeVersion": "2026-12-30", "state": "none", "since": null, "agreedTo": null }
+{ "noticeVersion": "2026-12-31", "state": "none", "since": null, "agreedTo": null }
 ```
 
 `agreedTo` is the notice they last agreed to, by its date, even if it has changed since or they took it back. The site uses it to show what changed.
@@ -1403,7 +1403,7 @@ Says that you are typing a reply, so a colleague about to answer the same patien
 
 An alert tells someone that something is waiting for them. It never carries a message, a summary, a name or who wrote: only that something is waiting (or, for an urgent alert, that a message was marked urgent), on a phone number or an e-mail address. Alerts are always recorded. **They are sent only when sending is switched on** (below); otherwise `sending` is false and `sentAt` stays null.
 
-**Sending** goes through GHL, the same account and calls the site uses for its e-mails ([`src/alert-sender.ts`](src/alert-sender.ts)), after the request has been answered. An e-mail alert is two fixed sentences in English and Spanish, one pair per `reason` (for `urgent`: "A patient message was marked urgent on MedSociety. Please look at it now."), and a link to the inbox (never to one conversation, so what GHL keeps holds no id). GHL is given the address or number and nothing that says what the notice is for. A phone alert is a WhatsApp template (WhatsApp only sends approved templates), so it waits until a template id is set. Each alert records what became of it: `sentAt`, or `sendError` (a short reason such as `no_whatsapp_template` or `ghl_contact_401`), and `sentTest` when it went to the test recipient. A failed alert is not retried.
+**Sending** goes through GHL, the same account and calls the site uses for its e-mails ([`src/alert-sender.ts`](src/alert-sender.ts)), after the request has been answered. An e-mail alert is two fixed sentences in English and Spanish, one pair per `reason` (for `urgent`: "A patient message was marked urgent on MedSociety. Please look at it now."), and a link to the inbox (never to one conversation, so what GHL keeps holds no id). The one with details is a patient's confirmed appointment ([`src/confirmation.ts`](src/confirmation.ts)): place, time, doctor and confirmation number, in one language, only if they agreed to the notice of 2026-12-31 (`confirmation_language()`); if anything it needs can't be read, the two fixed sentences go instead. Otherwise GHL is given the address or number and nothing that says what the notice is for. A phone alert is a WhatsApp template (WhatsApp only sends approved templates), so it waits until a template id is set. Each alert records what became of it: `sentAt`, or `sendError` (a short reason such as `no_whatsapp_template` or `ghl_contact_401`), and `sentTest` when it went to the test recipient. A failed alert is not retried.
 
 | Setting | What it does |
 | --- | --- |

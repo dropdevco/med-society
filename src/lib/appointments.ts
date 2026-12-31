@@ -7,6 +7,7 @@
  */
 import { icsText } from '../utils/calendarFile';
 import type { OpeningHours, Span } from '../utils/openingHours';
+import { nameMatches } from '../utils/nameSearch';
 import { waitedTooLong } from './workingHours';
 
 export const TYPE_KINDS = ['consultation', 'checkup', 'followup', 'xray', 'ultrasound', 'lab', 'cleaning', 'vaccine', 'procedure', 'surgery', 'other'] as const;
@@ -81,6 +82,8 @@ export interface DoctorHours {
 
 export type AppointmentStatus = 'requested' | 'confirmed' | 'declined' | 'cancelled' | 'replaced';
 export interface Appointment {
+    /** The confirmation number, once it has been confirmed (an older server doesn't say). */
+    number?: string | null;
     id: string; listingId: string; status: AppointmentStatus; typeId: string; type: { kind: TypeKind; name: string | null };
     minutes: number; note: string | null;
     /** null: the patient has no preference. */
@@ -118,7 +121,7 @@ export interface ClinicBooked { booked: ClinicAppointment[]; later: boolean }
 export interface ClinicMonth { month: string; day: string; calendar: string | null; days: { day: string; n: number }[]; booked: ClinicAppointment[]; more: boolean; next: string | null }
 /** GET /listings/:id/appointments/request: one as it is opened to answer; null once it is answered. `dayHas`: how many each person has booked on the day of each of its times. */
 export interface OpenedRequest { request: (AppointmentRequest & { dayHas: Record<string, Record<string, number>> }) | null }
-/** GET /listings/:id/appointments/find: by the patient's name, whenever they are or were. `more`: only the latest are here. */
+/** GET /listings/:id/appointments/find: by the patient's name or the confirmation number, whenever they are or were. `more`: only the latest are here. */
 export interface FoundAppointments { more: boolean; requests: ClinicAppointment[]; booked: ClinicAppointment[]; over: ClinicAppointment[] }
 /** GET /listings/:id/appointments?patient=: one patient's, for their conversation. */
 export interface PatientAppointments { requests: AppointmentRequest[]; booked: ClinicAppointment[]; over: ClinicAppointment[] }
@@ -274,6 +277,12 @@ export function appointmentFile(a: { id: string; startsAt: string; minutes: numb
     return ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//MedSociety//Appointments//EN', 'BEGIN:VEVENT', `UID:appointment-${a.id}@medsociety.one`,
         `DTSTAMP:${stamp(now.getTime())}`, `DTSTART:${stamp(from)}`, `DTEND:${stamp(from + a.minutes * 60_000)}`, `SUMMARY:${icsText(title)}`,
         'END:VEVENT', 'END:VCALENDAR', ''].join('\r\n');
+}
+
+/** Whether a clinic's search finds it: by the patient's name, or its confirmation number, with or without the dash. */
+export function foundBy(a: Pick<ClinicAppointment, 'number' | 'patient'>, query: string): boolean {
+    const bare = (text: string) => text.replace(/[\s-]/g, '').toUpperCase();
+    return nameMatches(a.patient.name, query) || (bare(query).length >= 4 && bare(a.number ?? '').startsWith(bare(query)));
 }
 
 /** API error code → wording key under appointments.error. */

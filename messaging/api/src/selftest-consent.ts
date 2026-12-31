@@ -118,8 +118,8 @@ export async function consentChecks(db: Db, check: Check): Promise<void> {
 
         // The database gets the new wording before the site that shows it is out. Nobody may be stopped from writing in between.
         await check('consent: while the wording changes, the old site keeps working for messages, the new one asks for the new wording, and appointments need it', async () => {
-            const [older, newer] = ['2026-12-08', '2026-12-30'];
-            await admin.query(`update messaging.privacy_notices set only_from = now() + interval '1 day' where version = $1`, [newer]);
+            const [older, newer] = ['2026-12-08', '2026-12-31'];
+            await admin.query(`update messaging.privacy_notices set only_from = now() + interval '1 day' where version > $1`, [older]);
             const kept = (await admin.query('select id from messaging.consents where user_id = $1 order by id desc limit 1', [P.marta])).rows[0].id;
             const book = () => call('POST', `/v1/listings/${L.juarez}/appointments`, P.marta,
                 { typeId: randomUUID(), calendar: null, times: [new Date(Date.now() + 7 * 86_400_000).toISOString()], movesId: null, displayName: 'Marta Nueva', clientId: randomUUID() });

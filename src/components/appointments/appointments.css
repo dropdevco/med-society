@@ -84,6 +84,8 @@
 .ap-card.is-past { border-color: var(--border); background: none; }
 .ap-card-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.4rem 0.9rem; }
 .ap-card-top small, .ap-card-what, .ap-card-where { font-size: 0.9rem; color: var(--gray-400); }
+.ap-number { margin: 0; font-size: 0.9rem; color: var(--gray-400); }
+.ap-number strong { color: var(--white); letter-spacing: 0.04em; white-space: nowrap; }
 .ap-card-where a { color: var(--white); font-weight: 700; }
 .ap-card-where strong { color: var(--white); }
 .ap-card-where small { display: block; margin-top: 0.2rem; font-size: 0.8rem; }

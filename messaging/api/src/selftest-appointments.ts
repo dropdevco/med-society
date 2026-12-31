@@ -5,8 +5,9 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import pg from 'pg';
-import { alertEmail, teamAlertEmail, type AlertSender, type AlertToSend } from './alert-sender.js';
+import { alertEmail, ghlSender, teamAlertEmail, type AlertSender, type AlertToSend } from './alert-sender.js';
 import { BOOKED_LIMIT, DAY_LIMIT } from './appointments.js';
+import { confirmationEmail } from './confirmation.js';
 import { loadConfig } from './config.js';
 import { createDb, type Db } from './db.js';
 import { unavailable } from './errors.js';
@@ -169,6 +170,36 @@ export async function slotChecks(check: Check): Promise<void> {
         for (const [status, body] of [[404, {}], [200, null], [200, 'true'], [500, {}]] as const) {
             await assert.rejects(dir(status, body).claimed(L.juarez), (e: { status?: number }) => e.status === 503, `${status} ${JSON.stringify(body)}`);
         }
+    });
+    await check('a listing\'s name and address for a confirmation come from its public row; none, or no answer, is never made up', async () => {
+        const asked: string[] = [];
+        const dir = (status: number, body: unknown) => supabaseListings({ url: 'https://supabase.invalid', anonKey: 'anon', fetch: (async (u: string | URL) => {
+            asked.push(String(u));
+            return new Response(JSON.stringify(body), { status });
+        }) as typeof fetch });
+        assert.deepEqual(await dir(200, [{ name: 'Clínica Demo', address: null, city: 'Ciudad Juárez' }]).about(L.juarez), { name: 'Clínica Demo', address: '', city: 'Ciudad Juárez' });
+        assert.ok(!/phone|email|\*/.test(asked[0]!), 'no contact details');
+        assert.equal(await dir(200, []).about(L.juarez), null);
+        await assert.rejects(dir(401, {}).about(L.juarez), (e: { status?: number }) => e.status === 503);
+    });
+    await check('the confirmation e-mail: when on the clinic\'s clock, where, with whom and the number, in the patient\'s language', () => {
+        const c = { language: 'en' as const, number: 'K7M4-Q2XR', startsAt: '2027-01-14T17:30:00.000Z', timeZone: JZ, clinic: { name: 'Clínica Demo', address: 'Av. Ejemplo 100', city: 'Ciudad Juárez' }, doctor: 'Dr. Demo López', moved: false, note: false };
+        const maps = (where: string) => `https://www.google.com/maps/search/?api=1&#38;query=${encodeURIComponent(where)}`;
+        const { subject, html } = confirmationEmail(c, 'https://x.example/appointments');
+        assert.equal(subject, 'Your appointment is confirmed · K7M4-Q2XR');
+        for (const words of ['K7M4-Q2XR', 'Thursday, January 14, 2027, 10:30', '(Juárez time)', 'Clínica Demo', 'Av. Ejemplo 100, Ciudad Juárez', 'Dr. Demo López', maps('Av. Ejemplo 100, Ciudad Juárez'), 'href="https://x.example/appointments"']) assert.ok(html.includes(words), words);
+        assert.ok(!/takes the place|left you a note/.test(html));
+        const es = confirmationEmail({ ...c, language: 'es', timeZone: 'America/Tijuana', moved: true, note: true, doctor: null }, 'https://x.example/appointments');
+        assert.equal(es.subject, 'Tu cita está confirmada · K7M4-Q2XR');
+        for (const words of ['Jueves, 14 de enero de 2027, 9:30', '(hora de Tijuana)', 'Reemplaza al que tenías', 'te dejó una nota']) assert.ok(es.html.includes(words), words);
+        assert.ok(!es.html.includes('>Con<'), 'nobody named: no empty line');
+        // A clinic types its own name and address: never markup in somebody's inbox.
+        const odd = confirmationEmail({ ...c, clinic: { name: '<img src=x>', address: '"><script>', city: '' }, doctor: '<b>x</b>' }, 'https://x.example/a').html;
+        assert.ok(!/<img|<script|<b>/.test(odd));
+        // Only a city, or nothing: found by its name. The city is not said twice.
+        const where = (address: string, city: string) => confirmationEmail({ ...c, clinic: { name: 'Clínica Demo', address, city } }, 'https://x.example/a').html;
+        assert.ok(where('Tijuana', 'Tijuana').includes(maps('Clínica Demo, Tijuana')) && where('', 'Tijuana').includes(maps('Clínica Demo, Tijuana')));
+        assert.ok(where('Av. Uno 1, Tijuana, B.C.', 'Tijuana').includes('<br>Av. Uno 1, Tijuana, B.C.<br>'));
     });
     await check('an appointment\'s alert says only that there is news, in both languages, with one link', () => {
         for (const mail of [alertEmail('appointment_patient', 'https://x.example/a'), alertEmail('appointment_clinic', 'https://x.example/a'), alertEmail('appointment_doctor', 'https://x.example/a'),
@@ -1321,6 +1352,109 @@ export async function doctorAlertChecks(db: Db, check: Check): Promise<void> {
         });
     } finally {
         app.close();
+        await admin.end();
+    }
+}
+
+/** What GHL is handed when a clinic confirms, through the real route and the real sender; and the number, on every side. */
+export async function confirmationChecks(db: Db, check: Check): Promise<void> {
+    const mails: { subject: string; html: string }[] = [];
+    const sender = ghlSender({
+        token: 't', locationId: 'l', siteUrl: 'https://medsociety.one', demo: false, testEmail: null, testPhone: null, whatsappTemplate: null, teamEmail: 'team@medsociety-demo.example',
+        fetch: (async (url: string | URL | Request, init?: RequestInit) => {
+            if (String(url).endsWith('/contacts/upsert')) return new Response(JSON.stringify({ contact: { id: JSON.parse(String(init!.body)).email } }), { status: 200 });
+            const body = JSON.parse(String(init!.body));
+            if (body.contactId === ANA) mails.push(body);
+            return new Response('{}', { status: 201 });
+        }) as typeof fetch,
+    });
+    const many = () => rateLimiter(10_000, 60_000);
+    let about: ReturnType<typeof demoListings>['about'] = demoListings().about;
+    const { call, close } = await startApp(db, { sender, writeLimiter: many(), askLimiter: many(), listings: { ...demoListings(), about: (id) => about(id) } });
+    const admin = new pg.Pool({ connectionString: 'postgres://postgres:localdev@127.0.0.1:54340/messaging', max: 1 });
+    const ANA = (await admin.query<{ value: string }>(`select value from messaging.alert_contacts where owner_kind = 'patient' and owner_id = $1`, [P.ana])).rows[0]!.value;
+    const agree = (version: string, language: string, kind = 'given') => admin.query('insert into messaging.consents (user_id, kind, notice_version, language) values ($1, $2, $3, $4)', [P.ana, kind, version, language]);
+    const month = addMonths(dayIn(Date.now(), JZ), 10).slice(0, 7);
+    const pool: Record<string, string[]> = {};
+    for (const [ref, type] of [[L.lopez, TYPE.checkup], [IMAGING, TYPE.xray]] as const) {
+        const { days } = (await call('GET', `/v1/listings/${L.juarez}/booking/times?type=${type}&month=${month}&calendar=${ref}`, P.ana)).json as { days: { times: string[] }[] };
+        pool[ref] = days.flatMap((d) => d.times.slice(0, 1));
+    }
+    const NUMBER = /^[2-9B-DF-HJKMNP-TV-Z]{4}-[2-9B-DF-HJKMNP-TV-Z]{4}$/;
+    const ask = async (ref: string, movesId: string | null = null) => {
+        const time = pool[ref]!.shift()!;
+        const r = await call('POST', `/v1/listings/${L.juarez}/appointments`, P.ana,
+            { displayName: 'Ana Prueba', clientId: randomUUID(), typeId: ref === IMAGING ? TYPE.xray : TYPE.checkup, calendar: ref, times: [time], ...(movesId ? { movesId } : {}) });
+        assert.equal(r.status, 201, JSON.stringify(r.json));
+        assert.equal(r.json.appointment.number, null, 'a request has none yet');
+        return { id: r.json.appointment.id as string, time };
+    };
+    const book = async (ref: string, movesId: string | null = null) => {
+        const { id, time } = await ask(ref, movesId);
+        mails.length = 0;
+        const r = await call('POST', `/v1/appointments/${id}/confirm`, P.desk, { time });
+        assert.equal(r.status, 200, JSON.stringify(r.json));
+        assert.match(r.json.appointment.number, NUMBER);
+        assert.equal(mails.length, 1, 'one e-mail to the patient');
+        return { id, time, number: r.json.appointment.number as string, mail: mails[0]! };
+    };
+    /** The e-mail that says only that there is news. */
+    const short = alertEmail('appointment_clinic', 'https://medsociety.one/appointments');
+    try {
+        await check('confirmation: the e-mail has the number, the time, the place and the doctor, never what it is for nor whose it is', async () => {
+            await agree('2026-12-31', 'en');
+            const { mail, number, time } = await book(L.lopez);
+            const day = new Date(time).toLocaleDateString('en-US', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: JZ });
+            for (const words of [number, day, '(Juárez time)', 'Clínica Demo Juárez', 'Av. Ejemplo 100, Ciudad Juárez', 'López', 'href="https://medsociety.one/appointments"']) assert.ok(mail.html.includes(words), words);
+            assert.ok(mail.subject.endsWith(number));
+            assert.ok(!/check-?up|consult|Ana|Prueba/i.test(mail.subject + mail.html));
+        });
+        await check('confirmation: a department isn\'t named, and it comes in the language she agreed in', async () => {
+            await agree('2026-12-31', 'es');
+            const { mail } = await book(IMAGING);
+            assert.ok(mail.subject.startsWith('Tu cita está confirmada'));
+            assert.ok(!/imagen|imaging|x-ray|rayos|radiograf/i.test(mail.html), 'its name says what it is for');
+        });
+        await check('confirmation: moved to another time, the same number and it says so; the clinic and the patient find it by that number', async () => {
+            const first = await book(L.lopez);
+            const next = await book(L.lopez, first.id);
+            assert.equal(next.number, first.number);
+            assert.ok(next.mail.html.includes('Reemplaza al que tenías') && !first.mail.html.includes('Reemplaza'));
+            const find = async (q: string, who = P.desk) => (await call('GET', `/v1/listings/${L.juarez}/appointments/find`, who, undefined, { 'x-search': encodeURIComponent(q) }));
+            for (const typed of [first.number, first.number.toLowerCase().replace('-', ''), ` ${first.number.replace('-', ' ')}`]) {
+                assert.deepEqual((await find(typed)).json.booked.map((a: { id: string }) => a.id), [next.id], typed);
+            }
+            for (const typed of [first.number.slice(0, 3), '2222-2222', '____-____', '%']) assert.deepEqual((await find(typed)).json.booked, [], typed);
+            assert.equal((await find(first.number, P.tijuana)).status, 403, 'a number opens nothing');
+            const mine = (await call('GET', '/v1/me/appointments', P.ana)).json.appointments as { id: string; number: string }[];
+            assert.equal(mine.find((a) => a.id === next.id)!.number, first.number);
+            // Cancelled: only that there is news.
+            mails.length = 0;
+            await call('POST', `/v1/appointments/${next.id}/cancel`, P.desk, {});
+            assert.deepEqual(mails.map((m) => m.html), [short.html]);
+        });
+        await check('confirmation: whoever agreed only to the notice before, or took it back, gets the e-mail that says only there is news', async () => {
+            // The week the site goes out: the notice before still counts for asking.
+            await admin.query(`update messaging.privacy_notices set only_from = now() + interval '1 day' where version = '2026-12-31'`);
+            await agree('2026-12-30', 'en');
+            assert.equal((await book(L.lopez)).mail.html, short.html);
+            const { id, time } = await ask(L.lopez);
+            await agree('2026-12-31', 'en', 'withdrawn');
+            mails.length = 0;
+            assert.equal((await call('POST', `/v1/appointments/${id}/confirm`, P.desk, { time })).status, 200);
+            assert.deepEqual(mails.map((m) => m.html), [short.html]);
+        });
+        await check('confirmation: when the clinic\'s address can\'t be read, she is still told', async () => {
+            await agree('2026-12-31', 'en');
+            for (const broken of [async () => { throw unavailable('Supabase', 'down'); }, async () => null]) {
+                about = broken;
+                assert.equal((await book(L.lopez)).mail.html, short.html);
+            }
+        });
+    } finally {
+        close();
+        await admin.query(`update messaging.privacy_notices set only_from = '-infinity' where version = '2026-12-31'`);
+        await admin.query(`delete from messaging.consents where user_id = $1 and id > (select min(id) from messaging.consents where user_id = $1)`, [P.ana]);
         await admin.end();
     }
 }
