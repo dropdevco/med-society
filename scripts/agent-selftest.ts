@@ -627,6 +627,27 @@ const specParams: string[] = spec.paths['/api/v1/providers'].get.parameters.map(
 check('OpenAPI is 3.1 and lists every search parameter', spec.openapi === '3.1.0' && __test.searchParams().every((p) => specParams.includes(p.name)));
 const searchSchema = () => __test.mcpTools(false).find((t) => t.name === 'search_providers')!.inputSchema as { properties: Record<string, unknown> };
 check('MCP search tool schema is generated from the same parameter table', JSON.stringify(Object.keys(searchSchema().properties).sort()) === JSON.stringify(__test.searchParams().map((p) => p.name).sort()));
+// min_rating still filters Google-only listings on Google's stored figure (#79 step 4) but shows them with value null:
+// every place that describes the parameter must say so, or an agent reads those results as a bug.
+{
+    const mentionsGoogle = (s: unknown) => typeof s === 'string' && /google/i.test(s) && /null/.test(s);
+    const minRating = {
+        openapi: spec.paths['/api/v1/providers'].get.parameters.find((p: { name: string }) => p.name === 'min_rating')?.description,
+        mcp: (searchSchema().properties.min_rating as { description?: string } | undefined)?.description,
+        llms: (await get('route=llms-full')).body.split('\n').find((l) => l.includes('min_rating')),
+    };
+    check('min_rating is described as letting Google-only listings through with value null (OpenAPI, MCP, llms-full)', Object.values(minRating).every(mentionsGoogle), minRating);
+}
+// The site's WebMCP search_providers tool reads the same API, so it may not call a null rating "unrated" without the Google case.
+{
+    const registered: { name: string; description: string }[] = [];
+    Object.defineProperty(globalThis.navigator, 'modelContext', { configurable: true, value: { registerTool: (t: { name: string; description: string }) => { registered.push(t); } } });
+    const { registerAgentTools } = await import('../src/lib/webmcp');
+    registerAgentTools(() => {}, 'en');
+    delete (globalThis.navigator as { modelContext?: unknown }).modelContext;
+    const desc = registered.find((t) => t.name === 'search_providers')?.description ?? '';
+    check('WebMCP search_providers: a null rating is explained as unrated or rated on Google Maps', /null/.test(desc) && /google/i.test(desc), desc);
+}
 // "Clinics only" is advertised nowhere until CLINIC_FILTER=on, then everywhere.
 {
     const advertised = async () => ({

@@ -69,7 +69,7 @@ function buildTools(navigate: (to: string) => void, lang: string): WebMcpTool[] 
     return [
         {
             name: 'search_providers',
-            description: 'Search the MedSociety directory of health providers in El Paso – Ciudad Juárez and San Diego – Tijuana and show the results on the page. Returns providers with rating (null = unrated; check rating.count), published prices in MXN, stated languages and whether the listing is a paid placement (listing.sponsored). Use get_provider for a provider\'s services and contact details.',
+            description: 'Search the MedSociety directory of health providers in El Paso – Ciudad Juárez and San Diego – Tijuana and show the results on the page. Returns providers with rating (null = unrated, or rated on Google Maps when rating.source is google: the profile page shows Google\'s current rating; check rating.count), published prices in MXN, stated languages and whether the listing is a paid placement (listing.sponsored). Use get_provider for a provider\'s services and contact details.',
             annotations: { readOnlyHint: true },
             inputSchema: {
                 type: 'object',

@@ -35,7 +35,8 @@
  *     API's own choices stay here: insurers match as a substring, and only
  *     confirmed languages count. api/ files may import from shared/ (with a .js
  *     extension) but never from src/.
- *   • Honest about what a field means. A rating of 0 is "unrated", `verified`
+ *   • Honest about what a field means. A rating of 0 is "unrated" (a Google-only
+ *     listing's rating is null too, because Google's figures may not be copied), `verified`
  *     means a person checked the licence, `languages` may be unknown, prices are "from" prices in
  *     MXN. The response says so instead of leaving an agent to guess.
  *   • Untrusted text stays labelled. Reviews and clinic-written copy are third
@@ -1061,7 +1062,7 @@ const SEARCH_PARAMS: readonly ParamDef[] = [
     },
     {
         name: 'min_rating', type: 'number', min: 0, max: 5,
-        description: 'Minimum star rating, 0–5. Unrated providers are excluded when this is above 0, not treated as zero-star.',
+        description: 'Minimum star rating, 0–5. Unrated providers are excluded when this is above 0, not treated as zero-star. Google-only listings are filtered by Google\'s rating but shown with rating.value null (rating.source is google; the profile page shows Google\'s current rating).',
         example: 4.5,
     },
     {
@@ -1452,18 +1453,11 @@ function reliabilityOf(count: number): 'none' | 'low' | 'moderate' | 'high' {
     return count <= 0 ? 'none' : count < 10 ? 'low' : count < 50 ? 'moderate' : 'high';
 }
 
-/**
- * The rating an agent or crawler is told about: the same rule as a search card (src/utils/cardRating.ts).
- * A Google-only listing's figures are Google's, copied at import (issue #79). Google's terms let us keep
- * the place ID only, and the profile shows Google's live answer instead, never the copy.
- * Display only: ranking, sort=rating and min_rating still read the copy, as on the site (#79 step 4).
- */
-function shownRating(p: Row): number | null {
-    return p.source === 'google' ? null : ratingOf(p);
-}
-
 function listItem(p: Row, o: { lang: Lang; prior: number; distanceKm?: number }) {
-    const r = shownRating(p);
+    // The rating an agent or crawler is told about: ownRating(), the same rule as a search card
+    // (src/utils/cardRating.ts), so a Google-only listing gets null (issue #79). Display only: ranking,
+    // sort=rating and min_rating still read the stored copy, as on the site (#79 step 4).
+    const r = ownRating(p).value;
     return {
         id: p.id,
         name: p.name,
