@@ -671,6 +671,17 @@ check('provider HTML: a Doctoralia listing\'s JSON-LD carries its rating', r.bod
 {
     const g = await get(`route=page&kind=provider&id=${GOOGLE_ONLY.id}`, { accept: 'text/html,application/xhtml+xml', host: 'localhost:5174' });
     check('provider HTML: a Google-only listing\'s JSON-LD has no aggregateRating', g.status === 200 && g.body.includes('<h1>Clinica Google Uno</h1>') && !g.body.includes('"aggregateRating"'), g.status);
+    // The readable copy crawlers get follows the search card (src/utils/cardRating.ts): no stored Google figure,
+    // and not "Not yet rated" either, since Google may hold reviews.
+    const gLeaks = ['4.6', '212', 'Not yet rated'].filter((s) => g.body.includes(s));
+    check('provider HTML: a Google-only listing shows none of Google\'s stored rating or count', gLeaks.length === 0 && g.body.includes('Rated on Google Maps'), gLeaks);
+    const gMd = await get(`route=page&kind=provider&id=${GOOGLE_ONLY.id}`, { accept: 'text/markdown' });
+    check('provider Markdown: a Google-only listing shows none of Google\'s stored rating or count', gMd.headers['content-type'].startsWith('text/markdown') && !/4\.6|212/.test(gMd.body) && gMd.body.includes('Rated on Google Maps'));
+    const gApi = (await rest(`providers/${GOOGLE_ONLY.id}`)).json().data?.rating;
+    check('REST detail: a Google-only listing\'s rating is null with count 0, still credited to Google',
+        gApi?.value === null && gApi.count === 0 && gApi.source === 'google' && gApi.reliability === 'none' && gApi.confidence_weighted_score === null, gApi);
+    const dApi = (await rest(`providers/${U(1)}`)).json().data.rating;
+    check('REST detail: a Doctoralia listing keeps its rating and count', dApi.value === 5 && dApi.count === 2 && dApi.source === 'doctoralia', dApi);
 }
 // Doctor sites (route=site, the handler *.medsociety.one is rewritten to): a Google-only listing's
 // stored Google rating is never shown, and never called "patient reviews".

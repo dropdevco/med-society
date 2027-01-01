@@ -174,7 +174,9 @@ const PAID_PLACEMENT_NOTE =
 const RATING_NOTE =
     'rating.value is null when the provider has never been rated (the database stores that as 0). Doctoralia publishes whole-star '
     + 'averages, so many providers show exactly 5.0 from a handful of reviews: weigh rating.count, or use '
-    + 'rating.confidence_weighted_score, which pulls small samples toward the regional average (the site sorts by it).';
+    + 'rating.confidence_weighted_score, which pulls small samples toward the regional average (the site sorts by it). '
+    + 'When rating.source is google, value is null and count is 0: Google\'s terms do not let us copy its figures, and the '
+    + 'profile page (url) shows Google\'s current rating instead. That does not mean never rated.';
 
 /**
  * What a caller may take. Anonymous callers get enough to answer a person's question
@@ -1450,8 +1452,18 @@ function reliabilityOf(count: number): 'none' | 'low' | 'moderate' | 'high' {
     return count <= 0 ? 'none' : count < 10 ? 'low' : count < 50 ? 'moderate' : 'high';
 }
 
+/**
+ * The rating an agent or crawler is told about: the same rule as a search card (src/utils/cardRating.ts).
+ * A Google-only listing's figures are Google's, copied at import (issue #79). Google's terms let us keep
+ * the place ID only, and the profile shows Google's live answer instead, never the copy.
+ * Display only: ranking, sort=rating and min_rating still read the copy, as on the site (#79 step 4).
+ */
+function shownRating(p: Row): number | null {
+    return p.source === 'google' ? null : ratingOf(p);
+}
+
 function listItem(p: Row, o: { lang: Lang; prior: number; distanceKm?: number }) {
-    const r = ratingOf(p);
+    const r = shownRating(p);
     return {
         id: p.id,
         name: p.name,
@@ -1496,6 +1508,8 @@ type ListItem = ReturnType<typeof listItem>;
 
 /** The user-facing words for a rating, used in HTML, Markdown and MCP text. */
 function ratingText(it: ListItem): string {
+    // Not "Not yet rated" for a Google-only listing: Google may hold reviews we may not copy.
+    if (it.rating.value === null && it.rating.source === 'google') return 'Rated on Google Maps; the profile page shows Google\'s current rating';
     if (it.rating.value === null) return 'Not yet rated';
     const src = it.rating.source === 'doctoralia' ? 'Doctoralia' : it.rating.source === 'google' ? 'Google' : 'reviews';
     return `${it.rating.value.toFixed(1)}/5 from ${it.rating.count} ${it.rating.count === 1 ? 'review' : 'reviews'} (${src})`;
@@ -2165,7 +2179,7 @@ function openApiSpec(): Record<string, unknown> {
                             type: 'object',
                             description: RATING_NOTE,
                             properties: {
-                                value: { type: ['number', 'null'], description: '1–5, or null when never rated.' },
+                                value: { type: ['number', 'null'], description: '1–5, or null when never rated or when source is google (see the profile page).' },
                                 count: { type: 'integer' }, scale: { const: 5 },
                                 source: { type: 'string', enum: ['doctoralia', 'google', 'other'] },
                                 reliability: { type: 'string', enum: ['none', 'low', 'moderate', 'high'], description: 'none: 0 reviews; low: 1–9; moderate: 10–49; high: 50+.' },
