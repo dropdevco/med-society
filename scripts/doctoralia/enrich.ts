@@ -89,19 +89,40 @@ function cacheFile(key: string) {
   return path.join(dir, `${hash}.json`);
 }
 
-async function places(url: string, kind: 'textSearch' | 'details'): Promise<any> {
+/**
+ * The fields of a Places API (legacy) Text Search or Details answer that this
+ * script reads. The coordinates are `unknown` because bestCandidate() checks
+ * them with `typeof` before use.
+ */
+interface PlaceResult {
+  place_id?: string;
+  name?: string;
+  formatted_address?: string;
+  geometry?: { location?: { lat?: unknown; lng?: unknown } };
+  international_phone_number?: string;
+  website?: string;
+}
+
+interface PlacesResponse {
+  status?: string;
+  error_message?: string;
+  results?: PlaceResult[];
+  result?: PlaceResult;
+}
+
+async function places(url: string, kind: 'textSearch' | 'details'): Promise<PlacesResponse> {
   const file = cacheFile(url);
   if (!refetch && fs.existsSync(file)) {
     try {
       calls.cached++;
-      return JSON.parse(fs.readFileSync(file, 'utf-8'));
+      return JSON.parse(fs.readFileSync(file, 'utf-8')) as PlacesResponse;
     } catch {
       // corrupt cache entry — fall through and refetch
     }
   }
 
   const res = await fetch(url);
-  const json = await res.json();
+  const json = (await res.json()) as PlacesResponse;
   calls[kind]++;
 
   // Quota/billing failures must stop the run, not silently produce 'none' for
@@ -138,7 +159,7 @@ interface Candidate {
   score: number;
 }
 
-function bestCandidate(results: any[], target: string, lat: number, lng: number): Candidate | null {
+function bestCandidate(results: PlaceResult[], target: string, lat: number, lng: number): Candidate | null {
   let best: Candidate | null = null;
 
   for (const r of results ?? []) {
@@ -175,7 +196,7 @@ async function searchFor(query: string, lat: number, lng: number) {
   if (json.status !== 'OK' && json.status !== 'ZERO_RESULTS') {
     console.warn(`    Places search ${json.status} for "${query}"`);
   }
-  return (json.results ?? []) as any[];
+  return json.results ?? [];
 }
 
 async function detailsFor(placeId: string) {
