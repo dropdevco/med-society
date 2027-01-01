@@ -627,6 +627,27 @@ const specParams: string[] = spec.paths['/api/v1/providers'].get.parameters.map(
 check('OpenAPI is 3.1 and lists every search parameter', spec.openapi === '3.1.0' && __test.searchParams().every((p) => specParams.includes(p.name)));
 const searchSchema = () => __test.mcpTools(false).find((t) => t.name === 'search_providers')!.inputSchema as { properties: Record<string, unknown> };
 check('MCP search tool schema is generated from the same parameter table', JSON.stringify(Object.keys(searchSchema().properties).sort()) === JSON.stringify(__test.searchParams().map((p) => p.name).sort()));
+// min_rating still filters Google-only listings on Google's stored figure (#79 step 4) but shows them with value null:
+// every place that describes the parameter must say so, or an agent reads those results as a bug.
+{
+    const mentionsGoogle = (s: unknown) => typeof s === 'string' && /google/i.test(s) && /null/.test(s);
+    const minRating = {
+        openapi: spec.paths['/api/v1/providers'].get.parameters.find((p: { name: string }) => p.name === 'min_rating')?.description,
+        mcp: (searchSchema().properties.min_rating as { description?: string } | undefined)?.description,
+        llms: (await get('route=llms-full')).body.split('\n').find((l) => l.includes('min_rating')),
+    };
+    check('min_rating is described as letting Google-only listings through with value null (OpenAPI, MCP, llms-full)', Object.values(minRating).every(mentionsGoogle), minRating);
+}
+// The site's WebMCP search_providers tool reads the same API, so it may not call a null rating "unrated" without the Google case.
+{
+    const registered: { name: string; description: string }[] = [];
+    Object.defineProperty(globalThis.navigator, 'modelContext', { configurable: true, value: { registerTool: (t: { name: string; description: string }) => { registered.push(t); } } });
+    const { registerAgentTools } = await import('../src/lib/webmcp');
+    registerAgentTools(() => {}, 'en');
+    delete (globalThis.navigator as { modelContext?: unknown }).modelContext;
+    const desc = registered.find((t) => t.name === 'search_providers')?.description ?? '';
+    check('WebMCP search_providers: a null rating is explained as unrated or rated on Google Maps', /null/.test(desc) && /google/i.test(desc), desc);
+}
 // "Clinics only" is advertised nowhere until CLINIC_FILTER=on, then everywhere.
 {
     const advertised = async () => ({
@@ -671,6 +692,17 @@ check('provider HTML: a Doctoralia listing\'s JSON-LD carries its rating', r.bod
 {
     const g = await get(`route=page&kind=provider&id=${GOOGLE_ONLY.id}`, { accept: 'text/html,application/xhtml+xml', host: 'localhost:5174' });
     check('provider HTML: a Google-only listing\'s JSON-LD has no aggregateRating', g.status === 200 && g.body.includes('<h1>Clinica Google Uno</h1>') && !g.body.includes('"aggregateRating"'), g.status);
+    // The readable copy crawlers get follows the search card (src/utils/cardRating.ts): no stored Google figure,
+    // and not "Not yet rated" either, since Google may hold reviews.
+    const gLeaks = ['4.6', '212', 'Not yet rated'].filter((s) => g.body.includes(s));
+    check('provider HTML: a Google-only listing shows none of Google\'s stored rating or count', gLeaks.length === 0 && g.body.includes('Rated on Google Maps'), gLeaks);
+    const gMd = await get(`route=page&kind=provider&id=${GOOGLE_ONLY.id}`, { accept: 'text/markdown' });
+    check('provider Markdown: a Google-only listing shows none of Google\'s stored rating or count', gMd.headers['content-type'].startsWith('text/markdown') && !/4\.6|212/.test(gMd.body) && gMd.body.includes('Rated on Google Maps'));
+    const gApi = (await rest(`providers/${GOOGLE_ONLY.id}`)).json().data?.rating;
+    check('REST detail: a Google-only listing\'s rating is null with count 0, still credited to Google',
+        gApi?.value === null && gApi.count === 0 && gApi.source === 'google' && gApi.reliability === 'none' && gApi.confidence_weighted_score === null, gApi);
+    const dApi = (await rest(`providers/${U(1)}`)).json().data.rating;
+    check('REST detail: a Doctoralia listing keeps its rating and count', dApi.value === 5 && dApi.count === 2 && dApi.source === 'doctoralia', dApi);
 }
 // Doctor sites (route=site, the handler *.medsociety.one is rewritten to): a Google-only listing's
 // stored Google rating is never shown, and never called "patient reviews".

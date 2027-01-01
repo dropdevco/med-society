@@ -35,7 +35,8 @@
  *     API's own choices stay here: insurers match as a substring, and only
  *     confirmed languages count. api/ files may import from shared/ (with a .js
  *     extension) but never from src/.
- *   • Honest about what a field means. A rating of 0 is "unrated", `verified`
+ *   • Honest about what a field means. A rating of 0 is "unrated" (a Google-only
+ *     listing's rating is null too, because Google's figures may not be copied), `verified`
  *     means a person checked the licence, `languages` may be unknown, prices are "from" prices in
  *     MXN. The response says so instead of leaving an agent to guess.
  *   • Untrusted text stays labelled. Reviews and clinic-written copy are third
@@ -174,7 +175,9 @@ const PAID_PLACEMENT_NOTE =
 const RATING_NOTE =
     'rating.value is null when the provider has never been rated (the database stores that as 0). Doctoralia publishes whole-star '
     + 'averages, so many providers show exactly 5.0 from a handful of reviews: weigh rating.count, or use '
-    + 'rating.confidence_weighted_score, which pulls small samples toward the regional average (the site sorts by it).';
+    + 'rating.confidence_weighted_score, which pulls small samples toward the regional average (the site sorts by it). '
+    + 'When rating.source is google, value is null and count is 0: Google\'s terms do not let us copy its figures, and the '
+    + 'profile page (url) shows Google\'s current rating instead. That does not mean never rated.';
 
 /**
  * What a caller may take. Anonymous callers get enough to answer a person's question
@@ -1059,7 +1062,7 @@ const SEARCH_PARAMS: readonly ParamDef[] = [
     },
     {
         name: 'min_rating', type: 'number', min: 0, max: 5,
-        description: 'Minimum star rating, 0–5. Unrated providers are excluded when this is above 0, not treated as zero-star.',
+        description: 'Minimum star rating, 0–5. Unrated providers are excluded when this is above 0, not treated as zero-star. Google-only listings are filtered by Google\'s rating but shown with rating.value null (rating.source is google; the profile page shows Google\'s current rating).',
         example: 4.5,
     },
     {
@@ -1451,7 +1454,10 @@ function reliabilityOf(count: number): 'none' | 'low' | 'moderate' | 'high' {
 }
 
 function listItem(p: Row, o: { lang: Lang; prior: number; distanceKm?: number }) {
-    const r = ratingOf(p);
+    // The rating an agent or crawler is told about: ownRating(), the same rule as a search card
+    // (src/utils/cardRating.ts), so a Google-only listing gets null (issue #79). Display only: ranking,
+    // sort=rating and min_rating still read the stored copy, as on the site (#79 step 4).
+    const r = ownRating(p).value;
     return {
         id: p.id,
         name: p.name,
@@ -1496,6 +1502,8 @@ type ListItem = ReturnType<typeof listItem>;
 
 /** The user-facing words for a rating, used in HTML, Markdown and MCP text. */
 function ratingText(it: ListItem): string {
+    // Not "Not yet rated" for a Google-only listing: Google may hold reviews we may not copy.
+    if (it.rating.value === null && it.rating.source === 'google') return 'Rated on Google Maps; the profile page shows Google\'s current rating';
     if (it.rating.value === null) return 'Not yet rated';
     const src = it.rating.source === 'doctoralia' ? 'Doctoralia' : it.rating.source === 'google' ? 'Google' : 'reviews';
     return `${it.rating.value.toFixed(1)}/5 from ${it.rating.count} ${it.rating.count === 1 ? 'review' : 'reviews'} (${src})`;
@@ -2165,7 +2173,7 @@ function openApiSpec(): Record<string, unknown> {
                             type: 'object',
                             description: RATING_NOTE,
                             properties: {
-                                value: { type: ['number', 'null'], description: '1–5, or null when never rated.' },
+                                value: { type: ['number', 'null'], description: '1–5, or null when never rated or when source is google (see the profile page).' },
                                 count: { type: 'integer' }, scale: { const: 5 },
                                 source: { type: 'string', enum: ['doctoralia', 'google', 'other'] },
                                 reliability: { type: 'string', enum: ['none', 'low', 'moderate', 'high'], description: 'none: 0 reviews; low: 1–9; moderate: 10–49; high: 50+.' },
