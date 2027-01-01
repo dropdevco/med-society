@@ -237,7 +237,8 @@ export function renderAppointmentEmail(a: Appointment, site = SITE, kind: MailKi
     const subject = reminder
         ? (es ? `Recordatorio: tu cita, ${when}` : `Reminder: your appointment, ${when}`)
         : (es ? `Tu cita en ${a.clinic}: ${formatDay(a.day, 'es')}` : `Your appointment at ${a.clinic}: ${formatDay(a.day, 'en')}`);
-    const profile = a.providerId ? `${site}/providers/${a.providerId}` : null;
+    // `lng` opens the clinic's page in the e-mail's language, as the guide and feedback links do.
+    const profile = a.providerId ? `${site}/providers/${encodeURIComponent(a.providerId)}?lng=${a.language}` : null;
     const phone = a.phone?.trim() || '';
     const lines: [string, string, string | null][] = [
         [es ? 'Clínica' : 'Clinic', a.clinic, profile],

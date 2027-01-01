@@ -158,7 +158,7 @@ async function main() {
     check('nothing goes to Resend', calls.every((c) => !c.url.includes('resend')));
     check('Spanish subject names clinic and date', m?.subject === 'Tu cita en Clínica Dental Río: miércoles, 6 de enero de 2027', m?.subject);
     check('Spanish body: 24-hour time, address, map link, note', Boolean(m && /10:30 h/.test(m.text) && /Blvd\. Agua Caliente 123/.test(m.text) && /google\.com\/maps\/search\/\?api=1&query=Blvd\.%20Agua/.test(m.text) && /radiografías/.test(m.text)), m?.text);
-    check('profile link uses providers.id', Boolean(m?.html.includes(`https://medsociety.one/providers/${PROVIDER}`)));
+    check('profile link uses providers.id and opens in Spanish', Boolean(m?.html.includes(`<a href="https://medsociety.one/providers/${PROVIDER}?lng=es">`)), m?.html);
     check('patient name and note are escaped in HTML', Boolean(m && m.html.includes('Ana &lt;b&gt;López&lt;/b&gt;') && !m.html.includes('<b>López') && m.html.includes('&amp; radiografías')));
     check('no English in the Spanish e-mail', Boolean(m && !/appointment|Clinic|Address/.test(m.text)), m?.text);
     check('the account e-mail is looked up (service role), to check it is confirmed', called('/auth/v1/admin/users/').length === 1);
@@ -238,6 +238,7 @@ async function main() {
     r = await post();
     m = sentMail();
     check('confirmation (en) links the guide with lng=en', r.code === 200 && Boolean(m && m.html.includes('getting-here?region=sandiego-tijuana&amp;lng=en') && !m.html.includes('lng=es')), m?.text);
+    check('confirmation (en) links the clinic page with lng=en, in the HTML and the text', Boolean(m && m.html.includes(`<a href="https://medsociety.one/providers/${PROVIDER}?lng=en">`) && m.text.includes(`https://medsociety.one/providers/${PROVIDER}?lng=en`)), m?.text);
     reset(); provider = { address: 'Calle 5 #12', region: null, phone: null };
     r = await post();
     m = sentMail();

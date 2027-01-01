@@ -7,9 +7,9 @@
  * Renders each e-mail through the same function the sender calls, then reads
  * every href. A bilingual e-mail is cut at its divider, and each part is held
  * to the `lang` it declares. Team alerts and Admin links are not held to this:
- * Admin is English only. The appointment e-mail (api/appointment-notify.ts)
- * is not covered yet: its travel-guide link already carries `lng`, its
- * profile link does not. No network.
+ * Admin is English only. The appointment e-mail (api/appointment-notify.ts,
+ * confirmation and reminder) and the "How did your visit go?" e-mail
+ * (api/visit-feedback-ask.ts) are covered too. No network.
  *
  *   npx tsx scripts/email-lang-links-selftest.ts
  */
@@ -19,6 +19,8 @@ import { renderAnswer } from '../api/inquiry-answer.js';
 import { renderEmail as renderClaimEmail, renderDoctorEmail, renderListingReview, type QueuedEmail } from '../api/claim-notify.js';
 import { renderEmail as renderReviewEmail, type QueuedReviewEmail } from '../api/review-notify.js';
 import { renderInvite, renderLinkNotice, type InviteRow } from '../api/team-invite.js';
+import { renderAppointmentEmail, visitFeedbackLink } from '../api/appointment-notify.js';
+import { askLink, renderAsk } from '../api/visit-feedback-ask.js';
 import { renderListingRequestReceived, renderNewQuestion, renderPlanEmail, renderWelcome } from '../api/_lifecycle.js';
 
 const SITE = 'https://medsociety.one';
@@ -80,6 +82,15 @@ for (const language of ['es', 'en'] as const) {
     check(`receipt (${language})`, renderReceipt({ ...inquiry, language }).html, [language]);
     check(`clinic answer (${language})`, renderAnswer({ patientName: 'Ana', clinic: 'Clínica Semana', providerId: 'p-1', reply: 'Sí', language }, SITE).html, [language]);
     check(`clinic answer, no listing (${language})`, renderAnswer({ patientName: 'Ana', clinic: 'MedSociety', providerId: null, reply: 'Sí', language }, SITE).html, [language]);
+}
+const P = '0b9c3b4e-6f0a-4c52-9a51-3c8e2f1d7a10', Q = '5d2f8a61-1e3b-4f7c-8d90-2b6a4c1e9f33', U = '9e7a1c52-3b4d-4e6f-a1b2-c3d4e5f6a7b8';
+for (const language of ['es', 'en'] as const) {
+    const appt = { patientName: 'Ana', clinic: 'Clínica Semana', providerId: P, address: 'Calle 5 #12', day: '2027-01-06', time: '10:30', note: null, language, region: 'sandiego-tijuana', phone: null, feedbackLink: visitFeedbackLink(SITE, P, Q, U, language) };
+    for (const kind of ['confirm', 'reminder'] as const) {
+        check(`appointment ${kind} (${language})`, renderAppointmentEmail(appt, SITE, kind).html, [language]);
+    }
+    check(`appointment, no listing (${language})`, renderAppointmentEmail({ ...appt, providerId: null, feedbackLink: null }, SITE).html, [language]);
+    check(`how did your visit go (${language})`, renderAsk({ patientName: 'Ana', clinic: 'Clínica Semana', day: '2027-01-06', link: askLink(SITE, P, Q, language), language }).html, [language]);
 }
 const review: QueuedReviewEmail = { id: 'r', kind: 'writer_published', attempts: 0, recipients: ['a@example.com'], language: 'es', provider_name: 'Clínica Semana', provider_country: 'MX', provider_id: 'p-1', rating: 5, reason: null };
 for (const language of ['es', 'en'] as const) {
