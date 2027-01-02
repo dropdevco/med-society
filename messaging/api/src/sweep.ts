@@ -87,6 +87,12 @@ export async function forgetOldAlerts(db: Db): Promise<number> {
     }
 }
 
+/** Forget what live updates no longer need (0007_live_updates.sql). Never throws. */
+export async function forgetOldChanges(db: Db): Promise<void> {
+    await longRunning(db, 'select messaging.forget_old_changes()')
+        .catch((err: unknown) => console.error('[messaging] old changes not forgotten:', err instanceof Error ? err.message : 'unknown error'));
+}
+
 /**
  * Wait until the database answers, for a few tries. Just after the server starts, the first
  * connections can take longer than the pool allows (seen on AWS, 24 Dec 2026), and a sweep that
@@ -105,11 +111,11 @@ export async function reachable(db: Db, tries = 4, pauseMs = 5_000): Promise<boo
     }
 }
 
-/** Run closeQuiet, eraseDue and forgetOldAlerts now and then every hour; returns a function that stops it. */
+/** Run closeQuiet, eraseDue, forgetOldAlerts and forgetOldChanges now and then every hour; returns a function that stops it. */
 export function startSweeps(db: Db): () => void {
     const sweep = async () => {
         await reachable(db);
-        void closeQuiet(db); void eraseDue(db); void forgetOldAlerts(db);
+        void closeQuiet(db); void eraseDue(db); void forgetOldAlerts(db); void forgetOldChanges(db);
     };
     void sweep();
     const timer = setInterval(() => void sweep(), SWEEP_EVERY_MS);

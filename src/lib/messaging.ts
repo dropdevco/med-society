@@ -21,6 +21,7 @@
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import { supabase } from './supabase';
 import { messagingApiBase } from './messagingApiBase';
+import { createLiveUpdates, type News } from './liveUpdates';
 import { NOTICE, type Consent } from './messagingNotice';
 
 export const MESSAGING_ON = import.meta.env.VITE_MESSAGING === 'on';
@@ -605,8 +606,63 @@ export function useMessagingGet<T>(path: string | null, opts: { keepWhileLoading
     return { data: fresh?.data ?? null, dataPath: fresh?.data ? fresh.key.split('#')[0]! : null, error: fresh?.error ?? null, loading: Boolean(key) && state?.key !== key, reload };
 }
 
+// ---------------------------------------------------------------- live updates
+
+/** Calls back when somebody else has signed in here or in another tab; a renewed sign-in of the same person is no news. */
+function watchPerson(other: (signedIn: boolean) => void): () => void {
+    if (MESSAGING_DEMO) {
+        const on = () => other(Boolean(demoToken()));
+        window.addEventListener(DEMO_EVENT, on);
+        return () => window.removeEventListener(DEMO_EVENT, on);
+    }
+    let person: string | null | undefined;
+    const sub = supabase?.auth.onAuthStateChange((_event, session) => {
+        const now = session?.user.id ?? null;
+        const same = person === undefined || person === now;
+        person = now;
+        if (!same) other(Boolean(now));
+    }).data.subscription;
+    return () => sub?.unsubscribe();
+}
+
+const live = createLiveUpdates({
+    connect: async (thread, signal) => {
+        const auth = await authHeader();
+        if (!auth || BASE === null) throw new MessagingError(401, 'unauthorized');
+        const res = await fetch(`${BASE}/live${thread ? `?thread=${thread}` : ''}`, { headers: { Authorization: auth }, cache: 'no-store', signal })
+            .catch((e: unknown) => { if (!signal.aborted) void checkAvailability(); throw e; });
+        // Stopped or paused, as messagingApi() tells.
+        if (res.status === 502 || res.status === 503 || res.status === 504) void checkAvailability();
+        return res;
+    },
+    watchPerson,
+});
+
+/** News comes in bunches, and a list is a heavier question than a conversation: asked once for all of a second. */
+const GATHER_MS = 1_000;
+
+/** Anything a list of conversations or the menu's counts show. */
+export const anyNews = (n: News) => n.kind !== 'typing';
+export const ofAppointments = (n: News) => n.kind === 'appointment';
+
+/**
+ * Run `fn` when there is news it `wants`, when the tab comes back into view, and every 30 seconds while the
+ * live connection can't be made. `fn` and `wants` must stay the same between renders. `failed`: the last
+ * answer was lost; it is asked for again within 30 seconds, news or not.
+ */
+export function useNews(fn: () => void, wants: (news: News) => boolean, enabled: boolean, failed: unknown): void {
+    useEffect(() => (enabled ? live.listen({ ask: fn, wants, gatherMs: GATHER_MS }) : undefined), [fn, wants, enabled]);
+    useEffect(() => { if (enabled && failed) live.missed(); }, [enabled, failed]);
+}
+
+/** The same for the conversation open on screen, at once; the API is told that it is open. Returns how to leave it. */
+export function watchThread(threadId: string, ask: () => void): () => void {
+    const leave = live.listen({ ask, wants: (n) => (n.kind === 'thread' || n.kind === 'typing') && n.thread === threadId, gatherMs: 100 });
+    live.show(threadId);
+    return () => { leave(); live.show(null); };
+}
+
 const UNREAD_EVENT = 'ms-messaging-unread';
-const UNREAD_REFRESH_MS = 30_000;
 
 /** Ask for the menu's counts again now: after reading a conversation or answering an appointment, so the menu doesn't wait for its next turn. */
 export const refreshUnread = () => window.dispatchEvent(new Event(UNREAD_EVENT));
@@ -646,14 +702,12 @@ export interface MenuCounts {
 const NO_COUNTS: MenuCounts = { threads: 0, appointments: { clinic: false, mine: false, toAnswer: 0 } };
 
 // One count for the whole site, however many places show it (the menu, the inbox's tabs, the dashboard):
-// one timer and one request. `who` it belongs to, so it is never shown to the next person; `answered`:
-// the API has said how many, so a first answer isn't taken for news; `asked`: only the latest request counts.
-let menu: { who: string | null; counts: MenuCounts; answered: boolean } = { who: null, counts: NO_COUNTS, answered: false };
+// one request. `who` it belongs to, so it is never shown to the next person; `menuAsked`: only the latest request counts.
+let menu: { who: string | null; counts: MenuCounts } = { who: null, counts: NO_COUNTS };
 let menuAsked = 0;
 let menuUsers = 0;
 let stopMenu: () => void = () => undefined;
 const menuListeners = new Set<() => void>();
-const moreListeners = new Set<() => void>();
 
 function setMenu(next: typeof menu): void {
     menu = next;
@@ -663,7 +717,7 @@ function setMenu(next: typeof menu): void {
 /** Nobody's count: whatever was asked for before is not shown when it comes. */
 function forgetMenu(who: string | null): void {
     menuAsked += 1;
-    setMenu({ who, counts: NO_COUNTS, answered: false });
+    setMenu({ who, counts: NO_COUNTS });
 }
 
 function askMenu(): void {
@@ -674,35 +728,28 @@ function askMenu(): void {
     messagingApi<Partial<MenuCounts>>('GET', '/unread')
         .then((d) => {
             if (n !== menuAsked) return;
-            const was = menu;
-            const counts = { ...NO_COUNTS, ...d };
-            setMenu({ who, counts, answered: true });
-            if (was.answered && (counts.threads > was.counts.threads || counts.appointments.toAnswer > was.counts.appointments.toAnswer)) {
-                for (const l of moreListeners) l();
-            }
+            setMenu({ who, counts: { ...NO_COUNTS, ...d } });
         })
-        .catch(() => { if (n === menuAsked) setMenu({ who, counts: NO_COUNTS, answered: false }); });
+        .catch(() => {
+            if (n !== menuAsked) return;
+            setMenu({ who, counts: NO_COUNTS });
+            live.missed();
+        });
 }
 
 function startMenu(): () => void {
-    const timer = window.setInterval(askMenu, UNREAD_REFRESH_MS);
+    const leave = live.listen({ ask: askMenu, wants: anyNews, gatherMs: GATHER_MS });
     window.addEventListener(UNREAD_EVENT, askMenu);
-    document.addEventListener('visibilitychange', askMenu);
-    // Another person signed in, here or in another tab: theirs is asked for. A renewed sign-in of the same one is no news.
-    let person: string | null | undefined;
-    const sub = !MESSAGING_DEMO && supabase ? supabase.auth.onAuthStateChange((_event, session) => {
-        const now = session?.user.id ?? null;
-        const same = person === undefined || person === now;
-        person = now;
-        if (same) return;
+    const forget = watchPerson((signedIn) => {
+        // The demo's picker has the menu joined again as the person picked.
+        if (MESSAGING_DEMO) return;
         forgetMenu(menu.who);
-        if (now) askMenu();
-    }).data.subscription : null;
+        if (signedIn) askMenu();
+    });
     return () => {
-        window.clearInterval(timer);
+        leave();
         window.removeEventListener(UNREAD_EVENT, askMenu);
-        document.removeEventListener('visibilitychange', askMenu);
-        sub?.unsubscribe();
+        forget();
     };
 }
 
@@ -731,8 +778,8 @@ function subscribeMenu(listener: () => void): () => void {
 
 /**
  * What waits for this person, for the site menu: unread conversations and appointment requests.
- * Asked on load, every half minute while the page is in view, when the person comes
- * back to it, and when a conversation is read; once, whoever shows it. Nothing while signed out or if the API is away.
+ * Asked on load, when there is news, when the person comes back to the page, and when a
+ * conversation is read; once, whoever shows it. Nothing while signed out or if the API is away.
  */
 export function useMenuCounts(enabled: boolean): MenuCounts {
     const [token] = useDemoToken();
@@ -740,18 +787,6 @@ export function useMenuCounts(enabled: boolean): MenuCounts {
     const now = useSyncExternalStore(subscribeMenu, () => menu, () => menu);
     useEffect(() => (enabled ? joinMenu(who) : undefined), [enabled, who]);
     return enabled && now.who === who ? now.counts : NO_COUNTS;
-}
-
-/**
- * Run `fn` when the menu's count says more is waiting than the last time it was asked: a new message or
- * appointment request. So a list can ask again then, and seldom otherwise. The menu is what asks.
- */
-export function useMoreWaiting(fn: () => void, enabled = true): void {
-    useEffect(() => {
-        if (!enabled) return;
-        moreListeners.add(fn);
-        return () => { moreListeners.delete(fn); };
-    }, [fn, enabled]);
 }
 
 /** Where the person stands with the notice this page carries: while the wording changes, two count for a week. */

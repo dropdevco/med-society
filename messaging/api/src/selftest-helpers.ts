@@ -9,7 +9,8 @@ import { demoDoctors, type ClinicDoctors } from './doctors.js';
 import { demoListings, type ListingDirectory } from './listings.js';
 import type { AlertSender } from './alert-sender.js';
 import type { RateLimiter } from './limits.js';
-import type { Presence } from './presence.js';
+import { createLive, type LiveOptions } from './live.js';
+import { createWatch } from './presence.js';
 import { createApp } from './server.js';
 
 export type Check = (label: string, fn: () => Promise<void> | void) => Promise<void>;
@@ -37,10 +38,11 @@ export const L = {
 };
 
 /** Start the API on a free port; `call(method, path, who?, body?)` asks it as that person. */
-export async function startApp(db: Db, opts: { presence?: Presence; sender?: AlertSender; newThreadLimiter?: RateLimiter; sendLimiter?: RateLimiter; writeLimiter?: RateLimiter; doctors?: ClinicDoctors; resolver?: ContextResolver; exportLimiter?: RateLimiter; askLimiter?: RateLimiter; listings?: ListingDirectory; maxInFlight?: number; calendars?: Calendars } = {}) {
+export async function startApp(db: Db, opts: { holdMs?: number; live?: LiveOptions; sender?: AlertSender; newThreadLimiter?: RateLimiter; sendLimiter?: RateLimiter; writeLimiter?: RateLimiter; doctors?: ClinicDoctors; resolver?: ContextResolver; exportLimiter?: RateLimiter; askLimiter?: RateLimiter; listings?: ListingDirectory; maxInFlight?: number; calendars?: Calendars } = {}) {
+    const live = createLive(db, opts.live);
     const server = createApp({
         db, resolver: opts.resolver ?? demoResolver(), listings: opts.listings ?? demoListings(), doctors: opts.doctors ?? demoDoctors(), demo: true,
-        presence: opts.presence, sender: opts.sender, sendInline: true, newThreadLimiter: opts.newThreadLimiter,
+        watch: createWatch(db, opts.holdMs ?? 50), live, sender: opts.sender, sendInline: true, newThreadLimiter: opts.newThreadLimiter,
         sendLimiter: opts.sendLimiter, writeLimiter: opts.writeLimiter, exportLimiter: opts.exportLimiter, askLimiter: opts.askLimiter, maxInFlight: opts.maxInFlight, calendars: opts.calendars,
     });
     server.listen(0, '127.0.0.1');
@@ -61,7 +63,7 @@ export async function startApp(db: Db, opts: { presence?: Presence; sender?: Ale
     };
     /** The clinic's patients list, as that person. */
     const patients = (listing: string, who?: string, query = '') => call('GET', `/v1/listings/${listing}/patients${query}`, who);
-    return { call, patients, close: () => server.close() };
+    return { base, call, patients, close: () => { live.close(); server.close(); } };
 }
 
 /** Who may answer an ask for each listing in the invented clinic at Juárez (the person asked). */

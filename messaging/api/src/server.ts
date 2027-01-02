@@ -10,6 +10,7 @@
 //   POST /v1/me/erasure                 ask for it all to be deleted, in 7 days
 //   POST /v1/me/erasure/cancel          cancel that before it happens
 //   GET  /v1/threads                    your conversations (inbox), newest first (?scope=mine: a doctor's own patients)
+//   GET  /v1/live                       stays open and says that something changed, as ids only (?thread=<id>: the conversation open there)
 //   GET  /v1/unread                     how many conversations hold something unread for you, and appointments to answer
 //   POST /v1/threads                    a patient writes to a listing (opens the conversation)
 //   GET  /v1/threads/:id                one conversation: details, care team, history, messages
@@ -79,14 +80,15 @@ import { ghlSender } from './alert-sender.js';
 import { appointmentRoutes } from './appointment-routes.js';
 import { appointmentCounts } from './appointments.js';
 import { demoCalendar, googleCalendar } from './google-calendar.js';
-import { createPresence } from './presence.js';
+import { createLive } from './live.js';
+import { createWatch } from './presence.js';
 import { mustTakeMessages, pathId, searchParam, send, signedIn, type App, type Request, type Route } from './routing.js';
 import { startSweeps } from './sweep.js';
 import { CONSENT_LANGUAGES, giveConsent, readConsent, requireConsent, withdrawConsent } from './consent.js';
 import { cancelErasure, exportData, readErasure, requestErasure } from './rights.js';
 import { PATIENT_FILTERS, PATIENT_SORTS, listPatients, patientOverview } from './patients.js';
 import {
-    CLOSE_REASONS, STATUSES, THREAD_VIEWS, addDoctor, flagMessage, listThreads, markAsksDone, markRead, messagesSince, noteTyping, openThread, removeDoctor, resolveUrgent,
+    CLOSE_REASONS, STATUSES, THREAD_VIEWS, addDoctor, flagMessage, listThreads, markAsksDone, markRead, messagesSince, noteTyping, openFor, openThread, removeDoctor, resolveUrgent,
     sendMessage, setStatus, startThread, takeBack, threadPlace, unreadCount,
 } from './threads.js';
 
@@ -251,6 +253,14 @@ const routes: Route[] = [
         return send(r.res, 200, await withContext(app.db, ctx, (tx) => listThreads(tx, ctx, r.requestId, q)));
     }],
 
+    // Counted as one read, and not among the requests in progress: this returns once the connection stands.
+    ['GET', /^\/v1\/live$/, async (app, r) => {
+        const ctx = await signedIn(app, r);
+        const thread = uuidParam(r.url, 'thread');
+        const open = thread ? await withContext(app.db, ctx, (tx) => openFor(tx, ctx, thread)) : null;
+        await app.live.connect(r.res, ctx, open, () => app.resolver.resolve(r.req.headers.authorization));
+        return 200;
+    }],
     ['GET', /^\/v1\/unread$/, async (app, r) => {
         const ctx = await signedIn(app, r);
         return send(r.res, 200, await withContext(app.db, ctx, async (tx) => ({ ...(await unreadCount(tx)), appointments: await appointmentCounts(tx, ctx) })));
@@ -312,7 +322,7 @@ const routes: Route[] = [
         const after = intParam(r.url, 'after', null, 0, Number.MAX_SAFE_INTEGER);
         if (after === null) throw invalid('after');
         const eventsAfter = intParam(r.url, 'eventsAfter', null, 0, Number.MAX_SAFE_INTEGER);
-        return send(r.res, 200, await withContext(app.db, ctx, (tx) => messagesSince(tx, ctx, r.requestId, id, after, app.presence, eventsAfter)));
+        return send(r.res, 200, await withContext(app.db, ctx, (tx) => messagesSince(tx, ctx, r.requestId, id, after, eventsAfter)));
     }],
 
     ['POST', /^\/v1\/threads\/([^/]+)\/messages$/, async (app, r) => {
@@ -342,7 +352,6 @@ const routes: Route[] = [
             }
         }
         const out = await withContext(app.db, ctx, (tx) => sendMessage(tx, ctx, r.requestId, id, input));
-        app.presence.stoppedTyping(id, ctx.userId);
         // Whoever it is for is told that something is waiting (never what), unless they are looking at it.
         await alertForMessage(app, ctx, r.requestId, id, out.sent);
         return send(r.res, out.sent.duplicate ? 200 : 201, out.body);
@@ -356,7 +365,7 @@ const routes: Route[] = [
     ['POST', /^\/v1\/threads\/([^/]+)\/typing$/, async (app, r) => {
         const ctx = await signedIn(app, r);
         const id = threadId(r);
-        return send(r.res, 200, await withContext(app.db, ctx, (tx) => noteTyping(tx, ctx, id, app.presence)));
+        return send(r.res, 200, await withContext(app.db, ctx, (tx) => noteTyping(tx, ctx, id)));
     }],
 
     ['POST', /^\/v1\/threads\/([^/]+)\/care-team$/, async (app, r) => {
@@ -556,7 +565,8 @@ export function createApp(app: App) {
         writeLimiter: app.writeLimiter ?? rateLimiter(240, 60_000),
         readLimiter: app.readLimiter ?? rateLimiter(600, 60_000),
         exportLimiter: app.exportLimiter ?? rateLimiter(5, 3_600_000),
-        presence: app.presence ?? createPresence(),
+        watch: app.watch ?? createWatch(app.db),
+        live: app.live ?? createLive(app.db),
     };
     // Requests in progress per sign-in (a hash of the token, never the token): over the limit is 429.
     const inFlight = new Map<string, number>();
@@ -657,8 +667,12 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     const db = createDb(config.databaseUrl, config.database);
     const supabase = { url: config.supabaseUrl!, anonKey: config.supabaseAnonKey! };
     const signIns = supabaseResolver(supabase);
-    createApp({
+    const watch = createWatch(db);
+    const live = createLive(db);
+    const server = createApp({
         db,
+        watch,
+        live,
         resolver: config.demo ? demoResolver() : config.dev ? withDevRoles(signIns, devRoles) : signIns,
         listings: config.demo ? demoListings() : supabaseListings(supabase),
         doctors: config.demo ? demoDoctors() : supabaseDoctors(supabase),
@@ -674,7 +688,15 @@ if (import.meta.url === `file://${process.argv[1]}`) {
             token: config.alerts.ghlToken, locationId: config.alerts.ghlLocation, siteUrl: config.alerts.siteUrl, demo: config.demo || config.dev,
             testEmail: config.alerts.testEmail, testPhone: config.alerts.testPhone, teamEmail: config.alerts.teamEmail, whatsappTemplate: config.alerts.whatsappTemplate,
         }) : null,
-    }).listen(config.port, config.host, () => {
+    });
+    // A release or a restart: open tabs are let go (they connect again), requests are finished, and no
+    // alert that was waiting or being sent is lost with this process.
+    process.once('SIGTERM', () => {
+        live.close();
+        const done = Promise.all([new Promise((ok) => server.close(ok)), watch.settle()]).then(() => watch.settle());
+        void Promise.race([done, new Promise((ok) => setTimeout(ok, 15_000))]).finally(() => process.exit(0));
+    });
+    server.listen(config.port, config.host, () => {
         console.log(`[messaging] API on http://${config.host}:${config.port}${config.demo ? ' (DEMO people, no Supabase)' : ''}`);
         if (config.paused) console.log('[messaging] PAUSED: every request answers 503 paused; the hourly sweeps still run');
         if (config.dev) {

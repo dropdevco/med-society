@@ -25,10 +25,11 @@ The API sits between the web app and the messaging database, a separate Postgres
 | `POST /v1/me/erasure` | Yes | Ask for your messages, summaries and appointments to be deleted in 7 days; upcoming appointments are cancelled now |
 | `POST /v1/me/erasure/cancel` | Yes | Cancel that, before it happens |
 | `GET /v1/threads` | Yes | Your conversations (the inbox), newest first, with filters |
+| `GET /v1/live` | Yes | Stays open and says that something changed, as ids only |
 | `GET /v1/unread` | Yes | How many conversations hold something unread for you (the badge on the site menu) |
 | `POST /v1/threads` | Yes | A patient writes to a listing; opens the conversation the first time |
 | `GET /v1/threads/:id` | Yes | One conversation: details, care team, history and messages |
-| `GET /v1/threads/:id/messages?after=` | Yes | Messages newer than the last one you have (polling) |
+| `GET /v1/threads/:id/messages?after=` | Yes | Messages newer than the last one you have |
 | `POST /v1/threads/:id/messages` | Yes | Send a message, a team note, or mention someone |
 | `POST /v1/threads/:id/read` | Yes | Mark the conversation read |
 | `POST /v1/threads/:id/typing` | Yes | The clinic side is typing a reply; colleagues in the conversation see it, never the patient |
@@ -88,9 +89,9 @@ MESSAGING_DEMO=1 npm run dev
 
 The first line starts the messaging database and loads the invented demo data. The last line starts the API in demo mode, which needs no Supabase.
 
-`npm run selftest` runs the API's 469 automated checks. It resets the demo data before and after, because the checks send messages. `npm run selftest:offline` runs only the 87 that need no database. The database's own access rules have their checks too: `bash messaging/db/test/run.sh` (662 checks that hold, and 395 attempts that must be refused and are).
+`npm run selftest` runs the API's 500 automated checks. It resets the demo data before and after, because the checks send messages. `npm run selftest:offline` runs only the 89 that need no database. The database's own access rules have their checks too: `bash messaging/db/test/run.sh` (719 checks that hold, and 425 attempts that must be refused and are).
 
-The code is in `src/`: [`server.ts`](src/server.ts) (endpoints), [`appointment-routes.ts`](src/appointment-routes.ts) (those for appointments and Google Calendar), [`routing.ts`](src/routing.ts) (what every endpoint shares), [`threads.ts`](src/threads.ts) (conversations, messages, team notes, mentions, taking back, the care team, status and urgent flags), [`patients.ts`](src/patients.ts) (the patients list, one patient's overview and activity), [`alerts.ts`](src/alerts.ts) and [`alert-sender.ts`](src/alert-sender.ts) (who is told, and sending), [`presence.ts`](src/presence.ts) (who has a conversation open, who is typing), [`consent.ts`](src/consent.ts) (the privacy notice), [`doctors.ts`](src/doctors.ts) (a clinic's doctors), [`summary.ts`](src/summary.ts) (patient summary), [`context.ts`](src/context.ts) (sign-in and access), [`db.ts`](src/db.ts) (database transactions), [`audit.ts`](src/audit.ts) (audit log), [`http.ts`](src/http.ts) (reading requests), [`limits.ts`](src/limits.ts) (rate limit), [`listings.ts`](src/listings.ts) (listing check), [`appointments.ts`](src/appointments.ts) and [`slots.ts`](src/slots.ts) (appointments, a clinic's settings for them, and its open times), [`busy.ts`](src/busy.ts) and [`google-calendar.ts`](src/google-calendar.ts) (when people are busy in Google Calendar, and connecting one), [`demo.ts`](src/demo.ts) (demo people).
+The code is in `src/`: [`server.ts`](src/server.ts) (endpoints), [`appointment-routes.ts`](src/appointment-routes.ts) (those for appointments and Google Calendar), [`routing.ts`](src/routing.ts) (what every endpoint shares), [`threads.ts`](src/threads.ts) (conversations, messages, team notes, mentions, taking back, the care team, status and urgent flags), [`patients.ts`](src/patients.ts) (the patients list, one patient's overview and activity), [`alerts.ts`](src/alerts.ts) and [`alert-sender.ts`](src/alert-sender.ts) (who is told, and sending), [`live.ts`](src/live.ts) (live updates), [`presence.ts`](src/presence.ts) (who has a conversation open, who is typing), [`consent.ts`](src/consent.ts) (the privacy notice), [`doctors.ts`](src/doctors.ts) (a clinic's doctors), [`summary.ts`](src/summary.ts) (patient summary), [`context.ts`](src/context.ts) (sign-in and access), [`db.ts`](src/db.ts) (database transactions), [`audit.ts`](src/audit.ts) (audit log), [`http.ts`](src/http.ts) (reading requests), [`limits.ts`](src/limits.ts) (rate limit), [`listings.ts`](src/listings.ts) (listing check), [`appointments.ts`](src/appointments.ts) and [`slots.ts`](src/slots.ts) (appointments, a clinic's settings for them, and its open times), [`busy.ts`](src/busy.ts) and [`google-calendar.ts`](src/google-calendar.ts) (when people are busy in Google Calendar, and connecting one), [`demo.ts`](src/demo.ts) (demo people).
 
 ## Signing in
 
@@ -467,6 +468,27 @@ curl -s -H 'authorization: Bearer demo:f1000000-0000-4000-8000-000000000001' 'ht
 
 **Errors.** 400 `invalid_request` with `field` (`view`, `listing`, `limit`, `before` or `q`); 401; 503.
 
+## GET /v1/live
+
+Stays open and says that something changed, so a screen needn't ask every few seconds. Read it with `fetch`: `EventSource` can't send the `Authorization` header.
+
+**Parameters.** Query string: `thread` (optional), the conversation open on the screen. It decides who is told that a colleague is typing, and counts as having it open for [alerts](#alerts). One you can't read is ignored.
+
+**Result.** `text/event-stream`. First `event: ready`; then one `data:` line for each change, and an empty line (`:`) every 5 seconds, so 20 seconds of silence means the connection is dead.
+
+| `kind` | With | Something changed in |
+|---|---|---|
+| `thread` | `thread` | a conversation you read: a message, its history, the care team, its status or, for the clinic, the patient's summary |
+| `read` | `thread` | what you have read, on another screen of yours |
+| `typing` | `thread` | the conversation open here: a colleague started a reply (clinic side only; told once, when it starts) |
+| `appointment` | `listing`, `patient` | an appointment of yours, or of your clinic |
+
+It never says what changed: ask for it the usual way. A patient gets nothing at all for what only the clinic sees. A new connection repeats what happened in the last 10 seconds.
+
+The server ends it when your sign-in does, when you are no longer at one of your clinics, when nobody has been able to confirm your sign-in for 5 minutes, and when it restarts. Connect again, after a random few seconds.
+
+**Errors.** 401; 429 `rate_limited` with 20 connections of yours open on that server; 503 (paused, or Supabase or the database not answering).
+
 ## GET /v1/unread
 
 **What it does.** Counts what is waiting for you: the conversations you can open that hold a message from someone else, that you may read, newer than your read marker. The site menu shows `threads` as a badge. It returns numbers only, so it is not audited (it is asked every half minute).
@@ -541,13 +563,13 @@ curl -s -H 'authorization: Bearer demo:b1000000-0000-4000-8000-000000000001' 'ht
 
 ## GET /v1/threads/:id/messages
 
-Polling: the messages newer than the last one you have, plus the thread's current state. An open conversation screen calls it every few seconds.
+The messages newer than the last one you have, plus the thread's current state. An open conversation screen calls it when [`GET /v1/live`](#get-v1live) says that something changed there.
 
 **Parameters.** `:id` is the thread ID. Query string: `after` (required), the highest `seq` you already have; `0` for everything. `eventsAfter` (optional), the highest event `id` you already have: newer events come back, and those of the last 10 seconds again, so one saved a moment late (two colleagues acting at once) isn't skipped. Without it, the whole history comes.
 
 **Result.** `{thread, messages, events, typing}`: the thread object and the messages after `after` that you may read, oldest first (at most 200). `events` is the history after `eventsAfter` plus the last 10 seconds (usually none), or all of it without that parameter, so a doctor added or taken off by someone else shows on an open screen. Add the events you don't have yet, by `id`. `typing` is for the clinic side only: the colleagues typing a reply in this conversation right now, as `[{name}]` (`name` null when their account has none). It is always `[]` for the patient, who is never told who is typing or that anyone is.
 
-Asking also marks you as having the conversation open for the next 12 seconds, for whom you answer there (the front desk, or your own doctor listing), so no alert is sent to you while you are looking at it.
+Asking also marks you as having the conversation in view, for whom you answer there (the front desk, or your own doctor listing). An alert for somebody who asked in the last 12 seconds, or had a live connection with it open in the last 25, waits 6 seconds, and is not sent if they ask again in that time.
 
 The answer can also repeat messages that you already have: those from the last 10 seconds, and those taken back in the last 10 minutes. That is deliberate. A message sent at the same moment as another can be saved a fraction later, and repeating the last few seconds means it is never skipped; a message taken back comes again with `takenBack: true`, so an open screen replaces it with "Message removed". Merge by `id`, keeping the newer copy.
 
@@ -1397,7 +1419,7 @@ curl -s -X POST -H 'authorization: Bearer demo:e1000000-0000-4000-8000-000000000
 
 ## POST /v1/threads/:id/typing
 
-Says that you are typing a reply, so a colleague about to answer the same patient sees "Sofía is typing…" first. The screen calls it at most every 3 seconds while someone types; it lasts 8 seconds, and stops at once when the message is sent. Only for whoever answers the conversation for the clinic (the team, a doctor at the clinic): 403 `clinic_only` for the patient; 404 if you can't see the conversation. It is kept in memory for those seconds and never written down.
+Says that you are typing a reply, so a colleague about to answer the same patient sees "Sofía is typing…" first. The screen calls it at most every 3 seconds while someone types; it lasts 8 seconds, and stops at once when the message is sent. Only for whoever answers the conversation for the clinic (the team, a doctor at the clinic): 403 `clinic_only` for the patient; 404 if you can't see the conversation. It is kept in `messaging.presence` for those seconds, and colleagues' screens are told when it starts.
 
 ## Alerts
 
@@ -1721,8 +1743,7 @@ curl -s -H 'authorization: Bearer demo:b1000000-0000-4000-8000-000000000001' -H 
 
 - Normal mode has been tested only against simulated Supabase answers. A real test needs a real sign-in against production Supabase, which only reads that person's own rows.
 - Sending alerts through GHL is built and off by default. A first real e-mail alert went to the test recipient on 7 Dec 2026; phone alerts wait for an approved WhatsApp template, and how its id and variables are passed to GHL is taken from GHL's documentation and untested. A failed alert is not retried. WhatsApp needs the recipient's opt-in before a first message.
-- Who has a conversation open and who is typing is kept in memory by each API process, like the rate limit. With more than one server it needs a shared home.
-- The rate limits are counted in memory by each API process. With more than one server, each would allow its own share.
+- The rate limits are counted in memory by each API process. With more than one server, each would allow its own share. The hourly sweep would also run on each.
 - Paging conversations with `before` can skip one whose last message has exactly the same time as the last one on the page.
 - Clinic messages carry the sender's account name for colleagues (`senderName`); a staff member with no name on their account has `senderName: null`, and the app shows "A colleague". Summary entries still say the author's role, not their name, so two doctors' assessments can't yet be told apart by name.
 - Adding a doctor who has no MedSociety account yet works, but they can't read the conversation until they claim their listing. The API can't tell from Supabase's public data whether a doctor's listing is claimed.

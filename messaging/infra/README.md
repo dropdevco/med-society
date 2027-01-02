@@ -47,7 +47,7 @@ Before any real patient data, accept the AWS Business Associate Addendum in AWS 
 8. `bash messaging/infra/health.sh`: creates the outside health check and the permission alerts in us-east-1, once the API answers 200. Confirm the second subscription e-mail AWS sends (the first was for us-west-2).
 9. In Vercel, set `VITE_MESSAGING_API_URL=https://<API address>` for the **Production** environment only (and `VITE_MESSAGING=on`, set since the release on 30 Dec 2026). Preview deployments then have no messaging API and show messages as temporarily unavailable, so a preview never writes to the pilot's database. Development uses the local database (`npm run messaging:dev`). `vercel.json` already allows `https://messaging-api.medsociety.one` in the CSP; change both if the address differs.
 
-From here on, every database change is a new numbered migration (ADR 0017): `0001` to `0004` are in production (`0002` and `0003` since 31 December 2026) and are no longer edited in place, nor is any other file once `migrate.sh` has applied it.
+From here on, every database change is a new numbered migration (ADR 0017): `0001` to `0006` are in production and are no longer edited in place, nor is any other file once `migrate.sh` has applied it.
 
 ## Day to day
 
@@ -78,6 +78,18 @@ When the month's actual spending in the account passes the budget (`MonthlyBudge
 - **Never with real patients.** It stops nothing while alerts are live (`settings.sh`, `live`), when it is off, or when it can't read the settings; it e-mails instead. Still turn it off before the pilot, since real patients could write before alerts are live.
 - **The alarms stay on,** unlike with `stop.sh`, so expect their e-mails (the server, the outside health check) after an automatic stop.
 - **Checks:** `python3 messaging/infra/autostop-selftest.py` (no AWS, no network).
+
+## Releasing live updates (once)
+
+The database first, then the API, then the site ([what they are](../README.md#live-updates)). From the branch, with nothing uncommitted:
+
+1. `bash messaging/infra/status.sh`: everything is running and no alarm is going off.
+2. `bash messaging/infra/migrate.sh`: applies `0007_live_updates.sql`. The API that is running works with it.
+3. `bash messaging/infra/release.sh`. The site that is live goes on asking every 4 seconds, and its alerts are still held back while someone looks.
+4. `curl -N -H "Authorization: Bearer <a test account's token>" https://<API address>/v1/live` shows `event: ready` at once and a `:` every 5 seconds. This proves that Caddy passes each line on as it comes, which is not tested before AWS.
+5. Merge, and wait for Vercel. With two test accounts, a message shows on the other screen within a second or so.
+
+To go back: the old site and the old API both work with the new database. The new site with the old API asks every 30 seconds, so take the site back first.
 
 ## Releasing appointments (once)
 

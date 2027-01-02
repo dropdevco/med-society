@@ -12,7 +12,7 @@ import { requireConsent } from './consent.js';
 import { isRefusal, type Tx } from './db.js';
 import { HttpError, forbidden, invalid, notFound } from './errors.js';
 import { fold, foldedSql, likeText } from './name-search.js';
-import type { Presence } from './presence.js';
+import { noteSeen, noteTyping as noteTypingHere, stoppedTyping, typingOthers, type Open } from './presence.js';
 
 // ---------------------------------------------------------------- shapes
 
@@ -525,14 +525,22 @@ export async function openThread(
     };
 }
 
+/** The conversation open in a tab, for its live connection (live.ts); null when it isn't there for this person. */
+export async function openFor(tx: Tx, ctx: RequestContext, id: string): Promise<Open | null> {
+    const row = await loadThread(tx, id).catch((err: unknown) => { if (err instanceof HttpError && err.status === 404) return null; throw err; });
+    if (!row?.can_read) return null;
+    const patient = roleIn(row, ctx) === 'patient';
+    return { thread: id, user: ctx.userId, side: patient ? 'patient' : 'clinic', actsFor: patient ? [] : actsFor(row, ctx) };
+}
+
 // ---------------------------------------------------------------- poll
 
-export async function messagesSince(tx: Tx, ctx: RequestContext, requestId: string, id: string, after: number, presence: Presence, eventsAfter: number | null = null) {
+export async function messagesSince(tx: Tx, ctx: RequestContext, requestId: string, id: string, after: number, eventsAfter: number | null = null) {
     const row = await loadThread(tx, id);
     if (!row.can_read) throw forbidden('cannot_read');
     // Asking for new messages is what an open conversation does: this person is looking at it.
     const clinicSide = roleIn(row, ctx) !== 'patient';
-    presence.seen(id, ctx.userId, clinicSide ? 'clinic' : 'patient', clinicSide ? actsFor(row, ctx) : []);
+    await noteSeen(tx, id, clinicSide ? actsFor(row, ctx) : []);
     const rows = (await tx.query<MessageRow>(
         `${MESSAGE_SELECT}
           where m.conversation_id = $1
@@ -562,15 +570,15 @@ export async function messagesSince(tx: Tx, ctx: RequestContext, requestId: stri
         events: await loadEvents(tx, ctx, row, eventsAfter),
         // Colleagues typing a reply right now, by name (null: no name on their account). For
         // the clinic side only: the patient is never told who is typing, or that anyone is.
-        typing: clinicSide ? presence.typingOthers(id, ctx.userId).map((name) => ({ name })) : [],
+        typing: clinicSide ? (await typingOthers(tx, id)).map((name) => ({ name })) : [],
     };
 }
 
 /** Someone who answers this conversation for the clinic is typing in it. 403 for anyone else (the patient included). */
-export async function noteTyping(tx: Tx, ctx: RequestContext, id: string, presence: Presence) {
+export async function noteTyping(tx: Tx, ctx: RequestContext, id: string) {
     const row = await loadThread(tx, id);
     if (roleIn(row, ctx) === 'patient' || !row.can_reply) throw forbidden('clinic_only');
-    presence.typing(id, ctx.userId, ctx.name);
+    await noteTypingHere(tx, id, ctx.name);
     return { ok: true };
 }
 
@@ -667,6 +675,8 @@ function sent(thread: ThreadPlace, ctx: RequestContext, message: MessageRow, dup
 export async function sendMessage(tx: Tx, ctx: RequestContext, requestId: string, id: string, input: SendInput) {
     const thread = await loadPlace(tx, id);
     const { message, duplicate } = await insertMessage(tx, ctx, thread, input);
+    // With the message, so colleagues told of it no longer see them typing.
+    await stoppedTyping(tx, id);
     if (!duplicate) await audit(tx, ctx, requestId, 'message.create', { conversationId: id, messageId: message.id, providerId: thread.provider_id });
     return {
         sent: sent(thread, ctx, message, duplicate),

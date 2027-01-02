@@ -26,7 +26,7 @@ import type { AlertSender, AlertToSend } from './alert-sender.js';
 import type { Confirmation } from './confirmation.js';
 import type { ClinicDoctors } from './doctors.js';
 import type { ListingContact, ListingDirectory } from './listings.js';
-import type { Presence } from './presence.js';
+import type { Watch } from './presence.js';
 
 export const CHANNELS = ['phone', 'email'] as const;
 export type Channel = (typeof CHANNELS)[number];
@@ -215,7 +215,7 @@ interface Queued {
     limited?: boolean;
 }
 
-export type AlertApp = { db: Db; listings: ListingDirectory; doctors?: ClinicDoctors; presence: Presence; sender?: AlertSender | null; sendInline?: boolean };
+export type AlertApp = { db: Db; listings: ListingDirectory; doctors?: ClinicDoctors; watch: Watch; sender?: AlertSender | null; sendInline?: boolean };
 
 /**
  * Record an alert for what just happened in a conversation, as the person who did it.
@@ -225,14 +225,25 @@ export type AlertApp = { db: Db; listings: ListingDirectory; doctors?: ClinicDoc
  * destination) and nothing else changes.
  */
 export async function queueAlert(
-    app: AlertApp, ctx: RequestContext, requestId: string, conversationId: string, reason: AlertReason, recipient: string | null,
-): Promise<Queued['status'] | 'watching' | 'failed'> {
-    try {
-        // The person it is for has the conversation open right now: they have seen it, no need to
-        // tell them. An urgent message is told regardless: whoever is on call may not be looking.
-        if (reason !== 'urgent' && (reason === 'clinic_wrote' ? app.presence.watching(conversationId, 'patient')
-            : recipient !== null && app.presence.watching(conversationId, 'clinic', recipient))) return 'watching';
+    app: AlertApp, ctx: RequestContext, requestId: string, conversationId: string, reason: AlertReason, recipient: string | null, since?: string,
+): Promise<Queued['status'] | 'watching' | 'held' | 'failed'> {
+    // The person it is for has the conversation open and sees it happen: no need to tell them. An urgent
+    // message is told regardless: whoever is on call may not be looking. Their screen has a few seconds to
+    // show that it is in view, without keeping the writer waiting ('held'; tests wait for it).
+    // `since`: when it happened, if others were told first (finding out where can take a while).
+    const there = reason === 'urgent' ? null
+        : await (async () => app.watch.watching(conversationId, reason === 'clinic_wrote' ? 'patient' : 'clinic', reason === 'clinic_wrote' ? null : recipient, since ?? await app.watch.now()))().catch(() => null);
+    if (!there) return tellAbout(app, ctx, requestId, conversationId, reason, recipient);
+    // Not known for sure: told.
+    const rest = there.looked.catch(() => false).then((seen) => (seen ? 'watching' as const : tellAbout(app, ctx, requestId, conversationId, reason, recipient)));
+    app.watch.track(rest);
+    return app.sendInline ? rest : 'held';
+}
 
+async function tellAbout(
+    app: AlertApp, ctx: RequestContext, requestId: string, conversationId: string, reason: AlertReason, recipient: string | null,
+): Promise<Queued['status'] | 'failed'> {
+    try {
         // MedSociety's team in the clinic's place; never for what the patient is told.
         const team = reason === 'clinic_wrote' ? null : app.sender?.team ?? null;
         const ask = (onListing: ListingContact[] | null, onClinic: ListingContact[] | null) =>
@@ -331,6 +342,7 @@ async function deliver(app: AlertApp, ctx: RequestContext, requestId: string, ou
         const alerts = team ? out.alerts.map((a) => ({ ...a, teamAbout: out.clinicId })) : out.alerts;
         const about = `to=${toPatient ? 'patient' : team ? 'team' : 'clinic'} clinic=${out.clinicId ?? 'unknown'}`;
         const sending = sendAlerts(app.db, app.sender, ctx, requestId, alerts, about, details);
+        app.watch.track(sending);
         if (app.sendInline) await sending;
     }
 }
@@ -345,6 +357,7 @@ export async function alertForMessage(
     m: { duplicate: boolean; side: 'patient' | 'clinic'; teamOnly: boolean; mentions: string[]; listingId: string; writerActsFor: string[] },
 ): Promise<void> {
     if (m.duplicate) return;
+    const since = await app.watch.now().catch(() => undefined);
     // A doctor named who no longer works at the clinic (still on the care team, since leaving in
     // Supabase changes nothing here) is not told: they can no longer read the conversation.
     // If Supabase can't say who still works there, everyone named is told, and for a patient's
@@ -358,12 +371,12 @@ export async function alertForMessage(
         // Whoever they named who is still there; the front desk when nobody named is.
         const named = m.mentions.filter(stillThere);
         const told = named.length && !listFailed ? named : [...new Set([...named, m.listingId])];
-        for (const to of told) await queueAlert(app, ctx, requestId, conversationId, 'patient_wrote', to);
+        for (const to of told) await queueAlert(app, ctx, requestId, conversationId, 'patient_wrote', to, since);
         return;
     }
-    if (!m.teamOnly) await queueAlert(app, ctx, requestId, conversationId, 'clinic_wrote', null);
+    if (!m.teamOnly) await queueAlert(app, ctx, requestId, conversationId, 'clinic_wrote', null, since);
     for (const to of m.mentions) {
-        if (!m.writerActsFor.includes(to) && stillThere(to)) await queueAlert(app, ctx, requestId, conversationId, 'mentioned', to);
+        if (!m.writerActsFor.includes(to) && stillThere(to)) await queueAlert(app, ctx, requestId, conversationId, 'mentioned', to, since);
     }
 }
 

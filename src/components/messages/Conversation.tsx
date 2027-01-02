@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 're
 import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import {
-    MessagingError, SUMMARY_EVENT, hoursSince, initials, messagingApi, newClientId,
+    MessagingError, SUMMARY_EVENT, hoursSince, initials, messagingApi, newClientId, watchThread,
     type CloseReason, type Me, type Message, type Thread, type ThreadEvent,
 } from '../../lib/messaging';
 import { confirmDialog } from '../form/confirm';
@@ -15,7 +15,8 @@ import { changeStatus, statusItems } from './status';
 import { messageAnchor } from './cite';
 import { cardAnchor, type ThreadCard } from '../appointments/useThreadCards';
 
-const POLL_MS = 4000;
+/** Asked again after this long while a colleague types (it fades by itself), or when an answer was lost. */
+const AGAIN_MS = 4_000;
 /** How long a history line the screen added itself waits for the saved one. */
 const OWN_LINE_MS = 30_000;
 
@@ -83,25 +84,43 @@ export function Conversation({ threadId, me, names, onChanged, onPanelChanged, o
     // The clock, for how long a message can still be taken back.
     const [now, setNow] = useState(() => Date.now());
     useEffect(() => {
-        const timer = window.setInterval(() => setNow(Date.now()), 15_000);
+        const timer = window.setInterval(() => {
+            setNow(Date.now());
+            // A line the screen added itself for an action that changed nothing: no saved one will come.
+            const stale = (e: ThreadEvent) => e.id === undefined && Date.now() - Date.parse(e.at) >= OWN_LINE_MS;
+            setLoaded((cur) => (cur?.events.some(stale) ? { ...cur, events: cur.events.filter((e) => !stale(e)) } : cur));
+        }, 15_000);
         return () => window.clearInterval(timer);
     }, []);
 
-    // Load the conversation, then keep asking for what's new.
+    // Load the conversation, then ask for what's new when there is news of it.
     useEffect(() => {
         let live = true;
+        let again = 0;
+        // Two questions can be answered out of order: an answer older than the one on screen is left out.
+        let asked = 0;
+        let shown = 0;
         messagingApi<Omit<Loaded, 'threadId'>>('GET', `/threads/${threadId}?limit=200`)
-            .then((d) => { if (live) setLoaded({ threadId, ...d, messages: d.messages ?? [] }); })
+            .then((d) => {
+                if (!live) return;
+                setLoaded({ threadId, ...d, messages: d.messages ?? [] });
+                // Whatever came while it loaded; and the API knows it is in view.
+                again = window.setTimeout(poll);
+            })
             .catch((e: unknown) => { if (live) setFailed({ threadId, code: e instanceof MessagingError ? e.code : 'network' }); });
         // Asking for new messages tells the server this person has the conversation open, which
         // holds back alerts. So it stops while the tab is hidden (a screen left on overnight is
         // nobody looking) and asks again the moment the tab is back.
         const poll = () => {
+            window.clearTimeout(again);
             if (!canRead.current || document.visibilityState !== 'visible') return;
+            const turn = asked += 1;
             messagingApi<{ thread: Thread; messages: Message[]; events?: ThreadEvent[]; typing?: { name: string | null }[] }>('GET', `/threads/${threadId}/messages?after=${lastSeq.current}&eventsAfter=${lastEvent.current}`)
                 .then(({ thread, messages, events, typing: others }) => {
-                    if (!live) return;
+                    if (!live || turn < shown) return;
+                    shown = turn;
                     setTyping((others ?? []).map((o) => o.name));
+                    if (others?.length) { window.clearTimeout(again); again = window.setTimeout(poll, AGAIN_MS); }
                     // A colleague closed it, or changed who is on the patient: the inbox and the panel show it too.
                     if (events?.some((e) => !e.byMe && (e.id ?? 0) > lastEvent.current)) tell.current();
                     setLoaded((cur) => {
@@ -111,28 +130,26 @@ export function Conversation({ threadId, me, names, onChanged, onPanelChanged, o
                         for (const m of messages) byId.set(m.id, m);
                         // What is new in the history comes, with the last few seconds again (a doctor added or
                         // taken off from the panel shows here too); what the screen has already is skipped.
-                        // A line the screen added itself (no id) stays until the saved one arrives, and at most
-                        // half a minute (an action that changed nothing saves no line).
+                        // A line the screen added itself (no id) stays until the saved one arrives (see the clock above).
                         const incoming = (events ?? []).filter((e) => !cur.events.some((c) => c.id === e.id));
                         const saved = (e: ThreadEvent) => incoming.some((n) => n.byMe && n.kind === e.kind && (n.doctorId ?? null) === (e.doctorId ?? null));
                         const mine = cur.events.filter((e) => e.id === undefined);
-                        const keep = mine.filter((e) => !saved(e) && Date.now() - Date.parse(e.at) < OWN_LINE_MS);
+                        const keep = mine.filter((e) => !saved(e));
                         const history = incoming.length || keep.length !== mine.length
                             ? [...cur.events.filter((e) => e.id !== undefined), ...incoming].sort((a, b) => a.id! - b.id!).concat(keep)
                             : cur.events;
                         return { ...cur, thread, events: history, messages: [...byId.values()].sort((a, b) => a.seq - b.seq) };
                     });
                 })
-                .catch(() => { /* a dropped call just tries again */ });
+                .catch(() => { if (live) { window.clearTimeout(again); again = window.setTimeout(poll, AGAIN_MS); } });
         };
-        const timer = window.setInterval(poll, POLL_MS);
-        document.addEventListener('visibilitychange', poll);
+        const leave = watchThread(threadId, poll);
         // A change to the summary can change a suggestion here: ask once now rather than at the next tick.
         window.addEventListener(SUMMARY_EVENT, poll);
         return () => {
             live = false;
-            window.clearInterval(timer);
-            document.removeEventListener('visibilitychange', poll);
+            window.clearTimeout(again);
+            leave();
             window.removeEventListener(SUMMARY_EVENT, poll);
         };
     }, [threadId]);

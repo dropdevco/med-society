@@ -18,7 +18,7 @@ import { loadConfig, loadLocalEnv } from './config.js';
 import type { Db } from './db.js';
 import { HttpError } from './errors.js';
 import { rateLimiter } from './limits.js';
-import { createPresence } from './presence.js';
+import { createWatch } from './presence.js';
 import { demoDoctors } from './doctors.js';
 import { demoResolver } from './context.js';
 import { demoListings } from './listings.js';
@@ -47,23 +47,6 @@ export async function alertUnitChecks(check: Check): Promise<void> {
         assert.equal(managesAlerts({ ...base, providerIds: [], doctorLinks: [`${L.juarez}:${L.lopez}`] }, L.lopez), true);
         assert.equal(managesAlerts({ ...base, providerIds: [], doctorLinks: [`${L.juarez}:${L.lopez}`] }, L.juarez), false, 'a doctor doesn\'t keep the clinic\'s');
         assert.equal(managesAlerts({ ...base, providerIds: [], doctorLinks: [] }, L.juarez), false);
-    });
-    await check('presence: typing lasts 8 seconds and is told to the others, not to yourself; open lasts 12', () => {
-        let now = 1_000_000;
-        const p = createPresence(() => now);
-        p.typing('c1', 'sofia', 'Sofía Demo');
-        assert.deepEqual(p.typingOthers('c1', 'marco'), ['Sofía Demo']);
-        assert.deepEqual(p.typingOthers('c1', 'sofia'), []);
-        assert.deepEqual(p.typingOthers('c2', 'marco'), [], 'another conversation');
-        now += 8_001;
-        assert.deepEqual(p.typingOthers('c1', 'marco'), []);
-        p.typing('c1', 'sofia', null);
-        p.stoppedTyping('c1', 'sofia');
-        assert.deepEqual(p.typingOthers('c1', 'marco'), [], 'sending stops it at once');
-        p.seen('c1', 'ana', 'patient');
-        assert.deepEqual([p.watching('c1', 'patient'), p.watching('c1', 'clinic')], [true, true], 'Sofía was just here too');
-        now += 12_001;
-        assert.deepEqual([p.watching('c1', 'patient'), p.watching('c1', 'clinic')], [false, false]);
     });
 
     // ------------------------------------------------ sending through GHL (a stand-in answers for it)
@@ -222,7 +205,6 @@ export async function alertUnitChecks(check: Check): Promise<void> {
 }
 
 export async function alertChecks(db: Db, check: Check): Promise<void> {
-    let now = Date.now();
     // A stand-in for the sender: e-mails "go" to the test address, phone alerts wait for a template.
     const handed: AlertToSend[] = [];
     const sender: AlertSender = {
@@ -230,7 +212,7 @@ export async function alertChecks(db: Db, check: Check): Promise<void> {
         async deliver(a) { handed.push(a); return a.channel === 'email' ? { ok: true, test: true } : { ok: false, error: 'no_whatsapp_template' }; },
     };
     // maxInFlight raised: one check sends 14 requests at once to test the database's own limit.
-    const { call, close } = await startApp(db, { presence: createPresence(() => now), sender, maxInFlight: 50 });
+    const { call, close } = await startApp(db, { holdMs: 400, sender, maxInFlight: 50 });
     const admin = new pg.Pool({ connectionString: 'postgres://postgres:localdev@127.0.0.1:54340/messaging', max: 1 });
 
     const settings = (listing: string, who?: string) => call('GET', `/v1/listings/${listing}/alerts`, who);
@@ -238,6 +220,14 @@ export async function alertChecks(db: Db, check: Check): Promise<void> {
         call('POST', `/v1/threads/${thread}/messages`, who, { body, clientId: randomUUID(), ...extra });
     const read = (who: string, thread: string) => call('POST', `/v1/threads/${thread}/read`, who);
     const poll = (who: string, thread: string) => call('GET', `/v1/threads/${thread}/messages?after=0`, who);
+    /** The same while `watcher` has the conversation in view: their screen asks for its news, as the site's does. */
+    const sayTo = async (watcher: string, who: string, thread: string, body: string, extra: Record<string, unknown> = {}) => {
+        assert.equal((await poll(watcher, thread)).status, 200);
+        let sent = false;
+        const saying = say(who, thread, body, extra).finally(() => { sent = true; });
+        while (!sent) { await new Promise((ok) => setTimeout(ok, 50)); await poll(watcher, thread); }
+        return saying;
+    };
     /** A listing's own alerts for one conversation that nobody has opened yet, as [reason, channel, to, source] (not those told to the clinic on a doctor's behalf). */
     const waiting = async (listing: string, who: string, thread: string) =>
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -247,7 +237,9 @@ export async function alertChecks(db: Db, check: Check): Promise<void> {
         `select reason, channel, destination, source, cleared_at is not null as cleared from messaging.alerts
           where recipient_kind = 'patient' and recipient_id = $1 and conversation_id = $2 order by created_at`, [user, thread],
     )).rows;
-    const later = (seconds: number) => { now += seconds * 1000; };
+    /** Seconds go by for whoever is looking or typing. */
+    const later = (seconds: number) => admin.query(`update messaging.presence
+        set seen_at = seen_at - $1 * interval '1 second', open_until = open_until - $1 * interval '1 second', typing_until = typing_until - $1 * interval '1 second'`, [seconds]);
 
     try {
         // ------------------------------------------------ where alerts go: settings
@@ -301,7 +293,7 @@ export async function alertChecks(db: Db, check: Check): Promise<void> {
             await read(P.desk, T.luisDesk);
             await read(P.ruiz, T.luisDesk);
             await read(P.luis, T.luisDesk);
-            later(60);
+            await later(60);
         };
         const ruizVia = [['patient_wrote', 'email', null, 'clinic'], ['patient_wrote', 'phone', null, 'clinic']];   // Dra. Ruiz has no contacts: the clinic's list, unseen by her
         const deskVia = (reason: string) => [
@@ -338,7 +330,6 @@ export async function alertChecks(db: Db, check: Check): Promise<void> {
             const real = { log: console.log, error: console.error };
             console.log = console.error = (...a: unknown[]) => { lines.push(a.map(String).join(' ')); };
             const refusing = await startApp(db, {
-                presence: createPresence(() => now),
                 sender: { test: false, async deliver(a) { return a.channel === 'email' ? { ok: false, error: 'ghl_send_422', detail: 'recepcion@clinica-demo.example refused' } : { ok: true, test: false }; } },
             });
             let testRun: string[]; let liveRun: string[];
@@ -402,17 +393,15 @@ export async function alertChecks(db: Db, check: Check): Promise<void> {
         await check('alert: opening the conversation clears it; the next message is a new alert', async () => {
             assert.equal((await read(P.owner, T.luisDesk)).status, 200);
             assert.deepEqual(await waiting(L.juarez, P.desk, T.luisDesk), [], 'a colleague opening it clears it for the clinic');
-            later(60);
+            await later(60);
             await say(P.luis, T.luisDesk, 'One more thing (selftest alert)');
             assert.equal((await waiting(L.juarez, P.desk, T.luisDesk)).length, 2);
         });
         await check('alert: nobody is told while someone on the clinic side has the conversation open', async () => {
             await read(P.desk, T.luisDesk);
-            assert.equal((await poll(P.desk, T.luisDesk)).status, 200);
-            later(5);
-            await say(P.luis, T.luisDesk, 'Are you there? (selftest alert)');
+            await sayTo(P.desk, P.luis, T.luisDesk, 'Are you there? (selftest alert)');
             assert.deepEqual(await waiting(L.juarez, P.desk, T.luisDesk), [], 'the front desk was looking at it');
-            later(60);
+            await later(60);
             await say(P.luis, T.luisDesk, 'Still me (selftest alert)');
             assert.equal((await waiting(L.juarez, P.desk, T.luisDesk)).length, 2, 'they had closed it by then');
         });
@@ -430,7 +419,7 @@ export async function alertChecks(db: Db, check: Check): Promise<void> {
         await check('alert: a doctor who has left the clinic (still on the care team) is not told; the front desk is, and the message waits on it', async () => {
             await settle();
             const left = { list: async (clinic: string) => (await demoDoctors().list(clinic)).filter((d) => d.doctorId !== L.ruiz) };
-            const gone = await startApp(db, { presence: createPresence(() => now), sender, doctors: left });
+            const gone = await startApp(db, { sender, doctors: left });
             const count = async () => (await admin.query<{ n: number }>('select count(*)::int as n from messaging.alerts where recipient_id = $1', [L.ruiz])).rows[0]!.n;
             try {
                 const before = await count();
@@ -466,30 +455,63 @@ export async function alertChecks(db: Db, check: Check): Promise<void> {
             assert.equal((await say(P.ruiz, T.luisDesk, 'Yes, I am here. (selftest alert)')).status, 201);
             assert.deepEqual(await waiting(L.ruiz, P.ruiz, T.luisDesk), [], 'her own reply shows she has opened it');
             await read(P.luis, T.luisDesk);
-            later(3600);
+            await later(3600);
             await say(P.luis, T.luisDesk, 'Thank you, doctor. (selftest alert)', { mentions: [L.ruiz] });
             assert.equal((await waiting(L.ruiz, P.ruiz, T.luisDesk)).length, 2, 'his reply went unannounced');
         });
+        await check('alert: a screen that only seems open (a closed laptop, a lost connection) is told after all, once it hasn\'t asked for the news', async () => {
+            await settle();
+            assert.equal((await poll(P.desk, T.luisDesk)).status, 200, 'the last thing it asked');
+            const from = Date.now();
+            await say(P.luis, T.luisDesk, 'Is anyone there? (selftest alert)');
+            assert.ok(Date.now() - from >= 400, 'it was given no time to ask');
+            assert.deepEqual(await waiting(L.juarez, P.desk, T.luisDesk), deskVia('patient_wrote'));
+        });
+        await check('alert: the writer isn\'t kept waiting for that, and a server that stops settles it at once', async () => {
+            await settle();
+            await poll(P.desk, T.luisDesk);
+            const watch = createWatch(db, 60_000);
+            const ctx = await demoResolver().resolve(`Bearer demo:${P.luis}`);
+            await say(P.luis, T.luisDesk, 'Still waiting (selftest alert)');
+            await admin.query('delete from messaging.alerts where conversation_id = $1', [T.luisDesk]);
+            await poll(P.desk, T.luisDesk);
+            assert.equal(await queueAlert({ db, watch, listings: demoListings() }, ctx, 'req-held', T.luisDesk, 'patient_wrote', L.juarez), 'held');
+            assert.deepEqual(await waiting(L.juarez, P.desk, T.luisDesk), []);
+            await watch.settle();
+            assert.deepEqual(await waiting(L.juarez, P.desk, T.luisDesk), deskVia('patient_wrote'));
+        });
+        await check('alert: whoever looked as it came isn\'t told, however long it takes to find out where the others\' alerts go', async () => {
+            await settle();
+            // Dra. Ruiz keeps no contacts of her own, so hers are looked up first; that is slow here.
+            const listings = { ...demoListings(), contacts: async (id: string) => { await new Promise((ok) => setTimeout(ok, 700)); return demoListings().contacts(id); } };
+            const slow = await startApp(db, { holdMs: 300, sender, listings });
+            try {
+                const body = 'Dra. Ruiz or the front desk? (selftest alert)';
+                await poll(P.desk, T.luisDesk);
+                const saying = slow.call('POST', `/v1/threads/${T.luisDesk}/messages`, P.luis, { body, clientId: randomUUID(), mentions: [L.ruiz, L.juarez] });
+                // The front desk's screen shows it at once, and has nothing more to ask.
+                for (let seen = false; !seen; seen = JSON.stringify((await poll(P.desk, T.luisDesk)).json.messages).includes(body)) await new Promise((ok) => setTimeout(ok, 20));
+                assert.equal((await saying).status, 201);
+                assert.deepEqual(await waiting(L.ruiz, P.ruiz, T.luisDesk), ruizVia);
+                assert.deepEqual(await waiting(L.juarez, P.desk, T.luisDesk), [], 'the front desk had it in view');
+            } finally { slow.close(); }
+        });
         await check('alert: a listing watching does not stop another\'s: the front desk has it open, Dra. Ruiz is still told', async () => {
             await settle();
-            assert.equal((await poll(P.desk, T.luisDesk)).status, 200);
-            later(5);
-            await say(P.luis, T.luisDesk, 'Front desk, are you there? (selftest alert)', { mentions: [L.juarez] });
+            await sayTo(P.desk, P.luis, T.luisDesk, 'Front desk, are you there? (selftest alert)', { mentions: [L.juarez] });
             assert.deepEqual(await waiting(L.juarez, P.desk, T.luisDesk), [], 'the front desk was watching');
             await say(P.luis, T.luisDesk, 'Dra. Ruiz, are you? (selftest alert)', { mentions: [L.ruiz] });
             assert.deepEqual(await waiting(L.ruiz, P.ruiz, T.luisDesk), ruizVia, 'the front desk watching is no reason to skip a doctor');
             await read(P.ruiz, T.luisDesk);
-            assert.equal((await poll(P.ruiz, T.luisDesk)).status, 200);
-            later(5);
-            await say(P.luis, T.luisDesk, 'Dra. Ruiz, again. (selftest alert)', { mentions: [L.ruiz] });
+            await sayTo(P.ruiz, P.luis, T.luisDesk, 'Dra. Ruiz, again. (selftest alert)', { mentions: [L.ruiz] });
             assert.deepEqual(await waiting(L.ruiz, P.ruiz, T.luisDesk), [], 'she was watching too');
-            later(60);
+            await later(60);
         });
 
         // ------------------------------------------------ the clinic answers -> the patient's e-mail
         await check('alert: the clinic answers; the patient is told at their account\'s e-mail, once, until they open it', async () => {
             await read(P.luis, T.luisDesk);
-            later(60);
+            await later(60);
             const before = (await patientAlerts(P.luis, T.luisDesk)).length;
             await say(P.desk, T.luisDesk, 'Yes, parking is free. (selftest alert)');
             await say(P.owner, T.luisDesk, 'And it is behind the building. (selftest alert)');
@@ -500,15 +522,13 @@ export async function alertChecks(db: Db, check: Check): Promise<void> {
         });
         await check('alert: a doctor answering tells the patient too; not while she has the conversation open', async () => {
             const before = (await patientAlerts(P.luis, T.luisDesk)).length;
-            later(60);
+            await later(60);
             await say(P.ruiz, T.luisDesk, 'This is Dra. Ruiz. (selftest alert)');
             assert.equal((await patientAlerts(P.luis, T.luisDesk)).length, before + 1);
             await read(P.luis, T.luisDesk);
-            assert.equal((await poll(P.luis, T.luisDesk)).status, 200);
-            later(5);
-            await say(P.desk, T.luisDesk, 'Anything else? (selftest alert)');
+            await sayTo(P.luis, P.desk, T.luisDesk, 'Anything else? (selftest alert)');
             assert.equal((await patientAlerts(P.luis, T.luisDesk)).length, before + 1, 'she was looking at it');
-            later(60);
+            await later(60);
         });
 
         // ------------------------------------------------ team notes and mentions among colleagues
@@ -555,7 +575,7 @@ export async function alertChecks(db: Db, check: Check): Promise<void> {
         });
         await check('alert: adding a doctor who is already on the care team tells nobody again', async () => {
             await read(P.lopez, T.luisDesk);
-            later(60);
+            await later(60);
             const again = await call('POST', `/v1/threads/${T.luisDesk}/care-team`, P.desk, { doctorId: L.lopez });
             assert.deepEqual([again.status, again.json.result], [200, 'already']);
             assert.deepEqual(await waiting(L.lopez, P.lopez, T.luisDesk), []);
@@ -563,28 +583,28 @@ export async function alertChecks(db: Db, check: Check): Promise<void> {
         await check('alert: bringing a doctor back tells them again', async () => {
             assert.equal((await call('POST', `/v1/threads/${T.luisDesk}/care-team/remove`, P.desk, { doctorId: L.lopez })).status, 200);
             assert.deepEqual(await waiting(L.lopez, P.lopez, T.luisDesk), [], 'taking someone off tells no one');
-            later(60);
+            await later(60);
             const back = await call('POST', `/v1/threads/${T.luisDesk}/care-team`, P.desk, { doctorId: L.lopez });
             assert.equal(back.json.result, 'readded');
             assert.deepEqual(await waiting(L.lopez, P.lopez, T.luisDesk), [['connected', 'email', 'dr.lopez@clinica-demo.example', 'listing']]);
         });
         await check('alert: a doctor she asks for is told on their listing\'s e-mail; adding their own number sends alerts there instead', async () => {
             await read(P.lopez, T.luisDesk);
-            later(60);
+            await later(60);
             await say(P.luis, T.luisDesk, 'Dr. López, can I eat before the X-ray? (selftest alert)', { mentions: [L.lopez] });
             assert.deepEqual(await waiting(L.lopez, P.lopez, T.luisDesk), [['patient_wrote', 'email', 'dr.lopez@clinica-demo.example', 'listing']]);
             const added = await call('POST', `/v1/listings/${L.lopez}/alert-contacts`, P.lopez, { channel: 'phone', value: '202 555 0142' });
             assert.equal(added.status, 201);
             assert.equal((await call('POST', `/v1/alert-contacts/${added.json.contact.id}/remove`, P.desk)).status, 404, 'the front desk removed a doctor\'s number');
             await read(P.lopez, T.luisDesk);
-            later(60);
+            await later(60);
             await say(P.luis, T.luisDesk, 'And should I bring the old X-rays? (selftest alert)', { mentions: [L.lopez] });
             assert.deepEqual(await waiting(L.lopez, P.lopez, T.luisDesk), [['patient_wrote', 'phone', '2025550142', 'settings']]);
             await call('POST', `/v1/alert-contacts/${added.json.contact.id}/remove`, P.lopez);
         });
         await check('alert: a doctor on their own listing is its front desk: a patient writing there tells the listing\'s own phone and e-mail', async () => {
             await read(P.soto, T.luisSoto);
-            later(60);
+            await later(60);
             await say(P.luis, T.luisSoto, 'Do you see knee pain on Fridays? (selftest alert)');
             assert.deepEqual(await waiting(L.soto, P.soto, T.luisSoto), [
                 ['patient_wrote', 'email', 'dra.soto@consultorio-demo.example', 'listing'],
@@ -595,7 +615,7 @@ export async function alertChecks(db: Db, check: Check): Promise<void> {
             // eslint-disable-next-line @typescript-eslint/no-explicit-any
             const thread = owner.json.threads.find((t: any) => t.patient.userId === P.luis).id as string;
             await read(P.tijuana, thread);
-            later(60);
+            await later(60);
             await say(P.luis, thread, 'Do you take cards? (selftest alert)');
             assert.deepEqual(await waiting(L.tijuana, P.tijuana, thread), [['patient_wrote', 'phone', '+12135550100', 'listing']]);
         });
@@ -657,7 +677,7 @@ export async function alertChecks(db: Db, check: Check): Promise<void> {
             assert.deepEqual((await call('POST', `/v1/threads/${T.luisDesk}/typing`, P.luis)).json, { error: 'clinic_only' });
         });
         await check('typing: it fades after 8 seconds, and stops at once when the message is sent', async () => {
-            later(9);
+            await later(9);
             assert.deepEqual((await poll(P.owner, T.luisDesk)).json.typing, []);
             await call('POST', `/v1/threads/${T.luisDesk}/typing`, P.desk);
             assert.equal((await poll(P.owner, T.luisDesk)).json.typing.length, 1);
@@ -834,7 +854,7 @@ export async function alertChecks(db: Db, check: Check): Promise<void> {
             const got: AlertToSend[] = [];
             const team = 'team@medsociety.example';
             const app = {
-                db, presence: createPresence(() => now), sendInline: true,
+                db, watch: createWatch(db, 50), sendInline: true,
                 listings: { ...demoListings(), contacts: async () => { throw new Error('the listing was asked'); } },
                 sender: { test: false, team, async deliver(a: AlertToSend) { got.push(a); return { ok: true as const, test: false }; } },
             };

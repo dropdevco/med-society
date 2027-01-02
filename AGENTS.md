@@ -105,7 +105,7 @@ npx tsx scripts/messaging-infra-selftest.ts    # messaging on AWS: every API set
 npx tsx scripts/messaging-consent-selftest.ts  # messaging: the privacy notice's words match its date, in both languages
 npx tsx scripts/appointments-selftest.ts       # appointments: times on the clinic's clock, the settings form, the calendar file, both languages
 npx tsx scripts/appointments-pages-selftest.ts # appointments in a real browser: links to a message, leaving unsaved settings (needs Chrome or Playwright's Chromium)
-npx tsx scripts/fewer-requests-selftest.ts     # how often Messages and a profile page ask the databases, in a real browser (needs Chrome or Playwright's Chromium)
+npx tsx scripts/fewer-requests-selftest.ts     # live updates in Messages (with and without the connection), and how often a profile page asks the databases, in a real browser (needs Chrome or Playwright's Chromium)
 npx tsx scripts/my-calendar-selftest.ts         # a doctor's own Google Calendar: who is offered it, and its wording in both languages
 npx tsx scripts/idle-signout-selftest.ts       # messaging: clinic accounts are signed out after 75 minutes without activity
 npm run messaging:demo                         # messaging demo with invented people: resets its data, API on 5190, site on 5177

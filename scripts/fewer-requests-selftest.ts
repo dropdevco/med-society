@@ -1,12 +1,13 @@
 // Self-test for how often the site asks, on the real pages (/messages/:id and /providers/:id) in a real
 // browser with a real sign-in: the menu's count is asked for once however many places show it, and is
-// never shown to the next person; the inbox and the appointments beside a conversation are asked for
-// seldom, and at once when there is news; and a profile brings its team and reviews in one call, and
+// never shown to the next person; the conversation, the inbox and the appointments beside it are asked for
+// when the live connection brings news of them, and seldom without one; and a profile brings its team and reviews in one call, and
 // still opens when that call fails. Supabase and the messaging API are answered from this file (invented
 // people) and nothing else is reached. The demo's sign-in is covered by appointments-pages-selftest.ts.
 // Needs Chrome, or Playwright's Chromium (npx playwright install chromium).
 //   npx tsx scripts/fewer-requests-selftest.ts
 import assert from 'node:assert/strict';
+import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { fileURLToPath } from 'node:url';
 import { chromium, type Browser, type BrowserContext, type Page } from 'playwright';
@@ -26,9 +27,11 @@ const sessionOf = (id: string) => ({
 });
 
 // ---------------------------------------------------------------- messaging, as the front desk sees it
-const world = { unread: 1, toAnswer: 1, preview: 'Test message 1', events: [] as object[] };
+const CALM = { unread: 1, toAnswer: 1, preview: 'Test message 1', messages: [] as object[], typing: [] as object[], events: [] as object[], status: 'open', failing: 0, cardsFailing: 0, live: true, silent: false };
+const world = { ...CALM };
+const CARDS = `/listings/${CLINIC}/appointments`;
 const thread = () => ({
-    id: THREAD, listingId: CLINIC, patient: { userId: ANA, name: 'Ana Prueba' }, status: 'open', closeReason: null, quiet: null, askedOf: [], urgent: false, careDone: false, needsReply: false,
+    id: THREAD, listingId: CLINIC, patient: { userId: ANA, name: 'Ana Prueba' }, status: world.status, closeReason: world.status === 'closed' ? 'finished' : null, quiet: null, askedOf: [], urgent: false, careDone: false, needsReply: false,
     waitingSince: null, waitingOn: [], careTeam: [], createdAt: at(0), lastMessageAt: at(1), lastPatientMessageAt: at(1), lastClinicMessageAt: null,
     me: { role: 'front_desk', canRead: true, canReply: true, doctorId: null, onCareTeam: false }, unread: 0,
     lastMessage: { seq: 1, side: 'patient', mine: false, at: at(1), preview: world.preview, takenBack: false, teamOnly: false, senderDoctorId: null, senderName: null },
@@ -45,10 +48,10 @@ function messaging(path: string, who: string): unknown {
         ? { threads: OTHERS, appointments: { clinic: true, mine: false, toAnswer: 0 } }
         : { threads: world.unread, appointments: { clinic: true, mine: false, toAnswer: world.toAnswer } };
     if (path === '/threads') return { threads: [thread()], nextBefore: null };
-    if (path === `/threads/${THREAD}`) return { thread: thread(), messages: [message], events: [] };
-    if (path === `/threads/${THREAD}/messages`) return { thread: thread(), messages: [], events: world.events, typing: [] };
+    if (path === `/threads/${THREAD}`) return { thread: thread(), messages: [message], events: world.events };
+    if (path === `/threads/${THREAD}/messages`) return { thread: thread(), messages: world.messages, events: world.events, typing: world.typing };
     if (path === `/threads/${THREAD}/read`) return { thread: thread() };
-    if (path === `/listings/${CLINIC}/appointments`) return { requests: [], booked: [], over: [] };
+    if (path === CARDS) return { requests: [], booked: [], over: [] };
     return null;
 }
 
@@ -85,6 +88,24 @@ const times = (name: string) => asked.filter((a) => a === name).length;
 const PROFILE = ['provider_page', 'provider_public', 'provider_team', 'provider_reviews', 'provider_replies_within_day', 'provider_photos', 'listing_has_team', 'hotels_near'];
 const profileCalls = () => Object.fromEntries(PROFILE.filter((n) => times(n)).map((n) => [n, times(n)]));
 
+/** The open connections (GET /v1/live), really streamed: the site reads them as it does the API's. */
+interface Live { thread: string | null; who: string; say: (line: string) => void; end: () => void }
+let live: Live[] = [];
+const tell = (news: object) => { for (const c of live) c.say(`data: ${JSON.stringify(news)}\n\n`); };
+function connect(req: IncomingMessage, res: ServerResponse): void {
+    asked.push('/live');
+    if (!world.live) { res.writeHead(404, { 'content-type': 'application/json' }).end('{"error":"not_found"}'); return; }
+    res.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8' });
+    res.write('event: ready\ndata: {}\n\n');
+    const c: Live = { thread: new URL(req.url!, 'http://local').searchParams.get('thread'), who: (req.headers.authorization ?? '').replace('Bearer token-', ''), say: (line) => res.write(line), end: () => res.end() };
+    live.push(c);
+    res.on('close', () => { live = live.filter((x) => x !== c); });
+}
+async function until(holds: () => boolean, otherwise: string): Promise<void> {
+    for (const end = Date.now() + 5_000; Date.now() < end; await new Promise((ok) => setTimeout(ok, 20))) if (holds()) return;
+    assert.fail(otherwise);
+}
+
 const CORS = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': '*' };
 async function visit(browser: Browser, site: string, signedIn: boolean): Promise<BrowserContext> {
     const context = await browser.newContext({ viewport: { width: 1100, height: 760 }, locale: 'en-US' });
@@ -100,7 +121,10 @@ async function visit(browser: Browser, site: string, signedIn: boolean): Promise
     });
     await context.route('**/messaging-api/v1/**', async (route) => {
         const path = new URL(route.request().url()).pathname.replace('/messaging-api/v1', '');
+        if (path === '/live') return route.continue();
         asked.push(path);
+        if (path.endsWith('/messages') && world.failing > 0) { world.failing -= 1; return route.fulfill({ status: 500, json: { error: 'internal' } }); }
+        if (path === CARDS && world.cardsFailing > 0) { world.cardsFailing -= 1; return route.fulfill({ status: 500, json: { error: 'internal' } }); }
         const json = messaging(path, (route.request().headers().authorization ?? '').replace('Bearer token-', ''));
         await route.fulfill(json ? { json } : { status: 404, json: { error: 'not_found' } }).catch(() => undefined);
     });
@@ -111,7 +135,7 @@ let passed = 0;
 const server = await createServer({
     configFile: 'vite.config.ts', cacheDir: fileURLToPath(new URL('./.cache/vite-requests', import.meta.url)), server: { host: 'localhost', port: 5197, hmr: false, watch: null }, logLevel: 'error',
     // Strict mode runs every effect twice, in development only: without it the page asks as the live site does.
-    plugins: [{ name: 'as-live', enforce: 'pre', transform: (code, id) => (id.endsWith('/src/main.tsx') ? code.replace('import { StrictMode }', 'import { Fragment as StrictMode }') : null) }],
+    plugins: [{ name: 'live-updates', configureServer: (s) => { s.middlewares.use('/messaging-api/v1/live', connect); } }, { name: 'as-live', enforce: 'pre', transform: (code, id) => (id.endsWith('/src/main.tsx') ? code.replace('import { StrictMode }', 'import { Fragment as StrictMode }') : null) }],
 });
 let browser: Browser | undefined;
 try {
@@ -123,7 +147,7 @@ try {
         const context = await visit(browser!, site, signedIn);
         const page = await context.newPage();
         page.setDefaultTimeout(10_000);
-        Object.assign(world, { unread: 1, toAnswer: 1, preview: 'Test message 1', events: [] });
+        Object.assign(world, CALM);
         db.page = 'ok';
         asked = [];
         try { await fn(page); passed += 1; console.log(`ok   ${label}`); }
@@ -146,59 +170,216 @@ try {
         await page.goto(`${site}/messages/${THREAD}`);
         await page.locator('.msg-timeline').getByText('Test message 1').waitFor();
         await badge(page).getByText('2').waitFor();
-        await page.waitForLoadState('networkidle');
+        if (world.live) await until(() => live.length === 1 && live[0]!.thread === THREAD, 'not connected');
+        await quiet();
         asked = [];
     };
-    /** Seconds going by on the page, with its requests answered in between. */
+    /** Nothing more is being asked. (The browser's own "network idle" never comes: a connection stays open.) */
+    const quiet = async () => { for (let n = -1; n !== asked.length;) { n = asked.length; await new Promise((ok) => setTimeout(ok, 300)); } };
+    /** Seconds going by on the page, with its requests answered in between and the API's sign of life every 4. */
     const pass = async (page: Page, seconds: number) => {
-        for (let s = 0; s < seconds; s += 2) { await page.clock.runFor(2000); await page.waitForTimeout(15); }
+        for (let s = 2; s <= seconds; s += 2) {
+            if (s % 4 === 0 && !world.silent) for (const c of live) c.say(':\n\n');
+            await page.clock.runFor(2000);
+            await page.waitForTimeout(15);
+        }
+        await page.waitForTimeout(50);
     };
+    /** What was just told has reached the page, and this long has gone by there. */
+    const arrives = async (page: Page, ms: number) => { await page.waitForTimeout(80); await page.clock.runFor(ms); await page.waitForTimeout(80); };
 
     await check('the menu\'s count is asked for once on opening the inbox, though the menu and the inbox both show it', true, async (page) => {
         await page.goto(`${site}/messages`);
         await page.locator('.msg-appointments').getByText(en.appointments.toAnswer_one.replace('{{count}}', '1')).waitFor();
         await badge(page).getByText('2').waitFor();
-        await page.waitForLoadState('networkidle');
+        await quiet();
         assert.equal(times('/unread'), 1);
     });
-    await check('a quiet minute in an open conversation: 15 polls, the count and the list twice, the appointments once', true, async (page) => {
+    const polls = () => times(`/threads/${THREAD}/messages`);
+    /** What was asked for, by name; nothing else may have been. */
+    const askedFor = () => {
+        const n = { here: polls(), list: times('/threads'), count: times('/unread'), cards: times(CARDS) };
+        assert.equal(n.here + n.list + n.count + n.cards, asked.length, asked.join(' '));
+        return n;
+    };
+    const NOTHING = { here: 0, list: 0, count: 0, cards: 0 };
+    const EACH_ONCE = { here: 1, list: 1, count: 1, cards: 1 };
+
+    await check('a quiet minute in an open conversation: nothing is asked; after five, each thing once, for what time alone changes', true, async (page) => {
+        await openChat(page);
+        assert.deepEqual([live.length, live[0]?.thread], [1, THREAD], 'one connection, naming what is open');
+        await pass(page, 60);
+        assert.deepEqual(askedFor(), NOTHING);
+        await pass(page, 270);
+        assert.deepEqual(askedFor(), EACH_ONCE);
+        assert.equal(live.length, 1);
+    });
+    await check('the same minute when the API can\'t keep a connection open: everything twice, no more', true, async (page) => {
+        world.live = false;
         await openChat(page);
         await pass(page, 60);
-        assert.deepEqual(
-            { polls: times(`/threads/${THREAD}/messages`), count: times('/unread'), list: times('/threads'), appointments: times(`/listings/${CLINIC}/appointments`), all: asked.length },
-            { polls: 15, count: 2, list: 2, appointments: 1, all: 20 },
-        );
+        assert.ok(asked.filter((a) => a === '/live').length <= 6, 'it keeps trying, ever more seldom');
+        asked = asked.filter((a) => a !== '/live');
+        assert.deepEqual(askedFor(), { here: 2, list: 2, count: 2, cards: 2 });
     });
-    await check('a message in another conversation: the list and the appointments are asked for as soon as the count says so', true, async (page) => {
+    await check('a message in the open conversation is on screen at once; told ten times in a row, it is asked for once', true, async (page) => {
         await openChat(page);
-        // Away from the list's own turn, so only the news can have asked for it.
-        await pass(page, 10);
+        world.messages = [{ ...message, id: '9e000000-0000-4000-8000-000000000002', seq: 2, body: 'Just arrived' }];
+        for (let i = 0; i < 10; i += 1) tell({ kind: 'thread', thread: THREAD });
+        await arrives(page, 200);
+        await page.locator('.msg-timeline').getByText('Just arrived').waitFor();
+        assert.deepEqual(askedFor(), { ...NOTHING, here: 1 }, 'the lists wait for what else comes with it');
+        await arrives(page, 1_000);
+        assert.deepEqual(askedFor(), { ...EACH_ONCE, cards: 0 });
+    });
+    await check('a message in another conversation: the list and the count, not this conversation nor its appointments', true, async (page) => {
+        await openChat(page);
         Object.assign(world, { unread: 2, preview: 'Something newer' });
-        asked = [];
-        await page.evaluate(() => window.dispatchEvent(new Event('ms-messaging-unread')));
+        tell({ kind: 'thread', thread: 'a0000000-0000-4000-8000-000000000009' });
+        await arrives(page, 1_100);
         await page.getByText('Something newer').waitFor();
-        assert.deepEqual([times('/unread'), times('/threads'), times(`/listings/${CLINIC}/appointments`)], [1, 1, 1]);
-        // Fewer waiting is no news.
-        world.unread = 1;
-        asked = [];
-        await page.evaluate(() => window.dispatchEvent(new Event('ms-messaging-unread')));
-        await badge(page).getByText('2').waitFor();
-        assert.deepEqual([times('/unread'), times('/threads')], [1, 0]);
+        await badge(page).getByText('3').waitFor();
+        assert.deepEqual(askedFor(), { ...NOTHING, list: 1, count: 1 });
     });
-    await check('what a colleague does in the open conversation reaches the list with the next poll, and only once', true, async (page) => {
+    await check('an appointment of this patient asks for the cards too; another patient\'s does not', true, async (page) => {
         await openChat(page);
-        world.events = [{ id: 5, kind: 'urgent', at: at(2), byMe: false, doctorId: null }];
-        world.preview = 'Changed by a colleague';
-        await pass(page, 4);
-        await page.getByText('Changed by a colleague').waitFor();
-        assert.equal(times('/threads'), 1);
-        await pass(page, 12);
-        assert.equal(times('/threads'), 1, 'the same line comes again with the polls after it');
+        tell({ kind: 'appointment', listing: CLINIC, patient: OTHER });
+        await arrives(page, 1_100);
+        assert.deepEqual(askedFor(), { ...NOTHING, list: 1, count: 1 });
+        tell({ kind: 'appointment', listing: CLINIC, patient: ANA });
+        await arrives(page, 1_100);
+        assert.deepEqual(askedFor(), { ...NOTHING, list: 2, count: 2, cards: 1 });
     });
+    await check('a colleague typing shows, and is asked about only until they stop', true, async (page) => {
+        await openChat(page);
+        world.typing = [{ name: 'Dra. Selftest' }];
+        tell({ kind: 'typing', thread: THREAD });
+        await arrives(page, 200);
+        await page.locator('.msg-typing').getByText('Dra. Selftest').waitFor();
+        await pass(page, 4);
+        world.typing = [];
+        await pass(page, 4);
+        await page.locator('.msg-typing').waitFor({ state: 'detached' });
+        const then = askedFor();
+        assert.deepEqual(then, { ...NOTHING, here: 3 });
+        await pass(page, 20);
+        assert.deepEqual(askedFor(), then);
+    });
+    await check('an answer that is lost is asked for again a few seconds later', true, async (page) => {
+        await openChat(page);
+        world.messages = [{ ...message, id: '9e000000-0000-4000-8000-000000000003', seq: 2, body: 'Second try' }];
+        world.failing = 1;
+        tell({ kind: 'thread', thread: THREAD });
+        await pass(page, 6);
+        await page.locator('.msg-timeline').getByText('Second try').waitFor();
+        assert.equal(polls(), 2);
+    });
+    await check('an answer that comes after a newer one changes nothing: a conversation just closed stays closed on screen', true, async (page) => {
+        await openChat(page);
+        let answer = () => {};
+        const held = new Promise<void>((ok) => { answer = ok; });
+        let first = true;
+        await page.route(`**/messaging-api/v1/threads/${THREAD}/messages*`, async (route) => {
+            if (!first) return route.fallback();
+            first = false;
+            asked.push(`/threads/${THREAD}/messages`);
+            const json = messaging(`/threads/${THREAD}/messages`, DESK);
+            await held;
+            await route.fulfill({ json: JSON.parse(JSON.stringify(json)) as object });
+        });
+        const before = thread();
+        tell({ kind: 'thread', thread: THREAD });
+        await arrives(page, 200);
+        world.status = 'closed';
+        tell({ kind: 'thread', thread: THREAD });
+        await arrives(page, 200);
+        const closed = page.getByText(en.messaging.close.status.finished).first();
+        await closed.waitFor();
+        assert.equal(before.status, 'open');
+        answer();
+        await arrives(page, 200);
+        assert.equal(polls(), 2);
+        assert.ok(await closed.isVisible(), 'the older answer opened it again');
+    });
+    await check('the appointments beside it couldn\'t be read: they are asked for again within half a minute', true, async (page) => {
+        await openChat(page);
+        world.cardsFailing = 1;
+        tell({ kind: 'appointment', listing: CLINIC, patient: ANA });
+        await arrives(page, 1_100);
+        assert.equal(times(CARDS), 1);
+        await pass(page, 40);
+        assert.equal(times(CARDS), 2);
+    });
+    /** To another page of the site, without loading it anew. */
+    const goTo = (page: Page, path: string) => page.evaluate((to) => { history.pushState({}, '', to); window.dispatchEvent(new PopStateEvent('popstate')); }, path);
+    await check('leaving the conversation asks for nothing that was known already; unless the connection had been silent: then it asks for everything', true, async (page) => {
+        await openChat(page);
+        await pass(page, 20);
+        await goTo(page, '/messages');
+        await pass(page, 4);
+        await until(() => live.length === 1 && live[0]!.thread === null, 'not connected again');
+        assert.equal(times('/unread'), 0);
+        await goTo(page, `/messages/${THREAD}`);
+        await pass(page, 4);
+        // The network goes away unnoticed, and something happens meanwhile.
+        world.silent = true;
+        await pass(page, 14);
+        world.unread = 4;
+        asked = [];
+        await goTo(page, '/messages');
+        await pass(page, 4);
+        assert.equal(times('/unread'), 1);
+        await badge(page).getByText('5').waitFor();
+    });
+    await check('opening a conversation with a history asks for it once; the inbox and the count again once it is read', true, async (page) => {
+        world.events = [{ id: 7, kind: 'closed', reason: 'finished', at: at(1), byMe: false, doctorId: null }, { id: 8, kind: 'reopened', at: at(2), byMe: false, doctorId: null }];
+        await page.goto(`${site}/messages/${THREAD}`);
+        await page.locator('.msg-timeline').getByText('Test message 1').waitFor();
+        await until(() => live.length === 1, 'not connected');
+        await page.waitForTimeout(1_500);
+        await quiet();
+        assert.deepEqual([times('/threads'), times('/unread'), times(`/threads/${THREAD}`), polls()], [2, 2, 1, 1]);
+    });
+    await check('a hidden tab is not connected and asks nothing; back in view it asks for everything once', true, async (page) => {
+        await openChat(page);
+        const view = (state: string) => page.evaluate((s) => {
+            Object.defineProperty(document, 'visibilityState', { configurable: true, value: s });
+            document.dispatchEvent(new Event('visibilitychange'));
+        }, state);
+        await view('hidden');
+        await until(() => live.length === 0, 'the connection was kept');
+        await pass(page, 60);
+        assert.deepEqual([askedFor(), live.length], [NOTHING, 0]);
+        await view('visible');
+        await pass(page, 2);
+        await until(() => live.length === 1, 'not connected again');
+        asked = asked.filter((a) => a !== '/live');
+        assert.deepEqual(askedFor(), EACH_ONCE);
+    });
+    for (const [how, silentFor, pause, after, then] of [
+        ['ends and is back at once: what happened in between is told again, so nothing is asked', 0, 0, 4, NOTHING],
+        ['ends after seconds without a sign of life: everything is asked for once', 6, 0.99, 8, EACH_ONCE],
+        ['falls silent: it is made again, and everything is asked for once', 0, 0.5, 28, EACH_ONCE],
+    ] as const) {
+        await check(`the connection ${how}`, true, async (page) => {
+            await openChat(page);
+            await page.evaluate((r) => { Math.random = () => r; }, pause);
+            await pass(page, 10);
+            const was = live[0]!;
+            world.silent = silentFor > 0 || how.startsWith('falls');
+            await pass(page, silentFor);
+            if (how.startsWith('ends')) { world.silent = false; was.end(); }
+            await pass(page, after);
+            await until(() => live.length === 1 && live[0] !== was, 'not connected again');
+            asked = asked.filter((a) => a !== '/live');
+            assert.deepEqual(askedFor(), then);
+        });
+    }
     await check('another person signs in from another tab: the last one\'s count goes, and theirs is asked for', true, async (page) => {
         await page.goto(`${site}/about`);
         await badge(page).getByText('2').waitFor();
-        await page.waitForLoadState('networkidle');
+        await quiet();
+        assert.deepEqual(live.map((c) => c.who), [DESK]);
         asked = [];
         let answer = () => {};
         const held = new Promise<void>((ok) => { answer = ok; });
@@ -216,6 +397,7 @@ try {
         answer();
         await badge(page).getByText(String(OTHERS)).waitFor();
         assert.equal(times('/unread'), 1);
+        await until(() => live.length === 1 && live[0]!.who === OTHER, 'still connected as the person before');
         await signIn('TOKEN_REFRESHED', sessionOf(OTHER));
         await page.waitForTimeout(200);
         assert.equal(times('/unread'), 1, 'the same person\'s sign-in renewed is no news');

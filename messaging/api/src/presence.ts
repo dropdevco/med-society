@@ -1,83 +1,86 @@
-// Who has a conversation open right now, and who on the clinic side is typing in it.
-// Kept in memory, per API process, for a few seconds at a time: it is not a record of
-// anything and is never written down. Two uses:
+// Who has a conversation open right now, and who on the clinic side is typing in it. Kept in the
+// database for seconds (messaging.presence, 0007_live_updates.sql), so every API server sees the same.
+// It is not a record of anything. Two uses:
 //   - a colleague sees "Sofía is typing…" before answering the same patient twice
 //     (clinic side only: the patient is never told who is typing, or that anyone is);
 //   - no alert goes out to someone who is looking at the conversation as it happens. On the
 //     clinic side "someone" is whom the alert is for: the front desk (the listing) or one
 //     doctor, so the front desk looking doesn't keep a doctor from hearing they were asked.
-// Like the rate limit, this counts per process; with several servers it needs a shared home.
+import type { Db, Tx } from './db.js';
 
 export type Side = 'patient' | 'clinic';
 
-export interface Presence {
-    /**
-     * This person has the conversation open (they just asked for its new messages). `actsFor`:
-     * the listings they answer for there (the listing itself for its front desk, their own for a doctor).
-     */
-    seen(conversationId: string, userId: string, side: Side, actsFor?: readonly string[]): void;
-    /** This person, on the clinic side, is typing a reply. */
-    typing(conversationId: string, userId: string, name: string | null): void;
-    /** They sent it, or stopped. */
-    stoppedTyping(conversationId: string, userId: string): void;
-    /** The names of the others typing in this conversation (null: a colleague with no name on their account). */
-    typingOthers(conversationId: string, userId: string): (string | null)[];
-    /** Whether anyone on that side has the conversation open right now; with `listingId`, someone who answers for it. */
-    watching(conversationId: string, side: Side, listingId?: string): boolean;
+/** One conversation open on a live connection (live.ts). `actsFor`: the listings they answer for there. */
+export interface Open { thread: string; user: string; side: Side; actsFor: readonly string[] }
+
+/** This person's screen has just asked for the conversation's news: it is in view. */
+export async function noteSeen(tx: Tx, conversationId: string, actsFor: readonly string[]): Promise<void> {
+    await tx.query('select messaging.note_seen($1, $2::uuid[])', [conversationId, actsFor]);
+}
+/**
+ * What is open on this server's live connections; said again every few seconds while it is, and believed for 25.
+ * Closing one is not said: they may have it open on another server. An alert then only waits its few seconds.
+ */
+export async function noteOpen(db: Db, open: readonly Open[]): Promise<void> {
+    await db.query('select messaging.note_open($1::jsonb)', [JSON.stringify(open)]);
 }
 
-/** How long "open" lasts after the last poll (the screen asks every 4 seconds). */
-const SEEN_MS = 12_000;
-/** How long "typing" lasts after the last keystroke the screen reported (it reports every 3 seconds). */
-const TYPING_MS = 8_000;
+/** This person, on the clinic side, is typing a reply. */
+export async function noteTyping(tx: Tx, conversationId: string, name: string | null): Promise<void> {
+    await tx.query('select messaging.note_typing($1, $2)', [conversationId, name]);
+}
+/** They sent it. */
+export async function stoppedTyping(tx: Tx, conversationId: string): Promise<void> {
+    await tx.query('select messaging.stopped_typing($1)', [conversationId]);
+}
+/** The names of the others typing there (null: a colleague with no name on their account); nobody for the patient. */
+export async function typingOthers(tx: Tx, conversationId: string): Promise<(string | null)[]> {
+    return (await tx.query<{ name: string | null }>('select name from messaging.typing_others($1) as name', [conversationId])).rows.map((r) => r.name);
+}
 
-interface Entry { side: Side; seenAt: number; typingAt: number; name: string | null; actsFor: readonly string[] }
+/** How long an alert waits for the screen that seems to have the conversation open: one that is told at once (live.ts), or asks every 4 seconds. */
+const HOLD_MS = 6_000;
 
-export function createPresence(now: () => number = Date.now): Presence {
-    const rooms = new Map<string, Map<string, Entry>>();
-    let lastSweep = now();
+/**
+ * Whether the person an alert is for sees what just happened as it happens. Nobody has it open: no, at once.
+ * Somebody seems to: their screen gets a few seconds to ask for the news, which only a tab in view does. A
+ * laptop that was closed, or a connection that died, never asks, and the alert goes out after all.
+ */
+export interface Watch {
+    /** The database's clock, right after saving what an alert is about. */
+    now(): Promise<string>;
+    /** null: nobody there. Otherwise whether they looked since then, once that is known. */
+    watching(conversationId: string, side: Side, listingId: string | null, since: string): Promise<{ looked: Promise<boolean> } | null>;
+    /** Something still under way for an alert, for settle() to wait for. */
+    track(work: Promise<unknown>): void;
+    /** The server is stopping: whatever waits is decided now, and what is under way gets done. */
+    settle(): Promise<void>;
+}
 
-    const room = (id: string) => {
-        let r = rooms.get(id);
-        if (!r) { r = new Map(); rooms.set(id, r); }
-        return r;
-    };
-    // Forget what has gone quiet, now and then, so the map holds only what is open.
-    const sweep = () => {
-        const t = now();
-        if (t - lastSweep < 60_000) return;
-        lastSweep = t;
-        for (const [id, r] of rooms) {
-            for (const [user, e] of r) if (t - e.seenAt > SEEN_MS && t - e.typingAt > TYPING_MS) r.delete(user);
-            if (r.size === 0) rooms.delete(id);
-        }
-    };
-
+export function createWatch(db: Db, holdMs: number = HOLD_MS): Watch {
+    const waiting = new Set<() => void>();
+    const working = new Set<Promise<unknown>>();
     return {
-        seen(conversationId, userId, side, actsFor = []) {
-            sweep();
-            const r = room(conversationId);
-            const e = r.get(userId);
-            r.set(userId, { side, seenAt: now(), typingAt: e?.typingAt ?? 0, name: e?.name ?? null, actsFor });
+        async now() { return (await db.query<{ at: string }>('select clock_timestamp()::text as at')).rows[0]!.at; },
+        async watching(conversationId, side, listingId, since) {
+            if (!(await db.query<{ open: boolean }>('select messaging.seems_open($1, $2, $3) as open', [conversationId, side, listingId])).rows[0]!.open) return null;
+            const looked = new Promise<void>((go) => {
+                const done = () => { clearTimeout(timer); waiting.delete(done); go(); };
+                const timer = setTimeout(done, holdMs);
+                waiting.add(done);
+            }).then(async () => (await db.query<{ seen: boolean }>(
+                'select messaging.seen_since($1, $2, $3, $4::timestamptz) as seen', [conversationId, side, listingId, since])).rows[0]!.seen);
+            return { looked };
         },
-        typing(conversationId, userId, name) {
-            const r = room(conversationId);
-            r.set(userId, { side: 'clinic', seenAt: now(), typingAt: now(), name, actsFor: r.get(userId)?.actsFor ?? [] });
+        track(work) {
+            const kept: Promise<unknown> = work.catch(() => undefined).finally(() => working.delete(kept));
+            working.add(kept);
         },
-        stoppedTyping(conversationId, userId) {
-            const e = rooms.get(conversationId)?.get(userId);
-            if (e) e.typingAt = 0;
-        },
-        typingOthers(conversationId, userId) {
-            const t = now();
-            return [...(rooms.get(conversationId) ?? [])]
-                .filter(([user, e]) => user !== userId && e.side === 'clinic' && t - e.typingAt <= TYPING_MS)
-                .map(([, e]) => e.name);
-        },
-        watching(conversationId, side, listingId) {
-            const t = now();
-            return [...(rooms.get(conversationId)?.values() ?? [])]
-                .some((e) => e.side === side && t - e.seenAt <= SEEN_MS && (listingId === undefined || e.actsFor.includes(listingId)));
+        async settle() {
+            while (waiting.size || working.size) {
+                for (const done of [...waiting]) done();
+                await Promise.all(working);
+            }
         },
     };
 }

@@ -95,18 +95,22 @@ The site notices on its own, so it needs no switch of its own (`useMessagingAvai
 
 The site checks when a messaging screen opens (at most every 30 seconds), and again whenever a call gets no answer or a 502, 503 or 504. Any answered call marks messaging available again.
 
-### How often the site asks
+### Live updates
 
-Only while the tab is in view, and once when the person comes back to it. Checked by `npx tsx scripts/fewer-requests-selftest.ts`.
+A tab in view keeps one connection to the API (`GET /v1/live`), which says that something changed, as ids only. Whatever shows it then asks for it the usual way, so who may read what stays with the database's rules. Nothing is asked on a timer. Checked by `npx tsx scripts/fewer-requests-selftest.ts` (the site, with and without the connection) and the API's self-test (`selftest-live.ts`, two servers on one database).
 
-| What | How often | Sooner |
-|---|---|---|
-| New messages in the open conversation (this also says who is looking, which holds back alerts) | 4 s | |
-| The menu's count, one request however many places show it | 30 s | a conversation read, an appointment answered |
-| The inbox | 10 s; 30 s beside an open conversation | the count says more is waiting, or something happens in the open conversation |
-| The appointments beside a conversation | 60 s | clinic side: the count says more is waiting |
+| What | Asked for when |
+|---|---|
+| New messages in the open conversation | something changed there, at once; every 4 s only while a colleague is typing |
+| The inbox, and the menu's count (one request however many places show it) | any message, reading or appointment of theirs, gathered for a second |
+| The appointments beside a conversation | an appointment of that patient at that clinic |
+| Everything shown | on coming back to the tab, once; after the connection was lost for more than a few seconds, once; every 30 s while it can't be made; otherwise every 5 minutes, for what time alone changes |
 
-With a conversation open, the front desk's browser makes 20 requests a quiet minute.
+- **A hidden tab** has no connection and asks nothing.
+- **A lost connection** is made again after 1 to 5 seconds, at random, then ever more seldom (at most a minute apart). So a release of the API needs nothing from anyone.
+- **The patient is not told** about a team note, a closing, an urgent flag, a change to the summary or someone typing: not even that something happened. Nor is the clinic told that the patient has read something.
+- **How it works.** Triggers write a row in `messaging.changes` in the transaction that saves the change (`0007_live_updates.sql`). Each API server with someone connected reads the new rows twice a second and tells the tabs concerned (`live.ts`). Sign-in and clinics are looked at again every minute.
+- **Kept for an hour,** then deleted by the hourly sweep. The rows hold ids, never words; after a patient's messages are deleted, such a row can stay until the sweep after that hour.
 
 ## The API
 
@@ -125,10 +129,11 @@ npm run selftest                 # needs the local database (reset.sh above)
 | `GET /v1/demo/people` | Demo mode only: the invented people for the "Sign in as" picker |
 | `GET /v1/consent`, `POST /v1/consent`, `POST /v1/consent/withdraw` | The privacy notice for messages: where you stand, agree, take it back |
 | `GET /v1/threads` | Your inbox, with views: all (open), needs reply, closed |
+| `GET /v1/live` | Stays open and says that something changed ([Live updates](#live-updates)) |
 | `GET /v1/unread` | How many conversations hold something unread for you, and appointment requests to answer |
 | `POST /v1/threads` | A patient writes to a listing (opens the conversation the first time) |
 | `GET /v1/threads/:id` | One conversation: details, care team, history, messages |
-| `GET /v1/threads/:id/messages?after=` | Newer messages (polling) |
+| `GET /v1/threads/:id/messages?after=` | Newer messages, asked when there is news |
 | `POST /v1/threads/:id/messages` | Send a message, a team note, mentions (retry-safe with `clientId`; 30 a minute per person) |
 | `POST /v1/threads/:id/read` | Mark the conversation read |
 | `POST /v1/threads/:id/typing` | The clinic side is typing (colleagues see it, never the patient) |
@@ -306,7 +311,7 @@ An alert says that something is waiting, never what: no message, summary, name o
 - **Who is told.** When the patient writes: whoever they mentioned, or the front desk when they mentioned nobody (on a doctor's own listing, that is the doctor). When the clinic side writes: the patient, at their account's e-mail (not for a team note), and anyone the writer mentioned other than themself. When a doctor is added to the patient, or added again: that doctor. Nobody else is told.
 - **Where.** `messaging.alert_contacts`: a clinic's team keeps the front desk's list (several numbers and addresses), a doctor keeps their own, on `/messages/alerts`. A listing with none, claimed or not, is told on the phone and e-mail of its public listing; a doctor with neither, through the clinic.
 - **The team instead of the clinics.** `MESSAGING_ALERTS_TO=team` sends everything meant for a clinic to MedSociety's own address (`MESSAGING_ALERTS_TEAM_EMAIL`), who then contact the clinic; `clinic` sends it to the clinic as above. Patients are told themselves either way. The team is told which clinic, never which patient, and can't read the conversation.
-- **Not while they are looking.** The API remembers for a few seconds who has a conversation open, and for whom they answer there: the front desk, or one doctor (`presence.ts`, in memory). It skips the alert only when the person it is for is looking, so the front desk having it open doesn't keep a mentioned doctor from being told. The same memory holds who on the clinic side is typing, shown to colleagues in that conversation so two people don't answer at once. The patient is never told.
+- **Not while they are looking.** The database knows who has a conversation open, and for whom they answer there: the front desk, or one doctor (`presence.ts`, `messaging.presence`, never older than seconds). If the person an alert is for seems to have it open, the alert waits 6 seconds: their screen asking for the news proves that it is in view, and the alert is skipped; a closed laptop or a lost connection never asks, and the alert goes out. The front desk having it open doesn't keep a mentioned doctor from being told. The same table holds who on the clinic side is typing, shown to colleagues in that conversation so two people don't answer at once. The patient is never told.
 
 ## Patient summary
 

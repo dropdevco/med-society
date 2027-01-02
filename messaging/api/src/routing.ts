@@ -9,7 +9,8 @@ import type { ClinicDoctors } from './doctors.js';
 import { HttpError, invalid, notFound } from './errors.js';
 import type { RateLimiter } from './limits.js';
 import type { ListingDirectory } from './listings.js';
-import type { Presence } from './presence.js';
+import type { Live } from './live.js';
+import type { Watch } from './presence.js';
 
 export interface App {
     db: Db;
@@ -31,8 +32,10 @@ export interface App {
     exportLimiter?: RateLimiter;
     /** Requests one sign-in may have in progress at once (default 8), so one account can't hold every database connection. */
     maxInFlight?: number;
-    /** Who has a conversation open and who is typing; in memory (a new one unless given). */
-    presence?: Presence;
+    /** Holds an alert back while whom it is for looks at the conversation (a new one unless given). */
+    watch?: Watch;
+    /** The open tabs connected to this server (a new one unless given). */
+    live?: Live;
     /** Sends alerts (through GHL). Without one, alerts are only recorded. */
     sender?: AlertSender | null;
     /** Tests: wait for an alert to be sent before answering, instead of sending it in the background. */
@@ -58,7 +61,7 @@ export interface Request {
     requestId: string;
 }
 
-export type Handler = (app: App & { sendLimiter: RateLimiter; newThreadLimiter: RateLimiter; askLimiter: RateLimiter; writeLimiter: RateLimiter; readLimiter: RateLimiter; exportLimiter: RateLimiter; presence: Presence }, r: Request) => Promise<number>;
+export type Handler = (app: App & { sendLimiter: RateLimiter; newThreadLimiter: RateLimiter; askLimiter: RateLimiter; writeLimiter: RateLimiter; readLimiter: RateLimiter; exportLimiter: RateLimiter; watch: Watch; live: Live }, r: Request) => Promise<number>;
 
 export type Route = [method: string, pattern: RegExp, handler: Handler];
 

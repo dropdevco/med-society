@@ -3601,3 +3601,66 @@ select 'being an admin opens no conversation, message, summary, contact or alert
 rollback;
 
 reset role;
+
+-- ============================================================ live updates (0007)
+-- What changes_since() tells since the mark, as "kind clinic-only user", oldest first.
+create function pg_temp.told() returns text language sql as $$
+    select coalesce(string_agg(concat_ws(' ', c->>'kind', case when (c->>'clinicOnly')::boolean then 'clinic' end, right(c->>'user', 4)), ', ' order by (c->>'id')::bigint), '')
+      from messaging.changes_since() s, jsonb_array_elements(s.changes) c where (c->>'id')::bigint > coalesce(nullif(current_setting('test.mark', true), '')::bigint, 0);
+$$;
+create function pg_temp.mark() returns void language sql security definer as $$
+    select set_config('test.mark', coalesce(max(id), 0)::text, true) from messaging.changes $$;
+grant execute on function pg_temp.told(), pg_temp.mark() to messaging_app;
+begin;
+set role messaging_app;
+select pg_temp.refused('the changes themselves', 'select * from messaging.changes');
+select pg_temp.refused('who is looking', 'select * from messaging.presence');
+select pg_temp.refused('saying that something changed', $q$select messaging.tell_thread('a0000000-0000-4000-8000-000000000001', false)$q$);
+-- Ana writes in her conversation at the clinic in Juárez.
+select pg_temp.act_as('b1000000-0000-4000-8000-000000000001') \g /dev/null
+select pg_temp.mark() \g /dev/null
+insert into messaging.messages (conversation_id, sender_user_id, sender_side, body) values ('a0000000-0000-4000-8000-000000000001', messaging.app_user(), 'patient', 'live update test');
+select 'a message is told to both sides', pg_temp.told() = 'thread';
+select 'and never what it says', not exists (select 1 from messaging.changes_since() s where s.changes::text ~ 'live update');
+insert into messaging.read_markers (conversation_id, user_id, last_read_at) values ('a0000000-0000-4000-8000-000000000001', messaging.app_user(), now())
+    on conflict (conversation_id, user_id) do update set last_read_at = excluded.last_read_at;
+select 'reading is told to who read', pg_temp.told() = 'thread, read 0001';
+select pg_temp.refused('the patient typing', $q$select messaging.note_typing('a0000000-0000-4000-8000-000000000001', 'Ana')$q$);
+-- The front desk.
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000001', '{c1000000-0000-4000-8000-000000000001}') \g /dev/null
+select pg_temp.mark() \g /dev/null
+insert into messaging.messages (conversation_id, sender_user_id, sender_side, body, team_only) values ('a0000000-0000-4000-8000-000000000001', messaging.app_user(), 'clinic', 'live note', true);
+select 'a team note is told to the clinic only', pg_temp.told() = 'thread clinic';
+select pg_temp.mark() \g /dev/null
+select messaging.set_conversation_status('a0000000-0000-4000-8000-000000000001', 'closed', 'finished') \g /dev/null
+select 'so is closing', pg_temp.told() = 'thread clinic';
+select pg_temp.mark() \g /dev/null
+select messaging.note_typing('a0000000-0000-4000-8000-000000000001', 'Front desk') \g /dev/null
+select messaging.note_typing('a0000000-0000-4000-8000-000000000001', 'Front desk') \g /dev/null
+select 'typing is told once, when it starts', pg_temp.told() = 'typing clinic 0001';
+select 'not to oneself', count(*) = 0 from messaging.typing_others('a0000000-0000-4000-8000-000000000001');
+select messaging.note_seen('a0000000-0000-4000-8000-000000000001', '{c1000000-0000-4000-8000-000000000001}') \g /dev/null
+select 'the front desk has it open, for the front desk only',
+       messaging.seems_open('a0000000-0000-4000-8000-000000000001', 'clinic', 'c1000000-0000-4000-8000-000000000001')
+       and not messaging.seems_open('a0000000-0000-4000-8000-000000000001', 'clinic', 'd1000000-0000-4000-8000-000000000001')
+       and not messaging.seems_open('a0000000-0000-4000-8000-000000000001', 'patient');
+-- A doctor there sees who is typing; the patient and another clinic never do.
+select pg_temp.act_as('e1000000-0000-4000-8000-000000000001', '', '{c1000000-0000-4000-8000-000000000001:d1000000-0000-4000-8000-000000000001}') \g /dev/null
+select 'a colleague sees who is typing', array_agg(t) = array['Front desk'] from messaging.typing_others('a0000000-0000-4000-8000-000000000001') t;
+select pg_temp.act_as('b1000000-0000-4000-8000-000000000001') \g /dev/null
+select 'the patient never does', count(*) = 0 from messaging.typing_others('a0000000-0000-4000-8000-000000000001');
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000003', '{c1000000-0000-4000-8000-000000000002}') \g /dev/null
+select 'nor another clinic', count(*) = 0 from messaging.typing_others('a0000000-0000-4000-8000-000000000001');
+select pg_temp.refused('another clinic typing', $q$select messaging.note_typing('a0000000-0000-4000-8000-000000000001', 'x')$q$);
+select messaging.note_seen('a0000000-0000-4000-8000-000000000001', '{c1000000-0000-4000-8000-000000000002}') \g /dev/null
+select 'nor can it seem to be looking', not messaging.seems_open('a0000000-0000-4000-8000-000000000001', 'clinic', 'c1000000-0000-4000-8000-000000000002');
+reset role;
+select pg_temp.mark() \g /dev/null
+update messaging.appointments set updated_at = now() where id = 'af000000-0000-4000-8000-000000000001';
+select 'an appointment is told', pg_temp.told() = 'appointment';
+delete from messaging.conversations where id = 'a0000000-0000-4000-8000-000000000001';
+select 'so is a deleted conversation', pg_temp.told() = 'appointment, thread';
+update messaging.changes set at = now() - interval '61 minutes';
+select 'after an hour they are forgotten', messaging.forget_old_changes() > 0;
+select 'all of them', not exists (select 1 from messaging.changes);
+rollback;
