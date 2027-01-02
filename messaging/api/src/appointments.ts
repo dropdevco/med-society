@@ -732,7 +732,8 @@ export async function appointmentCounts(tx: Tx, ctx: RequestContext) {
         `select exists (select 1 from messaging.appointments where patient_user_id = messaging.app_user()) as mine,
                 (select count(*)::int from messaging.appointments v
                   where v.provider_id = any($1::uuid[]) and v.status = 'requested' and v.patient_user_id <> messaging.app_user()
-                    and ${TIME_AHEAD}) as to_answer`, [clinics])).rows[0]!;
+                    and ${TIME_AHEAD})
+                + (select count(*)::int from unnest($1::uuid[]) c cross join lateral messaging.waiting_visits(c)) as to_answer`, [clinics])).rows[0]!;
     return { clinic: clinics.length > 0, mine: row.mine, toAnswer: row.to_answer };
 }
 

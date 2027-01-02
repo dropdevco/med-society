@@ -12,17 +12,15 @@ import { HoursCard } from './HoursCard';
 import { AddService, DayOffForm, ManageCard, type NewDayOff, type NewService } from './ManageCards';
 import { Said, type Saying } from './Said';
 import { WeekGrid } from './WeekGrid';
+import { placeBeside, type Place } from './place';
 import { refusal, type SetupWords } from './usePeople';
 
-type Place = { left: number; top: number; height: number };
 type Card =
     | { is: 'manage' } | { is: 'add'; touched: boolean } | { is: 'off'; touched: boolean }
     | { is: 'hours'; service: SetupService; draft: HoursDraft; /** They don't do it yet. */ joins: boolean; /** The clinic doesn't have it yet. */ fresh: boolean; at: Place | null };
 
 /** The overlay's width, and the least of its height. */
 const CARD = { wide: 372, high: 420 };
-/** The site's bar stays over the page. */
-const BAR = 76;
 const NO_HOURS: Hours = { week: {}, dates: {} };
 
 /** One person's week: dragged, typed in an overlay beside the day, or opened from Manage. Everything is saved by itself, and can be taken back. */
@@ -72,14 +70,7 @@ export function HoursBoard({ setup, calendar, mine, solo, userId, narrow, words,
     /** Beside a day of the calendar, where it can be seen. */
     function beside(column: Element, y?: number): Place | null {
         if (narrow || !root.current) return null;
-        const r = root.current.getBoundingClientRect();
-        const b = column.getBoundingClientRect();
-        const right = b.right - r.left + 8;
-        const left = right + CARD.wide <= r.width ? right : Math.max(0, b.left - r.left - CARD.wide - 8);
-        const roof = Math.max(0, BAR - r.top);
-        const floor = window.innerHeight - r.top - 12;
-        const top = Math.max(roof, Math.min((y ?? b.top + 80) - r.top - 70, floor - CARD.high));
-        return { left, top, height: Math.max(CARD.high, floor - top) };
+        return placeBeside(root.current, column, { ...CARD, y });
     }
     const besideDay = (key: string) => { const column = root.current?.querySelector(`[data-day="${key}"]`); return column ? beside(column) : null; };
     const draftOf = (hours: Hours, more: Partial<HoursDraft>): HoursDraft => ({ hours, only: null, typed: {}, seen: [], row: null, touched: false, ...more });

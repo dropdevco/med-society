@@ -46,6 +46,8 @@ const MessagingPrivacyPage = lazy(() => import('./pages/MessagingPrivacyPage').t
 const BookAppointmentPage = lazy(() => import('./pages/BookAppointmentPage').then((m) => ({ default: m.BookAppointmentPage })));
 const MyAppointmentsPage = lazy(() => import('./pages/MyAppointmentsPage').then((m) => ({ default: m.MyAppointmentsPage })));
 const ClinicAppointmentsPage = lazy(() => import('./pages/ClinicAppointmentsPage').then((m) => ({ default: m.ClinicAppointmentsPage })));
+const ClinicCalendarPage = lazy(() => import('./pages/ClinicCalendarPage').then((m) => ({ default: m.ClinicCalendarPage })));
+const ClinicHistoryPage = lazy(() => import('./pages/ClinicHistoryPage').then((m) => ({ default: m.ClinicHistoryPage })));
 const ClinicHoursPage = lazy(() => import('./pages/ClinicHoursPage').then((m) => ({ default: m.ClinicHoursPage })));
 const ClinicServicesPage = lazy(() => import('./pages/ClinicServicesPage').then((m) => ({ default: m.ClinicServicesPage })));
 const MyHoursPage = lazy(() => import('./pages/MyHoursPage').then((m) => ({ default: m.MyHoursPage })));
@@ -127,8 +129,9 @@ function AppRoutes() {
         {/* Appointments (ADR 0025): on their own, but kept in messaging's database and behind its switch. */}
         {MESSAGING_ON && <Route path="/appointments" element={<Suspense fallback={null}><MessagingGate><MyAppointmentsPage /></MessagingGate></Suspense>} />}
         {MESSAGING_ON && <Route path="/appointments/book/:listingId" element={<Suspense fallback={null}><MessagingGate><BookAppointmentPage /></MessagingGate></Suspense>} />}
-        {MESSAGING_ON && <Route path="/appointments/clinic" element={<Suspense fallback={null}><MessagingGate><ClinicAppointmentsPage /></MessagingGate></Suspense>} />}
+        {MESSAGING_ON && <Route path="/appointments/clinic" element={<Suspense fallback={null}><MessagingGate>{NEW_APPOINTMENTS ? <ClinicCalendarPage /> : <ClinicAppointmentsPage />}</MessagingGate></Suspense>} />}
         {MESSAGING_ON && <Route path="/appointments/clinic/settings" element={<Suspense fallback={null}><MessagingGate><AppointmentSettingsPage /></MessagingGate></Suspense>} />}
+        {NEW_APPOINTMENTS && <Route path="/appointments/clinic/history" element={<Suspense fallback={null}><MessagingGate><ClinicHistoryPage /></MessagingGate></Suspense>} />}
         {NEW_APPOINTMENTS && <Route path="/appointments/clinic/hours" element={<Suspense fallback={null}><MessagingGate><ClinicHoursPage /></MessagingGate></Suspense>} />}
         {NEW_APPOINTMENTS && <Route path="/appointments/clinic/services" element={<Suspense fallback={null}><MessagingGate><ClinicServicesPage /></MessagingGate></Suspense>} />}
         {MESSAGING_ON && <Route path="/appointments/hours" element={<Suspense fallback={null}><MessagingGate><MyHoursPage /></MessagingGate></Suspense>} />}

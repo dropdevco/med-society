@@ -4,7 +4,7 @@ Steps 1 to 4 of the build (who is signed in; conversations and messages; the car
 
 ## Overview
 
-The messaging API has 73 endpoints today. Step 1 answers who is signed in. Step 2 lets patients and clinics list their conversations, read them, write, and keep track of what is unread. Step 3 lets the clinic add doctors to a patient's care team and take them off, close and reopen conversations, mark colleagues' asks done, flag a patient's message urgent and mark the urgent matter resolved, and see where each patient stands. Step 4 is the patient summary: reading it, adding entries and corrections, and doctors marking entries checked.
+The messaging API has 91 endpoints today. Step 1 answers who is signed in. Step 2 lets patients and clinics list their conversations, read them, write, and keep track of what is unread. Step 3 lets the clinic add doctors to a patient's care team and take them off, close and reopen conversations, mark colleagues' asks done, flag a patient's message urgent and mark the urgent matter resolved, and see where each patient stands. Step 4 is the patient summary: reading it, adding entries and corrections, and doctors marking entries checked.
 
 A patient has **one conversation with each listing**. The clinic team (owner and front desk) and every doctor at the clinic read and write in it; the patient's care team says which doctors are on the patient (whose "My patients" it is, whom the patient can mention, who is told). The clinic side can also write team notes, which the patient never sees, and mention the front desk or a doctor to ask for them. The API and its paths call a conversation a thread.
 
@@ -89,9 +89,9 @@ MESSAGING_DEMO=1 npm run dev
 
 The first line starts the messaging database and loads the invented demo data. The last line starts the API in demo mode, which needs no Supabase.
 
-`npm run selftest` runs the API's 527 automated checks. It resets the demo data before and after, because the checks send messages. `npm run selftest:offline` runs only the 89 that need no database. The database's own access rules have their checks too: `bash messaging/db/test/run.sh` (801 checks that hold, and 512 attempts that must be refused and are).
+`npm run selftest` runs the API's 548 automated checks. It resets the demo data before and after, because the checks send messages. `npm run selftest:offline` runs only the 89 that need no database. The database's own access rules have their checks too: `bash messaging/db/test/run.sh` (818 checks that hold, and 518 attempts that must be refused and are).
 
-The code is in `src/`: [`server.ts`](src/server.ts) (endpoints), [`appointment-routes.ts`](src/appointment-routes.ts) (those for appointments and Google Calendar), [`routing.ts`](src/routing.ts) (what every endpoint shares), [`threads.ts`](src/threads.ts) (conversations, messages, team notes, mentions, taking back, the care team, status and urgent flags), [`patients.ts`](src/patients.ts) (the patients list, one patient's overview and activity), [`alerts.ts`](src/alerts.ts) and [`alert-sender.ts`](src/alert-sender.ts) (who is told, and sending), [`live.ts`](src/live.ts) (live updates), [`presence.ts`](src/presence.ts) (who has a conversation open, who is typing), [`consent.ts`](src/consent.ts) (the privacy notice), [`doctors.ts`](src/doctors.ts) (a clinic's doctors), [`summary.ts`](src/summary.ts) (patient summary), [`context.ts`](src/context.ts) (sign-in and access), [`db.ts`](src/db.ts) (database transactions), [`audit.ts`](src/audit.ts) (audit log), [`http.ts`](src/http.ts) (reading requests), [`limits.ts`](src/limits.ts) (rate limit), [`listings.ts`](src/listings.ts) (listing check), [`appointments.ts`](src/appointments.ts) and [`slots.ts`](src/slots.ts) (appointments, a clinic's settings for them, and its open times), [`setup.ts`](src/setup.ts) and [`setup-routes.ts`](src/setup-routes.ts) (a clinic's services and hours in the second version of appointments), [`busy.ts`](src/busy.ts) and [`google-calendar.ts`](src/google-calendar.ts) (when people are busy in Google Calendar, and connecting one), [`demo.ts`](src/demo.ts) (demo people).
+The code is in `src/`: [`server.ts`](src/server.ts) (endpoints), [`appointment-routes.ts`](src/appointment-routes.ts) (those for appointments and Google Calendar), [`routing.ts`](src/routing.ts) (what every endpoint shares), [`threads.ts`](src/threads.ts) (conversations, messages, team notes, mentions, taking back, the care team, status and urgent flags), [`patients.ts`](src/patients.ts) (the patients list, one patient's overview and activity), [`alerts.ts`](src/alerts.ts) and [`alert-sender.ts`](src/alert-sender.ts) (who is told, and sending), [`live.ts`](src/live.ts) (live updates), [`presence.ts`](src/presence.ts) (who has a conversation open, who is typing), [`consent.ts`](src/consent.ts) (the privacy notice), [`doctors.ts`](src/doctors.ts) (a clinic's doctors), [`summary.ts`](src/summary.ts) (patient summary), [`context.ts`](src/context.ts) (sign-in and access), [`db.ts`](src/db.ts) (database transactions), [`audit.ts`](src/audit.ts) (audit log), [`http.ts`](src/http.ts) (reading requests), [`limits.ts`](src/limits.ts) (rate limit), [`listings.ts`](src/listings.ts) (listing check), [`appointments.ts`](src/appointments.ts) and [`slots.ts`](src/slots.ts) (appointments, a clinic's settings for them, and its open times), [`setup.ts`](src/setup.ts) and [`setup-routes.ts`](src/setup-routes.ts) (a clinic's services and hours in the second version of appointments), [`visits.ts`](src/visits.ts) and [`visit-routes.ts`](src/visit-routes.ts) (its calendar, requests, booking and history), [`busy.ts`](src/busy.ts) and [`google-calendar.ts`](src/google-calendar.ts) (when people are busy in Google Calendar, and connecting one), [`demo.ts`](src/demo.ts) (demo people).
 
 ## Signing in
 
@@ -1602,6 +1602,31 @@ Appointments are apart from conversations ([ADR 0025](../../docs/adr/0025-appoin
 **`POST /v1/appointments/:id/confirm`** with `time` (one of those asked for) and, when the patient had no preference, `calendar`: it must be somebody in and free then (`409 time_taken` if not), and left out it is the first who is. **`/decline`** with optional `closeDays` (`YYYY-MM-DD`, days no one else should be offered). **`/cancel`** needs no fields.
 
 **An appointment** has `status`: `requested`, `confirmed`, `declined`, `cancelled` (with `cancelledBy`) or `replaced` (a newer request, or the one it was moved to, took its place).
+
+### The second version
+
+Being built ([ADR 0027](../../docs/adr/0027-appointments-that-can-grow.md), proposed), for the clinic's team and its doctors; anyone else gets 403 `not_yours`. All are under `/v1/listings/:id`. A doctor who isn't on the team gets only their own calendar, and asking for another's is 403 `not_yours`. A `day` is `YYYY-MM-DD` and a `minute` counts from midnight, both on the clinic's clock. Lists of free times are short rows, because a large clinic's day has thousands.
+
+| Endpoint | What |
+| --- | --- |
+| `GET /setup`, `GET /setup/people/:person` | Services, who does each, and one person's hours and days off |
+| `POST /setup/online`, `/setup/services`, `/setup/services/:id/remove`, `/setup/people/:person/hours`, `/setup/people/:person/days-off` (and `/remove`), `/setup/booked` | One change each, saved at once; refused from a screen that is out of date. The last says what is booked in days about to be closed |
+| `GET /calendar?from=&days=&calendar=` | One to seven days: `visits`, `hours` (`[calendar, service, day, from, to]`), `open` (`[calendar, service, day, minutes]`), `busy` in Google Calendar, and `unread`, whose Google Calendar couldn't be read |
+| `GET /calendar/week?from=&service=` | `left`: how many times each has free each day |
+| `GET /calendar/month?month=` | `booked`: how many of each service each has each day |
+| `GET /calendar/times?month=&service=&calendar=` | `days`: that month's free times, each with who takes it |
+| `GET /calendar/next?service=` | `next`: each one's next free day |
+| `GET /visits/requests` | The requests waiting, longest first, 200 at most. `mayDecline` is false for a doctor when a colleague could take it too |
+| `GET /visits/:visit/free` | For each time asked for, who could take it, and who of them is busy in Google Calendar |
+| `GET /visits/:visit` | One appointment in full |
+| `GET /visits/find`, with a name, phone or confirmation number in `X-Search` | Appointments |
+| `GET /visits/patients?page=`, with a name, phone or e-mail in `X-Search` | Who can be booked for, six a page: only the clinic's own patients and whoever writes to it |
+| `GET /visits/history?tab=&before=&calendar=&service=` | `tab`: `again` (who to book again), `cancelled`, `no_show` or `done`; 20 a page |
+| `POST /visits` | Books for a patient, confirmed at once: `client` (a UUID; the same again returns the first, with `already: true` when something else was sent with it or it was called off since), `service`, `calendar`, `day`, `minute`, and `patient`, either `{id}`, `{account}` or `{name, born, phone, email}`. For someone new who seems to be a patient already it answers `same` and books nothing; `sure: true` goes ahead |
+| `POST /visits/:visit/confirm` | `choice` (1 to 3) and, if the patient had no preference, `calendar` |
+| `POST /visits/:visit/decline`, `/move` (`calendar`, `day`, `minute`), `/cancel`, `/no-show` (`came: true` takes it back), `/let-go` (they don't want a new date; `back: true` takes it back) | |
+
+`409 time_taken` when somebody else has the time, or it is outside the hours or on a day off. Nobody is alerted yet, and no confirmation e-mail goes out. Each appointment shown is recorded (`visit_views`), by id only.
 
 ### Google Calendar
 

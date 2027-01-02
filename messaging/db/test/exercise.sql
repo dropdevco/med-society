@@ -3729,7 +3729,7 @@ select pg_temp.refused('whose time is taken', 'select * from messaging.held_time
 select pg_temp.refused('the record of steps', 'select * from messaging.visit_steps');
 select pg_temp.refused('asking why a time isn''t free', $q$select messaging.time_state('c1000000-0000-4000-8000-000000000001', '5e100000-0000-4000-8000-000000000001', 'd1000000-0000-4000-8000-000000000001', now(), 30, 0)$q$);
 select pg_temp.refused('holding a time without an appointment', $q$select messaging.give_time(gen_random_uuid(), 'c1000000-0000-4000-8000-000000000001', '5e100000-0000-4000-8000-000000000001', '{d1000000-0000-4000-8000-000000000001}', now(), 30, 0)$q$);
-select pg_temp.refused('writing an appointment directly', $q$insert into messaging.visits select * from messaging.visits$q$);
+select pg_temp.refused('writing an appointment directly', $q$insert into messaging.visits (id) select id from messaging.visits$q$);
 select pg_temp.refused('writing a patient directly', $q$insert into messaging.patients (provider_id, name, created_by) values ('c1000000-0000-4000-8000-000000000001', 'x', messaging.app_user())$q$);
 
 -- The patient asks. It holds nothing until the clinic says yes.
@@ -4011,7 +4011,6 @@ rollback;
 
 -- ---------------------------------------------------------------- hours and services (0009)
 -- Clínica Demo Juárez from nothing, as its screens do it: its team, and Dr. López and Dra. Ruiz, who work there.
-begin;
 \set svc '''5e900000-0000-4000-8000-000000000001'''
 \set svc2 '''5e900000-0000-4000-8000-000000000002'''
 create function pg_temp.desk() returns void language sql as $$ select pg_temp.act_as('f1000000-0000-4000-8000-000000000001', '{c1000000-0000-4000-8000-000000000001}') $$;
@@ -4036,6 +4035,7 @@ create function pg_temp.true_openings() returns boolean language sql security de
 create function pg_temp.off(cal text, services text, a integer, b integer) returns bigint language sql as $$
     select messaging.add_day_off('c1000000-0000-4000-8000-000000000001', cal::uuid, services::uuid[], pg_temp.d(a), pg_temp.d(b)) $$;
 grant execute on function pg_temp.true_openings() to messaging_app;
+begin;
 set role messaging_app;
 
 select pg_temp.act_as('b1000000-0000-4000-8000-000000000001') \g /dev/null
@@ -4142,5 +4142,67 @@ select messaging.save_service('d1000000-0000-4000-8000-000000000003', '5e900000-
 select messaging.save_hours('d1000000-0000-4000-8000-000000000003', '5e900000-0000-4000-8000-000000000008', 'd1000000-0000-4000-8000-000000000003', messaging.hours_stamp('d1000000-0000-4000-8000-000000000003', '5e900000-0000-4000-8000-000000000008', 'd1000000-0000-4000-8000-000000000003'), pg_temp.daily(540, 600)) \g /dev/null
 select 'setup: a practice of one sets everything up alone', count(*) > 300 from messaging.openings where provider_id = 'd1000000-0000-4000-8000-000000000003';
 reset role;
+set constraints all immediate;
+rollback;
+
+-- ---------------------------------------------------------------- the clinic's calendar (0010)
+-- Finding a patient, to book again, and who may. The same clinic, with two doctors in all day.
+begin;
+set role messaging_app;
+select pg_temp.desk() \g /dev/null
+select messaging.setup_ready(:juarez, 'America/Denver', array[:lopez, :ruiz]::uuid[]) \g /dev/null
+select pg_temp.service(1, 30, '{d1000000-0000-4000-8000-000000000001,d1000000-0000-4000-8000-000000000002}') \g /dev/null
+select pg_temp.hours(:lopez, pg_temp.daily(540, 720)) \g /dev/null
+select pg_temp.hours(:ruiz, pg_temp.daily(540, 720)) \g /dev/null
+select messaging.add_patient(:juarez, 'Ángela Muñoz', '+52 (656) 555-0199', 'angie@mail.example', '1980-02-01', gen_random_uuid()) as angela \gset
+select messaging.add_patient(:juarez, 'ANGELA MUNOZ', null, 'otra@mail.example', '1991-01-01', gen_random_uuid()) as angela2 \gset
+create function pg_temp.found(how text, what text, born date default null) returns text language sql as $$
+    select coalesce(string_agg(name, ', ' order by name, born), '') from messaging.find_patients('c1000000-0000-4000-8000-000000000001', how, what, born, 10, 0) $$;
+select 'calendar: accents and case don''t matter in a name', pg_temp.found('name', 'munoz') = 'ANGELA MUNOZ, Ángela Muñoz' or pg_temp.found('name', 'munoz') = 'Ángela Muñoz, ANGELA MUNOZ';
+select 'calendar: by phone digits, by e-mail, by what comes before the @; never by its domain', pg_temp.found('phone', '5550199') = 'Ángela Muñoz' and pg_temp.found('email', 'angie@') = 'Ángela Muñoz'
+       and pg_temp.found('name', 'angie') = 'Ángela Muñoz' and pg_temp.found('name', 'example') = '' and pg_temp.found('name', '') = '';
+select 'calendar: two with one name are said to be alike', bool_and(alike) and count(*) = 2 from messaging.find_patients(:juarez, 'name', 'munoz', null, 10, 0);
+select 'calendar: the same name born another day is somebody else', pg_temp.found('same', 'angela munoz', '1980-02-01') = 'Ángela Muñoz' and pg_temp.found('same', 'angela munoz', '1999-09-09') = '';
+select 'calendar: whoever writes to the clinic is found too, by their account', patient is null and account = 'b1000000-0000-4000-8000-000000000001' from messaging.find_patients(:juarez, 'name', 'ana prueba', null, 10, 0);
+select messaging.patient_of_account(:juarez, 'b1000000-0000-4000-8000-000000000001') as ana \gset
+select 'calendar: once a patient, always the same one, and found once', messaging.patient_of_account(:juarez, 'b1000000-0000-4000-8000-000000000001') = :'ana' and count(*) = 1 and min(patient::text) = :'ana' from messaging.find_patients(:juarez, 'name', 'ana prueba', null, 10, 0);
+select pg_temp.refused('calendar: an account that never wrote to them', format('select messaging.patient_of_account(%L, %L)', :juarez, 'b1000000-0000-4000-8000-000000000003'));
+
+select (messaging.book_visit(:juarez, :'angela', :svc, :lopez, (pg_temp.d() + time '09:00') at time zone 'America/Denver', gen_random_uuid()))->>'id' as hers \gset
+select (messaging.book_visit(:juarez, :'angela2', :svc, :ruiz, (pg_temp.d() + time '09:00') at time zone 'America/Denver', gen_random_uuid()))->>'id' as others \gset
+create function pg_temp.again() returns bigint language sql as $$ select count(*) from messaging.book_again('c1000000-0000-4000-8000-000000000001', null, null, null, null, null, 100) $$;
+select 'calendar: nobody to book again while nobody cancelled', pg_temp.again() = 0;
+select pg_temp.refused_with('calendar: letting go of one that stands', format('select messaging.let_go(%L)', :'hers'), '55000');
+select messaging.cancel_visit(:'hers') \g /dev/null
+select messaging.cancel_visit(:'others') \g /dev/null
+select 'calendar: who cancelled is to book again', pg_temp.again() = 2;
+select messaging.let_go(:'others') \g /dev/null
+select 'calendar: not who doesn''t want to, until that is undone', pg_temp.again() = 1;
+select messaging.let_go(:'others', true) \g /dev/null
+select 'calendar: and then again', pg_temp.again() = 2;
+select (messaging.book_visit(:juarez, :'angela', :svc, :lopez, (pg_temp.d(1) + time '09:00') at time zone 'America/Denver', gen_random_uuid()))->>'id' as next \gset
+select 'calendar: nor who has a new date', pg_temp.again() = 1;
+
+-- A doctor who isn't on the team: their own calendar and their own patients.
+select pg_temp.drlopez() \g /dev/null
+select 'calendar: a doctor finds his patients, not a colleague''s', pg_temp.found('name', 'munoz') = 'Ángela Muñoz' and not bool_or(alike) from messaging.find_patients(:juarez, 'name', 'munoz', null, 10, 0);
+select 'calendar: nor in the search among appointments', messaging.patients_like(:juarez, 'name', 'munoz') = array[:'angela']::uuid[];
+select 'calendar: nor who a colleague could book again', pg_temp.again() = 0;
+select pg_temp.refused('calendar: nor lets go of a colleague''s', format('select messaging.let_go(%L)', :'others'));
+-- Somebody else's clinic, and the patient themself.
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000003', '{c1000000-0000-4000-8000-000000000002}') \g /dev/null
+select 'calendar: another clinic finds nobody, sees no request and nobody to book again', pg_temp.found('name', 'munoz') = '' and messaging.patients_like(:juarez, 'name', 'munoz') = '{}' and pg_temp.again() = 0
+       and not exists (select 1 from messaging.waiting_visits(:juarez));
+select pg_temp.refused('calendar: nor makes a patient of an account there', format('select messaging.patient_of_account(%L, %L)', :juarez, 'b1000000-0000-4000-8000-000000000001'));
+select messaging.audit_visits(:juarez, array[:'hers']::uuid[], 'test') \g /dev/null
+select pg_temp.act_as('b1000000-0000-4000-8000-000000000001') \g /dev/null
+select 'calendar: a patient finds nobody', pg_temp.found('name', 'munoz') = '' and pg_temp.again() = 0;
+select pg_temp.refused('calendar: nor lets go of any', format('select messaging.let_go(%L)', :'others'));
+select pg_temp.refused('calendar: who looked isn''t for reading', 'select * from messaging.visit_views');
+select pg_temp.desk() \g /dev/null
+select messaging.audit_visits(:juarez, array[:'hers', :'others']::uuid[], 'one') \g /dev/null
+select messaging.audit_visits(:juarez, array[:'hers', :'next']::uuid[], 'two') \g /dev/null
+reset role;
+select 'calendar: each look records only what that person hadn''t just seen, and nobody from elsewhere', array_agg(cardinality(visits) order by id) = array[2, 1] and bool_and(actor = 'f1000000-0000-4000-8000-000000000001') from messaging.visit_views;
 set constraints all immediate;
 rollback;

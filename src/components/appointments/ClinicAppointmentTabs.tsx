@@ -12,15 +12,16 @@ export function ClinicAppointmentTabs({ me, listingId, listings, nameOf, onListi
     const onSettings = pathname.startsWith('/appointments/clinic/settings');
     const onCalendar = pathname.startsWith('/appointments/calendar');
     const onHours = pathname.startsWith('/appointments/hours');
-    const onNew = pathname.startsWith('/appointments/clinic/hours') ? 'hours' : pathname.startsWith('/appointments/clinic/services') ? 'services' : null;
+    const onNew = (['hours', 'services', 'history'] as const).find((x) => pathname.startsWith(`/appointments/clinic/${x}`)) ?? null;
     const onList = !onSettings && !onCalendar && !onHours && !onNew;
     const at = listings.length > 1 ? `?at=${listingId}` : '';
     return (
         <div className="ap-bar">
             <nav className="ms-mytrips-tabs msg-switch" aria-label={t('appointments.clinic.title')}>
-                <Link to={`/appointments/clinic${at}`} className={onList ? 'is-on' : ''} aria-current={onList ? 'page' : undefined}>{t('appointments.clinic.tab')}</Link>
+                <Link to={`/appointments/clinic${at}`} className={onList ? 'is-on' : ''} aria-current={onList ? 'page' : undefined}>{t(NEW_APPOINTMENTS ? 'appointments.calendar.tab' : 'appointments.clinic.tab')}</Link>
                 {NEW_APPOINTMENTS && <Link to={`/appointments/clinic/hours${at}`} className={onNew === 'hours' ? 'is-on' : ''} aria-current={onNew === 'hours' ? 'page' : undefined}>{t('appointments.setup.hoursTab')}</Link>}
                 {NEW_APPOINTMENTS && setsAppointments(me, listingId) && <Link to={`/appointments/clinic/services${at}`} className={onNew === 'services' ? 'is-on' : ''} aria-current={onNew === 'services' ? 'page' : undefined}>{t('appointments.setup.servicesTab')}</Link>}
+                {NEW_APPOINTMENTS && <Link to={`/appointments/clinic/history${at}`} className={onNew === 'history' ? 'is-on' : ''} aria-current={onNew === 'history' ? 'page' : undefined}>{t('appointments.calendar.history')}</Link>}
                 {!NEW_APPOINTMENTS && setsAppointments(me, listingId) && <Link to={`/appointments/clinic/settings${at}`} className={onSettings ? 'is-on' : ''} aria-current={onSettings ? 'page' : undefined}>{t('appointments.settings.tab')}</Link>}
                 {/* On My hours it leads to what is open: somebody can be two doctors at one clinic, and what they typed stays. */}
                 {!NEW_APPOINTMENTS && doctorPlaces(me).length > 0 && <Link to={`/appointments/hours${onHours ? search : at}`} className={onHours ? 'is-on' : ''} aria-current={onHours ? 'page' : undefined}>{t('appointments.hours.title')}</Link>}

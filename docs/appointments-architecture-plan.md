@@ -1,6 +1,6 @@
 # Appointments and messages that can grow: architecture plan
 
-Status: **Agreed by Isaac on 1 Jan 2027; David and Emilio still to review. Steps 1 (live updates for Messages) and 2 (the new tables and the booking step) are built and tested, not released** · Owner: Isaac · 1 Jan 2027 · For review by Isaac, David and Emilio
+Status: **Agreed by Isaac on 1 Jan 2027; David and Emilio still to review. Steps 1 to 4 (live updates, the new tables, Hours and Services, and the calendar) are built and tested, not released** · Owner: Isaac · 1 Jan 2027 · For review by Isaac, David and Emilio
 
 Its decisions are [ADR 0027](adr/0027-appointments-that-can-grow.md), proposed, which replaces [ADR 0025](adr/0025-appointments.md) (how appointments work) and the one-server part of [ADR 0023](adr/0023-messaging-hosting-on-aws.md). It keeps [ADR 0017](adr/0017-messaging-own-database.md) (health information in its own database), [ADR 0020](adr/0020-messaging-one-conversation.md) and [ADR 0022](adr/0022-messaging-every-doctor-every-patient.md) (who reads what), and [ADR 0026](adr/0026-google-calendar-busy-times.md) (Google is read for busy times only, and those are never stored).
 
@@ -62,6 +62,7 @@ New tables, in new migrations from `0007` on. `0001` to `0006` are in production
 | `visits` | one appointment | points to the patient, service and doctor. Status: requested, confirmed, cancelled, declined, no-show. "Done" is not stored: a confirmed one whose time has passed is done |
 | `visit_choices` | a time a patient asked for | a first choice and up to two backups, each with a doctor or any |
 | `visit_steps` | a step someone took with an appointment | ids only: who and when |
+| `visit_views` | one person looking at a screen of appointments | ids only: who, which and when |
 | `held_time` | one doctor's taken time | **what prevents double booking** |
 | `openings` | the free times of one doctor, for one service, on one day | ready-made, can always be built again |
 | `changes` | "something changed here" | ids only, kept an hour |
@@ -154,8 +155,8 @@ Each step can be released by itself and leaves the site working.
 1. **Foundation:** `changes` and `presence`, and live updates for Messages ([built](../messaging/README.md#live-updates), not released). The biggest saving, and it doesn't wait for the new calendar. `jobs` comes with the first step that needs it.
 2. **The new tables** and the booking step, with their tests ([built](../messaging/db/migrations/0008_visits.sql), not released). Only the screens of step 3 use them.
 3. **Hours and services** screens for clinics and doctors ([built](../messaging/README.md#appointments), not released, and off unless the site is built with `VITE_NEW_APPOINTMENTS=on`). Saving checks that a doctor really works at the clinic before giving them a calendar there: their time is held across clinics, so a clinic could otherwise fill somebody else's.
-4. **The calendar** for clinics and doctors, with New appointment, requests and history.
-5. **The patient's side:** booking and My appointments. Their copy of their data has to include these appointments before this is released.
+4. **The calendar** for clinics and doctors, with New appointment, requests and history ([built](../messaging/README.md#appointments), not released, behind the same switch). Until step 5 nobody can send it a request: patients still book through the released pages. Nobody is alerted about these appointments either, patient or clinic. That comes with step 5, in the same words as today.
+5. **The patient's side:** booking and My appointments, and the alerts and the confirmation e-mail for both sides. Their copy of their data has to include these appointments before this is released.
 6. **Links to patients** by WhatsApp and e-mail. Somebody the clinic wrote down who already has a row with their account there becomes one person, not two.
 7. **Switch over:** copy what exists (a department that sees several patients at once becomes as many rooms), turn the old pages off, and remove the old tables in a later release.
 

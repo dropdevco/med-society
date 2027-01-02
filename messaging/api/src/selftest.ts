@@ -26,6 +26,7 @@ import { hardeningChecks } from './selftest-hardening.js';
 import { liveChecks } from './selftest-live.js';
 import { visitChecks } from './selftest-visits.js';
 import { setupChecks } from './selftest-setup.js';
+import { calendarChecks } from './selftest-calendar.js';
 import { appointmentChecks, busyClinicChecks, doctorAlertChecks, confirmationChecks, slotChecks } from './selftest-appointments.js';
 import { doctorCalendarChecks, googleChecks, googleUnitChecks } from './selftest-google.js';
 import { rightsChecks } from './selftest-rights.js';
@@ -658,6 +659,7 @@ async function databaseChecks(): Promise<void> {
         await liveChecks(db, check);
         await visitChecks(db, check);
         await setupChecks(db, check);
+        await calendarChecks(db, check);
         await consentChecks(db, check);
         await workflowChecks(db, check);
         await hardeningChecks(db, check);

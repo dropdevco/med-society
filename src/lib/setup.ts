@@ -110,9 +110,10 @@ export function timeText(minutes: number, lang: string): string {
 export const sentence = (text: string): string => text.replace(/\.\.(?!\.)/g, '.');
 /** "8:30–12" where there is little room. */
 export function briefly([a, b]: Span): string {
-    const one = (m: number) => `${Math.floor(m / 60) % 12 || 12}${m % 60 ? `:${String(m % 60).padStart(2, '0')}` : ''}`;
-    return `${one(a)}–${one(b)}`;
+    return `${shortTime(a)}–${shortTime(b)}`.replace(/:00/g, '');
 }
+/** "8:30", "1:00": in a calendar, where the hours are written beside it. */
+export const shortTime = (m: number): string => `${Math.floor(m / 60) % 12 || 12}:${String(m % 60).padStart(2, '0')}`;
 
 /**
  * A typed time: "8", "8:30 am", "noon", "1730", "5 p. m.". Without am or pm it is the first one at or past `after`;

@@ -33,10 +33,10 @@ function useDoctors(ids: readonly string[]): Found {
 
 export type SetupWords = ReturnType<typeof useSetupWords>;
 
-/** How the people, services and hours of a clinic's setup are said, in the site's language. */
-export function useSetupWords(setup: Pick<ClinicSetup, 'listingId' | 'people'> | null) {
+/** How the people, services and hours of a clinic's setup are said, in the site's language. `also`: doctors to name who aren't in it. */
+export function useSetupWords(setup: Pick<ClinicSetup, 'listingId' | 'people'> | null, also: readonly string[] = []) {
     const { t, i18n } = useTranslation();
-    const found = useDoctors(setup?.people.filter((p) => p.kind === 'doctor').map((p) => p.id) ?? []);
+    const found = useDoctors([...(setup?.people.filter((p) => p.kind === 'doctor').map((p) => p.id) ?? []), ...also]);
     const specialties = (id: string) => (found[id]?.specialty ?? []).map((s) => t(`specialties.${s}`, { defaultValue: s }));
     return {
         lang: i18n.language,

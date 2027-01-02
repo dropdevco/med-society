@@ -19,8 +19,10 @@ The released appointments (ADR 0025) give each doctor one week, narrowed by serv
 - **The patient asks for a first choice and up to two backups,** each with a doctor or with any. Nothing is held until the clinic confirms one.
 - **The clinic can book for a patient,** confirmed at once.
 - **Who:** the clinic's team, on anyone's calendar. A doctor only on their own: they confirm, move, cancel and book there, and turn down a request only when it is theirs alone. Every doctor at the clinic sees what is booked, as today. A patient's phone, e-mail and date of birth are for the team, and for a doctor only of those who come to them or are waiting to, who write to the clinic or whom they added. A request that came to nothing gives the doctor nothing.
+- **The clinic looks patients up only among its own,** and only when it presses Search, six at a time: whoever it booked or wrote down, and whoever writes to it. A doctor finds only those who are theirs. Nobody learns that somebody uses MedSociety with another clinic. Two with one name are told apart by date of birth, or phone, before booking, and someone typed in as new who seems to be a patient already is pointed out (`0010_calendar.sql`).
+- **Who cancels or doesn't come stays on a list, "To book again",** until they have a new date or say they don't want one. A new date is one still ahead, or one they came to since; an earlier one they had all along counts only for the same service.
 - **Done is not stored.** A confirmed appointment whose time has passed is done, unless the clinic or the doctor marks it "No show", which can be undone. What is left of its time is then free for somebody else. The patient isn't alerted.
-- **Every step is recorded** (`visit_steps`): which appointment, what, who and when, never a name or a time. Like the audit log, it stays when a patient's data is deleted.
+- **Every step is recorded** (`visit_steps`), and who looked at which appointments (`visit_views`): which appointment, what, who and when, never a name or a time. Like the audit log, it stays when a patient's data is deleted.
 
 ## What changes from ADR 0025
 

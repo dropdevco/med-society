@@ -36,7 +36,7 @@ async function ask<T extends Record<string, unknown>>(tx: Tx, sql: string, param
 }
 
 /** First in every read and every change: the clinic's row, and its people as Supabase has them now. Refuses anyone who doesn't work there. */
-async function ready(tx: Tx, at: SetupAt): Promise<void> {
+export async function ready(tx: Tx, at: SetupAt): Promise<void> {
     // A listing with no doctors (a practice of one, or a clinic that hasn't added any) is booked as itself.
     const people = at.doctors.length > 0 ? at.doctors.map((d) => d.doctorId) : [at.id];
     await ask(tx, 'select messaging.setup_ready($1, $2, $3::uuid[])', [at.id, at.place.guessed ? null : at.place.timeZone, people]);

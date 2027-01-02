@@ -85,6 +85,7 @@ import { CHANNELS, addContact, alertForMessage, cleanContact, queueAlert, queueA
 import { ghlSender } from './alert-sender.js';
 import { appointmentRoutes } from './appointment-routes.js';
 import { setupRoutes } from './setup-routes.js';
+import { visitRoutes } from './visit-routes.js';
 import { appointmentCounts } from './appointments.js';
 import { demoCalendar, googleCalendar } from './google-calendar.js';
 import { createLive } from './live.js';
@@ -492,6 +493,7 @@ const routes: Route[] = [
 
     ...appointmentRoutes,
     ...setupRoutes,
+    ...visitRoutes,
 
     // Every alert and its result, for the site's Admin page: only for MedSociety's admins, as Supabase
     // says at this moment. It shows no conversation, patient or address (0004_team_alerts.sql).

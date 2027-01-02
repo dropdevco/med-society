@@ -14,7 +14,8 @@
 /** What the API says (messaging/api/src/live.ts). */
 export type News =
     | { kind: 'thread' | 'read' | 'typing'; thread: string }
-    | { kind: 'appointment'; listing: string; patient: string };
+    | { kind: 'appointment'; listing: string; patient: string }
+    | { kind: 'visit'; listing: string; visit: string };
 
 export interface Listener {
     /** Asks for what it shows. */
