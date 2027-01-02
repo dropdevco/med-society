@@ -27,6 +27,8 @@ let calls: Call[] = [];
 let authReply: { status: number; body: unknown } = { status: 200, body: {} };
 let authThrows = false;
 let ghlStatus = 200;
+/** Team addresses GoHighLevel refuses, to test an alert that reaches only part of the team. */
+let ghlRefuses: string[] = [];
 let resendDelayMs = 0;
 let resendInFlight = 0;
 let resendMaxInFlight = 0;
@@ -52,8 +54,9 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
         try {
             if (resendDelayMs) await new Promise((ok) => setTimeout(ok, resendDelayMs));
             // The contact id carries the address, so a message can be matched to who it went to.
+            const email = url.endsWith('/contacts/upsert') ? String(JSON.parse(String(init?.body)).email) : '';
             return url.endsWith('/contacts/upsert')
-                ? new Response(JSON.stringify({ contact: { id: `c:${JSON.parse(String(init?.body)).email}` } }), { status: ghlStatus })
+                ? new Response(JSON.stringify({ contact: { id: `c:${email}` } }), { status: ghlRefuses.includes(email) ? 500 : ghlStatus })
                 : new Response(JSON.stringify({ messageId: 'msg-1' }), { status: ghlStatus });
         } finally {
             resendInFlight--;
@@ -67,6 +70,7 @@ const reset = (reply = { status: 200, body: goodUser as unknown }) => {
     authReply = reply;
     authThrows = false;
     ghlStatus = 200;
+    ghlRefuses = [];
     resendDelayMs = 0;
     resendMaxInFlight = 0;
 };
@@ -91,7 +95,7 @@ async function post(opts: { token?: string | null; body?: unknown; ip?: string; 
         body: opts.body ?? validBody(),
         socket: { remoteAddress: opts.ip ?? `10.0.0.${++ipCounter}` },
     };
-    const out: { code: number; json: { ok?: boolean; error?: string } | null } = { code: 0, json: null };
+    const out: { code: number; json: { ok?: boolean; error?: string; team_alert?: string; receipt?: string } | null } = { code: 0, json: null };
     const res = {
         setHeader() {},
         status(code: number) { out.code = code; return res; },
@@ -181,6 +185,8 @@ async function main() {
     reset();
     r = await post();
     check('valid token + valid body → 200', r.code === 200 && r.json?.ok === true, r);
+    check('…and says the team alert and the receipt were both sent', r.json?.team_alert === 'sent' && r.json?.receipt === 'sent', r.json);
+    check('…with no address or GoHighLevel text in the answer', !JSON.stringify(r.json).includes('@') && Object.keys(r.json ?? {}).sort().join() === 'ok,receipt,team_alert', r.json);
     const ins = called('/rest/v1/patient_inquiries')[0];
     const stored = ins ? JSON.parse(String(ins.init?.body)) : null;
     check('row is stored with the account id', stored?.user_id === USER_ID, stored);
@@ -200,6 +206,7 @@ async function main() {
     reset();
     r = await post({ body: validBody({ website: 'http://spam.example' }) });
     check('honeypot filled → looks like success, stores nothing', r.code === 200 && called('/rest/v1/').length === 0 && called('/auth/v1/').length === 0, r);
+    check('…and says nothing about e-mail (a bot learns nothing)', JSON.stringify(r.json) === '{"ok":true}', r.json);
 
     reset();
     r = await post({ body: validBody({ contact: 'nope' }) });
@@ -272,6 +279,7 @@ async function main() {
     ghlStatus = 500;
     r = await post();
     check('GoHighLevel down → still 200, the question is stored', r.code === 200 && called('/rest/v1/patient_inquiries').length === 1, r);
+    check('…and the answer says neither e-mail went', r.json?.team_alert === 'failed' && r.json?.receipt === 'failed', r.json);
 
     reset(patient(6));
     ghlStatus = 401;
@@ -283,6 +291,7 @@ async function main() {
     reset(patient(7));
     r = await post();
     check('no GHL token → still 200, nothing is sent, the question is stored', r.code === 200 && called('leadconnectorhq.com').length === 0 && called('/rest/v1/patient_inquiries').length === 1, r);
+    check('…and the answer says both were skipped, not sent', r.json?.team_alert === 'not_configured' && r.json?.receipt === 'not_configured', r.json);
     process.env.GHL_PIT_MEDSOCIETY = savedPit;
 
     const savedTo = process.env.TEAM_NOTIFY_TO;
@@ -290,6 +299,17 @@ async function main() {
     reset(patient(9));
     r = await post();
     check('team inbox not set → still 200, no team alert, the receipt still goes', r.code === 200 && alerts().length === 0 && receipt() !== null, r);
+    check('…and the answer says the alert was skipped, the receipt sent', r.json?.team_alert === 'not_configured' && r.json?.receipt === 'sent', r.json);
+
+    // Two team addresses, GoHighLevel refuses the second: someone on the team was not told.
+    process.env.TEAM_NOTIFY_TO = 'team@example.com, second@example.com';
+    reset(patient(8));
+    ghlRefuses = ['second@example.com'];
+    r = await post();
+    check('alert reaches only part of the team → team_alert failed, receipt sent', r.code === 200 && alerts().length === 1 && r.json?.team_alert === 'failed' && r.json?.receipt === 'sent', r.json);
+    reset({ status: 200, body: { ...goodUser, id: '00000000-0000-4000-8000-0000000000ae', email: 'pe@example.com' } });
+    r = await post();
+    check('both team addresses reached → team_alert sent', r.json?.team_alert === 'sent' && ghlMails().filter((m) => m.to === 'team@example.com' || m.to === 'second@example.com').length === 2, r.json);
     process.env.TEAM_NOTIFY_TO = savedTo;
 
     const savedFrom = process.env.PATIENT_EMAIL_FROM;

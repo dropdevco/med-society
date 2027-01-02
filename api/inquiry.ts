@@ -34,6 +34,12 @@
  * happens next. It does not repeat the question. Both e-mails go through
  * GoHighLevel (api/_ghlMail.ts), so they need GHL_PIT_MEDSOCIETY and, for the
  * team alert, TEAM_NOTIFY_TO. Best-effort, like the alert.
+ *
+ * ── What a stored question answers ───────────────────────────────────────────
+ * `{ ok: true, team_alert, receipt }`, each `'sent' | 'not_configured' | 'failed'`
+ * (MailOutcome). The patient still sees "sent" either way; this is so a caller
+ * (a live-site check, the logs) can tell a skipped alert from a sent one.
+ * No addresses and no GHL text. The honeypot answer stays a bare `{ ok: true }`.
  */
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { inLang, renderMail } from './_mail.js';
@@ -220,6 +226,12 @@ async function insertRow(row: StoredRow, url: string, key: string): Promise<bool
     return r.ok;
 }
 
+/**
+ * What happened to one e-mail. `failed` also covers a team alert that reached
+ * only some of the team's addresses: someone on the list did not get it.
+ */
+export type MailOutcome = 'sent' | 'not_configured' | 'failed';
+
 /** Mail is best-effort: a slow call must not hold the patient's "sent" past this. */
 const MAIL_TIMEOUT_MS = 4000;
 
@@ -275,16 +287,18 @@ export function renderTeamAlert(row: InquiryRow, account: AuthUser): { subject: 
  * failure is logged and the patient still sees "sent": the question is stored,
  * and the daily unanswered-question reminder (api/stats.ts) catches it.
  */
-async function sendEmail(row: InquiryRow, account: AuthUser): Promise<void> {
+async function sendEmail(row: InquiryRow, account: AuthUser): Promise<MailOutcome> {
     const cfg = ghlMailConfig();
     const team = teamRecipients(process.env);
     if (!cfg || team.length === 0) {
         console.error('[inquiry] team alert not sent: GHL_PIT_MEDSOCIETY or TEAM_NOTIFY_TO is not set');
-        return;
+        return 'not_configured';
     }
     const { subject, html } = renderTeamAlert(row, account);
     const r = await sendToTeam(cfg, team, { subject, html, source: 'MedSociety team alert' }, fetch, MAIL_TIMEOUT_MS);
     if (r.failed) console.error('[inquiry] team alert failed for', r.failed, 'of', team.length, 'addresses:', r.error);
+    // sendToTeam stops at a 429, so the addresses after it were never tried: count them as not sent.
+    return r.sent === team.length ? 'sent' : 'failed';
 }
 
 /**
@@ -334,14 +348,20 @@ export function renderReceipt(row: InquiryRow): { subject: string; html: string;
  * GoHighLevel; the patient's reply lands in the GHL inbox. Best-effort, like
  * the team alert.
  */
-async function sendReceipt(row: InquiryRow, account: AuthUser): Promise<void> {
+async function sendReceipt(row: InquiryRow, account: AuthUser): Promise<MailOutcome> {
     const cfg = ghlMailConfig();
     if (!cfg) {
         console.error('[inquiry] receipt not sent: GHL_PIT_MEDSOCIETY is not set');
-        return;
+        return 'not_configured';
     }
     const { subject, html } = renderReceipt(row);
     await ghlSendEmail(cfg, { to: account.email, name: row.patient_name, subject, html, source: 'MedSociety patient question' }, fetch, MAIL_TIMEOUT_MS);
+    return 'sent';
+}
+
+/** A settled send as a MailOutcome: a throw (GHL down, timeout, refused token) is `failed`. */
+export function outcomeOf(s: PromiseSettledResult<MailOutcome>): MailOutcome {
+    return s.status === 'fulfilled' ? s.value : 'failed';
 }
 
 /**
@@ -459,5 +479,5 @@ export default async function handler(req: Req, res: Res) {
     if (alert.status === 'rejected') console.error('[inquiry] email threw:', String(alert.reason).slice(0, 200));
     if (receipt.status === 'rejected') console.error('[inquiry] receipt threw:', String(receipt.reason).slice(0, 200));
 
-    return res.status(200).json({ ok: true });
+    return res.status(200).json({ ok: true, team_alert: outcomeOf(alert), receipt: outcomeOf(receipt) });
 }
