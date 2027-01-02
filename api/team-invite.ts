@@ -35,7 +35,7 @@
  *   PUBLIC_SITE_URL          defaults to https://medsociety.one
  */
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { inLang } from './_mail.js';
+import { inLang, renderMail, type MailSection } from './_mail.js';
 
 type Req = IncomingMessage & { body?: unknown };
 type Res = ServerResponse & { status: (code: number) => Res; json: (body: unknown) => void };
@@ -95,32 +95,12 @@ async function rpcAsUser<T>(c: Cfg, token: string, fn: string, args: Record<stri
 }
 
 // ── Rendering (exported for scripts/team-invite-selftest.ts) ────────────────
-const esc = (s: unknown) => String(s ?? '').replace(/[&<>"']/g, (ch) =>
-    ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]!);
+// The look is api/_mail.ts, the same as every other e-mail we send: a whole
+// document marked with its language, a preview line, one button, and a footer
+// that says why they are getting it. This file holds the words.
 
-interface Section { lang: Lang; heading: string; lines: string[]; fine: string[]; cta: { label: string; href: string } }
-
-function sectionHtml(s: Section): string {
-    const p = (t: string, muted = false) =>
-        `<p style="margin:0 0 12px;font:${muted ? '14px' : '15px'}/1.55 system-ui,sans-serif;color:${muted ? '#5c6068' : '#27384a'}">${esc(t)}</p>`;
-    return `<div lang="${s.lang}">`
-        + `<h2 style="margin:0 0 12px;font:700 19px/1.3 system-ui,sans-serif;color:#0b1f33">${esc(s.heading)}</h2>`
-        + s.lines.map((l) => p(l)).join('')
-        + `<p style="margin:16px 0 14px"><a href="${esc(s.cta.href)}" style="display:inline-block;padding:11px 18px;border-radius:999px;background:#0e7a5f;color:#fff;font:600 15px system-ui,sans-serif;text-decoration:none">${esc(s.cta.label)}</a></p>`
-        + s.fine.map((l) => p(l, true)).join('')
-        + '</div>';
-}
-
-/** One e-mail body: the sections in order, separated by a rule, then the footer. */
-function pageOf(sections: Section[]): string {
-    return '<div style="max-width:560px;margin:0 auto;padding:24px 20px">'
-        + sections.map(sectionHtml).join('<hr style="border:0;border-top:1px solid #dfe5ea;margin:26px 0">')
-        + '<p style="margin:28px 0 0;font:12px/1.5 system-ui,sans-serif;color:#6b7b8a">MedSociety · medsociety.one</p></div>';
-}
-
-function page(lang: Lang, heading: string, lines: string[], fine: string[], cta: { label: string; href: string }): string {
-    return pageOf([{ lang, heading, lines, fine, cta }]);
-}
+/** Two languages in one line, in the e-mail's order: "Spanish · English". */
+const both = (order: Lang[], text: Record<Lang, string>) => order.map((l) => text[l]).join(' · ');
 
 /**
  * The invitation e-mail, in both languages.
@@ -134,10 +114,21 @@ function page(lang: Lang, heading: string, lines: string[], fine: string[], cta:
 export function renderInvite(row: InviteRow, link: string): { subject: string; html: string } {
     const order: Lang[] = row.country === 'US' ? ['en', 'es'] : ['es', 'en'];
     const parts = order.map((lang) => inviteIn(row, link, lang));
-    return { subject: parts.map((x) => x.subject).join(' · '), html: pageOf(parts.map((x) => x.section)) };
+    return {
+        subject: parts.map((x) => x.subject).join(' · '),
+        html: renderMail({
+            lang: order[0],
+            sections: parts.map((x) => x.section),
+            preheader: both(order, { es: 'Acepta la invitación. El enlace vence en 14 días.', en: 'Accept the invitation. The link expires in 14 days.' }),
+            reason: both(order, {
+                es: `Recibes esto porque alguien del equipo de ${row.clinic_name} te invitó en MedSociety.`,
+                en: `You get this because someone on the ${row.clinic_name} team invited you on MedSociety.`,
+            }),
+        }),
+    };
 }
 
-function inviteIn(row: InviteRow, link: string, lang: Lang): { subject: string; section: Section } {
+function inviteIn(row: InviteRow, link: string, lang: Lang): { subject: string; section: MailSection } {
     const es = lang === 'es';
     const doctor = row.kind ? row.kind === 'practitioner' : row.provider_name !== row.clinic_name;
     const subject = doctor
@@ -165,7 +156,8 @@ function inviteIn(row: InviteRow, link: string, lang: Lang): { subject: string; 
         ...(row.inviter_email ? [es ? `Invitación enviada por ${row.inviter_email}.` : `Sent by ${row.inviter_email}.`] : []),
         es ? 'Si no esperabas este correo, puedes ignorarlo.' : "If you weren't expecting this, you can ignore it.",
     ];
-    return { subject, section: { lang, heading, lines, fine, cta: { label: es ? 'Aceptar invitación' : 'Accept invitation', href: inLang(link, lang) } } };
+    // The fine print comes before the button in the shared look, so "sign in with this e-mail" is read before the click.
+    return { subject, section: { lang, heading, paragraphs: lines, after: fine, button: { label: es ? 'Aceptar invitación' : 'Accept invitation', href: inLang(link, lang) } } };
 }
 
 export function renderLinkNotice(clinic: { name: string; city: string | null }, doctorName: string, site: string, lang: Lang): { subject: string; html: string } {
@@ -173,12 +165,19 @@ export function renderLinkNotice(clinic: { name: string; city: string | null }, 
     const where = clinic.city ? `${clinic.name} (${clinic.city})` : clinic.name;
     return {
         subject: es ? `${clinic.name} quiere mostrarte en su perfil` : `${clinic.name} wants to list you on its profile`,
-        html: page(lang,
-            es ? `${where} quiere mostrarte como uno de sus médicos` : `${where} wants to list you as one of its doctors`,
-            [es ? `Si aceptas, “${doctorName}” aparecerá en la página de la clínica en MedSociety y tu perfil mostrará dónde atiendes. La clínica no podrá editar tu perfil a menos que tú lo permitas.`
-                : `If you accept, “${doctorName}” will appear on the clinic's MedSociety page and your profile will show where you practise. The clinic cannot edit your profile unless you allow it.`],
-            [es ? 'Si no trabajas ahí, recházalo en tu panel.' : "If you don't work there, decline it in your dashboard."],
-            { label: es ? 'Responder en mi panel' : 'Answer in my dashboard', href: inLang(`${site}/dashboard`, lang) }),
+        html: renderMail({
+            lang,
+            preheader: es ? 'Acéptalo o recházalo en tu panel.' : 'Accept or decline it in your dashboard.',
+            reason: es ? 'Recibes esto porque administras tu perfil en MedSociety.' : 'You get this because you manage your profile on MedSociety.',
+            sections: [{
+                lang,
+                heading: es ? `${where} quiere mostrarte como uno de sus médicos` : `${where} wants to list you as one of its doctors`,
+                paragraphs: [es ? `Si aceptas, “${doctorName}” aparecerá en la página de la clínica en MedSociety y tu perfil mostrará dónde atiendes. La clínica no podrá editar tu perfil a menos que tú lo permitas.`
+                    : `If you accept, “${doctorName}” will appear on the clinic's MedSociety page and your profile will show where you practise. The clinic cannot edit your profile unless you allow it.`],
+                after: [es ? 'Si no trabajas ahí, recházalo en tu panel.' : "If you don't work there, decline it in your dashboard."],
+                button: { label: es ? 'Responder en mi panel' : 'Answer in my dashboard', href: inLang(`${site}/dashboard`, lang) },
+            }],
+        }),
     };
 }
 

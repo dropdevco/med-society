@@ -50,6 +50,24 @@ check('names are escaped in both sections', !hostile.html.includes('<b>X</b>') &
 const notice = renderLinkNotice({ name: 'Clínica Sol', city: 'Tijuana' }, 'Dra. Ana López', 'https://medsociety.one', 'es');
 check('link notice still renders one language', notice.html.includes('lang="es"') && !notice.html.includes('lang="en"') && notice.subject === 'Clínica Sol quiere mostrarte en su perfil');
 
+// ── The shared look (api/_mail.ts), like every other e-mail ─────────────────
+const hidden = (html: string) => /<div style="display:none[^>]*>([^<]*)<\/div>/.exec(html)?.[1] ?? '';
+check('invite: a whole document, marked with its first language', mx.html.startsWith('<!doctype html><html lang="es">') && us.html.startsWith('<!doctype html><html lang="en">'));
+check('invite: preview line in both languages, in the e-mail\'s order',
+    hidden(mx.html) === 'Acepta la invitación. El enlace vence en 14 días. · Accept the invitation. The link expires in 14 days.'
+    && hidden(us.html).startsWith('Accept the invitation.'), hidden(mx.html));
+check('invite: footer says why, in both languages, naming the clinic',
+    mx.html.includes('Recibes esto porque alguien del equipo de Clínica Sol te invitó en MedSociety. · You get this because someone on the Clínica Sol team invited you on MedSociety.'));
+check('invite: the sign-in line comes before the button it explains, in each language',
+    mx.html.indexOf('Inicia sesión o crea tu cuenta') < mx.html.indexOf('Aceptar invitación') && mx.html.indexOf('Sign in or create your account') < mx.html.indexOf('Accept invitation'));
+check('invite: a clinic name is escaped in the preview and footer too', !hostile.html.includes('<b>X</b>') && hostile.html.includes('equipo de &lt;b&gt;X&lt;/b&gt;'));
+const noticeEn = renderLinkNotice({ name: 'Clínica Sol', city: null }, 'Dra. Ana López', 'https://medsociety.one', 'en');
+check('link notice: a whole document in its one language, with a preview and a reason',
+    notice.html.startsWith('<!doctype html><html lang="es">') && hidden(notice.html) === 'Acéptalo o recházalo en tu panel.' && notice.html.includes('Recibes esto porque administras tu perfil en MedSociety.')
+    && noticeEn.html.startsWith('<!doctype html><html lang="en">') && hidden(noticeEn.html) === 'Accept or decline it in your dashboard.' && noticeEn.html.includes('You get this because you manage your profile on MedSociety.')
+    && !noticeEn.html.includes('Recibes esto'));
+check('link notice: the button opens the dashboard in its language', notice.html.includes('https://medsociety.one/dashboard?lng=es') && noticeEn.html.includes('https://medsociety.one/dashboard?lng=en'));
+
 // ── The handler, as the dashboard calls it ───────────────────────────────────
 const sent: { subject: string; html: string }[] = [];
 let rpcRow: Row = ROW;
