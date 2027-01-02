@@ -90,6 +90,21 @@ function section(s: MailSection): string {
     return `<div${s.lang ? ` lang="${s.lang}"` : ''}>${out.join('')}</div>`;
 }
 
+const TAGLINE = { en: 'Care across the border', es: 'Atención médica sin fronteras' } as const;
+
+/**
+ * The footer's tagline, in the e-mail's own language(s): the languages of its
+ * sections in the order they appear ("Care across the border · Atención médica
+ * sin fronteras" under an English-first, two-language e-mail), else the page's
+ * language, else the one its sections are in. A one-language e-mail never ends in the other language.
+ */
+export function footerTagline(page: MailPage, lang: 'es' | 'en'): string {
+    const seen: ('es' | 'en')[] = [];
+    for (const s of page.sections) if (s.lang && !seen.includes(s.lang)) seen.push(s.lang);
+    const langs = seen.length > 1 ? seen : [page.lang ?? seen[0] ?? lang];
+    return langs.map((l) => TAGLINE[l]).join(' · ');
+}
+
 /** The full HTML document for one e-mail. */
 export function renderMail(page: MailPage): string {
     const lang = page.lang ?? page.sections[0]?.lang ?? 'es';
@@ -105,7 +120,7 @@ export function renderMail(page: MailPage): string {
         `<p style="margin:0 0 14px 6px;font:600 17px Georgia,'Times New Roman',serif;letter-spacing:.01em;color:${INK}">Med<span style="color:${GREEN}">Society</span></p>` +
         `<div style="background:#ffffff;border:1px solid ${LINE};border-radius:16px;padding:32px 30px">${body}</div>` +
         `<p style="margin:16px 6px 0;font:12px/1.6 -apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:${MUTED};text-align:left">${reason}${unsub}` +
-        `<a href="${esc(inLang(SITE, lang))}" style="color:${MUTED}">medsociety.one</a> · ${page.lang === 'en' ? 'Care across the border' : 'Atención médica sin fronteras'}</p>` +
+        `<a href="${esc(inLang(SITE, lang))}" style="color:${MUTED}">medsociety.one</a> · ${esc(footerTagline(page, lang))}</p>` +
         `</div></body></html>`;
 }
 

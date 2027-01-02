@@ -11,7 +11,8 @@
  *
  *   npx tsx scripts/claim-notify-selftest.ts
  */
-import handler, { parseBand, renderDoctorEmail, renderEmail, renderListingReview, renderReviewDigest, welcomeEs, type NearBarItem, type QueuedDoctorEmail, type QueuedEmail, type QueuedListingEmail } from '../api/claim-notify';
+import { renderMail } from '../api/_mail';
+import handler, { parseBand, renderDoctorEmail, renderEmail, renderListingReview, renderPendingDigest, renderReviewDigest, welcomeEs, type NearBarItem, type QueuedDoctorEmail, type QueuedEmail, type QueuedListingEmail } from '../api/claim-notify';
 
 process.env.VITE_SUPABASE_URL = 'https://example.supabase.co';
 process.env.SUPABASE_SERVICE_ROLE_KEY = 'service-key';
@@ -92,6 +93,29 @@ check('approved: a doctor is never told "Dr. X is yours"',
     !/(López<\/h1>)|López ya es tuy|López is now yours/.test(approvedMx.html + approvedUs.html + approvedMx.subject + approvedUs.subject));
 const team = renderEmail({ ...base, kind: 'team_new_claim' }, 'https://medsociety.one');
 check('team: links to the admin queue', team.html.includes('/admin?tab=claims'));
+
+// ── Footer and page language follow the e-mail ──────────────────────────────
+const TAG_ES = 'Atención médica sin fronteras', TAG_EN = 'Care across the border';
+const footer = (html: string) => html.slice(html.lastIndexOf('medsociety.one</a>'));
+const englishOnly = (label: string, html: string) => check(`${label}: marked English, English footer, site link in English`,
+    html.includes('<html lang="en">') && footer(html).includes(TAG_EN) && !footer(html).includes(TAG_ES) && html.includes('medsociety.one/?lng=en') && !html.includes('lng=es'));
+const spanishOnly = (label: string, html: string) => check(`${label}: marked Spanish, Spanish footer only`,
+    html.includes('<html lang="es">') && footer(html).includes(TAG_ES) && !footer(html).includes(TAG_EN));
+englishOnly('team: new claim', team.html);
+englishOnly('team: auto-approved', renderEmail({ ...base, kind: 'team_auto_approved' }, 'https://medsociety.one').html);
+englishOnly('team: needs a person', renderEmail({ ...base, kind: 'team_needs_person', auto_reasons: ['Name does not match'] }, 'https://medsociety.one').html);
+englishOnly('team: pending digest', renderPendingDigest({ pending: [{ claim_id: 'c1', provider_name: 'Clínica Dental López', city: 'Tijuana', country: 'MX', legal_name: 'Ana', claimant_role: 'doctor', submitted_at: null, waiting_days: 3, rules: 'hold', rule_reasons: ['x'] }], needs_info: 0 },'https://medsociety.one').html);
+spanishOnly('approved, MX listing', approvedMx.html);
+check('approved, US listing (English first): footer says both, English first',
+    footer(approvedUs.html).includes(`${TAG_EN} · ${TAG_ES}`));
+check('rejected, MX listing (Spanish first): footer says both, Spanish first',
+    footer(renderEmail({ ...base, kind: 'claimant_rejected' }, 'https://medsociety.one').html).includes(`${TAG_ES} · ${TAG_EN}`));
+{
+    const en = renderMail({ sections: [{ heading: 'Hi', paragraphs: ['x'], lang: 'en' }] });
+    const es = renderMail({ sections: [{ heading: 'Hola', paragraphs: ['x'] }] });
+    check('renderMail: one English section, no page language → English footer', footer(en).includes(TAG_EN) && !footer(en).includes(TAG_ES));
+    check('renderMail: nothing says a language → Spanish, as before', es.includes('<html lang="es">') && footer(es).includes(TAG_ES) && !footer(es).includes(TAG_EN));
+}
 check('no name: neutral greeting', renderEmail({ ...base, legal_name: null }, 'https://medsociety.one').html.includes('Hola,'));
 
 // ── Scorer alert (job=review) ───────────────────────────────────────────────

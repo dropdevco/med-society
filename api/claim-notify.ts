@@ -167,6 +167,8 @@ export function parseBand(v: string | undefined): { low: number; high: number } 
 /** `after`: paragraphs that follow the quote, so text that introduces the quote ("The reason:") sits right above it. */
 type Block = MailSection;
 const page = (blocks: Block[], extra: Partial<MailPage> = {}) => renderMail({ sections: blocks, ...extra });
+/** A team alert is English (Admin is English): without this it is marked Spanish and its footer says so. */
+const teamPage = (blocks: Block[]) => page(blocks.map((b, i) => ({ ...(i === 0 ? { kicker: 'Team' } : {}), lang: 'en' as const, ...b })), { lang: 'en', reason: 'You get this because you are on the MedSociety team list.' });
 
 /**
  * "¡Bienvenido" to a doctor, "¡Bienvenida" to a doctora. Anyone else (a clinic, a manager, a
@@ -253,7 +255,7 @@ export function renderEmail(e: QueuedEmail, site: string): { subject: string; ht
         case 'team_auto_approved':
             return {
                 subject: `New doctor approved: ${listing}`,
-                html: page([{
+                html: teamPage([{
                     heading: 'The automatic check approved a claim',
                     paragraphs: [
                         `Listing: ${listing}${e.provider_city ? ` (${e.provider_city}${e.provider_country ? `, ${e.provider_country}` : ''})` : ''}`,
@@ -267,7 +269,7 @@ export function renderEmail(e: QueuedEmail, site: string): { subject: string; ht
             const why = (e.auto_reasons ?? []).filter((r) => typeof r === 'string' && r.trim());
             return {
                 subject: `Claim needs you: ${listing}`,
-                html: page([{
+                html: teamPage([{
                     heading: 'The automatic check could not approve this claim',
                     paragraphs: [
                         `Listing: ${listing}${e.provider_city ? ` (${e.provider_city}${e.provider_country ? `, ${e.provider_country}` : ''})` : ''}`,
@@ -384,7 +386,7 @@ export function renderReviewDigest(all: NearBarItem[], site: string, band: { low
     section('Cédula conflicts', 'Never linked automatically. A person decides.', conflicts);
     section('Linked, badge live', 'Scored at or above 80, so the badge is on the site now. Worth a second look.', linked);
     section('Waiting for a person', 'Not linked: below the 80 bar, or auto-linking was off for that run.', waiting);
-    return { subject: `MedSociety: ${items.length} AI match${items.length === 1 ? '' : 'es'} near the 80 bar`, html: page(blocks) };
+    return { subject: `MedSociety: ${items.length} AI match${items.length === 1 ? '' : 'es'} near the 80 bar`, html: teamPage(blocks) };
 }
 
 /** Sends the daily alert. Nothing near the bar, nothing sent. */
@@ -526,7 +528,7 @@ export function renderPendingDigest(d: PendingDigest, site: string): { subject: 
     const oldest = Math.max(0, ...d.pending.map((c) => c.waiting_days));
     return {
         subject: `MedSociety: ${n} claim${n === 1 ? '' : 's'} waiting for review${oldest >= 2 ? ` (oldest ${oldest} days)` : ''}`,
-        html: page([{
+        html: teamPage([{
             heading: `${n} listing claim${n === 1 ? '' : 's'} waiting for review`,
             paragraphs: [
                 'Doctors who claimed their listing are waiting for us. Check the ID, the cédula and call the listing\'s phone, then decide in the Claims queue.',
