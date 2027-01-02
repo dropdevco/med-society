@@ -5,7 +5,7 @@
  *
  *   npx tsx scripts/inquiry-queue-selftest.ts
  */
-import { answerEmailError, awaitingReply, clinicToday, currentVisit, hoursLabel, inView, localToIso, offerAnswerEmail, overdue, queueCounts, replyHours, stageLine, stepArgs, undoSteps, visitChoices, visitCounts, visitHint, visitLine, visitUnmarked, wasRescheduled, type QueueRow } from '../src/utils/inquiryQueue';
+import { answerEmailConfirm, answerEmailError, answerEmailLine, awaitingReply, clinicToday, currentVisit, hoursLabel, inView, localToIso, offerAnswerEmail, overdue, queueCounts, replyHours, sendAnswerEmail, stageLine, stepArgs, undoSteps, visitChoices, visitCounts, visitHint, visitLine, visitUnmarked, wasRescheduled, type AnswerEmailError, type QueueRow } from '../src/utils/inquiryQueue';
 
 let failures = 0;
 const check = (label: string, ok: boolean, detail?: unknown) => {
@@ -255,6 +255,73 @@ check('the queue counts are unchanged by visits', JSON.stringify(queueCounts([we
     check('nothing saved as an answer: no question', f.log.asked.length === 0 && n === undefined);
     n = await offerAnswerEmail({ patient: 'Ana', before: null, saved: '   ', ask: f.ask, send: f.send });
     check('a blank answer: no question', f.log.asked.length === 0 && n === undefined);
+}
+
+{
+    console.log('\nwas the patient e-mailed the answer? (0105)');
+    // PostgREST returns timestamptz as "2027-01-02T14:03:27.123+00:00".
+    const at = '2027-01-02T14:03:27.123+00:00';
+    check('before 0105 (no column): no line, the plain question', answerEmailLine({}) === null && answerEmailConfirm({}) === 'E-mail the patient the clinic’s answer?');
+    check('never sent: no line, the plain question', answerEmailLine({ answer_emailed_at: null, answer_emailed_current: null }) === null && answerEmailConfirm({ answer_emailed_at: null }) === 'E-mail the patient the clinic’s answer?');
+    const same = { answer_emailed_at: at, answer_emailed_current: true };
+    check('sent, answer unchanged: says when, in UTC', answerEmailLine(same) === 'Patient e-mailed the answer on 2027-01-02 14:03 UTC.', answerEmailLine(same));
+    check('…and pressing send again asks before a second e-mail', answerEmailConfirm(same) === 'The patient was already e-mailed this answer on 2027-01-02 14:03 UTC. Send it again?', answerEmailConfirm(same));
+    const changed = { answer_emailed_at: at, answer_emailed_current: false };
+    check('sent, then the answer was corrected: says the saved one was not sent', answerEmailLine(changed) === 'Patient e-mailed an earlier answer on 2027-01-02 14:03 UTC. The saved answer was changed after that and has not been sent.', answerEmailLine(changed));
+    check('…and the send question names the earlier e-mail', answerEmailConfirm(changed) === 'The patient was e-mailed an earlier answer on 2027-01-02 14:03 UTC. E-mail them the saved answer now?', answerEmailConfirm(changed));
+    check('a time without the flag is read as sent (never as "changed")', answerEmailLine({ answer_emailed_at: at }) === 'Patient e-mailed the answer on 2027-01-02 14:03 UTC.');
+    const undone = { answer_emailed_at: at, answer_emailed_current: false, clinic_reply: null };
+    check('sent, then "Clinic replied" was undone: says the answer was withdrawn, not "changed"',
+        answerEmailLine(undone) === 'Patient e-mailed an answer on 2027-01-02 14:03 UTC. The answer was withdrawn after that.', answerEmailLine(undone));
+    check('…also for a blank saved answer', answerEmailLine({ ...undone, clinic_reply: '  ' }) === answerEmailLine(undone));
+    check('…and a corrected answer still says "changed"', answerEmailLine({ ...changed, clinic_reply: 'No, Friday' })?.includes('The saved answer was changed after that') === true);
+}
+
+{
+    // "E-mail the patient the answer" (InquiryQueuePanel → sendAnswerEmail → emailClinicAnswer → api/inquiry-answer).
+    console.log('\na send the page did not know of (another admin, after this page loaded)');
+    const at = '2027-01-02T14:03:27.123+00:00';
+    const fake = (answers: boolean[], replies: (string | Error)[]) => {
+        const log = { asked: [] as string[], sent: [] as boolean[] };
+        return {
+            log,
+            ask: async (q: string) => { log.asked.push(q); return answers.shift() ?? false; },
+            send: async (again: boolean) => { log.sent.push(again); const r = replies.shift() ?? 'an•••@example.com'; if (r instanceof Error) throw r; return r; },
+        };
+    };
+    const refused = () => answerEmailError('already_sent', 409, at);
+
+    let f = fake([true, false], [refused()]);
+    let to = await sendAnswerEmail({ row: { answer_emailed_at: null }, ask: f.ask, send: f.send });
+    check('stale page: the plain question, then the server refuses and names the earlier send',
+        f.log.asked.length === 2 && f.log.asked[0] === 'E-mail the patient the clinic’s answer?'
+        && f.log.asked[1] === 'The patient was already e-mailed this answer on 2027-01-02 14:03 UTC. Send it again?', f.log.asked);
+    check('…"No" at the second question: nothing more is sent', to === undefined && f.log.sent.join() === 'false', f.log.sent);
+
+    f = fake([true, true], [refused(), 'an•••@example.com']);
+    to = await sendAnswerEmail({ row: {}, ask: f.ask, send: f.send });
+    check('…"Send" at the second question: sent once more, with again', to === 'an•••@example.com' && f.log.sent.join() === 'false,true', f.log.sent);
+
+    f = fake([true], []);
+    to = await sendAnswerEmail({ row: { answer_emailed_at: at, answer_emailed_current: true }, ask: f.ask, send: f.send });
+    check('page already showed this send and the person agreed: one question, sent with again',
+        to === 'an•••@example.com' && f.log.asked.length === 1 && f.log.sent.join() === 'true', f.log);
+
+    f = fake([true, true], [refused(), 'x']);
+    await sendAnswerEmail({ row: { answer_emailed_at: at, answer_emailed_current: false }, ask: f.ask, send: f.send });
+    check('page showed an earlier answer: sent without again, so a later send of this one is still caught', f.log.sent[0] === false && f.log.asked.length === 2, f.log);
+
+    f = fake([false], []);
+    to = await sendAnswerEmail({ row: {}, ask: f.ask, send: f.send });
+    check('"No" at the first question: nothing is sent', to === undefined && f.log.sent.length === 0);
+
+    f = fake([true], [answerEmailError('send_failed', 502)]);
+    let thrown: unknown;
+    try { await sendAnswerEmail({ row: {}, ask: f.ask, send: f.send }); } catch (e) { thrown = e; }
+    check('other errors are thrown to the panel, not retried', (thrown as AnswerEmailError)?.code === 'send_failed' && f.log.sent.length === 1 && f.log.asked.length === 1);
+
+    const e = answerEmailError('already_sent', 409, at);
+    check('already_sent keeps the time and does not invite a retry', e.sentAt === at && e.retry === false && e.message.includes('not sent again'));
 }
 
 console.log(failures ? `\n${failures} check(s) failed` : '\nall inquiry queue checks passed');

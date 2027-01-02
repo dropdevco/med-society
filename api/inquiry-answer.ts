@@ -11,7 +11,20 @@
  * content in e-mail); only the clinic's answer, which is addressed to them.
  * It goes to the confirmed account e-mail, else the e-mail typed on the form
  * (same rule as the appointment e-mail), through GoHighLevel.
+ *
+ * After GoHighLevel accepts it, the send is recorded on the question
+ * (answer_emailed_at, and an md5 of the answer it carried, migration 0105) so
+ * Admin → Inquiries can say "Patient e-mailed the answer on …" after a reload.
+ * The e-mail has gone either way, so a failed record still answers ok, with
+ * `recorded: false`: an error would invite a second send.
+ *
+ * The server, not the page, decides whether this answer was already sent: when
+ * the recorded md5 matches the saved answer it answers 409 `already_sent` with
+ * `sentAt` and sends nothing, unless the request says `again: true`. So an admin
+ * whose page was loaded before a colleague's send is asked, not let through.
+ * Before 0105 the columns are missing, the read fails, and nothing is on record.
  */
+import { createHash } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { ghlMailConfig, ghlSendEmail } from './_ghlMail.js';
 import { isAdmin, maskEmail, recipientFor } from './appointment-notify.js';
@@ -61,6 +74,45 @@ async function serviceGet<T>(c: Cfg, path: string): Promise<T | null> {
     const r = await fetch(`${c.url}${path}`, { headers: { apikey: c.service, Authorization: `Bearer ${c.service}` } });
     return r.ok ? ((await r.json()) as T) : null;
 }
+const md5 = (text: string) => createHash('md5').update(text, 'utf8').digest('hex');
+
+/**
+ * When the answer saved now was already e-mailed (0105), the time it was; otherwise null.
+ * Null as well before 0105 is applied (PostgREST refuses the unknown columns) or when
+ * the read fails: a send that is not on record cannot be warned about.
+ */
+export async function alreadySentAt(c: Cfg, id: string, storedReply: string): Promise<string | null> {
+    try {
+        const rows = await serviceGet<{ answer_emailed_at: string | null; answer_emailed_md5: string | null }[]>(
+            c, `/rest/v1/patient_inquiries?select=answer_emailed_at,answer_emailed_md5&id=eq.${id}&limit=1`);
+        const r = rows?.[0];
+        return r?.answer_emailed_at && r.answer_emailed_md5 === md5(storedReply) ? r.answer_emailed_at : null;
+    } catch {
+        return null;
+    }
+}
+
+/**
+ * Stamps the send on the question. The hash is of clinic_reply exactly as stored,
+ * which is what admin_inquiry_queue (0105) compares with md5(clinic_reply).
+ * Never throws; false when the row could not be updated (for example, before 0105).
+ */
+export async function recordSent(c: Cfg, id: string, storedReply: string): Promise<boolean> {
+    try {
+        const r = await fetch(`${c.url}/rest/v1/patient_inquiries?id=eq.${id}`, {
+            method: 'PATCH',
+            headers: { apikey: c.service, Authorization: `Bearer ${c.service}`, 'Content-Type': 'application/json', Prefer: 'return=minimal' },
+            body: JSON.stringify({ answer_emailed_at: new Date().toISOString(), answer_emailed_md5: md5(storedReply) }),
+            signal: AbortSignal.timeout(4000),
+        });
+        if (!r.ok) console.error('[inquiry-answer] sent, but not recorded:', r.status, (await r.text().catch(() => '')).slice(0, 200));
+        return r.ok;
+    } catch (e) {
+        console.error('[inquiry-answer] sent, but not recorded:', String(e).slice(0, 200));
+        return false;
+    }
+}
+
 async function readBody(req: Req): Promise<Record<string, unknown>> {
     let body = req.body;
     if (typeof body === 'string') { try { body = JSON.parse(body); } catch { body = {}; } }
@@ -81,13 +133,18 @@ export default async function handler(req: Req, res: Res) {
     if (!c || !ghl) return res.status(500).json({ ok: false, error: 'not_configured' });
     if (!(await isAdmin(c, m[1]))) return res.status(403).json({ ok: false, error: 'admins_only' });
 
-    const id = String((await readBody(req)).inquiryId ?? '');
+    const body = await readBody(req);
+    const id = String(body.inquiryId ?? '');
     if (!UUID.test(id)) return res.status(400).json({ ok: false, error: 'bad_id' });
     const rows = await serviceGet<{ patient_name: string; contact: string | null; contact_kind: string | null; language: string | null; user_id: string | null; provider_id: string | null; provider_name: string | null; clinic_reply: string | null }[]>(
         c, `/rest/v1/patient_inquiries?select=patient_name,contact,contact_kind,language,user_id,provider_id,provider_name,clinic_reply&id=eq.${id}&limit=1`);
     const row = rows?.[0];
     if (!row) return res.status(404).json({ ok: false, error: 'not_found' });
     if (!row.clinic_reply?.trim()) return res.status(409).json({ ok: false, error: 'no_reply' });
+    if (body.again !== true) {
+        const sentAt = await alreadySentAt(c, id, row.clinic_reply);
+        if (sentAt) return res.status(409).json({ ok: false, error: 'already_sent', sentAt });
+    }
 
     let account: string | null = null;
     if (row.user_id && UUID.test(row.user_id)) {
@@ -104,5 +161,5 @@ export default async function handler(req: Req, res: Res) {
         console.error('[inquiry-answer] GHL send failed:', String(e).slice(0, 300));
         return res.status(502).json({ ok: false, error: 'send_failed' });
     }
-    return res.status(200).json({ ok: true, sentTo: maskEmail(to) });
+    return res.status(200).json({ ok: true, sentTo: maskEmail(to), recorded: await recordSent(c, id, row.clinic_reply) });
 }
