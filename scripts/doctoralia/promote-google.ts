@@ -29,7 +29,8 @@
  *                     googlePlaceId, then phone_norm, then name_norm + city_norm.
  *                     The dry run prints every candidate with INSERT or SKIP.
  *
- * Both read and write Supabase only — never Google.
+ * Both read and write Supabase only — never Google. Of Google's data, the
+ * place ID is kept; rating and reviewCount start at 0 (issue #79).
  *
  * Insert-only: an existing providers row is never updated or deleted. Anything
  * that looks like a row you already have is skipped and reported, not merged.
@@ -97,8 +98,6 @@ interface GoogleRow {
   lng: number | null;
   phone: string | null;
   website: string | null;
-  rating: number | null;
-  review_count: number | null;
   types: string[] | null;
   business_status: string | null;
   // US targets only (google_places_san_diego).
@@ -132,6 +131,13 @@ interface ProviderRow {
   googlePlaceId: string | null;
 }
 
+/**
+ * Google's terms let us store the place ID only, not its rating or review count
+ * (issue #79). The profile fetches Google's rating live by googlePlaceId, so a
+ * Google-only listing starts with no stored rating of its own.
+ */
+const NO_GOOGLE_RATING = { rating: 0, reviewCount: 0 } as const;
+
 const digits = (s: string | null) => (s ? s.replace(/\D/g, '') : '');
 
 const isRecovery = target.id === 'tijuana-recovery' || target.id === 'juarez-recovery';
@@ -142,7 +148,7 @@ async function runRecovery() {
   const ids = allowed.map((a) => a.placeId);
   const places = await selectAll<GoogleRow>(
     target.table,
-    'place_id,name,formatted_address,lat,lng,phone,website,rating,review_count,types,business_status',
+    'place_id,name,formatted_address,lat,lng,phone,website,types,business_status',
     (q) => q.in('place_id', ids),
   );
   const providers = await selectAll<{ id: string; name: string; googlePlaceId: string | null; name_norm: string | null; city_norm: string | null; phone_norm: string | null }>(
@@ -202,8 +208,7 @@ async function runRecovery() {
       address: g.formatted_address,
       lat: g.lat,
       lng: g.lng,
-      rating: g.rating ?? 0,
-      reviewCount: g.review_count ?? 0,
+      ...NO_GOOGLE_RATING,
       phone: g.phone,
       website: g.website,
       email: null,
@@ -226,12 +231,12 @@ async function run() {
   const places = isUs
     ? await selectAll<GoogleRow>(
         target.table,
-        'place_id,name,formatted_address,lat,lng,phone,website,rating,review_count,types,business_status,' +
+        'place_id,name,formatted_address,lat,lng,phone,website,types,business_status,' +
           'found_via,country_code,locality,postal_code',
       )
     : await selectAll<GoogleRow>(
         target.table, // google_places_juarez
-        'place_id,name,formatted_address,lat,lng,phone,website,rating,review_count,types,business_status',
+        'place_id,name,formatted_address,lat,lng,phone,website,types,business_status',
         (q) => (target.doctoraliaLink ? q.is('doctoralia_id', null) : q),
       );
   const providers = await selectAll<ProviderRow>('providers', 'id,name,lat,lng,phone,"googlePlaceId"');
@@ -341,8 +346,7 @@ async function run() {
       address: g.formatted_address,
       lat: g.lat,
       lng: g.lng,
-      rating: g.rating ?? 0,
-      reviewCount: g.review_count ?? 0,
+      ...NO_GOOGLE_RATING,
       phone: g.phone,
       website: g.website,
       email: null,
