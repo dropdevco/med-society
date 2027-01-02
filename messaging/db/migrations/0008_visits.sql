@@ -345,7 +345,7 @@ $$;
 
 -- The times someone can be booked at, worked out from the start. They are as far apart as one takes, between
 -- a quarter of an hour and an hour, as stepOf() in the API's slots.ts.
-create or replace function messaging.free_starts(p_provider uuid, p_calendar uuid, p_from date, p_to date)
+create or replace function messaging.free_starts(p_provider uuid, p_calendar uuid, p_from date, p_to date, p_service uuid default null)
 returns table (service_id uuid, day date, minutes smallint[]) language sql stable rows 30 security definer set search_path = messaging, pg_temp
 as $$
     with does as (
@@ -353,7 +353,7 @@ as $$
           from messaging.schedules s
           join messaging.calendars c on c.provider_id = s.provider_id and c.calendar_id = p_calendar and c.archived_at is null
           join messaging.service_calendars d on d.provider_id = s.provider_id and d.calendar_id = p_calendar
-          join messaging.services v on v.id = d.service_id and v.archived_at is null and v.needs_appointment
+          join messaging.services v on v.id = d.service_id and v.archived_at is null and v.needs_appointment and (p_service is null or v.id = p_service)
          where s.provider_id = p_provider),
     starts as (
         select v.id, x.day, m.m, v.busy, v.time_zone, (x.day + make_interval(mins => m.m)) at time zone v.time_zone as at
@@ -381,8 +381,9 @@ begin
     perform messaging.lock_time(p_calendars);
 end $$;
 
--- Openings again, for those days of one person at one clinic. After a change to what is set up: lock_setup().
-create or replace function messaging.build_openings(p_provider uuid, p_calendar uuid, p_from date, p_to date)
+-- Openings again, for those days of one person at one clinic: for everything they do, or one service when only that
+-- changed. After a change to what is set up: lock_setup().
+create or replace function messaging.build_openings(p_provider uuid, p_calendar uuid, p_from date, p_to date, p_service uuid default null)
 returns void language plpgsql security definer set search_path = messaging, pg_temp set jit = off
 as $$
 declare
@@ -394,9 +395,9 @@ begin
     if a is null or b is null or a > b then
         return;
     end if;
-    delete from messaging.openings where provider_id = p_provider and calendar_id = p_calendar and day between a and b;
+    delete from messaging.openings where provider_id = p_provider and calendar_id = p_calendar and day between a and b and (p_service is null or service_id = p_service);
     insert into messaging.openings (provider_id, service_id, calendar_id, day, minutes)
-    select p_provider, f.service_id, p_calendar, f.day, f.minutes from messaging.free_starts(p_provider, p_calendar, a, b) f;
+    select p_provider, f.service_id, p_calendar, f.day, f.minutes from messaging.free_starts(p_provider, p_calendar, a, b, p_service) f;
 end $$;
 
 -- A time of theirs was taken or freed: the days it touches, at every clinic they work at. One that
@@ -1057,8 +1058,8 @@ grant select on messaging.schedules, messaging.calendars, messaging.services, me
 
 revoke all on function
     messaging.my_patient_ids(), messaging.keeps_calendar(uuid, uuid), messaging.knows_patient(uuid, uuid, uuid, uuid), messaging.lock_time(uuid[]), messaging.lock_setup(uuid, uuid[]), messaging.account_to_book(uuid, uuid), messaging.check_person(text, text, text, date, uuid), messaging.hours_on(uuid, uuid, uuid, date),
-    messaging.time_state(uuid, uuid, uuid, timestamptz, integer, integer, uuid), messaging.free_starts(uuid, uuid, date, date),
-    messaging.build_openings(uuid, uuid, date, date), messaging.time_changed(uuid, tstzrange), messaging.extend_openings(),
+    messaging.time_state(uuid, uuid, uuid, timestamptz, integer, integer, uuid), messaging.free_starts(uuid, uuid, date, date, uuid),
+    messaging.build_openings(uuid, uuid, date, date, uuid), messaging.time_changed(uuid, tstzrange), messaging.extend_openings(),
     messaging.who_is_free(uuid, uuid, uuid[], timestamptz, integer, integer, uuid),
     messaging.is_my_visit(messaging.visits), messaging.give_time(uuid, uuid, uuid, uuid[], timestamptz, integer, integer), messaging.free_time(uuid), messaging.visit_number(),
     messaging.lock_patient(uuid), messaging.bookable(uuid, uuid, uuid), messaging.check_start(timestamptz), messaging.visit_of_clinic(uuid),

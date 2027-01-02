@@ -81,7 +81,7 @@ Today the free times are worked out on every request, from hours, days off and b
 | What happens | What is rebuilt | When |
 |---|---|---|
 | A time is taken or freed | that doctor's day | in the same step as the booking |
-| Hours or days off change | that doctor's year | at once for what the screen shows, the rest as a job |
+| Hours or days off change | that doctor's year | at once: only the service that changed is worked out again |
 | A new day comes into range | that day for everyone | a job each night |
 
 **What reads it**
@@ -152,8 +152,8 @@ For Oregon, always on. The prices of databases, load balancer and Valkey were re
 Each step can be released by itself and leaves the site working.
 
 1. **Foundation:** `changes` and `presence`, and live updates for Messages ([built](../messaging/README.md#live-updates), not released). The biggest saving, and it doesn't wait for the new calendar. `jobs` comes with the first step that needs it.
-2. **The new tables** and the booking step, with their tests ([built](../messaging/db/migrations/0008_visits.sql), not released). No screen uses them yet.
-3. **Hours and services** screens for clinics and doctors. Saving checks that a doctor really works at the clinic before giving them a calendar there: their time is held across clinics, so a clinic could otherwise fill somebody else's.
+2. **The new tables** and the booking step, with their tests ([built](../messaging/db/migrations/0008_visits.sql), not released). Only the screens of step 3 use them.
+3. **Hours and services** screens for clinics and doctors ([built](../messaging/README.md#appointments), not released, and off unless the site is built with `VITE_NEW_APPOINTMENTS=on`). Saving checks that a doctor really works at the clinic before giving them a calendar there: their time is held across clinics, so a clinic could otherwise fill somebody else's.
 4. **The calendar** for clinics and doctors, with New appointment, requests and history.
 5. **The patient's side:** booking and My appointments. Their copy of their data has to include these appointments before this is released.
 6. **Links to patients** by WhatsApp and e-mail. Somebody the clinic wrote down who already has a row with their account there becomes one person, not two.
@@ -186,7 +186,8 @@ On 1 Jan 2027, on a laptop, with throwaway databases and invented data. They sho
 | 200 people give the same doctor's time at once; 200 overlapping times at two clinics | 1 gets it each time, 199 are told it was taken, none stuck |
 | 800 bookings, moves and cancellations at once, at three clinics sharing four doctors | none stuck, nobody in two places, free times right after: about 2 s in all |
 | Booking one doctor, and any of 100 | 4 ms, 10 ms |
-| A year of free times for 100 doctors with 5 services each | 4.7 s in all, so a new clinic's year is made a month at a time, and saving hours must do the near days at once and leave the rest to a job |
+| A year of free times for 100 doctors with 5 services each | 4.7 s in all, so a new clinic's year is made a month at a time |
+| Saving one doctor's hours for a service; making a service longer for all 100 doctors | 22 ms; 0.64 s. Only that service is worked out again, so no job is needed |
 | Postgres's compiling of queries (JIT) | made each booking 100 ms slower or more; off for these functions |
 
 **Not tried yet:** any of it on AWS; the connection through the real load balancer and on phones with a poor signal; how much live updates save with real use. Each step measures its own part before release.

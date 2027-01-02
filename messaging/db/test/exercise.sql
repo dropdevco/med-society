@@ -4008,3 +4008,139 @@ select 'then she and her appointments are gone, and the others stay', not exists
        and not exists (select 1 from messaging.visits where id = :'asked') and exists (select 1 from messaging.visits where id = :'told');
 set constraints all immediate;
 rollback;
+
+-- ---------------------------------------------------------------- hours and services (0009)
+-- Clínica Demo Juárez from nothing, as its screens do it: its team, and Dr. López and Dra. Ruiz, who work there.
+begin;
+\set svc '''5e900000-0000-4000-8000-000000000001'''
+\set svc2 '''5e900000-0000-4000-8000-000000000002'''
+create function pg_temp.desk() returns void language sql as $$ select pg_temp.act_as('f1000000-0000-4000-8000-000000000001', '{c1000000-0000-4000-8000-000000000001}') $$;
+create function pg_temp.drlopez() returns void language sql as $$ select pg_temp.act_as('e1000000-0000-4000-8000-000000000001', '', '{c1000000-0000-4000-8000-000000000001:d1000000-0000-4000-8000-000000000001}') $$;
+create function pg_temp.service(n integer, minutes integer, people text, stamp text default null, name text default null, kind text default 'checkup') returns void language sql as $$
+    select messaging.save_service('c1000000-0000-4000-8000-000000000001', ('5e900000-0000-4000-8000-00000000000' || n)::uuid, stamp, kind, name, minutes, 0, true, null, people::uuid[]) $$;
+create function pg_temp.sstamp(n integer) returns text language sql as $$ select messaging.service_stamp('c1000000-0000-4000-8000-000000000001', ('5e900000-0000-4000-8000-00000000000' || n)::uuid) $$;
+create function pg_temp.hstamp(cal text, n integer default 1) returns text language sql as $$ select messaging.hours_stamp('c1000000-0000-4000-8000-000000000001', ('5e900000-0000-4000-8000-00000000000' || n)::uuid, cal::uuid) $$;
+create function pg_temp.hours(cal text, h jsonb, n integer default 1, stamp text default null) returns integer language sql as $$
+    select messaging.save_hours('c1000000-0000-4000-8000-000000000001', ('5e900000-0000-4000-8000-00000000000' || n)::uuid, cal::uuid, coalesce(stamp, pg_temp.hstamp(cal, n)), h) $$;
+-- Every day at the same hours, and nothing else.
+create function pg_temp.daily(a integer, b integer, dates text default '[]', closed text default '[]') returns jsonb language sql as $$
+    select jsonb_build_object('week', (select jsonb_agg(jsonb_build_array(w, a, b)) from generate_series(1, 7) w), 'dates', dates::jsonb, 'closed', closed::jsonb) $$;
+create function pg_temp.d(n integer default 0) returns date language sql as $$ select (now() at time zone 'America/Denver')::date + 14 + n $$;
+create function pg_temp.ready(cal text, n integer default 0, service integer default 1) returns text language sql as $$
+    select coalesce(string_agg(to_char(make_interval(mins => m), 'HH24:MI'), ' ' order by m), '') from messaging.openings o cross join unnest(o.minutes) m
+     where o.calendar_id = cal::uuid and o.service_id = ('5e900000-0000-4000-8000-00000000000' || service)::uuid and o.day = pg_temp.d(n) $$;
+create function pg_temp.true_openings() returns boolean language sql security definer set search_path = messaging, pg_temp as $$
+    with again as (select c.provider_id, f.service_id, c.calendar_id, f.day, f.minutes from messaging.calendars c join messaging.schedules s using (provider_id)
+                    cross join lateral messaging.free_starts(c.provider_id, c.calendar_id, (now() at time zone s.time_zone)::date, s.built_to) f)
+    select not exists ((select * from again except select * from messaging.openings) union all (select * from messaging.openings except select * from again)) $$;
+create function pg_temp.off(cal text, services text, a integer, b integer) returns bigint language sql as $$
+    select messaging.add_day_off('c1000000-0000-4000-8000-000000000001', cal::uuid, services::uuid[], pg_temp.d(a), pg_temp.d(b)) $$;
+grant execute on function pg_temp.true_openings() to messaging_app;
+set role messaging_app;
+
+select pg_temp.act_as('b1000000-0000-4000-8000-000000000001') \g /dev/null
+select pg_temp.refused('setup: a patient starting a clinic''s', $q$select messaging.setup_ready('c1000000-0000-4000-8000-000000000001', 'America/Denver', '{b1000000-0000-4000-8000-000000000001}')$q$);
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000003', '{c1000000-0000-4000-8000-000000000002}') \g /dev/null
+select pg_temp.refused('setup: another clinic''s team', $q$select messaging.setup_ready('c1000000-0000-4000-8000-000000000001', 'America/Denver', '{}')$q$);
+select pg_temp.desk() \g /dev/null
+select pg_temp.refused_with('setup: changing what isn''t started', $q$select pg_temp.off(null, null, 0, 0)$q$, '55000');
+select pg_temp.refused_with('setup: nor adding a service to it', $q$select pg_temp.service(1, 30, '{}')$q$, '55000');
+select messaging.setup_ready(:juarez, 'America/Denver', array[:juarez]::uuid[]) \g /dev/null
+select 'setup: with no doctors yet, the clinic is booked as itself, and patients can''t ask until it says so', array_agg(calendar_id) = array[:juarez]::uuid[] and not (select taking from messaging.schedules where provider_id = :juarez) from messaging.calendars where provider_id = :juarez;
+select pg_temp.service(1, 30, '{c1000000-0000-4000-8000-000000000001}') \g /dev/null
+select pg_temp.hours(:juarez, pg_temp.daily(540, 600)) \g /dev/null
+select 'setup: a clinic''s own hours give times at once, for a year', pg_temp.ready(:juarez) = '09:00 09:30' and pg_temp.true_openings()
+       and (select max(day) = ((now() at time zone 'America/Denver')::date + interval '12 months')::date from messaging.openings);
+select messaging.setup_ready(:juarez, 'America/Denver', array[:lopez, :ruiz]::uuid[]) \g /dev/null
+select 'setup: its first doctors join it, and its own hours stay', count(*) = 3 and pg_temp.ready(:juarez) <> '' from messaging.calendars where provider_id = :juarez and archived_at is null;
+select pg_temp.service(1, 30, '{d1000000-0000-4000-8000-000000000001}', pg_temp.sstamp(1)) \g /dev/null
+select 'setup: whoever is taken off a service gives no more times for it', pg_temp.ready(:juarez) = '' and pg_temp.ready(:lopez) = '' and pg_temp.true_openings();
+select messaging.setup_ready(:juarez, 'America/Denver', array[:lopez, :ruiz]::uuid[]) \g /dev/null
+select 'setup: doing nothing in its own name, the clinic is no longer one of its people', array_agg(calendar_id order by calendar_id) = array[:lopez, :ruiz]::uuid[] from messaging.calendars where provider_id = :juarez and archived_at is null;
+
+-- Hours: every week, on one date, a gap, closed on one date.
+select pg_temp.hours(:lopez, pg_temp.daily(540, 660, format('[["%s", 600, 660], ["%s", 780, 840]]', pg_temp.d(1), pg_temp.d(1)), format('["%s"]', pg_temp.d(2)))) as none \gset
+select 'setup: nobody was booked outside them', :none = 0;
+select 'setup: every week, and one date with hours and a gap of its own', pg_temp.ready(:lopez) = '09:00 09:30 10:00 10:30' and pg_temp.ready(:lopez, 1) = '10:00 10:30 13:00 13:30';
+select 'setup: closed on a date, for that service only', pg_temp.ready(:lopez, 2) = '' and pg_temp.ready(:lopez, 3) <> '' and pg_temp.true_openings()
+       and (select count(*) = 1 from messaging.days_off where calendar_id = :lopez and service_ids = array[:svc]::uuid[]);
+select pg_temp.hstamp(:lopez) as before \gset
+select pg_temp.refused_with('setup: hours that overlap', format('select pg_temp.hours(%L, %L)', :lopez, '{"week": [[1, 540, 660], [1, 600, 720]], "dates": [], "closed": []}'), '22023');
+select pg_temp.refused_with('setup: an end before the start', format('select pg_temp.hours(%L, %L)', :lopez, '{"week": [[1, 660, 540]], "dates": [], "closed": []}'), '22023');
+select pg_temp.refused_with('setup: an eighth weekday', format('select pg_temp.hours(%L, %L)', :lopez, '{"week": [[8, 540, 660]], "dates": [], "closed": []}'), '22023');
+select pg_temp.refused_with('setup: a day that isn''t one', format('select pg_temp.hours(%L, %L)', :lopez, '{"week": [], "dates": [["2027-02-31", 540, 660]], "closed": []}'), '22023');
+select 'setup: a refusal leaves them as they were', pg_temp.hstamp(:lopez) = :'before' and pg_temp.ready(:lopez) = '09:00 09:30 10:00 10:30';
+select pg_temp.refused_with('setup: hours for somebody who doesn''t work there', format('select pg_temp.hours(%L, pg_temp.daily(540, 660))', 'd1000000-0000-4000-8000-000000000003'), '55000');
+select pg_temp.refused_with('setup: a service done by somebody who doesn''t work there', $q$select pg_temp.service(2, 15, '{d1000000-0000-4000-8000-000000000003}', null, 'Rayos', 'xray')$q$, '55000');
+
+-- Dr. López: his own, and a service for everyone that starts with him.
+select pg_temp.drlopez() \g /dev/null
+select pg_temp.hours(:lopez, pg_temp.daily(480, 540)) \g /dev/null
+select 'setup: a doctor changes their own hours', pg_temp.ready(:lopez) = '08:00 08:30' and pg_temp.ready(:lopez, 1) = '08:00 08:30' and pg_temp.ready(:lopez, 2) = '08:00 08:30';
+select pg_temp.refused('setup: a doctor changing a colleague''s hours', format('select pg_temp.hours(%L, pg_temp.daily(540, 660))', :ruiz));
+select pg_temp.refused('setup: a doctor changing a service', $q$select pg_temp.service(1, 45, '{d1000000-0000-4000-8000-000000000001}', pg_temp.sstamp(1))$q$);
+select pg_temp.refused('setup: a doctor removing a service', $q$select messaging.remove_service('c1000000-0000-4000-8000-000000000001', '5e900000-0000-4000-8000-000000000001', pg_temp.sstamp(1))$q$);
+select pg_temp.refused('setup: a doctor deciding whether patients can ask', $q$select messaging.save_online('c1000000-0000-4000-8000-000000000001', true, 0, 12)$q$);
+select pg_temp.refused('setup: a doctor closing the clinic', 'select pg_temp.off(null, null, 4, 4)');
+select pg_temp.refused('setup: a doctor giving a colleague a day off', format('select pg_temp.off(%L, null, 4, 4)', :ruiz));
+select pg_temp.refused('setup: a doctor adding a service for a colleague', $q$select pg_temp.service(2, 15, '{d1000000-0000-4000-8000-000000000002}', null, 'Rayos', 'xray')$q$);
+select pg_temp.refused('setup: or for both', $q$select pg_temp.service(2, 15, '{d1000000-0000-4000-8000-000000000001,d1000000-0000-4000-8000-000000000002}', null, 'Rayos', 'xray')$q$);
+select pg_temp.service(2, 15, '{d1000000-0000-4000-8000-000000000001}', null, 'Rayos', 'xray'), pg_temp.service(2, 15, '{d1000000-0000-4000-8000-000000000001}', null, 'Rayos', 'xray') \g /dev/null
+select 'setup: a doctor adds a service for the clinic, and sent twice it is one', count(*) = 2 and max(position) = 1 from messaging.services where provider_id = :juarez;
+select pg_temp.hours(:lopez, pg_temp.daily(480, 510), 2) \g /dev/null
+select 'setup: two services can share the same hours', pg_temp.ready(:lopez, 0, 2) = '08:00 08:15' and pg_temp.ready(:lopez) = '08:00 08:30';
+
+-- The clinic again: a name once, an older screen, a longer service, who is booked outside new hours.
+select pg_temp.desk() \g /dev/null
+select pg_temp.refused_with('setup: two services with one name', $q$select pg_temp.service(3, 15, '{}', null, 'RAYOS', 'other')$q$, '22023');
+select pg_temp.refused_with('setup: a service of no length', $q$select pg_temp.service(3, 0, '{}', null, 'Nada', 'other')$q$, '22023');
+select pg_temp.refused_with('setup: a service saved over a newer change', $q$select pg_temp.service(1, 45, '{}', md5('older'))$q$, '55000');
+select pg_temp.refused_with('setup: hours saved over a newer change', format('select pg_temp.hours(%L, pg_temp.daily(540, 660), 1, %L)', :lopez, :'before'), '55000');
+select messaging.add_patient(:juarez, 'Rosa Inventada', null, null, null, gen_random_uuid()) as rosa \gset
+select messaging.book_visit(:juarez, :'rosa', :svc, :lopez, (pg_temp.d() + time '08:30') at time zone 'America/Denver', gen_random_uuid())->>'id' as visit \gset
+select pg_temp.service(1, 60, '{d1000000-0000-4000-8000-000000000001,d1000000-0000-4000-8000-000000000002}', pg_temp.sstamp(1)) \g /dev/null
+select 'setup: a longer service changes its free times, and only its own', pg_temp.ready(:lopez) = '' and pg_temp.ready(:lopez, 1) = '08:00' and pg_temp.ready(:lopez, 1, 2) = '08:00 08:15' and pg_temp.true_openings();
+select 'setup: shorter hours say how many are booked outside them', pg_temp.hours(:lopez, pg_temp.daily(540, 660)) = 1;
+select 'setup: who was outside already isn''t told again, and stays booked', pg_temp.hours(:lopez, pg_temp.daily(600, 660)) = 0 and (select status = 'confirmed' from messaging.visits where id = :'visit') and pg_temp.true_openings();
+
+-- Days off: one person's, everyone's, for one service; and taken back.
+select pg_temp.off(:lopez, null, 3, 5) as his \gset
+select 'setup: a day off takes those days away, and sent twice it is one', pg_temp.off(:lopez, null, 3, 5) = :his and pg_temp.ready(:lopez, 3) = '' and pg_temp.ready(:lopez, 5, 2) = '' and pg_temp.ready(:lopez, 6) <> '' and pg_temp.true_openings();
+select pg_temp.off(null, '{5e900000-0000-4000-8000-000000000002}', 7, 7) as everyones \gset
+select 'setup: everyone''s, for one service', pg_temp.ready(:lopez, 7, 2) = '' and pg_temp.ready(:lopez, 7) <> '' and pg_temp.true_openings();
+select pg_temp.refused_with('setup: a day off that ends before it starts', 'select pg_temp.off(null, null, 5, 3)', '22023');
+select pg_temp.refused_with('setup: a day off in the past', 'select pg_temp.off(null, null, -20, -18)', '22023');
+select pg_temp.refused_with('setup: a day off for a service that isn''t theirs', $q$select pg_temp.off(null, '{5e900000-0000-4000-8000-000000000009}', 5, 5)$q$, '55000');
+select pg_temp.drlopez() \g /dev/null
+select pg_temp.refused('setup: a doctor opening the clinic again', format('select messaging.remove_day_off(%L, %s)', :juarez, :everyones));
+select messaging.remove_day_off(:juarez, :his) \g /dev/null
+select 'setup: taken back, the times are there again', pg_temp.ready(:lopez, 3) = '10:00' and pg_temp.ready(:lopez, 5, 2) <> '' and pg_temp.true_openings();
+
+-- Somebody leaves and returns; a service and a person's part in one end; the clinic moves.
+select pg_temp.desk() \g /dev/null
+select messaging.setup_ready(:juarez, null, array[:ruiz]::uuid[]) \g /dev/null
+select 'setup: who leaves the clinic gives no more times there', not exists (select 1 from messaging.openings where calendar_id = :lopez) and pg_temp.true_openings();
+select pg_temp.refused_with('setup: nor gets hours there', format('select pg_temp.hours(%L, pg_temp.daily(540, 660))', :lopez), '55000');
+select messaging.setup_ready(:juarez, null, array[:ruiz, :lopez]::uuid[]) \g /dev/null
+select 'setup: who returns has their hours again', pg_temp.ready(:lopez, 1) = '10:00' and pg_temp.true_openings();
+select messaging.setup_ready(:juarez, 'America/Tijuana', array[:ruiz, :lopez]::uuid[]) \g /dev/null
+select 'setup: where the clinic is corrected, its clock follows', time_zone = 'America/Tijuana' and pg_temp.true_openings() from messaging.schedules where provider_id = :juarez;
+select pg_temp.hours(:lopez, null, 2) \g /dev/null
+select 'setup: no longer doing one, the service stays and his hours for it go', pg_temp.ready(:lopez, 1, 2) = '' and exists (select 1 from messaging.services where id = :svc2 and archived_at is null) and not exists (select 1 from messaging.calendar_hours where service_id = :svc2);
+select messaging.remove_service(:juarez, :svc, pg_temp.sstamp(1)) \g /dev/null
+select 'setup: a service no longer offered gives no times, and what is booked stays', not exists (select 1 from messaging.openings where service_id = :svc) and pg_temp.true_openings() and (select status = 'confirmed' from messaging.visits where id = :'visit');
+select pg_temp.refused_with('setup: changing one no longer offered', $q$select pg_temp.service(1, 30, '{}', pg_temp.sstamp(1))$q$, '55000');
+select messaging.save_online(:juarez, true, 0, 3) \g /dev/null
+select 'setup: patients can ask, from today, three months ahead', taking and notice_days = 0 and months_ahead = 3 from messaging.schedules where provider_id = :juarez;
+select pg_temp.refused_with('setup: thirteen months ahead', format('select messaging.save_online(%L, true, 0, 13)', :juarez), '22023');
+select pg_temp.refused('setup: writing hours directly', $q$insert into messaging.calendar_hours (provider_id, service_id, calendar_id, weekday, from_minute, to_minute) values ('c1000000-0000-4000-8000-000000000001', '5e900000-0000-4000-8000-000000000001', 'd1000000-0000-4000-8000-000000000002', 1, 0, 60)$q$);
+
+-- A doctor with a listing of her own keeps all of it.
+select pg_temp.act_as('e1000000-0000-4000-8000-000000000003', '', '{d1000000-0000-4000-8000-000000000003:d1000000-0000-4000-8000-000000000003}') \g /dev/null
+select messaging.setup_ready('d1000000-0000-4000-8000-000000000003', 'America/Denver', '{d1000000-0000-4000-8000-000000000003}') \g /dev/null
+select messaging.save_service('d1000000-0000-4000-8000-000000000003', '5e900000-0000-4000-8000-000000000008', null, 'consultation', null, 30, 0, true, null, '{d1000000-0000-4000-8000-000000000003}') \g /dev/null
+select messaging.save_hours('d1000000-0000-4000-8000-000000000003', '5e900000-0000-4000-8000-000000000008', 'd1000000-0000-4000-8000-000000000003', messaging.hours_stamp('d1000000-0000-4000-8000-000000000003', '5e900000-0000-4000-8000-000000000008', 'd1000000-0000-4000-8000-000000000003'), pg_temp.daily(540, 600)) \g /dev/null
+select 'setup: a practice of one sets everything up alone', count(*) > 300 from messaging.openings where provider_id = 'd1000000-0000-4000-8000-000000000003';
+reset role;
+set constraints all immediate;
+rollback;

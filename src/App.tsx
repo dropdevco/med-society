@@ -4,7 +4,7 @@ import { RECORDS_ON, TRIPS_ON } from './utils/trips';
 import { REVIEWS_ON } from './lib/reviews';
 import { TRIP_AI_ACCOUNT_ON } from './lib/tripPlanner';
 import { FLIGHT_BOOKING_ON, FLIGHT_LIVE } from './utils/flightSearch';
-import { MESSAGING_DEMO, MESSAGING_DEV, MESSAGING_ON } from './lib/messaging';
+import { MESSAGING_DEMO, MESSAGING_DEV, MESSAGING_ON, NEW_APPOINTMENTS } from './lib/messaging';
 import { MessagingGate } from './components/messages/Unavailable';
 import { BrowserRouter, Routes, Route, Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { Navbar } from './components/layout/Navbar';
@@ -46,6 +46,8 @@ const MessagingPrivacyPage = lazy(() => import('./pages/MessagingPrivacyPage').t
 const BookAppointmentPage = lazy(() => import('./pages/BookAppointmentPage').then((m) => ({ default: m.BookAppointmentPage })));
 const MyAppointmentsPage = lazy(() => import('./pages/MyAppointmentsPage').then((m) => ({ default: m.MyAppointmentsPage })));
 const ClinicAppointmentsPage = lazy(() => import('./pages/ClinicAppointmentsPage').then((m) => ({ default: m.ClinicAppointmentsPage })));
+const ClinicHoursPage = lazy(() => import('./pages/ClinicHoursPage').then((m) => ({ default: m.ClinicHoursPage })));
+const ClinicServicesPage = lazy(() => import('./pages/ClinicServicesPage').then((m) => ({ default: m.ClinicServicesPage })));
 const MyHoursPage = lazy(() => import('./pages/MyHoursPage').then((m) => ({ default: m.MyHoursPage })));
 const MyCalendarPage = lazy(() => import('./pages/MyCalendarPage').then((m) => ({ default: m.MyCalendarPage })));
 const GoogleCalendarReturnPage = lazy(() => import('./pages/GoogleCalendarReturnPage').then((m) => ({ default: m.GoogleCalendarReturnPage })));
@@ -127,6 +129,8 @@ function AppRoutes() {
         {MESSAGING_ON && <Route path="/appointments/book/:listingId" element={<Suspense fallback={null}><MessagingGate><BookAppointmentPage /></MessagingGate></Suspense>} />}
         {MESSAGING_ON && <Route path="/appointments/clinic" element={<Suspense fallback={null}><MessagingGate><ClinicAppointmentsPage /></MessagingGate></Suspense>} />}
         {MESSAGING_ON && <Route path="/appointments/clinic/settings" element={<Suspense fallback={null}><MessagingGate><AppointmentSettingsPage /></MessagingGate></Suspense>} />}
+        {NEW_APPOINTMENTS && <Route path="/appointments/clinic/hours" element={<Suspense fallback={null}><MessagingGate><ClinicHoursPage /></MessagingGate></Suspense>} />}
+        {NEW_APPOINTMENTS && <Route path="/appointments/clinic/services" element={<Suspense fallback={null}><MessagingGate><ClinicServicesPage /></MessagingGate></Suspense>} />}
         {MESSAGING_ON && <Route path="/appointments/hours" element={<Suspense fallback={null}><MessagingGate><MyHoursPage /></MessagingGate></Suspense>} />}
         {MESSAGING_ON && <Route path="/appointments/calendar" element={<Suspense fallback={null}><MessagingGate><MyCalendarPage /></MessagingGate></Suspense>} />}
         {MESSAGING_ON && <Route path="/appointments/google" element={<Suspense fallback={null}><MessagingGate><GoogleCalendarReturnPage /></MessagingGate></Suspense>} />}

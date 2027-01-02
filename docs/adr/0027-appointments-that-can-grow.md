@@ -10,6 +10,7 @@ The released appointments (ADR 0025) give each doctor one week, narrowed by serv
 
 - **New tables beside the released ones** (`0008_visits.sql`). Nothing released changes until the switch. What exists is copied then, and the old tables go in a later release.
 - **Hours belong to one person, for one service.** Several stretches a day, so a break is the gap between two. Hours of different services may overlap. One date can have hours of its own. A day off is for one service, several or all, of one person or the whole clinic.
+- **Each change to hours, services or days off is saved by itself, at once,** and can be undone. A save from an out-of-date screen is refused. The clinic's team changes anyone's; a doctor their own hours and days off, and can add a service, which is the whole clinic's (`0009_hours_and_services.sql`).
 - **A time is held in one place, by person, across clinics** (`held_time`), and the database refuses two that overlap, whatever the code around it does. A doctor booked at one clinic is unavailable at their others, and no clinic can find out why. (Proposed: question 1 of the plan.)
 - **One person, one patient at a time.** Something done without a doctor, such as an X-ray, has a calendar of its own: a room. (Proposed: question 3.)
 - **Whoever gives or frees a time takes that calendar's turn first.** Without it, many people at once made the database stop some of them as stuck instead of answering "taken".

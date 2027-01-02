@@ -11,7 +11,7 @@ import './appointments.css';
  * The frame of every appointments page: the tab's title, "loading", and, for someone signed
  * out, why an account is needed and a sign-in that comes back here.
  */
-export function AppointmentPage({ title, why, wide = false, children }: { title: string; why: string; wide?: boolean; children: (me: Me) => ReactNode }) {
+export function AppointmentPage({ title, why, wide = false, children }: { title: string; why: string; wide?: boolean | 'full'; children: (me: Me) => ReactNode }) {
     const { t } = useTranslation();
     const { pathname, search } = useLocation();
     const { me, loading, error } = useMessagingMe();
@@ -20,7 +20,7 @@ export function AppointmentPage({ title, why, wide = false, children }: { title:
     useDocumentTitle(`${title} | MedSociety`);
     const next = encodeURIComponent(`${pathname}${search}`);
     return (
-        <main id="main-content" className={`ap-page${wide ? ' is-wide' : ''}`}>
+        <main id="main-content" className={`ap-page${wide === 'full' ? ' is-full' : wide ? ' is-wide' : ''}`}>
             {me ? children(me) : loading || (!MESSAGING_DEMO && sessionLoading) ? <p className="msg-empty">{t('messaging.loading')}</p> : (
                 <>
                     <h1>{title}</h1>

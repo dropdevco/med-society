@@ -2,6 +2,7 @@
    calendar are the site's own (.ms-mytrips-*, .msg-pill, .ms-cal-*); this is layout. */
 .ap-page { box-sizing: border-box; width: 100%; max-width: 46rem; min-height: 80dvh; margin: 0 auto; padding: calc(68px + 1.4rem) 1rem 4rem; display: flex; flex-direction: column; gap: 1.1rem; }
 .ap-page.is-wide { max-width: 56rem; }
+.ap-page.is-full { max-width: 96rem; }
 .ap-page h1 { margin: 0; font-size: clamp(1.6rem, 3vw, 2rem); }
 .ap-page h2 { margin: 0; font-size: 1.15rem; }
 .ap-page h3 { margin: 0; font-size: 1rem; }

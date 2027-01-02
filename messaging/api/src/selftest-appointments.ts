@@ -565,6 +565,8 @@ export async function appointmentChecks(db: Db, check: Check): Promise<void> {
         const saveHours = (who: string | undefined, body: unknown, doctor = L.lopez, at = L.juarez) => call('POST', hoursPath(doctor, at), who, body);
         await check('my hours: a doctor changes their own; patients are offered them at once, and the clinic sees what changed and that it was the doctor', async () => {
             const far = addMonths(today, 5).slice(0, 7);
+            const logged = async () => (await admin.query(`select 1 from messaging.audit_log where action = 'booking.settings' and actor_user_id = $1 and provider_id = $2`, [P.lopez, L.juarez])).rows.length;
+            const loggedBefore = await logged();
             const [was, before] = [await hoursOf(), await settings()];
             assert.deepEqual([was.ready, was.does.length > 0, was.timeZone, was.ref, was.clinicId], [true, true, JZ, L.lopez, L.juarez]);
             assert.deepEqual(was.hours, before.calendars.find((c: { ref: string }) => c.ref === L.lopez).hours);
@@ -585,8 +587,7 @@ export async function appointmentChecks(db: Db, check: Check): Promise<void> {
             assert.equal((await save(P.desk, before)).json.error, 'settings_changed', 'a settings screen opened before doesn\'t undo it');
             const rest = (s: typeof now) => ({ types: s.types, others: s.calendars.filter((c: { ref: string }) => c.ref !== L.lopez), everyone: s.closures.filter((c: { ref: string | null }) => c.ref !== L.lopez), accepting: s.accepting, notice: s.noticeDays });
             assert.deepEqual(rest(now), rest(before), 'nothing else at the clinic changed');
-            const log = await admin.query(`select 1 from messaging.audit_log where action = 'booking.settings' and actor_user_id = $1 and provider_id = $2`, [P.lopez, L.juarez]);
-            assert.equal(log.rows.length, 1);
+            assert.equal(await logged(), loggedBefore + 1, 'recorded, once');
             assert.equal((await saveHours(P.lopez, r.json)).status, 200);
             assert.equal((await settings()).version, now.version, 'saving the same again changes nothing');
         });

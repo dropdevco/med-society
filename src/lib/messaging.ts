@@ -25,6 +25,8 @@ import { createLiveUpdates, type News } from './liveUpdates';
 import { NOTICE, type Consent } from './messagingNotice';
 
 export const MESSAGING_ON = import.meta.env.VITE_MESSAGING === 'on';
+/** The second version of a clinic's appointments (docs/appointments-architecture-plan.md), while it is being built. Its own tables: nothing set in it shows in the first. */
+export const NEW_APPOINTMENTS = MESSAGING_ON && import.meta.env.VITE_NEW_APPOINTMENTS === 'on';
 export const MESSAGING_DEMO = MESSAGING_ON && import.meta.env.VITE_MESSAGING_DEMO === 'on';
 /** LOCAL ONLY (npm run messaging:dev): this computer's messaging database with real sign-ins; shows a label so nobody takes it for the real site. */
 export const MESSAGING_DEV = MESSAGING_ON && !MESSAGING_DEMO && import.meta.env.VITE_MESSAGING_DEV === 'on';

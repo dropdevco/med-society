@@ -105,10 +105,13 @@ npx tsx scripts/messaging-infra-selftest.ts    # messaging on AWS: every API set
 npx tsx scripts/messaging-consent-selftest.ts  # messaging: the privacy notice's words match its date, in both languages
 npx tsx scripts/appointments-selftest.ts       # appointments: times on the clinic's clock, the settings form, the calendar file, both languages
 npx tsx scripts/appointments-pages-selftest.ts # appointments in a real browser: links to a message, leaving unsaved settings (needs Chrome or Playwright's Chromium)
+npx tsx scripts/setup-selftest.ts              # the second version's Hours and Services: typed times, dragging, what is saved, both languages
+npx tsx scripts/setup-pages-selftest.ts        # the same pages in a real browser: drag, type, undo, two people at once, a doctor's own, a phone (needs Chrome or Playwright's Chromium)
 npx tsx scripts/fewer-requests-selftest.ts     # live updates in Messages (with and without the connection), and how often a profile page asks the databases, in a real browser (needs Chrome or Playwright's Chromium)
 npx tsx scripts/my-calendar-selftest.ts         # a doctor's own Google Calendar: who is offered it, and its wording in both languages
 npx tsx scripts/idle-signout-selftest.ts       # messaging: clinic accounts are signed out after 75 minutes without activity
 npm run messaging:demo                         # messaging demo with invented people: resets its data, API on 5190, site on 5177
+VITE_NEW_APPOINTMENTS=on npm run messaging:demo # the same with the new Hours and Services pages (being built; off everywhere else)
 npm run messaging:dev                          # messaging with real sign-ins against the local Docker database (never AWS): API on 5190, site on 5178
 bash messaging/db/test/run.sh                  # messaging access rules in a throwaway Postgres
 (cd messaging/api && npm run selftest)         # messaging API checks; RESETS the local demo data

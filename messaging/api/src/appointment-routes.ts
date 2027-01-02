@@ -25,7 +25,7 @@ async function hoursAndDoctors(app: App, id: string) {
     return { place, doctors, there: listing === 'ok' ? doctors.map((d) => d.doctorId) : [] };
 }
 /** A listing (the one in the path), for appointments: it exists and could take them. Only in Mexico, for now. */
-async function bookable(app: App, r: Request, id = pathId(r)) {
+export async function bookable(app: App, r: Request, id = pathId(r)) {
     await mustTakeMessages(app, id);
     const found = await hoursAndDoctors(app, id);
     if (!found.place.mexican) throw new HttpError(400, 'not_messageable');

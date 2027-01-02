@@ -52,6 +52,10 @@ else
         exit 1
     fi
     echo "$out" | tail -1
+    # The second version of appointments, while it is being built: VITE_NEW_APPOINTMENTS=on npm run messaging:demo
+    if [ "${VITE_NEW_APPOINTMENTS:-}" = on ]; then
+        docker compose -f messaging/docker-compose.yml exec -T messaging-db psql -U postgres -d messaging -v ON_ERROR_STOP=1 -q -X < messaging/db/demo-setup.sql >/dev/null
+    fi
 fi
 
 [ -d messaging/api/node_modules ] || { echo "Installing the API's packages"; (cd messaging/api && npm ci --silent); }

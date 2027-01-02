@@ -38,6 +38,12 @@
 //   POST /v1/listings/:id/booking/settings  save it all (refused if someone saved since)
 //   GET  /v1/doctors/:id/hours              a doctor's own hours, days off and extra days at one clinic (?clinic); only that doctor
 //   POST /v1/doctors/:id/hours              save them (refused if theirs changed since)
+//   GET  /v1/listings/:id/setup             second version: the clinic's services, who does each, and their usual hours
+//   POST /v1/listings/:id/setup/services, /services/:id/remove   add, change or stop a service
+//   POST /v1/listings/:id/setup/online      whether patients can ask for a time themselves, how soon and how far ahead
+//   GET  /v1/listings/:id/setup/people/:id  one person's hours for each service, and their days off
+//   POST /v1/listings/:id/setup/people/:id/hours, /days-off, /days-off/remove   change them: the clinic's team anyone's, a doctor their own
+//   POST /v1/listings/:id/setup/booked      how many are booked on days about to be off
 //   GET  /v1/listings/:id/google-calendar             whether the clinic's Google Calendar is connected, its calendars, and whose each is
 //   POST /v1/listings/:id/google-calendar/connect     where to go to agree at Google
 //   POST /v1/google-calendar/finish                   back from Google with its one-time code
@@ -78,6 +84,7 @@ import { addEntries, checkEntry, parseEntries, readSummary } from './summary.js'
 import { CHANNELS, addContact, alertForMessage, cleanContact, queueAlert, queueAppointmentAlert, queueDoctorAlert, readAlerts, readTeamAlerts, removeContact, setContactUrgent, TEAM_ALERT_VIEWS } from './alerts.js';
 import { ghlSender } from './alert-sender.js';
 import { appointmentRoutes } from './appointment-routes.js';
+import { setupRoutes } from './setup-routes.js';
 import { appointmentCounts } from './appointments.js';
 import { demoCalendar, googleCalendar } from './google-calendar.js';
 import { createLive } from './live.js';
@@ -484,6 +491,7 @@ const routes: Route[] = [
     }],
 
     ...appointmentRoutes,
+    ...setupRoutes,
 
     // Every alert and its result, for the site's Admin page: only for MedSociety's admins, as Supabase
     // says at this moment. It shows no conversation, patient or address (0004_team_alerts.sql).

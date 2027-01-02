@@ -16,7 +16,7 @@ import en from '../src/i18n/locales/en.json';
 import es from '../src/i18n/locales/es.json';
 import { NOTICE } from '../src/lib/messagingNotice';
 
-Object.assign(process.env, { VITE_MESSAGING: 'on', VITE_MESSAGING_DEMO: 'on', VITE_MESSAGING_API_URL: '' });
+Object.assign(process.env, { VITE_MESSAGING: 'on', VITE_MESSAGING_DEMO: 'on', VITE_NEW_APPOINTMENTS: '', VITE_MESSAGING_API_URL: '' });
 const [CLINIC, DOCTOR, DESK, ANA, THREAD] = ['c1000000-0000-4000-8000-000000000001', 'd1000000-0000-4000-8000-000000000001', 'f1000000-0000-4000-8000-000000000001', 'b1000000-0000-4000-8000-000000000001', 'a0000000-0000-4000-8000-000000000001'];
 const TYPE = 'ce000000-0000-4000-8000-000000000001';
 const at = (minutes: number) => new Date(Date.parse('2027-01-04T16:00:00Z') + minutes * 60_000).toISOString();
@@ -358,6 +358,16 @@ try {
     };
     const dayOf = (page: Page, name: string) => page.getByRole('checkbox', { name, exact: true });
     const saveIt = (page: Page) => page.locator('.ap-savebar').getByRole('button', { name: words.save, exact: true });
+    await check('without VITE_NEW_APPOINTMENTS, the tabs are the released ones and the new pages aren\'t there', async (page) => {
+        await page.goto(`${site}/appointments/clinic`);
+        await tab(page).waitFor();
+        assert.deepEqual(await page.locator('.ap-bar nav a').allTextContents(), [en.appointments.clinic.tab, words.tab]);
+        for (const path of ['hours', 'services']) {
+            await page.goto(`${site}/appointments/clinic/${path}`);
+            await page.getByRole('heading', { name: en.pageNotFound.title }).waitFor();
+            assert.equal(await page.locator('.su-page, .ap-bar').count(), 0);
+        }
+    });
     await check('My hours: a doctor changes their week; only what is theirs is sent, and it says what is booked outside it', async (page) => {
         try {
             await openHours(page);
