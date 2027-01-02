@@ -84,7 +84,7 @@ When the month's actual spending in the account passes the budget (`MonthlyBudge
 The database first, then the API, then the site ([what they are](../README.md#live-updates)). From the branch, with nothing uncommitted:
 
 1. `bash messaging/infra/status.sh`: everything is running and no alarm is going off.
-2. `bash messaging/infra/migrate.sh`: applies `0007_live_updates.sql`. The API that is running works with it.
+2. `bash messaging/infra/migrate.sh`: applies `0007_live_updates.sql`, and `0008_visits.sql` if it is merged by then. The API that is running works with both.
 3. `bash messaging/infra/release.sh`. The site that is live goes on asking every 4 seconds, and its alerts are still held back while someone looks.
 4. `curl -N -H "Authorization: Bearer <a test account's token>" https://<API address>/v1/live` shows `event: ready` at once and a `:` every 5 seconds. This proves that Caddy passes each line on as it comes, which is not tested before AWS.
 5. Merge, and wait for Vercel. With two test accounts, a message shows on the other screen within a second or so.

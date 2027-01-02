@@ -22,7 +22,8 @@
 
 truncate messaging.consents, messaging.alerts, messaging.alert_contacts, messaging.summary_entry_checks, messaging.summary_entries, messaging.patient_summaries,
          messaging.read_markers, messaging.taken_back_messages, messaging.messages, messaging.conversation_events, messaging.care_team,
-         messaging.conversations, messaging.audit_log, messaging.appointments, messaging.booking_settings restart identity cascade;
+         messaging.conversations, messaging.audit_log, messaging.appointments, messaging.booking_settings,
+         messaging.schedules, messaging.visit_steps restart identity cascade;
 
 -- No switch from one notice to the next going on here: only the newest counts.
 update messaging.privacy_notices set only_from = '-infinity';

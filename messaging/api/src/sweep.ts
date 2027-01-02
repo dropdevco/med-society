@@ -93,6 +93,17 @@ export async function forgetOldChanges(db: Db): Promise<void> {
         .catch((err: unknown) => console.error('[messaging] old changes not forgotten:', err instanceof Error ? err.message : 'unknown error'));
 }
 
+/** Free times ready a year ahead (extend_openings() in 0008_visits.sql), one clinic in each transaction. Returns how many clinics. Never throws. */
+export async function extendOpenings(db: Db): Promise<number> {
+    let n = 0;
+    try {
+        while ((await longRunning<{ more: boolean }>(db, 'select messaging.extend_openings() as more'))?.more) n += 1;
+    } catch (err) {
+        console.error('[messaging] free times not extended:', err instanceof Error ? err.message : 'unknown error');
+    }
+    return n;
+}
+
 /**
  * Wait until the database answers, for a few tries. Just after the server starts, the first
  * connections can take longer than the pool allows (seen on AWS, 24 Dec 2026), and a sweep that
@@ -111,11 +122,11 @@ export async function reachable(db: Db, tries = 4, pauseMs = 5_000): Promise<boo
     }
 }
 
-/** Run closeQuiet, eraseDue, forgetOldAlerts and forgetOldChanges now and then every hour; returns a function that stops it. */
+/** Run closeQuiet, eraseDue, forgetOldAlerts, forgetOldChanges and extendOpenings now and then every hour; returns a function that stops it. */
 export function startSweeps(db: Db): () => void {
     const sweep = async () => {
         await reachable(db);
-        void closeQuiet(db); void eraseDue(db); void forgetOldAlerts(db); void forgetOldChanges(db);
+        void closeQuiet(db); void eraseDue(db); void forgetOldAlerts(db); void forgetOldChanges(db); void extendOpenings(db);
     };
     void sweep();
     const timer = setInterval(() => void sweep(), SWEEP_EVERY_MS);

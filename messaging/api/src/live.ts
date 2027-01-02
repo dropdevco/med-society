@@ -12,11 +12,14 @@ import { noteOpen, type Open } from './presence.js';
 
 /** A change, as the database keeps it. */
 interface Change {
-    kind: 'thread' | 'appointment' | 'read' | 'typing';
+    kind: 'thread' | 'appointment' | 'read' | 'typing' | 'visit';
     clinic: string;
-    patient: string;
+    /** Their account; null for an appointment (visit) of someone who has none. */
+    patient: string | null;
     /** The conversation; null for an appointment. */
     thread: string | null;
+    /** An appointment of 0008_visits.sql. */
+    visit: string | null;
     clinicOnly: boolean;
     user: string | null;
 }
@@ -70,8 +73,8 @@ export function isFor(c: Change, to: Pick<Connection, 'userId' | 'clinics' | 'op
 }
 
 /** What the tab is sent. The number of a change is not: a gap would say that something else happened. */
-const lineOf = (c: Change) => `data: ${JSON.stringify(c.kind === 'appointment'
-    ? { kind: c.kind, listing: c.clinic, patient: c.patient } : { kind: c.kind, thread: c.thread })}\n\n`;
+const lineOf = (c: Change) => `data: ${JSON.stringify(c.kind === 'appointment' ? { kind: c.kind, listing: c.clinic, patient: c.patient }
+    : c.kind === 'visit' ? { kind: c.kind, listing: c.clinic, visit: c.visit } : { kind: c.kind, thread: c.thread })}\n\n`;
 
 export function createLive(db: Db, { readMs = READ_MS, checkMs = CHECK_MS }: LiveOptions = {}): Live {
     const people = new Map<string, Set<Connection>>();
@@ -94,7 +97,7 @@ export function createLive(db: Db, { readMs = READ_MS, checkMs = CHECK_MS }: Liv
     }
 
     function tell(change: Change): void {
-        const near = [people.get(change.patient), change.user ? people.get(change.user) : undefined, clinics.get(change.clinic)];
+        const near = [change.patient ? people.get(change.patient) : undefined, change.user ? people.get(change.user) : undefined, clinics.get(change.clinic)];
         for (const c of new Set(near.flatMap((s) => [...(s ?? [])]))) if (isFor(change, c)) write(c, lineOf(change));
     }
 

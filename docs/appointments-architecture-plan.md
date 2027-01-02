@@ -1,8 +1,8 @@
 # Appointments and messages that can grow: architecture plan
 
-Status: **Agreed by Isaac on 1 Jan 2027; David and Emilio still to review. Step 1's live updates for Messages are built and tested, not released** · Owner: Isaac · 1 Jan 2027 · For review by Isaac, David and Emilio
+Status: **Agreed by Isaac on 1 Jan 2027; David and Emilio still to review. Steps 1 (live updates for Messages) and 2 (the new tables and the booking step) are built and tested, not released** · Owner: Isaac · 1 Jan 2027 · For review by Isaac, David and Emilio
 
-If agreed, it becomes an ADR that replaces [ADR 0025](adr/0025-appointments.md) (how appointments work) and the one-server part of [ADR 0023](adr/0023-messaging-hosting-on-aws.md). It keeps [ADR 0017](adr/0017-messaging-own-database.md) (health information in its own database), [ADR 0020](adr/0020-messaging-one-conversation.md) and [ADR 0022](adr/0022-messaging-every-doctor-every-patient.md) (who reads what), and [ADR 0026](adr/0026-google-calendar-busy-times.md) (Google is read for busy times only, and those are never stored).
+Its decisions are [ADR 0027](adr/0027-appointments-that-can-grow.md), proposed, which replaces [ADR 0025](adr/0025-appointments.md) (how appointments work) and the one-server part of [ADR 0023](adr/0023-messaging-hosting-on-aws.md). It keeps [ADR 0017](adr/0017-messaging-own-database.md) (health information in its own database), [ADR 0020](adr/0020-messaging-one-conversation.md) and [ADR 0022](adr/0022-messaging-every-doctor-every-patient.md) (who reads what), and [ADR 0026](adr/0026-google-calendar-busy-times.md) (Google is read for busy times only, and those are never stored).
 
 ## 1. Goal
 
@@ -52,12 +52,16 @@ New tables, in new migrations from `0007` on. `0001` to `0006` are in production
 | Table | One row is | Notes |
 |---|---|---|
 | `patients` | one person **at one clinic** | name, phone, e-mail, date of birth, and the account if they have one. Two clinics have two rows and neither learns of the other |
-| `patient_links` | one link sent to a patient | only a fingerprint of the link is kept; works once, and sending another ends it |
+| `patient_links` | one link sent to a patient | only a fingerprint of the link is kept; works once, and sending another ends it. Comes with step 6 |
+| `schedules` | one clinic | its clock, whether patients can ask online, how soon and how far ahead |
+| `calendars` | someone whose time can be booked at a clinic | a doctor, or a room with a name |
 | `services` | something the clinic offers | name, minutes, gap, walk-in or by appointment |
-| `service_doctors` | a doctor who does a service | |
-| `doctor_hours` | one stretch of hours of a doctor, for one service, on one weekday | several a day, so a lunch break is a gap between two |
-| `days_off` | dates a doctor is away | for one service, several or all |
+| `service_calendars` | a doctor or room that does a service | |
+| `calendar_hours` | one stretch of hours of one of them, for one service, on a weekday or on one date | several a day, so a lunch break is a gap between two |
+| `days_off` | dates someone, or the whole clinic, is away | for one service, several or all |
 | `visits` | one appointment | points to the patient, service and doctor. Status: requested, confirmed, cancelled, declined, no-show. "Done" is not stored: a confirmed one whose time has passed is done |
+| `visit_choices` | a time a patient asked for | a first choice and up to two backups, each with a doctor or any |
+| `visit_steps` | a step someone took with an appointment | ids only: who and when |
 | `held_time` | one doctor's taken time | **what prevents double booking** |
 | `openings` | the free times of one doctor, for one service, on one day | ready-made, can always be built again |
 | `changes` | "something changed here" | ids only, kept an hour |
@@ -94,7 +98,7 @@ Each step happens in one transaction:
 
 1. Take the doctor's lock, so two people asking for the same doctor go one after the other.
 2. Check what the person may do, the hours, and the days off.
-3. Write `held_time`. **The database refuses a row that overlaps another of the same doctor,** whatever the code above it did.
+3. Hold the time in `held_time`. **The database refuses a row that overlaps another of the same doctor,** whatever the code above it did.
 4. Write the visit, rebuild that day's openings, add the change and the jobs.
 
 If it is refused, the person sees "That time was just taken" with the nearest others, and keeps everything else they chose.
@@ -148,10 +152,10 @@ For Oregon, always on. The prices of databases, load balancer and Valkey were re
 Each step can be released by itself and leaves the site working.
 
 1. **Foundation:** `changes` and `presence`, and live updates for Messages ([built](../messaging/README.md#live-updates), not released). The biggest saving, and it doesn't wait for the new calendar. `jobs` comes with the first step that needs it.
-2. **The new tables** and the booking step, with their tests. No screen uses them yet.
+2. **The new tables** and the booking step, with their tests ([built](../messaging/db/migrations/0008_visits.sql), not released). No screen uses them yet.
 3. **Hours and services** screens for clinics and doctors.
 4. **The calendar** for clinics and doctors, with New appointment, requests and history.
-5. **The patient's side:** booking and My appointments.
+5. **The patient's side:** booking and My appointments. Their copy of their data has to include these appointments before this is released.
 6. **Links to patients** by WhatsApp and e-mail.
 7. **Switch over:** copy what exists, turn the old pages off, and remove the old tables in a later release.
 
@@ -175,7 +179,17 @@ On 1 Jan 2027, on a laptop, with throwaway databases and invented data. They sho
 | Memory for 2,000 open tabs | 63 MB more per server |
 | Reading the list as "newer than the last one" | would have missed 166 of 3,000, so it isn't done that way |
 
-**Not tried yet:** any of it on AWS; the lock of section 6; the connection through the real load balancer and on phones with a poor signal; how much live updates save with real use. Each step measures its own part before release.
+**With step 2's real tables and functions,** same day, same laptop:
+
+| Question | Result |
+|---|---|
+| 200 people give the same doctor's time at once; 200 overlapping times at two clinics | 1 gets it each time, 199 are told it was taken, none stuck |
+| 800 bookings, moves and cancellations at once, at three clinics sharing four doctors | none stuck, nobody in two places, free times right after: about 2 s in all |
+| Booking one doctor, and any of 100 | 4 ms, 10 ms |
+| A year of free times for 100 doctors with 5 services each | 4.7 s in all, so a new clinic's year is made a month at a time, and saving hours must do the near days at once and leave the rest to a job |
+| Postgres's compiling of queries (JIT) | made each booking 100 ms slower or more; off for these functions |
+
+**Not tried yet:** any of it on AWS; the connection through the real load balancer and on phones with a poor signal; how much live updates save with real use. Each step measures its own part before release.
 
 ## 12. To decide
 
