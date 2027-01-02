@@ -75,6 +75,8 @@ export function Conversation({ threadId, me, names, onChanged, onPanelChanged, o
     // The newest history event the screen has: the refresh asks only for what came after it.
     const lastEvent = useRef(0);
     const canRead = useRef(true);
+    const tell = useRef(onChanged);
+    useEffect(() => { tell.current = onChanged; }, [onChanged]);
     const bottom = useRef<HTMLDivElement>(null);
     const view = loaded?.threadId === threadId ? loaded : null;
     const error = failed?.threadId === threadId ? failed.code : null;
@@ -100,6 +102,8 @@ export function Conversation({ threadId, me, names, onChanged, onPanelChanged, o
                 .then(({ thread, messages, events, typing: others }) => {
                     if (!live) return;
                     setTyping((others ?? []).map((o) => o.name));
+                    // A colleague closed it, or changed who is on the patient: the inbox and the panel show it too.
+                    if (events?.some((e) => !e.byMe && (e.id ?? 0) > lastEvent.current)) tell.current();
                     setLoaded((cur) => {
                         if (!cur || cur.threadId !== threadId) return cur;
                         // New messages are added; one taken back since replaces the copy on screen.

@@ -1,7 +1,7 @@
 import { lazy, Suspense } from 'react';
 import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import { useProvider } from '../hooks/useProvider';
+import { useProviderPage } from '../hooks/useProvider';
 import { ProviderView } from '../components/provider/ProviderView';
 import { ProviderUnavailable } from '../components/provider/ProviderUnavailable';
 import { usePageMeta } from '../hooks/usePageMeta';
@@ -24,7 +24,7 @@ const NAV_HEIGHT = 68;
 export function ProviderPage() {
     const { t } = useTranslation();
     const { providerId } = useParams<{ providerId: string }>();
-    const { provider, loading, failed, retry, retried } = useProvider(providerId);
+    const { provider, loading, failed, retry, retried } = useProviderPage(providerId);
     const navigate = useNavigate();
     const location = useLocation();
     const [params] = useSearchParams();

@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { clinicsOf, useMessagingGet, useVisibleInterval, type Me, type Thread } from '../../lib/messaging';
+import { clinicsOf, useMessagingGet, useMoreWaiting, useVisibleInterval, type Me, type Thread } from '../../lib/messaging';
 import type { Appointment, PatientAppointments } from '../../lib/appointments';
 import { AppointmentCard } from './AppointmentCard';
 import { ClinicAppointmentCard } from './ClinicAppointmentCard';
 import { useAppointmentWords } from './words';
 
-const REFRESH_MS = 30_000;
+/** For what nobody is told of here, such as one a colleague cancelled; a new request is asked for as the menu counts it. */
+const REFRESH_MS = 60_000;
 
 /** An appointment shown among a conversation's messages, at the time it last changed. */
 export interface ThreadCard { id: string; at: string; node: ReactNode; /** Clinic side: it waits for their answer. */ toAnswer: boolean }
@@ -21,6 +22,7 @@ export function useThreadCards(me: Me | null, thread: Thread | null, own: readon
     const list = useMessagingGet<PatientAppointments>(clinicSide ? `/listings/${thread!.listingId}/appointments?patient=${thread!.patient.userId}&u=${me!.userId}` : null);
     const { data, reload } = list;
     useVisibleInterval(reload, REFRESH_MS, clinicSide);
+    useMoreWaiting(reload, clinicSide);
     const [said, setSaid] = useState('');
 
     const mine = thread?.me.role === 'patient' ? own.filter((a) => a.listingId === thread.listingId && a.status !== 'replaced') : [];

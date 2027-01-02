@@ -95,6 +95,19 @@ The site notices on its own, so it needs no switch of its own (`useMessagingAvai
 
 The site checks when a messaging screen opens (at most every 30 seconds), and again whenever a call gets no answer or a 502, 503 or 504. Any answered call marks messaging available again.
 
+### How often the site asks
+
+Only while the tab is in view, and once when the person comes back to it. Checked by `npx tsx scripts/fewer-requests-selftest.ts`.
+
+| What | How often | Sooner |
+|---|---|---|
+| New messages in the open conversation (this also says who is looking, which holds back alerts) | 4 s | |
+| The menu's count, one request however many places show it | 30 s | a conversation read, an appointment answered |
+| The inbox | 10 s; 30 s beside an open conversation | the count says more is waiting, or something happens in the open conversation |
+| The appointments beside a conversation | 60 s | clinic side: the count says more is waiting |
+
+With a conversation open, the front desk's browser makes 20 requests a quiet minute.
+
 ## The API
 
 TypeScript in [`api/`](api/), with its own `package.json` (one runtime dependency, `pg`). It is built step by step; steps 1 to 4 (who is signed in; conversations and messages; the care team and status; patient summary) are done, with alerts, consent and the one-conversation change of ADR 0020. The full reference, with parameters, results, errors and examples for every endpoint, is [`api/README.md`](api/README.md).

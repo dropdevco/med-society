@@ -36,6 +36,20 @@ const EMPTY: ProviderTeam = { practitioners: [], clinics: [] };
 // Opening the same profile twice (modal, then page) reads it once.
 const cache = new Map<string, ProviderTeam>();
 
+/** As `provider_team` answers, with nothing left null that the page lists. */
+function toTeam(data: ProviderTeam): ProviderTeam {
+    return {
+        practitioners: (data.practitioners ?? []).map((d) => ({
+            ...d, badges: d.badges ?? [], serviceNames: d.serviceNames ?? [], specialty: d.specialty ?? [],
+        })),
+        clinics: data.clinics ?? [],
+    };
+}
+
+/** The team came with the profile (useProviderPage): not asked for again. */
+export const keepTeam = (providerId: string, data: unknown) => { cache.set(providerId, toTeam(data as ProviderTeam)); };
+export const hasTeamKept = (providerId: string) => cache.has(providerId);
+
 /**
  * Who practises at this clinic, or where this doctor practises: active links
  * to live listings only (provider_team, migration 0049). Empty, not an error,
@@ -51,14 +65,7 @@ export function useProviderTeam(providerId: string | undefined) {
         if (!providerId || !supabase || cache.has(providerId) || demoTeam(providerId)) return;
         let live = true;
         void supabase.rpc('provider_team', { p_id: providerId }).then(({ data, error }) => {
-            const team: ProviderTeam = error || !data
-                ? EMPTY
-                : {
-                    practitioners: ((data as ProviderTeam).practitioners ?? []).map((d) => ({
-                        ...d, badges: d.badges ?? [], serviceNames: d.serviceNames ?? [], specialty: d.specialty ?? [],
-                    })),
-                    clinics: (data as ProviderTeam).clinics ?? [],
-                };
+            const team = error || !data ? EMPTY : toTeam(data as ProviderTeam);
             if (!error) cache.set(providerId, team);
             if (live) setState({ id: providerId, team });
         });

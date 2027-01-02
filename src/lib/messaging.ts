@@ -645,43 +645,113 @@ export interface MenuCounts {
 }
 const NO_COUNTS: MenuCounts = { threads: 0, appointments: { clinic: false, mine: false, toAnswer: 0 } };
 
+// One count for the whole site, however many places show it (the menu, the inbox's tabs, the dashboard):
+// one timer and one request. `who` it belongs to, so it is never shown to the next person; `answered`:
+// the API has said how many, so a first answer isn't taken for news; `asked`: only the latest request counts.
+let menu: { who: string | null; counts: MenuCounts; answered: boolean } = { who: null, counts: NO_COUNTS, answered: false };
+let menuAsked = 0;
+let menuUsers = 0;
+let stopMenu: () => void = () => undefined;
+const menuListeners = new Set<() => void>();
+const moreListeners = new Set<() => void>();
+
+function setMenu(next: typeof menu): void {
+    menu = next;
+    for (const l of menuListeners) l();
+}
+
+/** Nobody's count: whatever was asked for before is not shown when it comes. */
+function forgetMenu(who: string | null): void {
+    menuAsked += 1;
+    setMenu({ who, counts: NO_COUNTS, answered: false });
+}
+
+function askMenu(): void {
+    // A tab nobody is looking at asks nothing; it asks when it comes back into view.
+    if (document.visibilityState !== 'visible') return;
+    const n = menuAsked += 1;
+    const { who } = menu;
+    messagingApi<Partial<MenuCounts>>('GET', '/unread')
+        .then((d) => {
+            if (n !== menuAsked) return;
+            const was = menu;
+            const counts = { ...NO_COUNTS, ...d };
+            setMenu({ who, counts, answered: true });
+            if (was.answered && (counts.threads > was.counts.threads || counts.appointments.toAnswer > was.counts.appointments.toAnswer)) {
+                for (const l of moreListeners) l();
+            }
+        })
+        .catch(() => { if (n === menuAsked) setMenu({ who, counts: NO_COUNTS, answered: false }); });
+}
+
+function startMenu(): () => void {
+    const timer = window.setInterval(askMenu, UNREAD_REFRESH_MS);
+    window.addEventListener(UNREAD_EVENT, askMenu);
+    document.addEventListener('visibilitychange', askMenu);
+    // Another person signed in, here or in another tab: theirs is asked for. A renewed sign-in of the same one is no news.
+    let person: string | null | undefined;
+    const sub = !MESSAGING_DEMO && supabase ? supabase.auth.onAuthStateChange((_event, session) => {
+        const now = session?.user.id ?? null;
+        const same = person === undefined || person === now;
+        person = now;
+        if (same) return;
+        forgetMenu(menu.who);
+        if (now) askMenu();
+    }).data.subscription : null;
+    return () => {
+        window.clearInterval(timer);
+        window.removeEventListener(UNREAD_EVENT, askMenu);
+        document.removeEventListener('visibilitychange', askMenu);
+        sub?.unsubscribe();
+    };
+}
+
+/** Someplace shows the count: asked for when it is the first, or for another person. Returns how to leave. */
+function joinMenu(who: string): () => void {
+    menuUsers += 1;
+    const first = menuUsers === 1;
+    if (first) stopMenu = startMenu();
+    if (menu.who !== who) forgetMenu(who);
+    else if (!first) return leaveMenu;
+    askMenu();
+    return leaveMenu;
+}
+
+function leaveMenu(): void {
+    menuUsers -= 1;
+    if (menuUsers > 0) return;
+    stopMenu();
+    forgetMenu(null);
+}
+
+function subscribeMenu(listener: () => void): () => void {
+    menuListeners.add(listener);
+    return () => { menuListeners.delete(listener); };
+}
+
 /**
  * What waits for this person, for the site menu: unread conversations and appointment requests.
  * Asked on load, every half minute while the page is in view, when the person comes
- * back to it, and when a conversation is read. Nothing while signed out or if the API is away.
+ * back to it, and when a conversation is read; once, whoever shows it. Nothing while signed out or if the API is away.
  */
 export function useMenuCounts(enabled: boolean): MenuCounts {
-    const [state, setState] = useState<{ who: string; counts: MenuCounts } | null>(null);
     const [token] = useDemoToken();
-    const [tick, setTick] = useState(0);
-    // The answer belongs to whoever was signed in when it was asked: never shown to the next person.
     const who = MESSAGING_DEMO ? token ?? '' : 'session';
+    const now = useSyncExternalStore(subscribeMenu, () => menu, () => menu);
+    useEffect(() => (enabled ? joinMenu(who) : undefined), [enabled, who]);
+    return enabled && now.who === who ? now.counts : NO_COUNTS;
+}
 
+/**
+ * Run `fn` when the menu's count says more is waiting than the last time it was asked: a new message or
+ * appointment request. So a list can ask again then, and seldom otherwise. The menu is what asks.
+ */
+export function useMoreWaiting(fn: () => void, enabled = true): void {
     useEffect(() => {
         if (!enabled) return;
-        const bump = () => { if (document.visibilityState === 'visible') setTick((n) => n + 1); };
-        const timer = window.setInterval(bump, UNREAD_REFRESH_MS);
-        window.addEventListener(UNREAD_EVENT, bump);
-        document.addEventListener('visibilitychange', bump);
-        const sub = !MESSAGING_DEMO && supabase ? supabase.auth.onAuthStateChange(() => bump()).data.subscription : null;
-        return () => {
-            window.clearInterval(timer);
-            window.removeEventListener(UNREAD_EVENT, bump);
-            document.removeEventListener('visibilitychange', bump);
-            sub?.unsubscribe();
-        };
-    }, [enabled]);
-
-    useEffect(() => {
-        if (!enabled) return;
-        let live = true;
-        messagingApi<Partial<MenuCounts>>('GET', '/unread')
-            .then((d) => { if (live) setState({ who, counts: { ...NO_COUNTS, ...d } }); })
-            .catch(() => { if (live) setState({ who, counts: NO_COUNTS }); });
-        return () => { live = false; };
-    }, [enabled, who, tick]);
-
-    return enabled && state?.who === who ? state.counts : NO_COUNTS;
+        moreListeners.add(fn);
+        return () => { moreListeners.delete(fn); };
+    }, [fn, enabled]);
 }
 
 /** Where the person stands with the notice this page carries: while the wording changes, two count for a week. */

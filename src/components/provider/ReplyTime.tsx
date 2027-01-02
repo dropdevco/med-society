@@ -6,6 +6,8 @@ import { ReplyTimeNote } from './ReplyTimeNote';
 
 /** One answer per listing per page load; the records behind it change slowly. */
 const cache = new Map<string, boolean>();
+/** The database doesn't have the function (0075 not applied): the same answer for every listing, so asked once. */
+let missing = false;
 
 /**
  * "Usually replies within a day", only when provider_replies_within_day
@@ -18,11 +20,12 @@ export function ReplyTime({ providerId }: { providerId: string }) {
     const [state, setState] = useState<{ id: string; show: boolean } | null>(null);
 
     useEffect(() => {
-        if (!supabase || cache.has(providerId)) return;
+        if (!supabase || missing || cache.has(providerId)) return;
         let live = true;
         void supabase.rpc('provider_replies_within_day', { p_id: providerId }).then(({ data, error }) => {
             const show = showsReplyTime(data, error);
             if (!error) cache.set(providerId, show);
+            else if (error.code === 'PGRST202') missing = true;
             if (live) setState({ id: providerId, show });
         });
         return () => { live = false; };

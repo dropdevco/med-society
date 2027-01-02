@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Provider } from '../types/provider';
 import { supabase } from '../lib/supabase';
-import { fetchProviderRow } from '../lib/providerRead';
+import { fetchProviderPage, fetchProviderRow } from '../lib/providerRead';
 import { normalizeProvider } from '../utils/normalizeProvider';
 import { mockProviders } from '../data/providers';
 import { demoProvider } from '../data/messagingDemo';
 import { loadProvider } from '../utils/directoryFallback';
+import { hasTeamKept, keepTeam } from './useProviderTeam';
+import { LIMIT as REVIEWS, hasReviewsKept, keepReviews } from './useStoredReviews';
 import { providerFetch, providerLoadState, type ProviderFetch, type SettledProvider } from '../utils/providerLoadState';
 
 export interface UseProvider {
@@ -18,6 +20,24 @@ export interface UseProvider {
     /** The settled result answers a Try again press for this id: move focus to it. */
     retried: boolean;
 }
+
+type FetchRow = typeof fetchProviderRow;
+
+/**
+ * The row for a profile on screen, which shows the team and the reviews too: one call brings all three,
+ * and the two hooks that show the rest find theirs already here. A profile opened again asks for its row only.
+ */
+const fetchForProfile: FetchRow = async (id) => {
+    if (hasTeamKept(id) && hasReviewsKept(id)) return fetchProviderRow(id);
+    const page = await fetchProviderPage(id, REVIEWS);
+    if (page.team) keepTeam(id, page.team);
+    if (page.reviews) keepReviews(id, page.reviews);
+    return page.provider;
+};
+
+/** A provider whose whole profile is shown (the page and the modal). Everything else needs only the row: `useProvider`. */
+export const useProviderPage = (id: string | undefined): UseProvider => useProviderBy(id, fetchForProfile);
+export const useProvider = (id: string | undefined): UseProvider => useProviderBy(id, fetchProviderRow);
 
 /**
  * A single provider by id, for the dedicated provider page.
@@ -36,7 +56,7 @@ export interface UseProvider {
  * deriving it sidesteps that entirely: state changes only ever happen inside
  * the `.then` callback below.
  */
-export function useProvider(id: string | undefined): UseProvider {
+function useProviderBy(id: string | undefined, fetchRow: FetchRow): UseProvider {
     const [result, setResult] = useState<SettledProvider | null>(null);
     const [attempt, setAttempt] = useState(0);
     const retry = useCallback(() => setAttempt((n) => n + 1), []);
@@ -67,13 +87,13 @@ export function useProvider(id: string | undefined): UseProvider {
         // Always settles in an async callback, never synchronously in the
         // effect body. The sample clinic for an id stands in only under
         // `vite dev`; on the live site it is "not found".
-        loadProvider(id, supabase ? fetchProviderRow : null, normalizeProvider, mockProviders, import.meta.env.DEV)
+        loadProvider(id, supabase ? fetchRow : null, normalizeProvider, mockProviders, import.meta.env.DEV)
             .then(({ provider, failed }) => {
                 if (live) setResult({ id, attempt, provider, failed, retry: read.retry });
             });
 
         return () => { live = false; };
-    }, [id, attempt]);
+    }, [id, attempt, fetchRow]);
 
     return { ...providerLoadState(id, attempt, result), retry };
 }

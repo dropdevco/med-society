@@ -16,7 +16,7 @@ interface Row {
 }
 
 /** "Some of their reviews": the latest handful, not the whole archive. */
-const LIMIT = 10;
+export const LIMIT = 10;
 
 /**
  * Rows already fetched this session, by provider. Language is applied when the
@@ -25,6 +25,10 @@ const LIMIT = 10;
  * reopening the clinic tries once more.
  */
 const cache = new Map<string, Row[]>();
+
+/** The reviews came with the profile (useProviderPage): not asked for again. */
+export const keepReviews = (providerId: string, rows: unknown[]) => { cache.set(providerId, rows as Row[]); };
+export const hasReviewsKept = (providerId: string) => cache.has(providerId);
 
 /**
  * The reviews we hold for a clinic — Doctoralia's, scraped and stored — for its

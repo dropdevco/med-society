@@ -45,6 +45,8 @@ All numbers come from Supabase's logs and `pg_stat_statements` (read-only), on 2
 | Database down, crawler asks | the app shell with `200`: nothing tells the crawler to slow down | `503` with `Retry-After: 600`, which search engines obey by slowing down. Anyone else still gets the app shell |
 | Who asked | not logged | one log line per profile the function builds: status, kept copy or database, User-Agent |
 
+Since January 2027 the site's own profile (page and pop-up) asks `provider_page` too, so people's browsers make one request where they made three. If that one fails, the row comes from `provider_public` and the rest is asked for apart. `npx tsx scripts/fewer-requests-selftest.ts` checks it.
+
 On the 18 December traffic the same 4,703 page views would have made at most 4,703 requests instead of 12,091 (61% fewer), before counting any cache hit. How many of those were repeat visits the longer cache would have absorbed cannot be read from the logs (the profile id is in the request body).
 
 Checked: `npx tsx scripts/agent-selftest.ts` (one call per page, the fallback without 0101, the kept copy, cache headers, the block list against robots.txt, the 503) and `bash supabase/tests/provider-page/run.sh` (0101 answers exactly what the three functions answer, through the throttle, as the caller).

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import { useProvider } from '../../hooks/useProvider';
+import { useProviderPage } from '../../hooks/useProvider';
 import { ProviderView } from './ProviderView';
 import { ProviderUnavailable } from './ProviderUnavailable';
 import { usePageMeta } from '../../hooks/usePageMeta';
@@ -26,7 +26,7 @@ const FOCUSABLE =
 export function ProviderModal() {
     const { t } = useTranslation();
     const { providerId } = useParams<{ providerId: string }>();
-    const { provider, loading, failed, retry, retried } = useProvider(providerId);
+    const { provider, loading, failed, retry, retried } = useProviderPage(providerId);
     const navigate = useNavigate();
     const location = useLocation();
 

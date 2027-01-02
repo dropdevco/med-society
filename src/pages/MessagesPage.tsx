@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import {
-    MESSAGING_DEMO, WIDE_DESKTOP, doctorAtClinic, isUuid, openDemoPicker, refreshUnread, summaryChanged, useListingNames, useMediaQuery, useMessagingGet, useMessagingMe, useVisibleInterval,
+    MESSAGING_DEMO, WIDE_DESKTOP, doctorAtClinic, isUuid, openDemoPicker, refreshUnread, summaryChanged, useListingNames, useMediaQuery, useMessagingGet, useMessagingMe, useMoreWaiting, useVisibleInterval,
     type Scope, type Thread,
 } from '../lib/messaging';
 import { useSession } from '../hooks/useSession';
@@ -15,8 +15,12 @@ import { appointmentNews, type Appointment } from '../lib/appointments';
 import { noteBoxId, type CiteRequest } from '../components/messages/cite';
 import '../components/messages/messages.css';
 
+// The list is one of the heavier requests. With a conversation open, that one asks for its own news every few
+// seconds and says so (`changed`), and the menu's count tells of the others, so the list itself asks seldom.
 const LIST_REFRESH_MS = 10_000;
-const APPOINTMENTS_REFRESH_MS = 30_000;
+const LIST_BESIDE_MS = 30_000;
+const APPOINTMENTS_REFRESH_MS = 60_000;
+const CLOCK_MS = 30_000;
 const NONE: Appointment[] = [];
 /** Conversations shown at first, and added by each "Show more"; the API gives at most MAX at once. */
 const PAGE = 50;
@@ -74,7 +78,8 @@ export function MessagesPage() {
     // the panel's summary reads again too (a doctor who stepped off loses it; a quote of a message
     // taken back goes). New messages don't touch the panel.
     const panelChanged = useCallback(() => { changed(); setVersion((v) => v + 1); summaryChanged(); }, [changed]);
-    useVisibleInterval(reloadList, LIST_REFRESH_MS, Boolean(me));
+    useVisibleInterval(reloadList, threadId ? LIST_BESIDE_MS : LIST_REFRESH_MS, Boolean(me));
+    useMoreWaiting(reloadList, Boolean(me));
 
     // While a longer list loads, the shorter one stays; an answer for another view, search or person never shows.
     const answered = base !== null && list.dataPath?.startsWith(`${base}&`) ? list.data : null;
@@ -94,7 +99,8 @@ export function MessagesPage() {
     const booked = useMessagingGet<{ appointments: Appointment[] }>(me && asPatient ? `/me/appointments?u=${me.userId}` : null);
     const reloadBooked = booked.reload;
     const [now, setNow] = useState(() => Date.now());
-    useVisibleInterval(useCallback(() => { if (asPatient) reloadBooked(); setNow(Date.now()); }, [asPatient, reloadBooked]), APPOINTMENTS_REFRESH_MS);
+    useVisibleInterval(reloadBooked, APPOINTMENTS_REFRESH_MS, asPatient);
+    useVisibleInterval(useCallback(() => setNow(Date.now()), []), CLOCK_MS);
     const appointments = booked.data?.appointments ?? NONE;
     const news = useMemo(() => appointmentNews(appointments, now), [appointments, now]);
     // Inside the open conversation: the patient's own cards, or the clinic's, to answer there.
