@@ -32,12 +32,19 @@ let calls: Call[] = [];
 let ghlStatus = 200;
 let patchStatus = 204;
 let patchThrows = false;
+// What 0105 has on record for the question: null = never sent; 'missing' = 0105 not applied (PostgREST 400).
+let onRecord: { answer_emailed_at: string | null; answer_emailed_md5: string | null } | 'missing' | null = null;
+const SENT_AT = '2027-01-02T14:03:27.123+00:00';
 
 globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     const method = init?.method ?? 'GET';
     calls.push({ url, method, body: String(init?.body ?? '') });
     if (url.endsWith('/rest/v1/rpc/is_app_admin')) return new Response('true', { status: 200 });
+    if (url.includes('/rest/v1/patient_inquiries?select=answer_emailed_at,answer_emailed_md5&') && method === 'GET') {
+        if (onRecord === 'missing') return new Response('{"message":"column patient_inquiries.answer_emailed_at does not exist"}', { status: 400 });
+        return new Response(JSON.stringify([onRecord ?? { answer_emailed_at: null, answer_emailed_md5: null }]), { status: 200 });
+    }
     if (url.includes('/rest/v1/patient_inquiries') && method === 'GET') {
         return new Response(JSON.stringify([{ patient_name: 'Ana', contact: 'ana@example.com', contact_kind: 'email', language: 'es', user_id: null, provider_id: null, provider_name: 'Clínica Uno', clinic_reply: STORED }]), { status: 200 });
     }
@@ -60,8 +67,9 @@ async function post(body: unknown = { inquiryId: ID }) {
     await handler(req as unknown as Parameters<typeof handler>[0], res as unknown as Parameters<typeof handler>[1]);
     return out;
 }
-const reset = () => { calls = []; ghlStatus = 200; patchStatus = 204; patchThrows = false; };
+const reset = () => { calls = []; ghlStatus = 200; patchStatus = 204; patchThrows = false; onRecord = null; };
 const patches = () => calls.filter((c) => c.method === 'PATCH');
+const ghlSends = () => calls.filter((c) => c.url.includes('leadconnectorhq.com'));
 
 async function main() {
     console.log('\nthe answer is sent, then recorded');
@@ -98,6 +106,29 @@ async function main() {
     patchThrows = true;
     r = await post();
     check('the record call fails on the network → still 200, recorded: false', r.code === 200 && r.json?.recorded === false, r);
+
+    console.log('\nthis answer was already sent (a page loaded before the send)');
+    reset();
+    onRecord = { answer_emailed_at: SENT_AT, answer_emailed_md5: MD5_OF_STORED };
+    r = await post();
+    check('409 already_sent with the time, and nothing goes to GoHighLevel', r.code === 409 && r.json?.error === 'already_sent' && r.json?.sentAt === SENT_AT && ghlSends().length === 0 && patches().length === 0, r);
+    reset();
+    onRecord = { answer_emailed_at: SENT_AT, answer_emailed_md5: MD5_OF_STORED };
+    r = await post({ inquiryId: ID, again: true });
+    check('again: true → sent and recorded once more', r.code === 200 && r.json?.recorded === true && ghlSends().length > 0 && patches().length === 1, r);
+    reset();
+    onRecord = { answer_emailed_at: SENT_AT, answer_emailed_md5: MD5_OF_STORED };
+    r = await post({ inquiryId: ID, again: 'true' });
+    check('only a JSON true counts as again ("true" as a string is refused)', r.code === 409 && ghlSends().length === 0, r);
+    reset();
+    onRecord = { answer_emailed_at: SENT_AT, answer_emailed_md5: createHash('md5').update('an earlier answer', 'utf8').digest('hex') };
+    r = await post();
+    check('an earlier, different answer was sent → this one is sent', r.code === 200 && r.json?.recorded === true && ghlSends().length > 0, r);
+    reset();
+    onRecord = 'missing';
+    patchStatus = 400; // before 0105 neither the read nor the stamp knows the columns
+    r = await post();
+    check('before 0105 (the read names a missing column) → sent, recorded: false', r.code === 200 && r.json?.recorded === false && ghlSends().length > 0, r);
 
     console.log(failures ? `\n${failures} failing` : '\nall checks passed');
     process.exit(failures ? 1 : 0);

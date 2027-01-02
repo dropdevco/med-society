@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { fetchInquiryQueue, markInquiry, markVisit, type QueueStep, type VisitStep } from '../../lib/inquiryQueue';
-import { answerEmailConfirm, answerEmailLine, clinicToday, inView, offerAnswerEmail, overdue, queueCounts, stageLine, stepArgs, undoSteps, visitChoices, visitCounts, visitHint, visitLine, type QueueRow, type QueueView } from '../../utils/inquiryQueue';
+import { answerEmailLine, clinicToday, inView, offerAnswerEmail, overdue, queueCounts, sendAnswerEmail, stageLine, stepArgs, undoSteps, visitChoices, visitCounts, visitHint, visitLine, type QueueRow, type QueueView } from '../../utils/inquiryQueue';
 import { Card } from './charts';
 import { Select } from '../form/Select';
 import { emailClinicAnswer } from '../../lib/inquiryAnswer';
@@ -102,10 +102,16 @@ function QueueItem({ r, late, now, onSaved, onStart }: { r: QueueRow; late: bool
     };
     const [sentTo, setSentTo] = useState('');
     const sendAnswer = async () => {
-        if (!await confirmDialog(answerEmailConfirm(r), { confirm: 'Send' })) return;
-        onStart(); setBusy(true); setProblem('');
-        // Reloaded after a send, so the recorded "Patient e-mailed the answer on …" shows at once.
-        try { setSentTo(await emailClinicAnswer(r.id)); onSaved(); } catch (e) { setProblem((e as Error).message); } finally { setBusy(false); }
+        // The server refuses an answer it already sent (a colleague may have sent it after this page loaded);
+        // sendAnswerEmail then asks again with the server's time. Reloaded after a send, so the line shows at once.
+        try {
+            const to = await sendAnswerEmail({
+                row: r,
+                ask: (q) => confirmDialog(q, { confirm: 'Send' }),
+                send: (again) => { onStart(); setBusy(true); setProblem(''); return emailClinicAnswer(r.id, again); },
+            });
+            if (to) { setSentTo(to); onSaved(); }
+        } catch (e) { setProblem((e as Error).message); } finally { setBusy(false); }
     };
     const [askedTo, setAskedTo] = useState('');
     const askFeedback = async () => {

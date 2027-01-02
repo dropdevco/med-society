@@ -282,16 +282,20 @@ export function stepArgs(step: QueueStep, when: string, reply: string):
 export class AnswerEmailError extends Error {
     readonly code: string;
     readonly retry: boolean;
-    constructor(code: string, message: string, retry: boolean) {
+    /** With `already_sent`: when the server says the saved answer was e-mailed. */
+    readonly sentAt?: string;
+    constructor(code: string, message: string, retry: boolean, sentAt?: string) {
         super(message);
         this.name = 'AnswerEmailError';
         this.code = code;
         this.retry = retry;
+        this.sentAt = sentAt;
     }
 }
 
 const ANSWER_EMAIL_ERRORS: Record<string, [message: string, retry: boolean]> = {
     no_reply: ['Save the clinic’s answer first, then send.', false],
+    already_sent: ['The patient was already e-mailed this answer, so it was not sent again.', false],
     no_email: ['This patient left only a phone number and their account has no confirmed e-mail. Call or message them instead.', false],
     admins_only: ['Only admins can send this.', false],
     not_signed_in: ['Sign in again, then retry.', true],
@@ -303,9 +307,9 @@ const ANSWER_EMAIL_ERRORS: Record<string, [message: string, retry: boolean]> = {
 };
 
 /** The error for an api/inquiry-answer error code (or `unreachable`, `no_supabase`). Unknown codes name the HTTP status. */
-export function answerEmailError(code: string | undefined, httpStatus?: number): AnswerEmailError {
+export function answerEmailError(code: string | undefined, httpStatus?: number, sentAt?: string): AnswerEmailError {
     const known = code ? ANSWER_EMAIL_ERRORS[code] : undefined;
-    if (code && known) return new AnswerEmailError(code, known[0], known[1]);
+    if (code && known) return new AnswerEmailError(code, known[0], known[1], sentAt);
     return new AnswerEmailError(code ?? 'http', `Not sent (HTTP ${httpStatus ?? '?'}). Try again.`, true);
 }
 
@@ -336,7 +340,7 @@ export async function offerAnswerEmail(o: {
     }
 }
 
-type Emailed = Pick<QueueRow, 'answer_emailed_at' | 'answer_emailed_current'>;
+type Emailed = Pick<QueueRow, 'answer_emailed_at' | 'answer_emailed_current'> & { clinic_reply?: string | null };
 const utc = (iso: string) => `${iso.slice(0, 16).replace('T', ' ')} UTC`;
 
 /**
@@ -345,6 +349,10 @@ const utc = (iso: string) => `${iso.slice(0, 16).replace('T', ' ')} UTC`;
  */
 export function answerEmailLine(r: Emailed): string | null {
     if (!r.answer_emailed_at) return null;
+    // "Clinic replied" was undone: there is no saved answer to speak of.
+    if (r.answer_emailed_current === false && r.clinic_reply !== undefined && !r.clinic_reply?.trim()) {
+        return `Patient e-mailed an answer on ${utc(r.answer_emailed_at)}. The answer was withdrawn after that.`;
+    }
     return r.answer_emailed_current === false
         ? `Patient e-mailed an earlier answer on ${utc(r.answer_emailed_at)}. The saved answer was changed after that and has not been sent.`
         : `Patient e-mailed the answer on ${utc(r.answer_emailed_at)}.`;
@@ -352,14 +360,35 @@ export function answerEmailLine(r: Emailed): string | null {
 
 /**
  * The question before "E-mail the patient the answer" sends. It names an
- * earlier send, so a second admin, or the same one after a reload, does not
- * e-mail the patient the same answer twice without meaning to.
+ * earlier send this page knows of. A send made after the page loaded is caught
+ * by the server (`already_sent`, see sendAnswerEmail), which asks again.
  */
 export function answerEmailConfirm(r: Emailed): string {
     if (!r.answer_emailed_at) return 'E-mail the patient the clinic’s answer?';
     return r.answer_emailed_current === false
         ? `The patient was e-mailed an earlier answer on ${utc(r.answer_emailed_at)}. E-mail them the saved answer now?`
         : `The patient was already e-mailed this answer on ${utc(r.answer_emailed_at)}. Send it again?`;
+}
+
+/**
+ * "E-mail the patient the answer". Asks with what this page knows, then lets the
+ * server check: a page loaded before a colleague's send gets `already_sent` back
+ * and is asked again, with the server's time, before anything goes out. `again`
+ * is sent only once the person has agreed to a second e-mail of the same answer.
+ * Resolves to the masked address, or undefined when the person said no. Send errors are thrown.
+ */
+export async function sendAnswerEmail(o: {
+    row: Emailed; ask: (question: string) => Promise<boolean>; send: (again: boolean) => Promise<string>;
+}): Promise<string | undefined> {
+    if (!await o.ask(answerEmailConfirm(o.row))) return undefined;
+    const knownSame = !!o.row.answer_emailed_at && o.row.answer_emailed_current !== false;
+    try {
+        return await o.send(knownSame);
+    } catch (e) {
+        if (knownSame || !(e instanceof AnswerEmailError) || e.code !== 'already_sent' || !e.sentAt) throw e;
+        if (!await o.ask(answerEmailConfirm({ answer_emailed_at: e.sentAt, answer_emailed_current: true }))) return undefined;
+        return await o.send(true);
+    }
 }
 
 /**
