@@ -121,8 +121,8 @@ export function renderInvite(row: InviteRow, link: string): { subject: string; h
             sections: parts.map((x) => x.section),
             preheader: both(order, { es: 'Acepta la invitación. El enlace vence en 14 días.', en: 'Accept the invitation. The link expires in 14 days.' }),
             reason: both(order, {
-                es: `Recibes esto porque alguien del equipo de ${row.clinic_name} te invitó en MedSociety.`,
-                en: `You get this because someone on the ${row.clinic_name} team invited you on MedSociety.`,
+                es: `Recibes esto porque alguien del equipo de ${row.clinic_name} te invitó en MedSociety. Si no esperabas este correo, puedes ignorarlo.`,
+                en: `You get this because someone on the ${row.clinic_name} team invited you on MedSociety. If you weren't expecting this, you can ignore it.`,
             }),
         }),
     };
@@ -150,14 +150,12 @@ function inviteIn(row: InviteRow, link: string, lang: Lang): { subject: string; 
             : [row.role === 'staff'
                 ? `You'll be able to edit ${row.clinic_name}'s profile, photos and doctors.`
                 : `You'll be able to manage ${row.clinic_name}'s profile as an owner.`]);
-    const fine = [
-        es ? `Inicia sesión o crea tu cuenta con este correo (${row.email}). El enlace vence en 14 días.`
-           : `Sign in or create your account with this e-mail (${row.email}). The link expires in 14 days.`,
-        ...(row.inviter_email ? [es ? `Invitación enviada por ${row.inviter_email}.` : `Sent by ${row.inviter_email}.`] : []),
-        es ? 'Si no esperabas este correo, puedes ignorarlo.' : "If you weren't expecting this, you can ignore it.",
-    ];
-    // The fine print comes before the button in the shared look, so "sign in with this e-mail" is read before the click.
-    return { subject, section: { lang, heading, paragraphs: lines, after: fine, button: { label: es ? 'Aceptar invitación' : 'Accept invitation', href: inLang(link, lang) } } };
+    const sentBy = row.inviter_email ? [es ? `Invitación enviada por ${row.inviter_email}.` : `Sent by ${row.inviter_email}.`] : [];
+    // Only the sign-in line sits between the body and the button, so it is the last thing read before the click.
+    // "You can ignore it" goes in the footer (renderInvite's reason), never right above "Accept".
+    const signIn = es ? `Inicia sesión o crea tu cuenta con este correo (${row.email}). El enlace vence en 14 días.`
+                      : `Sign in or create your account with this e-mail (${row.email}). The link expires in 14 days.`;
+    return { subject, section: { lang, heading, paragraphs: [...lines, ...sentBy], after: [signIn], button: { label: es ? 'Aceptar invitación' : 'Accept invitation', href: inLang(link, lang) } } };
 }
 
 export function renderLinkNotice(clinic: { name: string; city: string | null }, doctorName: string, site: string, lang: Lang): { subject: string; html: string } {

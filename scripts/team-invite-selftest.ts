@@ -57,9 +57,25 @@ check('invite: preview line in both languages, in the e-mail\'s order',
     hidden(mx.html) === 'Acepta la invitación. El enlace vence en 14 días. · Accept the invitation. The link expires in 14 days.'
     && hidden(us.html).startsWith('Accept the invitation.'), hidden(mx.html));
 check('invite: footer says why, in both languages, naming the clinic',
-    mx.html.includes('Recibes esto porque alguien del equipo de Clínica Sol te invitó en MedSociety. · You get this because someone on the Clínica Sol team invited you on MedSociety.'));
-check('invite: the sign-in line comes before the button it explains, in each language',
-    mx.html.indexOf('Inicia sesión o crea tu cuenta') < mx.html.indexOf('Aceptar invitación') && mx.html.indexOf('Sign in or create your account') < mx.html.indexOf('Accept invitation'));
+    mx.html.includes('Recibes esto porque alguien del equipo de Clínica Sol te invitó en MedSociety. Si no esperabas este correo, puedes ignorarlo. · You get this because someone on the Clínica Sol team invited you on MedSociety. If you weren\'t expecting this, you can ignore it.'));
+// The paragraph read last before each button, in each language section.
+const beforeButton = (html: string, lang: string) => {
+    const part = html.split(`<div lang="${lang}">`)[1]?.split('<a href=')[0] ?? '';
+    const ps = [...part.matchAll(/<p[^>]*>([^<]*)<\/p>/g)].map((m) => m[1]);
+    return ps[ps.length - 1] ?? '';
+};
+const lastButton = (html: string) => html.lastIndexOf('invitation &rarr;') > html.lastIndexOf('invitación &rarr;') ? html.lastIndexOf('invitation &rarr;') : html.lastIndexOf('invitación &rarr;');
+check('invite: the sign-in line is the last thing read before the button, in each language',
+    beforeButton(mx.html, 'es').startsWith('Inicia sesión o crea tu cuenta') && beforeButton(mx.html, 'en').startsWith('Sign in or create your account')
+    && beforeButton(us.html, 'en').startsWith('Sign in or create your account'),
+    [beforeButton(mx.html, 'es'), beforeButton(mx.html, 'en')]);
+check('invite: "you can ignore it" is in the footer, after every button, in both languages',
+    mx.html.indexOf('Si no esperabas este correo, puedes ignorarlo.') > lastButton(mx.html)
+    && mx.html.indexOf("If you weren't expecting this, you can ignore it.") > lastButton(mx.html)
+    && mx.html.split('puedes ignorarlo').length === 2 && mx.html.split('you can ignore it').length === 2);
+check('invite: the inviter is named in the body, before the sign-in line, in each language',
+    mx.html.indexOf('Invitación enviada por admin@example.com') < mx.html.indexOf('Inicia sesión o crea tu cuenta')
+    && mx.html.indexOf('Sent by admin@example.com') > mx.html.indexOf('<div lang="en">') && mx.html.indexOf('Sent by admin@example.com') < mx.html.indexOf('Sign in or create your account'));
 check('invite: a clinic name is escaped in the preview and footer too', !hostile.html.includes('<b>X</b>') && hostile.html.includes('equipo de &lt;b&gt;X&lt;/b&gt;'));
 const noticeEn = renderLinkNotice({ name: 'Clínica Sol', city: null }, 'Dra. Ana López', 'https://medsociety.one', 'en');
 check('link notice: a whole document in its one language, with a preview and a reason',
