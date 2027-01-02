@@ -72,9 +72,6 @@ export function Conversation({ threadId, me, names, onChanged, onPanelChanged, o
     const lastTyping = useRef(0);
     // A status change, take-off or take-back that the API refused: said on screen, never swallowed.
     const [actionError, setActionError] = useState<{ threadId: string; text: string } | null>(null);
-    const lastSeq = useRef(0);
-    // The newest history event the screen has: the refresh asks only for what came after it.
-    const lastEvent = useRef(0);
     const canRead = useRef(true);
     const tell = useRef(onChanged);
     useEffect(() => { tell.current = onChanged; }, [onChanged]);
@@ -100,10 +97,17 @@ export function Conversation({ threadId, me, names, onChanged, onPanelChanged, o
         // Two questions can be answered out of order: an answer older than the one on screen is left out.
         let asked = 0;
         let shown = 0;
+        // How far the API has told this screen, null until it has loaded. Not the newest message on screen: that can
+        // be this person's own, sent before one of the other side's had come, which would then never be asked for.
+        let told: { message: number; event: number } | null = null;
+        const upTo = (messages: Message[], events: ThreadEvent[] = []) => {
+            told = { message: messages.reduce((n, m) => Math.max(n, m.seq), told?.message ?? 0), event: events.reduce((n, e) => Math.max(n, e.id ?? 0), told?.event ?? 0) };
+        };
         messagingApi<Omit<Loaded, 'threadId'>>('GET', `/threads/${threadId}?limit=200`)
             .then((d) => {
                 if (!live) return;
                 setLoaded({ threadId, ...d, messages: d.messages ?? [] });
+                upTo(d.messages ?? [], d.events);
                 // Whatever came while it loaded; and the API knows it is in view.
                 again = window.setTimeout(poll);
             })
@@ -113,16 +117,18 @@ export function Conversation({ threadId, me, names, onChanged, onPanelChanged, o
         // nobody looking) and asks again the moment the tab is back.
         const poll = () => {
             window.clearTimeout(again);
-            if (!canRead.current || document.visibilityState !== 'visible') return;
+            if (!told || !canRead.current || document.visibilityState !== 'visible') return;
+            const before = told;
             const turn = asked += 1;
-            messagingApi<{ thread: Thread; messages: Message[]; events?: ThreadEvent[]; typing?: { name: string | null }[] }>('GET', `/threads/${threadId}/messages?after=${lastSeq.current}&eventsAfter=${lastEvent.current}`)
+            messagingApi<{ thread: Thread; messages: Message[]; events?: ThreadEvent[]; typing?: { name: string | null }[] }>('GET', `/threads/${threadId}/messages?after=${before.message}&eventsAfter=${before.event}`)
                 .then(({ thread, messages, events, typing: others }) => {
                     if (!live || turn < shown) return;
                     shown = turn;
+                    upTo(messages, events);
                     setTyping((others ?? []).map((o) => o.name));
                     if (others?.length) { window.clearTimeout(again); again = window.setTimeout(poll, AGAIN_MS); }
                     // A colleague closed it, or changed who is on the patient: the inbox and the panel show it too.
-                    if (events?.some((e) => !e.byMe && (e.id ?? 0) > lastEvent.current)) tell.current();
+                    if (events?.some((e) => !e.byMe && (e.id ?? 0) > before.event)) tell.current();
                     setLoaded((cur) => {
                         if (!cur || cur.threadId !== threadId) return cur;
                         // New messages are added; one taken back since replaces the copy on screen.
@@ -158,8 +164,6 @@ export function Conversation({ threadId, me, names, onChanged, onPanelChanged, o
     useEffect(() => { if (shown) onThread?.(shown); }, [shown, onThread]);
 
     useEffect(() => {
-        lastSeq.current = view?.messages.reduce((n, m) => Math.max(n, m.seq), 0) ?? 0;
-        lastEvent.current = view?.events.reduce((n, e) => Math.max(n, e.id ?? 0), 0) ?? 0;
         canRead.current = view?.thread.me.canRead ?? true;
     }, [view]);
 

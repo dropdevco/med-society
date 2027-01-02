@@ -56,7 +56,7 @@ const DOWN = new Set(['ECONNREFUSED', 'ENOTFOUND', 'ETIMEDOUT', 'ECONNRESET', 'E
 export function isDatabaseDown(err: unknown): boolean {
     const code = (err as { code?: unknown })?.code;
     if (typeof code === 'string' && (DOWN.has(code) || code.startsWith('08'))) return true;
-    return err instanceof Error && /timeout exceeded when trying to connect|Connection terminated/i.test(err.message);
+    return err instanceof Error && /timeout exceeded when trying to connect|Connection terminated|Query read timeout/i.test(err.message);
 }
 
 /** The 503 for a database that can't be reached, with the reason for the log: its code, or that it took too long. */

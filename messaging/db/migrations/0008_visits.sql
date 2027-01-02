@@ -141,7 +141,7 @@ create table if not exists messaging.patients (
     phone        text check (char_length(phone) between 3 and 40),
     email        text check (char_length(email) between 3 and 254),
     -- Tells apart two people with one name.
-    born         date check (born > '1900-01-01'),
+    born         date check (born > '1900-01-01' and born < '2100-01-01'),
     created_by   uuid not null,
     -- As in visits, for one the clinic wrote down.
     client_id    uuid,
@@ -188,18 +188,22 @@ create table if not exists messaging.visits (
     updated_at    timestamptz not null default now(),
     updated_by    uuid not null,
     foreign key (provider_id, patient_id) references messaging.patients (provider_id, id) on delete cascade,
-    foreign key (provider_id, service_id) references messaging.services (provider_id, id),
-    foreign key (provider_id, calendar_id) references messaging.calendars (provider_id, calendar_id),
+    -- Checked at the end: a clinic that is removed takes its appointments along in any order. What it has ahead is
+    -- called off first (cancel_visit), which gives its doctors their time back at other clinics.
+    foreign key (provider_id, service_id) references messaging.services (provider_id, id) deferrable initially deferred,
+    foreign key (provider_id, calendar_id) references messaging.calendars (provider_id, calendar_id) deferrable initially deferred,
     constraint visits_client unique (created_by, client_id),
     constraint visits_settled check (status not in ('confirmed', 'no_show') or (calendar_id is not null and number is not null)),
     constraint visits_cancelled_by check ((status = 'cancelled') = (cancelled_by is not null))
 );
 create index if not exists visits_calendar_idx on messaging.visits (provider_id, calendar_id, starts_at);
 create index if not exists visits_status_idx on messaging.visits (provider_id, status, starts_at);
-create index if not exists visits_patient_idx on messaging.visits (provider_id, patient_id, starts_at desc);
+create index if not exists visits_patient_idx on messaging.visits (patient_id, starts_at desc);
 create index if not exists visits_service_idx on messaging.visits (provider_id, service_id);
 create index if not exists visits_moves_idx on messaging.visits (moves_id) where moves_id is not null;
 create unique index if not exists visits_number_idx on messaging.visits (number) where moves_id is null;
+-- To find one by its number, and for visit_number() with each booking: the one above leaves some out.
+create index if not exists visits_find_number_idx on messaging.visits (number) where number is not null;
 
 create table if not exists messaging.visit_choices (
     provider_id  uuid not null,
@@ -210,7 +214,7 @@ create table if not exists messaging.visit_choices (
     starts_at    timestamptz not null,
     primary key (visit_id, position),
     constraint visit_choices_once unique (visit_id, starts_at),
-    foreign key (provider_id, calendar_id) references messaging.calendars (provider_id, calendar_id)
+    foreign key (provider_id, calendar_id) references messaging.calendars (provider_id, calendar_id) deferrable initially deferred
 );
 create index if not exists visit_choices_calendar_idx on messaging.visit_choices (provider_id, calendar_id);
 
@@ -276,14 +280,15 @@ as $$
 $$;
 
 -- Whose name, phone, e-mail and date of birth someone at the clinic sees: the team, everyone's; a doctor who isn't
--- on it, those who come to them or are waiting to (not one whose request came to nothing), who write to the clinic (every doctor there reads that, ADR 0022) or whom they wrote down.
+-- on it, those who come to them or are waiting to (not one whose request came to nothing, answered or not), who write to the clinic (every doctor there reads that, ADR 0022) or whom they wrote down.
 create or replace function messaging.knows_patient(p_provider uuid, p_patient uuid, p_user uuid, p_created_by uuid)
 returns boolean language sql stable security definer set search_path = messaging, pg_temp
 as $$
     select messaging.app_user() is not null and (messaging.is_team(p_provider) or (messaging.is_clinic_doctor(p_provider) and (
         p_created_by = messaging.app_user()
         or exists (select 1 from messaging.visits v where v.provider_id = p_provider and v.patient_id = p_patient
-                     and (v.status = 'requested' or v.number is not null) and messaging.is_my_visit(v))
+                     and (v.number is not null or (v.status = 'requested' and exists (select 1 from messaging.visit_choices h where h.visit_id = v.id and h.starts_at > now())))
+                     and messaging.is_my_visit(v))
         or exists (select 1 from messaging.conversations c where c.provider_id = p_provider and c.patient_user_id = p_user))));
 $$;
 
@@ -552,6 +557,18 @@ begin
     end if;
 end $$;
 
+-- Who somebody says they are, before it is stored: refused by the table itself, the whole row would be in the
+-- database's log.
+create or replace function messaging.check_person(p_name text, p_phone text, p_email text, p_born date, p_client uuid)
+returns void language plpgsql stable set search_path = messaging, pg_temp
+as $$
+begin
+    if coalesce(char_length(p_name), 0) not between 1 and 120 or char_length(p_phone) not between 3 and 40 or char_length(p_email) not between 3 and 254
+       or p_born <= '1900-01-01' or p_born > current_date or p_client is null then
+        raise exception 'person' using errcode = '22023';
+    end if;
+end $$;
+
 -- The patient asks for a time, with up to two backups, in the order they prefer them: [{"at", "calendar"}], the
 -- calendar being with whom, or null for any. p_moves: their confirmed one it is to take the place of. It holds
 -- nothing: the clinic's answer settles it.
@@ -584,6 +601,7 @@ begin
     if not coalesce(s.taking, false) then
         raise exception 'changed' using errcode = '55000';
     end if;
+    perform messaging.check_person(p_name, null, null, null, p_client);
     today := (now() at time zone s.time_zone)::date;
     if coalesce(jsonb_typeof(p_choices), '') <> 'array' or jsonb_array_length(p_choices) not between 1 and 3
        or (select count(distinct x."at") from jsonb_to_recordset(p_choices) x ("at" timestamptz)) <> jsonb_array_length(p_choices) then
@@ -639,11 +657,26 @@ begin
     if messaging.app_user() is null or not messaging.runs_appointments(p_provider) then
         raise exception 'not allowed' using errcode = '42501';
     end if;
+    perform messaging.check_person(p_name, p_phone, p_email, p_born, p_client);
     insert into messaging.patients (provider_id, name, phone, email, born, created_by, client_id)
     values (p_provider, p_name, p_phone, p_email, p_born, messaging.app_user(), p_client)
     on conflict (created_by, client_id) do nothing returning id into pid;
     -- Sent twice: the one already there.
     return coalesce(pid, (select id from messaging.patients where created_by = messaging.app_user() and client_id = p_client and provider_id = p_provider));
+end $$;
+
+-- The account (or null) of a patient this person may book for; refused for any other, before anything else is said of them.
+create or replace function messaging.account_to_book(p_provider uuid, p_patient uuid)
+returns uuid language plpgsql stable security definer set search_path = messaging, pg_temp
+as $$
+declare
+    p messaging.patients%rowtype;
+begin
+    select * into p from messaging.patients where provider_id = p_provider and id = p_patient;
+    if not found or p.user_id = messaging.app_user() or not messaging.knows_patient(p.provider_id, p.id, p.user_id, p.created_by) then
+        raise exception 'not allowed' using errcode = '42501';
+    end if;
+    return p.user_id;
 end $$;
 
 -- The clinic books for a patient of its own: confirmed there and then. p_calendar null: any of those who do it
@@ -653,7 +686,6 @@ returns jsonb language plpgsql security definer set search_path = messaging, pg_
 as $$
 declare
     me    uuid := messaging.app_user();
-    p     messaging.patients%rowtype;
     b     record;
     prior messaging.visits%rowtype;
     cals  uuid[];
@@ -663,17 +695,18 @@ begin
     if me is null or not messaging.runs_appointments(p_provider) then
         raise exception 'not allowed' using errcode = '42501';
     end if;
+    if p_client is null then
+        raise exception 'client' using errcode = '22023';
+    end if;
     -- Sent twice: the second waits here for the first, and is told the same, whatever has changed since.
     perform pg_advisory_xact_lock(hashtextextended('messaging.booking_sent:' || me::text || ':' || p_client::text, 0));
     select * into prior from messaging.visits where created_by = me and client_id = p_client and provider_id = p_provider;
     if prior.id is not null then
         return jsonb_build_object('id', prior.id, 'changed', false, 'calendar', prior.calendar_id, 'number', prior.number);
     end if;
-    perform messaging.lock_patient((select user_id from messaging.patients where provider_id = p_provider and id = p_patient));
-    select * into p from messaging.patients where provider_id = p_provider and id = p_patient;
-    if not found or p.user_id = me or not messaging.knows_patient(p.provider_id, p.id, p.user_id, p.created_by) then
-        raise exception 'not allowed' using errcode = '42501';
-    end if;
+    perform messaging.lock_patient(messaging.account_to_book(p_provider, p_patient));
+    -- Again after waiting: a deletion may have finished meanwhile.
+    perform messaging.account_to_book(p_provider, p_patient);
     b := messaging.bookable(p_provider, p_service, p_calendar);
     select array_agg(c) into cals from unnest(b.who) c where messaging.keeps_calendar(p_provider, c);
     if cals is null then
@@ -681,6 +714,10 @@ begin
     end if;
     perform messaging.check_start(p_start);
     perform messaging.lock_time(cals);
+    -- The clinic may have changed the service while this waited.
+    if messaging.bookable(p_provider, p_service, p_calendar) is distinct from b then
+        raise exception 'changed' using errcode = '55000';
+    end if;
     who := messaging.give_time(vid, p_provider, p_service, cals, p_start, (b.service).minutes, (b.service).gap_minutes);
     insert into messaging.visits (id, provider_id, patient_id, service_id, calendar_id, kind, service_name, minutes, gap_minutes, note, starts_at, time_zone,
                                   status, number, created_by, client_id, updated_by)
@@ -744,6 +781,10 @@ begin
         raise exception 'not allowed' using errcode = '42501';
     end if;
     perform messaging.lock_time(cals || old.calendar_id);
+    -- The clinic may have changed the service while this waited.
+    if messaging.bookable(v.provider_id, v.service_id, coalesce(p_calendar, c.calendar_id)) is distinct from b then
+        raise exception 'changed' using errcode = '55000';
+    end if;
     num := messaging.visit_number();
     if old.status = 'confirmed' and old.starts_at > now() then
         num := old.number;
@@ -801,6 +842,10 @@ begin
     perform messaging.check_start(p_start);
     update messaging.visits set status = 'replaced', updated_at = now(), updated_by = messaging.app_user() where moves_id = v.id and status = 'requested';
     perform messaging.lock_time(array[v.calendar_id, p_calendar]);
+    -- The clinic may have changed the service while this waited.
+    if messaging.bookable(v.provider_id, v.service_id, p_calendar) is distinct from b then
+        raise exception 'changed' using errcode = '55000';
+    end if;
     perform messaging.give_time(v.id, v.provider_id, v.service_id, array[p_calendar], p_start, v.minutes, v.gap_minutes);
     update messaging.visits set calendar_id = p_calendar, starts_at = p_start, updated_at = now(), updated_by = messaging.app_user() where id = v.id;
     return jsonb_build_object('id', v.id, 'changed', true);
@@ -849,6 +894,7 @@ as $$
 declare
     v    messaging.visits%rowtype := messaging.visit_of_clinic(p_id);
     want text := case when p_came then 'confirmed' else 'no_show' end;
+    span tstzrange := tstzrange(v.starts_at, v.starts_at + make_interval(mins => v.minutes + v.gap_minutes));
 begin
     if v.status not in ('confirmed', 'no_show') then
         raise exception 'changed' using errcode = '55000';
@@ -860,6 +906,14 @@ begin
         return jsonb_build_object('id', v.id, 'changed', false);
     end if;
     update messaging.visits set status = want, updated_at = now(), updated_by = messaging.app_user() where id = v.id;
+    -- What is left of their time is free for somebody else; undone, it is theirs again, unless somebody has it by then.
+    perform messaging.lock_time(array[v.calendar_id]);
+    if p_came then
+        insert into messaging.held_time (visit_id, calendar_id, during) values (v.id, v.calendar_id, span) on conflict do nothing;
+        perform messaging.time_changed(v.calendar_id, span);
+    else
+        perform messaging.free_time(v.id);
+    end if;
     return jsonb_build_object('id', v.id, 'changed', true);
 end $$;
 
@@ -1002,7 +1056,7 @@ grant select on messaging.schedules, messaging.calendars, messaging.services, me
     to messaging_app;
 
 revoke all on function
-    messaging.my_patient_ids(), messaging.keeps_calendar(uuid, uuid), messaging.knows_patient(uuid, uuid, uuid, uuid), messaging.lock_time(uuid[]), messaging.lock_setup(uuid, uuid[]), messaging.hours_on(uuid, uuid, uuid, date),
+    messaging.my_patient_ids(), messaging.keeps_calendar(uuid, uuid), messaging.knows_patient(uuid, uuid, uuid, uuid), messaging.lock_time(uuid[]), messaging.lock_setup(uuid, uuid[]), messaging.account_to_book(uuid, uuid), messaging.check_person(text, text, text, date, uuid), messaging.hours_on(uuid, uuid, uuid, date),
     messaging.time_state(uuid, uuid, uuid, timestamptz, integer, integer, uuid), messaging.free_starts(uuid, uuid, date, date),
     messaging.build_openings(uuid, uuid, date, date), messaging.time_changed(uuid, tstzrange), messaging.extend_openings(),
     messaging.who_is_free(uuid, uuid, uuid[], timestamptz, integer, integer, uuid),

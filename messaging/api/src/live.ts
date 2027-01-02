@@ -6,7 +6,7 @@
 // one server or several. With nobody connected it reads nothing.
 import type { ServerResponse } from 'node:http';
 import type { RequestContext } from './context.js';
-import { doctorClinics, withContext, type Db } from './db.js';
+import { databaseUnavailable, doctorClinics, isDatabaseDown, withContext, type Db } from './db.js';
 import { HttpError, rateLimited } from './errors.js';
 import { noteOpen, type Open } from './presence.js';
 
@@ -44,6 +44,10 @@ const REPLAY_MS = 10_000;
  * than REPLAY_MS, so that what a connection lost unnoticed never said is told again or asked for.
  */
 const BEAT_MS = 5_000;
+/** The changes were read this recently: only then can a tab be told that it has missed nothing. */
+const FRESH_MS = 2_000;
+/** A reading without an answer for this long is given up, with its database connection (one that died without closing never answers). */
+const READ_LIMIT_MS = 3_000;
 const OPEN_MS = 10_000;
 /** How often each connection's sign-in and clinics are looked at again. */
 const CHECK_MS = 60_000;
@@ -53,7 +57,7 @@ const MAX_EACH = 20;
 /** A tab that doesn't take what it is sent is let go; it connects again. */
 const MAX_BEHIND = 64 * 1024;
 
-export interface LiveOptions { readMs?: number; checkMs?: number }
+export interface LiveOptions { readMs?: number; checkMs?: number; beatMs?: number }
 
 export interface Live {
     /** Takes over the answer and keeps it open. `again`: looks at the sign-in once more, throwing as at first. */
@@ -76,7 +80,7 @@ export function isFor(c: Change, to: Pick<Connection, 'userId' | 'clinics' | 'op
 const lineOf = (c: Change) => `data: ${JSON.stringify(c.kind === 'appointment' ? { kind: c.kind, listing: c.clinic, patient: c.patient }
     : c.kind === 'visit' ? { kind: c.kind, listing: c.clinic, visit: c.visit } : { kind: c.kind, thread: c.thread })}\n\n`;
 
-export function createLive(db: Db, { readMs = READ_MS, checkMs = CHECK_MS }: LiveOptions = {}): Live {
+export function createLive(db: Db, { readMs = READ_MS, checkMs = CHECK_MS, beatMs = BEAT_MS }: LiveOptions = {}): Live {
     const people = new Map<string, Set<Connection>>();
     const clinics = new Map<string, Set<Connection>>();
     const all = new Map<Connection, () => Promise<RequestContext>>();
@@ -84,6 +88,8 @@ export function createLive(db: Db, { readMs = READ_MS, checkMs = CHECK_MS }: Liv
     /** The last reading, as a Postgres snapshot; null before the first. */
     let seen: string | null = null;
     let reading: Promise<void> | null = null;
+    /** When the last reading was asked for that got an answer. */
+    let readAt = 0;
     let timers: NodeJS.Timeout[] = [];
     let failing = false;
 
@@ -104,11 +110,14 @@ export function createLive(db: Db, { readMs = READ_MS, checkMs = CHECK_MS }: Liv
     /** One reading at a time; whoever needs one while it runs waits for the same one. */
     function read(): Promise<void> {
         reading ??= (async () => {
-            const row = (await db.query<{ seen: string; changes: Change[] }>('select seen, changes from messaging.changes_since($1::pg_snapshot)', [seen])).rows[0]!;
+            const askedAt = Date.now();
+            const question = { text: 'select seen, changes from messaging.changes_since($1::pg_snapshot)', values: [seen], query_timeout: READ_LIMIT_MS };
+            const row = (await db.query<{ seen: string; changes: Change[] }>(question)).rows[0]!;
             const at = Date.now();
             recent = recent.filter((r) => r.at > at - REPLAY_MS);
             for (const change of row.changes) { recent.push({ at, change }); tell(change); }
             seen = row.seen;
+            readAt = askedAt;
         })().finally(() => { reading = null; });
         return reading;
     }
@@ -150,7 +159,7 @@ export function createLive(db: Db, { readMs = READ_MS, checkMs = CHECK_MS }: Liv
     function start(): void {
         timers = [
             setInterval(() => void turn(), readMs),
-            setInterval(() => { for (const c of all.keys()) write(c, ':\n\n'); }, BEAT_MS),
+            setInterval(() => { if (Date.now() - readAt < FRESH_MS) for (const c of all.keys()) write(c, ':\n\n'); }, beatMs),
             setInterval(sayOpen, OPEN_MS),
         ];
     }
@@ -175,8 +184,8 @@ export function createLive(db: Db, { readMs = READ_MS, checkMs = CHECK_MS }: Liv
             const c: Connection = { res, userId: ctx.userId, clinics: await clinicsOf(db, ctx), open, checking: false, unsure: null };
             if (open) await noteOpen(db, [open]);
             // Read up to now before joining, so that what it is told again ends where what is new begins.
-            if (all.size === 0 && !reading) { seen = null; recent = []; }
-            if (seen === null) await read();
+            if (all.size === 0 && !reading) { seen = null; recent = []; readAt = 0; }
+            if (Date.now() - readAt > FRESH_MS) await read().catch((err: unknown) => { throw isDatabaseDown(err) ? databaseUnavailable(err) : err; });
             if (res.destroyed) return;
             res.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-store', 'x-accel-buffering': 'no' });
             if (all.size === 0) start();

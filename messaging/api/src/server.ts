@@ -258,7 +258,7 @@ const routes: Route[] = [
         const ctx = await signedIn(app, r);
         const thread = uuidParam(r.url, 'thread');
         const open = thread ? await withContext(app.db, ctx, (tx) => openFor(tx, ctx, thread)) : null;
-        await app.live.connect(r.res, ctx, open, () => app.resolver.resolve(r.req.headers.authorization));
+        await app.live.connect(r.res, ctx, open, () => app.resolver.resolve(r.req.headers.authorization, true));
         return 200;
     }],
     ['GET', /^\/v1\/unread$/, async (app, r) => {

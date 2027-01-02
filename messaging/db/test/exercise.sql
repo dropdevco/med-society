@@ -3872,6 +3872,54 @@ select 'turned down, no longer', count(*) = 0 from messaging.patients where name
 select 'turning it down twice changes nothing', not (messaging.decline_visit(:'luiss')->>'changed')::boolean;
 select pg_temp.act_as('f1000000-0000-4000-8000-000000000001', '{c1000000-0000-4000-8000-000000000001}') \g /dev/null
 
+-- Nor one that nobody answered, once its times have passed.
+select pg_temp.act_as('b1000000-0000-4000-8000-000000000002') \g /dev/null
+select (messaging.ask_visit(:juarez, '5e100000-0000-4000-8000-000000000001', jsonb_build_array(jsonb_build_object('at', pg_temp.at('09:40', 11))), null, 'Luis Ejemplo', gen_random_uuid())->>'id')::uuid as unanswered \gset
+select pg_temp.act_as('e1000000-0000-4000-8000-000000000001', '', '{c1000000-0000-4000-8000-000000000001:d1000000-0000-4000-8000-000000000001}') \g /dev/null
+select 'asking for any doctor, he is known to each who could be', count(*) = 1 from messaging.patients where name = 'Luis Ejemplo';
+reset role;
+update messaging.visit_choices set starts_at = now() - interval '1 minute' where visit_id = :'unanswered';
+set role messaging_app;
+select 'passed without an answer, no longer', count(*) = 0 from messaging.patients where name = 'Luis Ejemplo';
+-- A doctor who doesn't know a patient isn't told that they are having their data deleted.
+reset role;
+select patient_id as luis_there from messaging.visits where id = :'unanswered' \gset
+insert into messaging.erasure_requests (user_id, due_at) values ('b1000000-0000-4000-8000-000000000002', now() + interval '7 days');
+set role messaging_app;
+select pg_temp.refused_with('booking for somebody they don''t know', format('select pg_temp.book(%L, %L, %L, pg_temp.at(%L, 12))', :'luis_there', '1', 'd1000000-0000-4000-8000-000000000001', '10:20'), '42501');
+reset role;
+delete from messaging.erasure_requests where user_id = 'b1000000-0000-4000-8000-000000000002';
+set role messaging_app;
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000001', '{c1000000-0000-4000-8000-000000000001}') \g /dev/null
+
+-- Refused before the table would: its own refusal puts the whole row, with who it is, in the database's log.
+select pg_temp.refused_with('a name too long', format('select messaging.add_patient(%L, repeat(%L, 121), null, null, null, gen_random_uuid())', 'c1000000-0000-4000-8000-000000000001', 'x'), '22023');
+select pg_temp.refused_with('no name', format('select messaging.add_patient(%L, null, null, null, null, gen_random_uuid())', 'c1000000-0000-4000-8000-000000000001'), '22023');
+select pg_temp.refused_with('a phone of two figures', format('select messaging.add_patient(%L, %L, %L, null, null, gen_random_uuid())', 'c1000000-0000-4000-8000-000000000001', 'Inventada', '12'), '22023');
+select pg_temp.refused_with('born tomorrow', format('select messaging.add_patient(%L, %L, null, null, current_date + 1, gen_random_uuid())', 'c1000000-0000-4000-8000-000000000001', 'Inventada'), '22023');
+
+-- What is asked with every booking, and by every patient, doesn't read all appointments there ever were.
+create function pg_temp.reads_all(q text) returns boolean language plpgsql as $$
+declare plan json;
+begin
+    perform set_config('enable_seqscan', 'off', true);
+    execute 'explain (format json) ' || q into plan;
+    perform set_config('enable_seqscan', 'on', true);
+    return plan::text like '%Seq Scan%';
+end $$;
+reset role;
+select 'a number is looked up by an index', not pg_temp.reads_all($q$select 1 from messaging.visits where number = 'BBBB-2222'$q$);
+select 'and a patient''s appointments', exists (select 1 from pg_index i join pg_attribute a on a.attrelid = i.indrelid and a.attnum = i.indkey[0]
+  where i.indrelid = 'messaging.visits'::regclass and a.attname = 'patient_id' and i.indpred is null);
+-- A clinic is removed with everything in it.
+savepoint removed;
+delete from messaging.schedules where provider_id = :juarez;
+set constraints all immediate;
+select 'a clinic can be removed', not exists (select 1 from messaging.visits where provider_id = :juarez);
+rollback to savepoint removed;
+set role messaging_app;
+select pg_temp.act_as('f1000000-0000-4000-8000-000000000001', '{c1000000-0000-4000-8000-000000000001}') \g /dev/null
+
 -- Days off and a day of its own hours count at once, whatever is kept ready.
 reset role;
 insert into messaging.days_off (provider_id, calendar_id, service_ids, from_day, to_day) values
@@ -3903,9 +3951,24 @@ select pg_temp.mark() \g /dev/null
 set role messaging_app;
 select pg_temp.act_as('f1000000-0000-4000-8000-000000000001', '{c1000000-0000-4000-8000-000000000001}') \g /dev/null
 select messaging.mark_no_show(:'later') \g /dev/null
+reset role;
+select 'what is left of a no-show''s time is free', not exists (select 1 from messaging.held_time where visit_id = :'later');
+set role messaging_app;
 select 'a no-show, told to the clinic only', status = 'no_show' and pg_temp.told() = 'visit clinic' from messaging.visits where id = :'later';
 select messaging.mark_no_show(:'later', true) \g /dev/null
-select 'and undone', status = 'confirmed' and pg_temp.steps(:'later') like '% no_show confirmed' from messaging.visits where id = :'later';
+reset role;
+select 'undone, it is theirs again', lower(during) = (select starts_at from messaging.visits where id = :'later') from messaging.held_time where visit_id = :'later';
+set role messaging_app;
+select messaging.mark_no_show(:'later') \g /dev/null
+reset role;
+insert into messaging.held_time (visit_id, calendar_id, during) select v.id, l.calendar_id, tstzrange(l.starts_at, l.starts_at + interval '10 minutes') from messaging.visits l, messaging.visits v where l.id = :'later' and v.status = 'cancelled' limit 1;
+set role messaging_app;
+select messaging.mark_no_show(:'later', true) \g /dev/null
+reset role;
+select 'unless somebody has it by then', not exists (select 1 from messaging.held_time where visit_id = :'later');
+delete from messaging.held_time h using messaging.visits v where v.id = h.visit_id and v.status = 'cancelled';
+set role messaging_app;
+select 'and undone', status = 'confirmed' and pg_temp.steps(:'later') like '% no_show confirmed no_show confirmed' from messaging.visits where id = :'later';
 select pg_temp.refused_with('calling off one that has passed', format('select messaging.cancel_visit(%L)', :'later'), '22008');
 select pg_temp.refused_with('moving one that has passed', format('select messaging.move_visit(%L, %L, pg_temp.at(%L, 5))', :'later', 'd1000000-0000-4000-8000-000000000002', '09:00'), '22008');
 

@@ -274,6 +274,25 @@ try {
         await page.locator('.msg-timeline').getByText('Second try').waitFor();
         assert.equal(polls(), 2);
     });
+    await check('their message came while the connection was down, and ours was sent before it showed: both are on screen in the end', true, async (page) => {
+        world.live = false;
+        await openChat(page);
+        const theirs = { ...message, id: '9e000000-0000-4000-8000-000000000004', seq: 2, body: 'Written meanwhile' };
+        const ours = { ...message, id: '9e000000-0000-4000-8000-000000000005', seq: 3, side: 'clinic', mine: true, body: 'Sent by us' };
+        // As the API answers: only what came after `after` (theirs is more than 10 seconds old by then).
+        await page.route(`**/messaging-api/v1/threads/${THREAD}/messages*`, (route) => {
+            if (route.request().method() === 'POST') return route.fulfill({ json: { message: ours, thread: thread() } });
+            const after = Number(new URL(route.request().url()).searchParams.get('after'));
+            return route.fulfill({ json: { thread: thread(), messages: [theirs, ours].filter((m) => m.seq > after), events: [], typing: [] } });
+        });
+        await page.locator(`#msg-${THREAD}`).fill('Sent by us');
+        await page.locator('.msg-send').click();
+        await page.locator('.msg-timeline').getByText('Sent by us').waitFor();
+        assert.equal(await page.locator('.msg-timeline').getByText('Written meanwhile').count(), 0);
+        await pass(page, 34);
+        await page.locator('.msg-timeline').getByText('Written meanwhile').waitFor({ timeout: 2_000 });
+        assert.equal(await page.locator('.msg-timeline').getByText('Sent by us').count(), 1);
+    });
     await check('an answer that comes after a newer one changes nothing: a conversation just closed stays closed on screen', true, async (page) => {
         await openChat(page);
         let answer = () => {};

@@ -41,8 +41,8 @@ trap cleanup EXIT
 # then refuses the next run and names the port.
 trap 'exit 130' INT; trap 'exit 131' QUIT; trap 'exit 143' TERM; trap 'exit 129' HUP
 
-if [ -n "$(git -C "$ROOT" status --porcelain -- "$MIG/*.sql" messaging/infra/rds-roles.sql)" ]; then
-    say "$MIG or rds-roles.sql has changes that aren't committed. Commit them (reviewed) first; nothing was applied."
+if [ -n "$(git -C "$ROOT" status --porcelain -- "$MIG/*.sql" messaging/infra/rds-roles.sql messaging/db/lock.sql)" ]; then
+    say "$MIG, rds-roles.sql or lock.sql has changes that aren't committed. Commit them (reviewed) first; nothing was applied."
     exit 1
 fi
 commit=$(git -C "$ROOT" rev-parse HEAD)
@@ -76,6 +76,9 @@ while IFS= read -r p; do files+=("$(take "$p" "$work/sql")"); done <<<"$committe
 git -C "$ROOT" cat-file -e "$commit:messaging/infra/rds-roles.sql" 2>/dev/null \
     || { say "rds-roles.sql isn't committed; nothing was applied."; exit 1; }
 roles=$(take messaging/infra/rds-roles.sql "$work/roles")
+# Goes first: waits until nobody is using the tables, so that the migrations and a booking can't block each other.
+git -C "$ROOT" cat-file -e "$commit:messaging/db/lock.sql" 2>/dev/null || { say "messaging/db/lock.sql isn't committed; nothing was applied."; exit 1; }
+lock=$(take messaging/db/lock.sql "$work/roles")
 # Committed isn't reviewed: the reviewed migrations are the ones merged into main.
 if ! git -C "$ROOT" merge-base --is-ancestor "$commit" origin/main 2>/dev/null; then
     say "This commit (${commit:0:7}) isn't on origin/main, so it may not have been reviewed. (git fetch first if it was merged.)"
@@ -85,7 +88,7 @@ fi
 
 # A line break after each file: a file ending in a -- comment with no final newline would
 # otherwise swallow the next file's first line.
-for f in "${files[@]}" "$roles"; do cat "$f"; printf '\n'; done > "$work/all.sql"
+for f in "$lock" "${files[@]}" "$roles"; do cat "$f"; printf '\n'; done > "$work/all.sql"
 # The record of this run, in the same transaction.
 {
     cat <<'SQL'

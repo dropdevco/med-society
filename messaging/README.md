@@ -109,7 +109,7 @@ A tab in view keeps one connection to the API (`GET /v1/live`), which says that 
 - **A hidden tab** has no connection and asks nothing.
 - **A lost connection** is made again after 1 to 5 seconds, at random, then ever more seldom (at most a minute apart). So a release of the API needs nothing from anyone.
 - **The patient is not told** about a team note, a closing, an urgent flag, a change to the summary or someone typing: not even that something happened. Nor is the clinic told that the patient has read something.
-- **How it works.** Triggers write a row in `messaging.changes` in the transaction that saves the change (`0007_live_updates.sql`). Each API server with someone connected reads the new rows twice a second and tells the tabs concerned (`live.ts`). Sign-in and clinics are looked at again every minute.
+- **How it works.** Triggers write a row in `messaging.changes` in the transaction that saves the change (`0007_live_updates.sql`). Each API server with someone connected reads the new rows twice a second and tells the tabs concerned (`live.ts`). Sign-in and clinics are asked about anew every minute, and the connection ends with them. A server that can't read the changes stops its sign of life, so the tabs leave it and ask by themselves.
 - **Kept for an hour,** then deleted by the hourly sweep. The rows hold ids, never words; after a patient's messages are deleted, such a row can stay until the sweep after that hour.
 
 ## The API
@@ -357,4 +357,4 @@ These defaults were set on 3 Dec 2026, changed by ADR 0020 on 10 Dec 2026, and s
 
 ## Migrations
 
-`messaging/db/migrations/` is numbered on its own, separate from `supabase/migrations/`. Every migration must be safe to run twice; `test/run.sh` applies them twice, and once more with the database in use. `migrate.sh` runs every file each time, so a rule an older file puts back (the audit log's actions) must allow what later files added. `0001_messaging.sql` is on AWS and frozen: every change goes in a new numbered migration. Apply a migration on AWS (`infra/migrate.sh`) before releasing the API version that needs it.
+`messaging/db/migrations/` is numbered on its own, separate from `supabase/migrations/`. `migrate.sh` runs [`db/lock.sql`](db/lock.sql) before them, which waits for its turn at the tables so that a release and a booking can't block each other. Every migration must be safe to run twice; `test/run.sh` applies them twice, and once more with the database in use. `migrate.sh` runs every file each time, so a rule an older file puts back (the audit log's actions) must allow what later files added. `0001_messaging.sql` is on AWS and frozen: every change goes in a new numbered migration. Apply a migration on AWS (`infra/migrate.sh`) before releasing the API version that needs it.

@@ -21,7 +21,7 @@
 // reached the request fails with 503; it is never answered with less checking.
 import { createHash } from 'node:crypto';
 import { DEMO_PEOPLE } from './demo.js';
-import { unauthorized, unavailable } from './errors.js';
+import { HttpError, unauthorized, unavailable } from './errors.js';
 import { askSupabase, deadline } from './supabase.js';
 
 export interface RequestContext {
@@ -36,7 +36,8 @@ export interface RequestContext {
 }
 
 export interface ContextResolver {
-    resolve(authorization: string | undefined): Promise<RequestContext>;
+    /** `anew`: asks again instead of answering with what was heard in the last minute. */
+    resolve(authorization: string | undefined, anew?: boolean): Promise<RequestContext>;
     /**
      * Whether whoever signed in is one of MedSociety's admins (Supabase's is_app_admin()). Asked every
      * time, never remembered, so an admin removed there loses this at once. Absent: nobody is (the demo).
@@ -226,7 +227,7 @@ export function supabaseResolver(opts: SupabaseResolverOptions): ContextResolver
     }
 
     return {
-        async resolve(authorization) {
+        async resolve(authorization, anew = false) {
             const token = bearerToken(authorization);
             // Not shaped like a sign-in (three dot-separated parts), or already expired by its own
             // word: refused here, so made-up tokens don't each become a call to Supabase.
@@ -235,13 +236,15 @@ export function supabaseResolver(opts: SupabaseResolverOptions): ContextResolver
             const key = createHash('sha256').update(token).digest('hex');
             const t = now();
             const hit = cache.get(key);
-            if (hit && hit.expires > t) return hit.ctx;
-            cache.delete(key);
+            if (hit && hit.expires > t && !anew) return hit.ctx;
+            if (hit && hit.expires <= t) cache.delete(key);
 
             // Many requests with one token at once (polling) share one lookup.
             let pending = inflight.get(key);
             if (!pending) {
                 pending = lookUp(token).finally(() => inflight.delete(key));
+                // Refused: what was heard before no longer counts either.
+                pending.catch((err: unknown) => { if (err instanceof HttpError && err.status === 401) cache.delete(key); });
                 inflight.set(key, pending);
             }
             const ctx = await pending;
@@ -301,8 +304,8 @@ export function parseDevRoles(json: unknown): DevRoles {
 export function withDevRoles(inner: ContextResolver, roles: DevRoles): ContextResolver {
     return {
         isAdmin: async (authorization) => (await inner.isAdmin?.(authorization)) ?? false,
-        async resolve(authorization) {
-            const ctx = await inner.resolve(authorization);
+        async resolve(authorization, anew) {
+            const ctx = await inner.resolve(authorization, anew);
             const role = ctx.email ? roles.get(ctx.email.toLowerCase()) : undefined;
             if (!role) return ctx;
             const providerIds = new Set(ctx.providerIds);

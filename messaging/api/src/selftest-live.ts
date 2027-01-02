@@ -51,7 +51,8 @@ async function tab(base: string, who: string, thread?: string) {
 export async function liveChecks(db: Db, check: Check): Promise<void> {
     const one = await startApp(db);
     const two = await startApp(db);
-    const admin = new pg.Pool({ connectionString: 'postgres://postgres:localdev@127.0.0.1:54340/messaging', max: 1 });
+    const admin = new pg.Pool({ connectionString: 'postgres://postgres:localdev@127.0.0.1:54340/messaging', max: 2 });
+    const admin2 = async (sql: string, p: unknown[]) => (await admin.query<{ id: string }>(sql, p)).rows;
     const open: { close: () => void }[] = [];
     const tabOf = async (base: string, who: string, thread?: string) => { const t = await tab(base, who, thread); open.push(t); return t; };
     const closeAll = () => { for (const t of open.splice(0)) t.close(); };
@@ -250,9 +251,47 @@ export async function liveChecks(db: Db, check: Check): Promise<void> {
                 await admin.query(`delete from messaging.changes where conversation_id = $1`, [luis]);
             }
         });
+        await check('live: while the changes can\'t be read no tab is told that it has missed nothing, and nobody new is connected; then it is told what it missed', async () => {
+            await quiet();
+            const app = await startApp(db, { live: { beatMs: 200 } });
+            const lock = await admin.connect();
+            const luis = (await admin2(`select id from messaging.conversations where patient_user_id = $1 and provider_id = $2`, [P.luis, L.juarez]))[0]!.id;
+            try {
+                const t = await tabOf(app.base, P.desk);
+                assert.ok(await until(() => t.raw.includes('\n:\n\n')), 'no sign of life');
+                // The reading waits, as on a database connection that died without closing.
+                await lock.query('begin');
+                await lock.query(`insert into messaging.changes (provider_id, patient_user_id, kind, conversation_id) values ($1, $2, 'thread', $3)`, [L.juarez, P.luis, luis]);
+                await lock.query('lock table messaging.changes in access exclusive mode');
+                await wait(2_500);
+                const then = t.raw.length;
+                const late = tab(app.base, P.desk);
+                await wait(1_000);
+                assert.equal(t.raw.length, then, 'told that it has missed nothing');
+                assert.equal((await late).status, 503);
+                assert.equal(t.ended, false);
+                await lock.query('commit');
+                assert.ok(await until(() => t.told.some((n) => n.thread === luis), 5_000), 'not told afterwards');
+                assert.ok(await until(() => t.raw.slice(then).includes(':\n\n')), 'no sign of life afterwards');
+            } finally { lock.release(true); app.close(); }
+        });
+        await check('live: a clinic that takes somebody off its team ends their updates at the next look, whatever is remembered of their sign-in', async () => {
+            const demo = demoResolver();
+            let removed = false;
+            // As the real one (supabaseResolver): what it last heard, unless asked to look anew.
+            const remembers: ContextResolver = { resolve: async (a, anew) => { const c = await demo.resolve(a); return removed && anew ? { ...c, providerIds: [], doctorLinks: [] } : c; } };
+            const app = await startApp(db, { resolver: remembers, live: { checkMs: 100 } });
+            try {
+                const t = await tabOf(app.base, P.desk);
+                await wait(250);
+                assert.equal(t.ended, false);
+                removed = true;
+                assert.ok(await until(() => t.ended), 'still connected');
+            } finally { app.close(); }
+        });
         await check('live: with nobody connected the changes are not read, and a paused server connects nobody', async () => {
             let reads = 0;
-            const counted = new Proxy(db, { get: (t, k) => (k === 'query' ? (...a: unknown[]) => { if (String(a[0]).includes('changes_since')) reads += 1; return (t.query as (...x: unknown[]) => unknown)(...a); } : Reflect.get(t, k)) });
+            const counted = new Proxy(db, { get: (t, k) => (k === 'query' ? (...a: unknown[]) => { if (JSON.stringify(a[0]).includes('changes_since')) reads += 1; return (t.query as (...x: unknown[]) => unknown)(...a); } : Reflect.get(t, k)) });
             const app = await startApp(counted);
             try {
                 await wait(1_100);

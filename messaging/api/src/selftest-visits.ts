@@ -4,6 +4,7 @@
 // withContext() and the database's function.
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { readdirSync, readFileSync } from 'node:fs';
 import pg from 'pg';
 import type { RequestContext } from './context.js';
 import { withContext, type Db } from './db.js';
@@ -209,6 +210,65 @@ export async function visitChecks(db: Db, check: Check): Promise<void> {
                 await extendOpenings(db);
             });
             await extendOpenings(db);
+            await sound();
+        });
+        await check('visits: the clinic changes the service, or stops offering it, while a booking, a yes and a move wait: each is told to look again', async () => {
+            const c = await clinic([randomUUID()]);
+            const d = c.doctors[0]!;
+            await extendOpenings(db);
+            const patient = person(randomUUID());
+            await rows(`insert into messaging.consents (user_id, kind, notice_version, language) values ($1, 'given', '2026-12-31', 'en')`, [patient.userId]);
+            const asked = await call(patient, 'messaging.ask_visit($1, $2, $3, null, $4, $5)', [c.id, c.service, JSON.stringify([{ at: await at(18, 600) }]), 'Inventada Prueba', randomUUID()]);
+            const booked = await book(c, await at(18, 660), d);
+            assert.ok(asked.id && booked.id, `${asked.code} ${booked.code}`);
+            for (const change of ['minutes = 90', 'archived_at = now()']) {
+                const tx = await admin.connect();
+                try {
+                    await tx.query('begin');
+                    await tx.query('select messaging.lock_setup($1, $2)', [c.id, [d]]);
+                    await tx.query(`update messaging.services set ${change} where provider_id = $1`, [c.id]);
+                    await tx.query('select messaging.build_openings(provider_id, $2, current_date - 1, built_to) from messaging.schedules where provider_id = $1', [c.id, d]);
+                    const waiting: Promise<Answer>[] = [
+                        book(c, await at(18, 840), d),
+                        call(c.desk, 'messaging.confirm_visit($1)', [asked.id]),
+                        call(c.desk, 'messaging.move_visit($1, $2, $3)', [booked.id, d, await at(18, 960)]),
+                    ];
+                    await new Promise((ok) => setTimeout(ok, 300));
+                    await tx.query('commit');
+                    assert.deepEqual((await Promise.all(waiting)).map((a) => a.code), ['55000', '55000', '55000'], change);
+                } finally { tx.release(); }
+            }
+            await sound();
+        });
+        await check('visits: the migrations are applied again, as with every release, while people book: neither is refused, 5 times', async () => {
+            const folder = new URL('../../db/', import.meta.url);
+            const files = ['lock.sql', ...readdirSync(new URL('migrations/', folder)).filter((f) => f.endsWith('.sql')).sort().map((f) => `migrations/${f}`)];
+            const release = files.map((f) => readFileSync(new URL(f, folder), 'utf8')).join('\n');
+            const all = [await clinic([randomUUID(), randomUUID()]), await clinic([randomUUID()])];
+            await extendOpenings(db);
+            const t = (await at(20, 480)).getTime();
+            const odd = new Set<string>();
+            let on = true;
+            let done = 0;
+            const people = Array.from({ length: 10 }, async () => {
+                while (on) {
+                    const c = all[Math.floor(Math.random() * all.length)]!;
+                    const a = await book(c, new Date(t + Math.floor(Math.random() * 1000) * 10 * 60_000), null);
+                    const b = a.id ? await call(c.desk, 'messaging.cancel_visit($1)', [a.id]) : null;
+                    for (const x of [a.code, b?.code]) if (x && !REFUSED.has(x)) odd.add(x);
+                    done += b?.id ? 1 : 0;
+                }
+            });
+            try {
+                for (let i = 0; i < 5; i += 1) {
+                    // In one go, in one transaction, as migrate.sh has psql do.
+                    const tx = await admin.connect();
+                    try { await tx.query(`begin;\n${release}\ncommit;`); } catch (err) { odd.add(`release ${(err as { code: string }).code}`); await tx.query('rollback'); } finally { tx.release(); }
+                    await new Promise((ok) => setTimeout(ok, 100));
+                }
+            } finally { on = false; await Promise.all(people); }
+            assert.deepEqual([...odd], []);
+            assert.ok(done > 20, String(done));
             await sound();
         });
         await check('visits: a request that waited for the patient\'s deletion to finish is refused, and leaves nothing of them', async () => {

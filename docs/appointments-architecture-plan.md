@@ -153,11 +153,11 @@ Each step can be released by itself and leaves the site working.
 
 1. **Foundation:** `changes` and `presence`, and live updates for Messages ([built](../messaging/README.md#live-updates), not released). The biggest saving, and it doesn't wait for the new calendar. `jobs` comes with the first step that needs it.
 2. **The new tables** and the booking step, with their tests ([built](../messaging/db/migrations/0008_visits.sql), not released). No screen uses them yet.
-3. **Hours and services** screens for clinics and doctors.
+3. **Hours and services** screens for clinics and doctors. Saving checks that a doctor really works at the clinic before giving them a calendar there: their time is held across clinics, so a clinic could otherwise fill somebody else's.
 4. **The calendar** for clinics and doctors, with New appointment, requests and history.
 5. **The patient's side:** booking and My appointments. Their copy of their data has to include these appointments before this is released.
-6. **Links to patients** by WhatsApp and e-mail.
-7. **Switch over:** copy what exists, turn the old pages off, and remove the old tables in a later release.
+6. **Links to patients** by WhatsApp and e-mail. Somebody the clinic wrote down who already has a row with their account there becomes one person, not two.
+7. **Switch over:** copy what exists (a department that sees several patients at once becomes as many rooms), turn the old pages off, and remove the old tables in a later release.
 
 Stage 1 of section 9 can be added any time after step 1, because step 1 is what allows a second server (with the hourly sweep taken by one of them, still to do).
 

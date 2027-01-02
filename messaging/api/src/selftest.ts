@@ -137,9 +137,10 @@ function fakeSupabase(w: World, mode: 'ok' | 'reject' | 'down' | 'error' = 'ok',
     return { fetch, calls };
 }
 
-function resolver(w: World, opts: { mode?: 'ok' | 'reject' | 'down' | 'error'; now?: () => number; ownersOpen?: boolean } = {}) {
+function resolver(w: World, opts: { mode?: 'ok' | 'reject' | 'down' | 'error'; now?: () => number; ownersOpen?: boolean; down?: () => boolean } = {}) {
     const fake = fakeSupabase(w, opts.mode, opts.ownersOpen);
-    return { r: supabaseResolver({ url: 'https://supabase.invalid', anonKey: 'anon', fetch: fake.fetch, now: opts.now }), calls: fake.calls };
+    return { r: supabaseResolver({ url: 'https://supabase.invalid', anonKey: 'anon', now: opts.now,
+        fetch: (...a) => (opts.down?.() ? Promise.reject(new TypeError('fetch failed')) : fake.fetch(...a)) }), calls: fake.calls };
 }
 const bearer = (t: string) => `Bearer ${t}`;
 
@@ -349,6 +350,22 @@ async function supabaseChecks(): Promise<void> {
         const ctx = await r.resolve(bearer(token(USER.doctor)));
         assert.ok(calls.length > first, 'should look up again after 60 s');
         assert.deepEqual(ctx.doctorLinks, [`${L.doctor}:${L.doctor}`], 'a removed clinic link is gone after the cache expires');
+    });
+    await check('asked to look anew, it does not answer from the cache, and everyone after gets the new answer; if Supabase is down, the one it had stands', async () => {
+        const w = world();
+        let down = false;
+        const { r, calls } = resolver(w, { down: () => down });
+        const who = bearer(token(USER.doctor));
+        await r.resolve(who);
+        w.links = w.links.filter((l) => l.practitioner_id !== L.doctor);
+        down = true;
+        await rejectsWith(r.resolve(who, true), 503);
+        assert.ok((await r.resolve(who)).doctorLinks.length === 2, 'the answer it had was thrown away');
+        down = false;
+        const mine = [`${L.doctor}:${L.doctor}`];
+        assert.deepEqual((await r.resolve(who, true)).doctorLinks, mine);
+        const asked = calls.length;
+        assert.deepEqual([(await r.resolve(who)).doctorLinks, calls.length], [mine, asked]);
     });
     await check('the cache never outlives the token: once it has expired it is refused, without asking Supabase', async () => {
         let t = 1_000_000;
