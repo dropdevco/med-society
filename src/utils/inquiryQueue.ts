@@ -15,6 +15,9 @@ export interface QueueRow {
     appointment_time?: string | null; visit_outcome?: string | null; visit_outcome_at?: string | null; visit_outcome_on?: string | null;
     /** From 0080: the most recent earlier date that was marked rescheduled, kept when the new date is marked. */
     visit_rescheduled_from?: string | null;
+    /** From 0105 (absent before it is applied): when the clinic's answer was last e-mailed to the
+     *  patient, and whether the saved answer is still the one that e-mail carried. */
+    answer_emailed_at?: string | null; answer_emailed_current?: boolean | null;
 }
 
 export type QueueView = 'waiting' | 'late' | 'visit' | 'open' | 'older' | 'all';
@@ -331,6 +334,32 @@ export async function offerAnswerEmail(o: {
         const retry = e instanceof AnswerEmailError ? e.retry : true;
         return `${lead} The answer was not e-mailed to ${o.patient}: ${(e as Error).message}${retry ? ' You can send it later with “E-mail the patient the answer”.' : ''}`;
     }
+}
+
+type Emailed = Pick<QueueRow, 'answer_emailed_at' | 'answer_emailed_current'>;
+const utc = (iso: string) => `${iso.slice(0, 16).replace('T', ' ')} UTC`;
+
+/**
+ * Whether the patient was e-mailed the clinic's answer (0105), for the row.
+ * Null when no send is on record (never sent, or before 0105 is applied).
+ */
+export function answerEmailLine(r: Emailed): string | null {
+    if (!r.answer_emailed_at) return null;
+    return r.answer_emailed_current === false
+        ? `Patient e-mailed an earlier answer on ${utc(r.answer_emailed_at)}. The saved answer was changed after that and has not been sent.`
+        : `Patient e-mailed the answer on ${utc(r.answer_emailed_at)}.`;
+}
+
+/**
+ * The question before "E-mail the patient the answer" sends. It names an
+ * earlier send, so a second admin, or the same one after a reload, does not
+ * e-mail the patient the same answer twice without meaning to.
+ */
+export function answerEmailConfirm(r: Emailed): string {
+    if (!r.answer_emailed_at) return 'E-mail the patient the clinic’s answer?';
+    return r.answer_emailed_current === false
+        ? `The patient was e-mailed an earlier answer on ${utc(r.answer_emailed_at)}. E-mail them the saved answer now?`
+        : `The patient was already e-mailed this answer on ${utc(r.answer_emailed_at)}. Send it again?`;
 }
 
 /**

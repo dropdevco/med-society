@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { fetchInquiryQueue, markInquiry, markVisit, type QueueStep, type VisitStep } from '../../lib/inquiryQueue';
-import { clinicToday, inView, offerAnswerEmail, overdue, queueCounts, stageLine, stepArgs, undoSteps, visitChoices, visitCounts, visitHint, visitLine, type QueueRow, type QueueView } from '../../utils/inquiryQueue';
+import { answerEmailConfirm, answerEmailLine, clinicToday, inView, offerAnswerEmail, overdue, queueCounts, stageLine, stepArgs, undoSteps, visitChoices, visitCounts, visitHint, visitLine, type QueueRow, type QueueView } from '../../utils/inquiryQueue';
 import { Card } from './charts';
 import { Select } from '../form/Select';
 import { emailClinicAnswer } from '../../lib/inquiryAnswer';
@@ -102,9 +102,10 @@ function QueueItem({ r, late, now, onSaved, onStart }: { r: QueueRow; late: bool
     };
     const [sentTo, setSentTo] = useState('');
     const sendAnswer = async () => {
-        if (!await confirmDialog('E-mail the patient the clinic’s answer?', { confirm: 'Send' })) return;
+        if (!await confirmDialog(answerEmailConfirm(r), { confirm: 'Send' })) return;
         onStart(); setBusy(true); setProblem('');
-        try { setSentTo(await emailClinicAnswer(r.id)); } catch (e) { setProblem((e as Error).message); } finally { setBusy(false); }
+        // Reloaded after a send, so the recorded "Patient e-mailed the answer on …" shows at once.
+        try { setSentTo(await emailClinicAnswer(r.id)); onSaved(); } catch (e) { setProblem((e as Error).message); } finally { setBusy(false); }
     };
     const [askedTo, setAskedTo] = useState('');
     const askFeedback = async () => {
@@ -138,6 +139,7 @@ function QueueItem({ r, late, now, onSaved, onStart }: { r: QueueRow; late: bool
             <p style={{ whiteSpace: 'pre-wrap', margin: '6px 0' }}>{r.message}</p>
             <span>{stageLine(r, now)}</span>
             {r.clinic_reply && <p style={{ whiteSpace: 'pre-wrap', margin: '6px 0' }}><b>Clinic said:</b> {r.clinic_reply}</p>}
+            {answerEmailLine(r) && <span>{answerEmailLine(r)}</span>}
             {(vLine || choices.length > 0) && (
                 // Did the patient go? Recorded on closed questions too: a question is often closed before the visit.
                 <span className="adm-tools" style={{ margin: '8px 0 0', flexWrap: 'wrap', alignItems: 'center' }}>

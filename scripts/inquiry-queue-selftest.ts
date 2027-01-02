@@ -5,7 +5,7 @@
  *
  *   npx tsx scripts/inquiry-queue-selftest.ts
  */
-import { answerEmailError, awaitingReply, clinicToday, currentVisit, hoursLabel, inView, localToIso, offerAnswerEmail, overdue, queueCounts, replyHours, stageLine, stepArgs, undoSteps, visitChoices, visitCounts, visitHint, visitLine, visitUnmarked, wasRescheduled, type QueueRow } from '../src/utils/inquiryQueue';
+import { answerEmailConfirm, answerEmailError, answerEmailLine, awaitingReply, clinicToday, currentVisit, hoursLabel, inView, localToIso, offerAnswerEmail, overdue, queueCounts, replyHours, stageLine, stepArgs, undoSteps, visitChoices, visitCounts, visitHint, visitLine, visitUnmarked, wasRescheduled, type QueueRow } from '../src/utils/inquiryQueue';
 
 let failures = 0;
 const check = (label: string, ok: boolean, detail?: unknown) => {
@@ -255,6 +255,21 @@ check('the queue counts are unchanged by visits', JSON.stringify(queueCounts([we
     check('nothing saved as an answer: no question', f.log.asked.length === 0 && n === undefined);
     n = await offerAnswerEmail({ patient: 'Ana', before: null, saved: '   ', ask: f.ask, send: f.send });
     check('a blank answer: no question', f.log.asked.length === 0 && n === undefined);
+}
+
+{
+    console.log('\nwas the patient e-mailed the answer? (0105)');
+    // PostgREST returns timestamptz as "2027-01-02T14:03:27.123+00:00".
+    const at = '2027-01-02T14:03:27.123+00:00';
+    check('before 0105 (no column): no line, the plain question', answerEmailLine({}) === null && answerEmailConfirm({}) === 'E-mail the patient the clinic’s answer?');
+    check('never sent: no line, the plain question', answerEmailLine({ answer_emailed_at: null, answer_emailed_current: null }) === null && answerEmailConfirm({ answer_emailed_at: null }) === 'E-mail the patient the clinic’s answer?');
+    const same = { answer_emailed_at: at, answer_emailed_current: true };
+    check('sent, answer unchanged: says when, in UTC', answerEmailLine(same) === 'Patient e-mailed the answer on 2027-01-02 14:03 UTC.', answerEmailLine(same));
+    check('…and pressing send again asks before a second e-mail', answerEmailConfirm(same) === 'The patient was already e-mailed this answer on 2027-01-02 14:03 UTC. Send it again?', answerEmailConfirm(same));
+    const changed = { answer_emailed_at: at, answer_emailed_current: false };
+    check('sent, then the answer was corrected: says the saved one was not sent', answerEmailLine(changed) === 'Patient e-mailed an earlier answer on 2027-01-02 14:03 UTC. The saved answer was changed after that and has not been sent.', answerEmailLine(changed));
+    check('…and the send question names the earlier e-mail', answerEmailConfirm(changed) === 'The patient was e-mailed an earlier answer on 2027-01-02 14:03 UTC. E-mail them the saved answer now?', answerEmailConfirm(changed));
+    check('a time without the flag is read as sent (never as "changed")', answerEmailLine({ answer_emailed_at: at }) === 'Patient e-mailed the answer on 2027-01-02 14:03 UTC.');
 }
 
 console.log(failures ? `\n${failures} check(s) failed` : '\nall inquiry queue checks passed');

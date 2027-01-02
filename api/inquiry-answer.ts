@@ -11,7 +11,14 @@
  * content in e-mail); only the clinic's answer, which is addressed to them.
  * It goes to the confirmed account e-mail, else the e-mail typed on the form
  * (same rule as the appointment e-mail), through GoHighLevel.
+ *
+ * After GoHighLevel accepts it, the send is recorded on the question
+ * (answer_emailed_at, and an md5 of the answer it carried, migration 0105) so
+ * Admin → Inquiries can say "Patient e-mailed the answer on …" after a reload.
+ * The e-mail has gone either way, so a failed record still answers ok, with
+ * `recorded: false`: an error would invite a second send.
  */
+import { createHash } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { ghlMailConfig, ghlSendEmail } from './_ghlMail.js';
 import { isAdmin, maskEmail, recipientFor } from './appointment-notify.js';
@@ -61,6 +68,27 @@ async function serviceGet<T>(c: Cfg, path: string): Promise<T | null> {
     const r = await fetch(`${c.url}${path}`, { headers: { apikey: c.service, Authorization: `Bearer ${c.service}` } });
     return r.ok ? ((await r.json()) as T) : null;
 }
+/**
+ * Stamps the send on the question. The hash is of clinic_reply exactly as stored,
+ * which is what admin_inquiry_queue (0105) compares with md5(clinic_reply).
+ * Never throws; false when the row could not be updated (for example, before 0105).
+ */
+export async function recordSent(c: Cfg, id: string, storedReply: string): Promise<boolean> {
+    try {
+        const r = await fetch(`${c.url}/rest/v1/patient_inquiries?id=eq.${id}`, {
+            method: 'PATCH',
+            headers: { apikey: c.service, Authorization: `Bearer ${c.service}`, 'Content-Type': 'application/json', Prefer: 'return=minimal' },
+            body: JSON.stringify({ answer_emailed_at: new Date().toISOString(), answer_emailed_md5: createHash('md5').update(storedReply, 'utf8').digest('hex') }),
+            signal: AbortSignal.timeout(4000),
+        });
+        if (!r.ok) console.error('[inquiry-answer] sent, but not recorded:', r.status, (await r.text().catch(() => '')).slice(0, 200));
+        return r.ok;
+    } catch (e) {
+        console.error('[inquiry-answer] sent, but not recorded:', String(e).slice(0, 200));
+        return false;
+    }
+}
+
 async function readBody(req: Req): Promise<Record<string, unknown>> {
     let body = req.body;
     if (typeof body === 'string') { try { body = JSON.parse(body); } catch { body = {}; } }
@@ -104,5 +132,5 @@ export default async function handler(req: Req, res: Res) {
         console.error('[inquiry-answer] GHL send failed:', String(e).slice(0, 300));
         return res.status(502).json({ ok: false, error: 'send_failed' });
     }
-    return res.status(200).json({ ok: true, sentTo: maskEmail(to) });
+    return res.status(200).json({ ok: true, sentTo: maskEmail(to), recorded: await recordSent(c, id, row.clinic_reply) });
 }
