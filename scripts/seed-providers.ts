@@ -227,8 +227,10 @@ async function runSeeder() {
           address: details.formatted_address || place.formatted_address,
           lat: details.geometry?.location?.lat || place.geometry.location.lat,
           lng: details.geometry?.location?.lng || place.geometry.location.lng,
-          rating: details.rating || 0,
-          reviewCount: details.user_ratings_total || 0,
+          // Google's terms let us store the place ID only, not its rating or
+          // review count (issue #79); the profile fetches them live.
+          rating: 0,
+          reviewCount: 0,
           phone: details.international_phone_number || null,
           website: details.website || null,
           email: email,

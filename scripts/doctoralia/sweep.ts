@@ -259,8 +259,9 @@ interface PlaceRow {
   lng: number | null;
   phone: string | null;
   website: string | null;
-  rating: number | null;
-  review_count: number | null;
+  /** Always null: Google's rating is not stored (issue #79). */
+  rating: null;
+  review_count: null;
   types: string[];
   business_status: string | null;
   found_via: string[];
@@ -388,8 +389,11 @@ async function collect() {
         lng,
         phone: null, // only Details carries contact data
         website: null,
-        rating: typeof r.rating === 'number' ? r.rating : null,
-        review_count: typeof r.user_ratings_total === 'number' ? r.user_ratings_total : null,
+        // Google's terms let us store the place ID, not its rating or review
+        // count (issue #79). Written as null so a re-sweep also clears a copy
+        // an earlier sweep stored.
+        rating: null,
+        review_count: null,
         types: Array.isArray(r.types) ? r.types : [],
         business_status: r.business_status ?? null,
         found_via: [query.text],
@@ -416,8 +420,6 @@ async function collect() {
         row.phone = d.international_phone_number ?? null;
         row.website = d.website ?? null;
         row.formatted_address = d.formatted_address ?? row.formatted_address;
-        row.rating = typeof d.rating === 'number' ? d.rating : row.rating;
-        row.review_count = typeof d.user_ratings_total === 'number' ? d.user_ratings_total : row.review_count;
         row.business_status = d.business_status ?? row.business_status;
         if (target.requireUs) {
           const p = usAddressParts(d.address_components, row.formatted_address);
